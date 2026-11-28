@@ -433,8 +433,9 @@ describe('AuthPage linear UX & auth flows', () => {
     expect(screen.queryByText(/Account created/i)).toBeNull();
     expect(localStorage.getItem('mindflow_is_signup')).toBeNull();
 
-    expect(screen.getByRole('button', { name: 'Sign In Instead' })).toBeTruthy();
-    const resetBtn = screen.getByRole('button', { name: 'Reset Password' });
+    expect(screen.getByTestId('existing-account-google-btn')).toBeTruthy();
+    expect(screen.getByTestId('existing-account-otp-btn')).toBeTruthy();
+    const resetBtn = screen.getByTestId('existing-account-recovery-btn');
     fireEvent.click(resetBtn);
 
     await waitFor(() => {

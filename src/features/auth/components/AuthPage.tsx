@@ -41,6 +41,7 @@ import {
   type UsernameAvailabilityStatus,
   checkUsernameAvailability,
   isLikelyEmailIdentifier,
+  isSyntheticPlaceholderEmail,
   maskEmailAddress,
   normalizeUsernameInput,
   validateUsernameFormat,
@@ -113,6 +114,7 @@ interface ResolvedLoginIdentity {
   maskedEmail: string | null;
   hasPassword: boolean;
   hasGoogle: boolean;
+  hasRealEmail: boolean;
 }
 
 interface ReadOnlyEmailFieldProps {
@@ -253,6 +255,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isResendingConfirmation, setIsResendingConfirmation] = useState(false);
   const [existingAccountNotice, setExistingAccountNotice] = useState(false);
+  const [passwordFailedRecovery, setPasswordFailedRecovery] = useState(false);
+  const [signupWithoutEmail, setSignupWithoutEmail] = useState(false);
   const [signupRecoveryOptions, setSignupRecoveryOptions] = useState<{
     canRetry: boolean;
     suggestGoogleFallback: boolean;
@@ -342,6 +346,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     setError(null);
     setSuccessNotice(null);
     setExistingAccountNotice(false);
+    setPasswordFailedRecovery(false);
     setSignupRecoveryOptions(null);
     setSignInOtpUnregistered(false);
   };
@@ -540,6 +545,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         maskedEmail: null,
         hasPassword: true,
         hasGoogle: false,
+        hasRealEmail: !isSyntheticPlaceholderEmail(trimmed),
       });
       transitionToView('signin-choose', -1);
     } else {
@@ -594,6 +600,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         maskedEmail: null,
         hasPassword: true,
         hasGoogle: false,
+        hasRealEmail: !isSyntheticPlaceholderEmail(cleanEmail),
       });
       transitionToView('signin-choose', 1);
       return;
@@ -626,6 +633,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         resolved_email?: string | null;
         has_password?: boolean;
         has_google?: boolean;
+        has_real_email?: boolean;
       } | null;
 
       if (!resolved?.found || !resolved.resolved_email) {
@@ -640,7 +648,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
       const resolvedEmail = String(resolved.resolved_email).trim().toLowerCase();
       const canonicalHandle = resolved.username || handle;
-      const masked = resolved.masked_email || maskEmailAddress(resolvedEmail);
+      const hasRealEmail =
+        resolved.has_real_email !== undefined
+          ? Boolean(resolved.has_real_email) && !isSyntheticPlaceholderEmail(resolvedEmail)
+          : !isSyntheticPlaceholderEmail(resolvedEmail);
+      const masked = hasRealEmail
+        ? resolved.masked_email || maskEmailAddress(resolvedEmail)
+        : null;
 
       if (otpSentForEmailRef.current && otpSentForEmailRef.current !== resolvedEmail) {
         setSignInOtpSent(false);
@@ -659,6 +673,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         maskedEmail: masked,
         hasPassword: Boolean(resolved.has_password),
         hasGoogle: Boolean(resolved.has_google),
+        hasRealEmail,
       });
       transitionToView('signin-choose', 1);
     } catch (err: any) {
@@ -710,15 +725,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         }
 
         if (signInError.message === 'Invalid login credentials') {
+          setPasswordFailedRecovery(true);
           if (isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword) {
             throw new Error(
               'This account was created with Google and has no password yet. Use Login with Email OTP or Continue with Google, then link a password in Edit Profile.'
             );
           }
+          if (isUsernameSignIn && loginIdentity && !loginIdentity.hasRealEmail) {
+            throw new Error(
+              'Incorrect password for this username. Please check your password and try again.'
+            );
+          }
           throw new Error(
             isUsernameSignIn
-              ? 'Invalid username or password. Please verify your password or use Email OTP.'
-              : 'Invalid email or password. Please verify your credentials or reset your password.'
+              ? 'Invalid username or password. If you signed up with Google, try Continue with Google or Login with Email OTP.'
+              : 'Invalid email or password. If you created this account with Google, try Continue with Google or Login with Email OTP.'
           );
         }
         if (signInError.message?.toLowerCase().includes('email not confirmed')) {
@@ -785,12 +806,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
-      setError('Please enter a valid email address.');
-      signupEmailInputRef.current?.focus();
-      return;
+    if (!signupWithoutEmail) {
+      if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+        setError('Please enter a valid email address.');
+        signupEmailInputRef.current?.focus();
+        return;
+      }
+      if (isSyntheticPlaceholderEmail(cleanEmail)) {
+        setError('Please enter a personal email address you can access.');
+        signupEmailInputRef.current?.focus();
+        return;
+      }
+      setEmail(cleanEmail);
     }
-    setEmail(cleanEmail);
 
     const passwordCheck = validatePasswordPolicy(password);
     if (!passwordCheck.valid) {
@@ -830,6 +858,54 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
           signupUsernameInputRef.current?.focus();
           return;
         }
+      }
+
+      if (signupWithoutEmail) {
+        const { data: fnData, error: fnError } = await supabase.functions.invoke(
+          'register-username-account',
+          {
+            body: {
+              full_name: cleanName,
+              username: cleanUsername,
+              password,
+              terms_accepted_version: CURRENT_TERMS_VERSION,
+              age_confirmed: CURRENT_AGE_ATTESTATION,
+            },
+          }
+        );
+
+        if (fnError || !fnData?.ok || !fnData?.auth_email) {
+          let errMessage = fnData?.error || fnError?.message || 'Could not create username account.';
+          if (fnError && typeof (fnError as any)?.context?.json === 'function') {
+            try {
+              const errBody = await (fnError as any).context.json();
+              if (errBody?.error) errMessage = String(errBody.error);
+            } catch {
+              // ignore JSON parse errors
+            }
+          }
+          if (errMessage.toLowerCase().includes('already taken')) {
+            setUsernameStatus('taken');
+            setUsernameStatusMessage(errMessage);
+          }
+          throw new Error(errMessage);
+        }
+
+        const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+          email: String(fnData.auth_email),
+          password,
+        });
+
+        if (signInErr || !signInData?.session) {
+          throw signInErr || new Error('Account created, but automatic sign-in failed. Please sign in with your username and password.');
+        }
+
+        clearRateLimit();
+        triggerHaptic('success');
+        telemetry.emit('auth_signup_attempted', { provider: 'email' });
+        telemetry.emit('auth_login_succeeded', { provider: 'email' });
+        setSuccessNotice(`Welcome, @${cleanUsername}! Signing you in...`);
+        return;
       }
 
       const emailRedirectTo = buildAuthRedirectUrl('signup');
@@ -1074,7 +1150,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   /**
    * Forgot Password Handler with Cooldown — transitions into dedicated Recovery screen
    */
-  const handleForgotPassword = async () => {
+  const handleForgotPassword = async (overrideEmail?: string) => {
     if (forgotPasswordCooldown > 0 || isSendingRecovery) {
       if (forgotPasswordCooldown > 0 && view !== 'signin-recovery') {
         transitionToView('signin-recovery', 1);
@@ -1083,9 +1159,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     }
     triggerHaptic('light');
 
-    const cleanEmail = activeAuthEmail;
+    const cleanEmail = (overrideEmail || activeAuthEmail).trim().toLowerCase();
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       transitionToView('signin-email', -1);
+      return;
+    }
+    if (isSyntheticPlaceholderEmail(cleanEmail)) {
+      setError('Password recovery requires a verified email address. Please sign in with your password.');
+      triggerHaptic('warning');
       return;
     }
 
@@ -1175,10 +1256,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   /**
    * Send Passwordless Sign-In Email OTP (`shouldCreateUser: false` enforces DPDP consent on Create Account)
    */
-  const handleSendSignInOtp = async (navigateOnSuccess = true) => {
-    const cleanEmail = activeAuthEmail;
+  const handleSendSignInOtp = async (navigateOnSuccess = true, overrideEmail?: string) => {
+    const cleanEmail = (overrideEmail || activeAuthEmail).trim().toLowerCase();
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       transitionToView('signin-email', -1);
+      return;
+    }
+    if (isSyntheticPlaceholderEmail(cleanEmail)) {
+      setError('This username-only account does not have a verified email yet. Sign in with your password.');
+      triggerHaptic('warning');
       return;
     }
 
@@ -1726,8 +1812,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         onChangeEmail={handleEditEmail}
                       />
 
+                      {/* Guided banner for Username+Password-only accounts with no linked real email */}
+                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasRealEmail && (
+                        <div
+                          data-testid="username-only-signin-notice"
+                          className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 text-xs leading-relaxed"
+                        >
+                          <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>
+                            This account signs in with <strong>@username + Password</strong> (no email linked yet). Link &amp; verify an email in <strong>Profile</strong> anytime to unlock Email OTP &amp; password recovery.
+                          </span>
+                        </div>
+                      )}
+
                       {/* Guided banner for Google-created accounts with no linked password yet */}
-                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword && (
+                      {isUsernameSignIn && loginIdentity && loginIdentity.hasRealEmail && !loginIdentity.hasPassword && (
                         <div
                           data-testid="google-no-password-notice"
                           className="flex items-start gap-2.5 p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-800 dark:text-indigo-200 text-xs leading-relaxed"
@@ -1776,7 +1875,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                       )}
 
                       {/* Vertically Stacked Method Buttons (Zero Tabs) */}
-                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword ? (
+                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasRealEmail ? (
+                        <div className="flex flex-col gap-3 pt-1">
+                          <button
+                            type="button"
+                            data-testid="choose-login-password"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              transitionToView('signin-password', 1);
+                            }}
+                            disabled={lockoutRemaining > 0}
+                            className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                          >
+                            <span className="flex items-center gap-3">
+                              <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              <span>Login with Password</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword ? (
                         <div className="flex flex-col gap-3 pt-1">
                           <button
                             type="button"
@@ -1945,16 +2063,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                             >
                               Password
                             </label>
-                            <button
-                              type="button"
-                              onClick={() => void handleForgotPassword()}
-                              disabled={isEmailLoading || isSendingRecovery}
-                              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 min-h-[44px] flex items-center px-1"
-                            >
-                              {forgotPasswordCooldown > 0
-                                ? `Retry in ${forgotPasswordCooldown}s`
-                                : 'Forgot Password?'}
-                            </button>
+                            {(!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleForgotPassword()}
+                                disabled={isEmailLoading || isSendingRecovery}
+                                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 min-h-[44px] flex items-center px-1"
+                              >
+                                {forgotPasswordCooldown > 0
+                                  ? `Retry in ${forgotPasswordCooldown}s`
+                                  : 'Forgot Password?'}
+                              </button>
+                            )}
                           </div>
 
                           <div className="relative flex items-center">
@@ -2008,6 +2128,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                                 <span>{error}</span>
                               </div>
+                              {passwordFailedRecovery && (!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
+                                <div
+                                  data-testid="signin-password-fallback-actions"
+                                  className="flex flex-wrap items-center gap-2 pt-1"
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid="signin-password-google-fallback"
+                                    onClick={() => {
+                                      triggerHaptic('light');
+                                      void handleGoogleSignIn();
+                                    }}
+                                    disabled={isEmailLoading || isGoogleLoading}
+                                    className="min-h-[44px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <GoogleIcon />
+                                    <span>Continue with Google</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="signin-password-otp-fallback"
+                                    onClick={() => {
+                                      triggerHaptic('light');
+                                      void handleSendSignInOtp(true);
+                                    }}
+                                    disabled={isSendingSignInOtp || isEmailLoading || lockoutRemaining > 0}
+                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>{isSendingSignInOtp ? 'Sending Code...' : 'Login with Email OTP'}</span>
+                                  </button>
+                                </div>
+                              )}
                               {isEmailNotConfirmed && (
                                 <button
                                   type="button"
@@ -2055,19 +2208,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         </button>
                       </form>
 
-                      <div className="flex justify-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            void handleSendSignInOtp(true);
-                          }}
-                          disabled={isSendingSignInOtp || isEmailLoading}
-                          className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
-                        >
-                          {isSendingSignInOtp ? 'Sending 6-Digit Code...' : 'Login with Email OTP instead'}
-                        </button>
-                      </div>
+                      {(!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              void handleSendSignInOtp(true);
+                            }}
+                            disabled={isSendingSignInOtp || isEmailLoading}
+                            className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
+                          >
+                            {isSendingSignInOtp ? 'Sending 6-Digit Code...' : 'Login with Email OTP instead'}
+                          </button>
+                        </div>
+                      )}
                     </motion.div>
                   )}
 
@@ -2436,40 +2591,70 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                           )}
                         </div>
 
-                        {/* Email Address */}
+                        {/* Email Address (Optional Bounce-Free Username+Password Mode) */}
                         <div>
-                          <label
-                            htmlFor="signup-email-input"
-                            className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
-                          >
-                            Email Address
-                          </label>
-                          <div className="relative flex items-center">
-                            <Mail
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              ref={signupEmailInputRef}
-                              id="signup-email-input"
-                              name="email"
-                              type="email"
-                              inputMode="email"
-                              enterKeyHint="next"
-                              autoComplete="email"
-                              autoCorrect="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              required
-                              value={email}
-                              onChange={(e) => {
-                                setEmail(e.target.value);
-                                if (error) setError(null);
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label
+                              htmlFor="signup-email-input"
+                              className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
+                            >
+                              {signupWithoutEmail ? 'Email Address (Skipped)' : 'Email Address'}
+                            </label>
+                            <button
+                              type="button"
+                              data-testid="signup-skip-email-toggle"
+                              aria-pressed={signupWithoutEmail}
+                              onClick={() => {
+                                triggerHaptic('light');
+                                setSignupWithoutEmail((prev) => !prev);
+                                setError(null);
+                                setExistingAccountNotice(false);
                               }}
-                              placeholder="Enter your email address"
-                              className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
+                              className="min-h-[44px] px-2 -my-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all cursor-pointer"
+                            >
+                              {signupWithoutEmail ? 'Add email instead' : 'Sign up without email'}
+                            </button>
                           </div>
+
+                          {signupWithoutEmail ? (
+                            <div
+                              data-testid="signup-no-email-warning"
+                              className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 text-xs leading-relaxed"
+                            >
+                              <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+                              <span>
+                                <strong>Instant Username + Password account:</strong> Access Custom Quiz Studio, Free PYQ &amp; Demo Mocks, Bookmarks, Tools, and AI Tutor immediately.{' '}
+                                <strong>Note:</strong> Password recovery, Email OTP login, and Paid Checkout stay locked until you verify an email in <strong>Profile</strong>.
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="relative flex items-center">
+                              <Mail
+                                className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
+                                aria-hidden="true"
+                              />
+                              <input
+                                ref={signupEmailInputRef}
+                                id="signup-email-input"
+                                name="email"
+                                type="email"
+                                inputMode="email"
+                                enterKeyHint="next"
+                                autoComplete="email"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                required
+                                value={email}
+                                onChange={(e) => {
+                                  setEmail(e.target.value);
+                                  if (error) setError(null);
+                                }}
+                                placeholder="Enter your email address"
+                                className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {/* Password & Strength Meter */}
@@ -2629,24 +2814,77 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                                 <span>{error}</span>
                               </div>
                               {existingAccountNotice && (
-                                <div className="flex flex-wrap items-center gap-2 pt-1">
-                                  <button
-                                    type="button"
-                                    onClick={handleOpenSignIn}
-                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all"
-                                  >
-                                    Sign In Instead
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleForgotPassword()}
-                                    disabled={isEmailLoading || forgotPasswordCooldown > 0}
-                                    className="min-h-[44px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all disabled:opacity-50"
-                                  >
-                                    {forgotPasswordCooldown > 0
-                                      ? `Retry Reset (${forgotPasswordCooldown}s)`
-                                      : 'Reset Password'}
-                                  </button>
+                                <div
+                                  data-testid="existing-account-recovery-actions"
+                                  className="flex flex-col gap-2 pt-1.5"
+                                >
+                                  <p className="text-[11px] text-rose-700/90 dark:text-rose-300/90 leading-snug">
+                                    1 Email = 1 Unified MindFlow Account (keeps your courses, progress &amp; Student ID together):
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      data-testid="existing-account-google-btn"
+                                      onClick={() => {
+                                        triggerHaptic('light');
+                                        void handleGoogleSignIn();
+                                      }}
+                                      disabled={isEmailLoading || isGoogleLoading}
+                                      className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold text-xs hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
+                                    >
+                                      <GoogleIcon />
+                                      <span>Continue with Google</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid="existing-account-otp-btn"
+                                      onClick={() => {
+                                        const clean = email.trim().toLowerCase();
+                                        triggerHaptic('light');
+                                        setIdentifier(clean);
+                                        setLoginIdentity({
+                                          mode: 'email',
+                                          resolvedEmail: clean,
+                                          username: null,
+                                          maskedEmail: null,
+                                          hasPassword: true,
+                                          hasGoogle: false,
+                                          hasRealEmail: true,
+                                        });
+                                        void handleSendSignInOtp(true, clean);
+                                      }}
+                                      disabled={isSendingSignInOtp || isEmailLoading || lockoutRemaining > 0}
+                                      className="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
+                                    >
+                                      <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                                      <span>{isSendingSignInOtp ? 'Sending Code...' : 'Login with Email OTP'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid="existing-account-recovery-btn"
+                                      onClick={() => {
+                                        const clean = email.trim().toLowerCase();
+                                        triggerHaptic('light');
+                                        setIdentifier(clean);
+                                        setLoginIdentity({
+                                          mode: 'email',
+                                          resolvedEmail: clean,
+                                          username: null,
+                                          maskedEmail: null,
+                                          hasPassword: true,
+                                          hasGoogle: false,
+                                          hasRealEmail: true,
+                                        });
+                                        void handleForgotPassword(clean);
+                                      }}
+                                      disabled={isEmailLoading || isSendingRecovery || forgotPasswordCooldown > 0}
+                                      className="min-h-[44px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all disabled:opacity-50"
+                                    >
+                                      {forgotPasswordCooldown > 0
+                                        ? `Retry Reset (${forgotPasswordCooldown}s)`
+                                        : 'Set / Reset Password'}
+                                    </button>
+                                  </div>
                                 </div>
                               )}
                               {!existingAccountNotice && signupRecoveryOptions && (

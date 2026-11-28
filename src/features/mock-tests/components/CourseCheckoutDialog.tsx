@@ -17,6 +17,9 @@ import { useNotification } from '@/hooks/useNotification';
 import { ROUTES } from '@/config/routes';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
+import { useAuth } from '@/features/auth/context/AuthContext';
+import { hasVerifiedRealEmail } from '@/features/auth/utils/usernameUtils';
+import { VerifyIdentityModal } from '@/features/auth/components/VerifyIdentityModal';
 import {
     fetchUserPurchaseReceipts,
     getCachedUserPurchaseReceiptsSnapshot,
@@ -56,6 +59,16 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
 }) => {
     const navigate = useNavigate();
     const { showToast } = useNotification();
+    let auth: ReturnType<typeof useAuth> | null = null;
+    try {
+        auth = useAuth();
+    } catch {
+        auth = null;
+    }
+    const user = auth?.user ?? null;
+    const profile = auth?.profile ?? null;
+    const needsEmailVerification = Boolean(user && !hasVerifiedRealEmail(user, profile));
+    const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
 
     const [upiRef, setUpiRef] = useState('');
     const [submitting, setSubmitting] = useState(false);
@@ -239,6 +252,7 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
           : null;
 
     return (
+        <>
         <NativeDialog
             isOpen={isOpen}
             onClose={onClose}
@@ -337,7 +351,46 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                 )}
             </div>
 
-            {activePending ? (
+            {needsEmailVerification ? (
+                <div
+                    data-testid="checkout-verify-email-gate"
+                    className="rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 p-4 space-y-3"
+                >
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                            <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-sm font-black text-slate-900 dark:text-white">
+                                Verify Your Email to Unlock Checkout
+                            </p>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                Your account was created with Username + Password only. Verify a real email address with a quick 6-digit code so your purchase receipts, course access, and account recovery stay protected.
+                            </p>
+                        </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <button
+                            type="button"
+                            data-testid="checkout-open-verify-modal-btn"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setIsVerifyModalOpen(true);
+                            }}
+                            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer"
+                        >
+                            <span>Verify Email (6-Digit OTP)</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm active:scale-95 transition-all cursor-pointer"
+                        >
+                            Not Now
+                        </button>
+                    </div>
+                </div>
+            ) : activePending ? (
                 <div
                     data-testid="checkout-pending-state"
                     className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 space-y-3"
@@ -466,5 +519,12 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                 </form>
             )}
         </NativeDialog>
+            <VerifyIdentityModal
+                isOpen={isVerifyModalOpen}
+                onClose={() => setIsVerifyModalOpen(false)}
+                title="Verify Email for Paid Checkout"
+                reason="Link a verified email address to protect your paid course receipts, renewals, and password recovery."
+            />
+        </>
     );
 };

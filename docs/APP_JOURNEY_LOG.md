@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.1] - 29 November 2026, 04:00 AM IST
+
+**Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.1` (`Step 5I`) delivering unified Google/Email collision & password-fail recovery (`1 Email = 1 Account`), bounce-free `Username + Password` signup (`register-username-account` Edge Function + modular `identityVerificationService` & `VerifyIdentityModal`), a compact `SidePanel`, a collision-free `Capacitor.isNativePlatform()` fixed global header, `@`-strip prefix profile search, chat RLS/FK advisor fixes, 1-tap `Copy @username` on `ProfilePage`, and inline `Retry` on `SettingsPage`.
+
+### ✨ Features Added
+- **Unified Google vs Email Account Recovery (`AuthPage.tsx`, `ProfilePage.tsx`, `SettingsPage.tsx`):** Added 3 `>=44px` 1-tap recovery actions (`Continue with Google`, `Login with Email OTP`, `Set / Reset Password`) on Create Account existing-email collisions, enumeration-safe Google/OTP fallback buttons on failed Password Sign-In, and clear `Set Password` / unified-account guidance for Google-only accounts.
+- **Bounce-Free `Username + Password` Signup & Modular Progressive Verification (`supabase/functions/register-username-account/index.ts`, `identityVerificationService.ts`, `VerifyIdentityModal.tsx`, `CourseCheckoutDialog.tsx`):** Deployed rate-limited `register-username-account` creating real authenticated accounts (`<uuid>@noemail.mindflow.internal`, `email_confirm: true`, hidden everywhere via `isSyntheticPlaceholderEmail()`), shipped live `email_otp` (`updateUser` + `verifyOtp(email_change)`) and extensible `phone_otp` adapters, and gated Paid Checkout behind verified email.
+- **Compact `SidePanel` & Profile/Settings Polish (`SidePanel.tsx`, `ProfilePage.tsx`, `SettingsPage.tsx`):** Compressed `SidePanel` top profile & bottom legal/Sign-Out chrome (hiding the Play badge on native APK), added 1-tap `>=44x44px` `Copy @username` on `ProfilePage`, and added inline `Retry` on `SettingsPage` username availability errors.
+
+### 🐛 Bug Fixes & 🔒 Security / Architecture
+- **Native APK Fixed Header (`MainLayout.tsx`):** Removed the `sticky`/`relative` class collision so `Capacitor.isNativePlatform()` locks the global header `fixed top-0 left-0 right-0` with matching `<main>` top offset while web browsers stay flexible (`relative`).
+- **Search, `email_change` Sync & Chat RLS/FK Advisors (`20261129150000_v1_0_385_8_1_modular_auth_search_chat_rls.sql`):** Updated `resolve_login_identifier` (`has_real_email`), `sync_user_profile` (`NEW.email` sync), and `search_profiles_trgm` (`@`-strip + prefix `ILIKE`), resolved all 4 `chat_*` `auth_rls_initplan` policies and 2 unindexed FK warnings (`0` advisor errors/initplan/unindexed-FK warnings).
+
+### Modules Impacted
+`supabase/migrations/`, `supabase/functions/register-username-account/`, `src/features/auth/`, `src/features/mock-tests/components/CourseCheckoutDialog.tsx`, `src/layouts/SidePanel.tsx`, `src/layouts/MainLayout.tsx`.
+
+---
+
 ## [v1.0.385.8] - 29 November 2026, 02:27 AM IST
 
 **Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8` (`Step 5H`) isolating public display/presence columns into trigger-synced `public.public_profiles` while restricting `public.profiles` `SELECT` RLS strictly to owner/admin, updating community, chat, search, and leaderboard readers to `public_profiles`, and adding a one-time Google OAuth `@username` confirmation modal, 1-shot `check_username_available` transient retry, and `>=44px` `AuthPage` signup legal links.

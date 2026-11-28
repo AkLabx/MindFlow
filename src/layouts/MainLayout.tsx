@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useState, useRef, useLayoutEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { HydrationDebugger } from '../components/debug/HydrationDebugger';
 import { useDebugStore } from '../stores/useDebugStore';
 import { PresenceAvatar } from '../components/ui/PresenceAvatar';
@@ -217,15 +218,31 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     }
   }, []);
 
+  const isNativePlatform = Capacitor.isNativePlatform();
+  const isGlobalHeaderVisible =
+    !isReviewMode &&
+    !isAIFullScreen &&
+    !isReelsFullScreen &&
+    !isSocialMode &&
+    !hideGlobalHeader &&
+    !isHeaderHiddenRoute;
+
   return (
     <div className={cn(
         "flex flex-col transition-colors duration-700 relative bg-gradient-to-br from-indigo-50 via-purple-50 to-white dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 animate-flow",
         isAIFullScreen ? "h-[100dvh] w-screen overflow-hidden fixed inset-0" : isReelsFullScreen ? "h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))] w-screen overflow-hidden fixed top-0 left-0" : isMessagingFullScreen ? "h-[100dvh] md:min-h-screen" : "min-h-screen"
     )}>
       
-      {/* --- Sticky Top Header --- */}
-      {!isReviewMode && !isAIFullScreen && !isReelsFullScreen && !isSocialMode && !hideGlobalHeader && !isHeaderHiddenRoute && (
-      <header className="sticky top-0 z-40 w-full pt-[env(safe-area-inset-top)] transition-all duration-300 relative group overflow-visible">
+      {/* --- Top Header: Strictly Fixed on Android Capacitor APK, Flexible in Web Browser --- */}
+      {isGlobalHeaderVisible && (
+      <header
+        data-testid="main-layout-header"
+        data-header-mode={isNativePlatform ? 'native-fixed' : 'web-flexible'}
+        className={cn(
+          "z-40 w-full pt-[env(safe-area-inset-top)] transition-all duration-300 group overflow-visible",
+          isNativePlatform ? "fixed top-0 left-0 right-0" : "relative"
+        )}
+      >
         {/* Glow Background Layer */}
         <div className="absolute inset-0 bg-white/40 dark:bg-slate-900/40 backdrop-blur-2xl transition-colors duration-300 z-0"></div>
         <div className="absolute inset-0 bg-gradient-to-br from-white/60 to-white/10 dark:from-white/10 dark:to-transparent z-0"></div>
@@ -296,11 +313,23 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       <SidePanel isOpen={isSidePanelOpen} onClose={() => setIsSidePanelOpen(false)} onTabChange={(tab: string) => onTabChange(tab as any)} />
 
       {/* --- Main Scrollable Content --- */}
-      <main className={cn(
+      <main
+        data-testid="main-layout-content"
+        className={cn(
         "flex-1 w-full relative z-0",
         (isAIFullScreen || isReelsFullScreen)
             ? "max-w-none p-0 overflow-hidden h-full"
-            : isMessagingFullScreen ? "max-w-none w-full p-0 mx-auto flex flex-col" : isHeaderHiddenRoute ? "max-w-none p-0 mx-auto" : cn(`${maxWidthClass} mx-auto px-4 pt-4`, isReviewMode ? "pb-4" : "pb-24")
+            : isMessagingFullScreen
+              ? "max-w-none w-full p-0 mx-auto flex flex-col"
+              : isHeaderHiddenRoute
+                ? "max-w-none p-0 mx-auto"
+                : cn(
+                    `${maxWidthClass} mx-auto px-4`,
+                    isGlobalHeaderVisible && isNativePlatform
+                      ? "pt-[calc(3.5rem+env(safe-area-inset-top,0px)+1rem)]"
+                      : "pt-4",
+                    isReviewMode ? "pb-4" : "pb-24"
+                  )
       )}>
         {children}
       </main>
