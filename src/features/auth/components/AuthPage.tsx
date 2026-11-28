@@ -12,9 +12,12 @@ import { useNotificationStore } from '@/stores/useNotificationStore';
 import {
   ArrowLeft,
   AlertCircle,
+  AtSign,
   Eye,
   EyeOff,
   CheckCircle2,
+  Info,
+  Loader2,
   Mail,
   RefreshCw,
   Clock,
@@ -28,9 +31,18 @@ import { AuthLegalModal } from './AuthLegalModal';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { EmailOtpInput, OTP_LENGTH, sanitizeOtpCode } from './EmailOtpInput';
 import { CURRENT_AGE_ATTESTATION, CURRENT_TERMS_VERSION } from '@/constants/legal';
+import { DB_RPCS } from '@/config/dbTables';
 import { telemetry } from '@/lib/telemetry/telemetryService';
 import { buildAuthRedirectUrl } from '../utils/authRedirect';
 import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
+import {
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  isLikelyEmailIdentifier,
+  maskEmailAddress,
+  normalizeUsernameInput,
+  validateUsernameFormat,
+} from '../utils/usernameUtils';
 
 export interface AuthPageProps {
   onBack?: () => void;
@@ -92,42 +104,76 @@ const clearRateLimit = () => {
   }
 };
 
+interface ResolvedLoginIdentity {
+  mode: 'email' | 'username';
+  resolvedEmail: string;
+  username: string | null;
+  maskedEmail: string | null;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+}
+
+type UsernameAvailabilityStatus =
+  | 'idle'
+  | 'invalid'
+  | 'checking'
+  | 'available'
+  | 'taken'
+  | 'reserved'
+  | 'error';
+
 interface ReadOnlyEmailFieldProps {
   email: string;
+  mode?: 'email' | 'username';
+  maskedHint?: string | null;
   onChangeEmail: () => void;
   changeLabel?: string;
 }
 
 /**
- * Displays the user's entered email as a clean, properly labeled read-only input box
- * with a leading Mail icon and accessible Change action (no status dots or toy badges).
+ * Displays the user's entered email or resolved @username as a clean, properly labeled
+ * read-only input box with leading icon, optional masked inbox hint, and accessible Change action.
  */
 const ReadOnlyEmailField: React.FC<ReadOnlyEmailFieldProps> = ({
   email,
+  mode = 'email',
+  maskedHint,
   onChangeEmail,
   changeLabel = 'Change',
 }) => {
   const fieldId = useId();
+  const isUsernameMode = mode === 'username';
+  const displayValue = isUsernameMode
+    ? `@${email.replace(/^@+/, '')}`
+    : email;
+
   return (
     <div>
       <label
         htmlFor={fieldId}
         className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
       >
-        Email Address
+        {isUsernameMode ? 'Username' : 'Email Address'}
       </label>
       <div
         data-testid="auth-locked-email-field"
         className="flex items-center min-h-[48px] bg-slate-50 dark:bg-slate-800/75 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition-colors"
       >
-        <Mail
-          className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 ml-3.5"
-          aria-hidden="true"
-        />
+        {isUsernameMode ? (
+          <AtSign
+            className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0 ml-3.5"
+            aria-hidden="true"
+          />
+        ) : (
+          <Mail
+            className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 ml-3.5"
+            aria-hidden="true"
+          />
+        )}
         <input
           id={fieldId}
-          type="email"
-          value={email}
+          type={isUsernameMode ? 'text' : 'email'}
+          value={displayValue}
           readOnly
           aria-readonly="true"
           tabIndex={-1}
@@ -142,6 +188,17 @@ const ReadOnlyEmailField: React.FC<ReadOnlyEmailFieldProps> = ({
           {changeLabel}
         </button>
       </div>
+      {isUsernameMode && maskedHint && (
+        <p
+          data-testid="auth-masked-email-hint"
+          className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 px-0.5"
+        >
+          <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+          <span>
+            Linked email: <strong className="font-semibold text-slate-700 dark:text-slate-200">{maskedHint}</strong>
+          </span>
+        </p>
+      )}
     </div>
   );
 };
@@ -169,7 +226,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   const [direction, setDirection] = useState<1 | -1>(1);
 
   // Form State
-  const [email, setEmail] = useState(() => (location.state as any)?.email || '');
+  const initialEmailValue = (location.state as any)?.email || '';
+  const [identifier, setIdentifier] = useState(initialEmailValue);
+  const [email, setEmail] = useState(initialEmailValue);
+  const [signupUsername, setSignupUsername] = useState('');
+  const [usernameTouched, setUsernameTouched] = useState(false);
+  const [usernameStatus, setUsernameStatus] = useState<UsernameAvailabilityStatus>('idle');
+  const [usernameStatusMessage, setUsernameStatusMessage] = useState<string | null>(null);
+  const [loginIdentity, setLoginIdentity] = useState<ResolvedLoginIdentity | null>(null);
+  const [isResolvingIdentifier, setIsResolvingIdentifier] = useState(false);
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -214,11 +279,99 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const signupPasswordInputRef = useRef<HTMLInputElement>(null);
   const fullNameInputRef = useRef<HTMLInputElement>(null);
+  const signupUsernameInputRef = useRef<HTMLInputElement>(null);
   const signupEmailInputRef = useRef<HTMLInputElement>(null);
   const isCheckingVerificationRef = useRef(false);
   const isSubmittingSignUpRef = useRef(false);
   const isSendingSignInOtpRef = useRef(false);
   const otpSentForEmailRef = useRef<string>('');
+  const usernameCheckSeqRef = useRef(0);
+
+  // Active Supabase auth email (strictly volatile in memory — never rendered in UI during username mode)
+  const activeAuthEmail = (loginIdentity?.resolvedEmail || email).trim().toLowerCase();
+  const isUsernameSignIn = loginIdentity?.mode === 'username' && Boolean(loginIdentity.username);
+  const displayContact = isUsernameSignIn
+    ? loginIdentity?.maskedEmail || `@${loginIdentity?.username}`
+    : activeAuthEmail;
+  const displayAccountSummary =
+    isUsernameSignIn && loginIdentity?.maskedEmail
+      ? `@${loginIdentity.username} (${loginIdentity.maskedEmail})`
+      : displayContact;
+
+  // Debounced live username availability check on Create Account
+  useEffect(() => {
+    if (view !== 'signup') return;
+
+    const clean = normalizeUsernameInput(signupUsername);
+    if (!clean) {
+      usernameCheckSeqRef.current += 1;
+      setUsernameStatus('idle');
+      setUsernameStatusMessage(null);
+      return;
+    }
+
+    const formatCheck = validateUsernameFormat(clean);
+    if (!formatCheck.valid) {
+      usernameCheckSeqRef.current += 1;
+      // Avoid premature length error while user is still typing first 1-2 valid chars unless blurred
+      if (formatCheck.reason === 'too_short' && !usernameTouched) {
+        setUsernameStatus('idle');
+        setUsernameStatusMessage(null);
+        return;
+      }
+      setUsernameStatus(formatCheck.reason === 'reserved' ? 'reserved' : 'invalid');
+      setUsernameStatusMessage(formatCheck.message);
+      return;
+    }
+
+    const seq = ++usernameCheckSeqRef.current;
+    setUsernameStatus('checking');
+    setUsernameStatusMessage('Checking availability...');
+
+    const timer = window.setTimeout(async () => {
+      try {
+        if (typeof (supabase as any)?.rpc !== 'function') {
+          if (seq === usernameCheckSeqRef.current) {
+            setUsernameStatus('available');
+            setUsernameStatusMessage(`@${clean} is available`);
+          }
+          return;
+        }
+        const { data, error: rpcError } = await supabase.rpc(DB_RPCS.CHECK_USERNAME_AVAILABLE, {
+          p_username: clean,
+        });
+        if (seq !== usernameCheckSeqRef.current) return;
+        if (rpcError) {
+          setUsernameStatus('error');
+          setUsernameStatusMessage('Could not check availability right now.');
+          return;
+        }
+        const result = data as { available?: boolean; reason?: string | null } | null;
+        if (result?.available) {
+          setUsernameStatus('available');
+          setUsernameStatusMessage(`@${clean} is available`);
+        } else if (result?.reason === 'reserved') {
+          setUsernameStatus('reserved');
+          setUsernameStatusMessage('This username is reserved. Please pick another.');
+        } else if (result?.reason === 'taken') {
+          setUsernameStatus('taken');
+          setUsernameStatusMessage(`@${clean} is already taken.`);
+        } else {
+          setUsernameStatus('invalid');
+          setUsernameStatusMessage('Use 3–24 lowercase letters, numbers, underscores, or dots.');
+        }
+      } catch {
+        if (seq === usernameCheckSeqRef.current) {
+          setUsernameStatus('error');
+          setUsernameStatusMessage('Could not check availability right now.');
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [signupUsername, usernameTouched, view]);
 
   const clearTransientFeedback = () => {
     setError(null);
@@ -377,6 +530,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
   const handleEditEmail = () => {
     triggerHaptic('light');
+    setLoginIdentity(null);
     setOtpCode('');
     setRecoveryOtpCode('');
     setPassword('');
@@ -385,10 +539,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
   const handleOpenSignUp = () => {
     triggerHaptic('light');
+    setLoginIdentity(null);
     setPassword('');
     setConfirmPassword('');
     setOtpCode('');
     setRecoveryOtpCode('');
+    const rawId = identifier.trim();
+    if (rawId) {
+      if (isLikelyEmailIdentifier(rawId)) {
+        setEmail(rawId.toLowerCase());
+      } else {
+        const cleanHandle = normalizeUsernameInput(rawId, { stripLeadingAt: true });
+        if (cleanHandle && !signupUsername) {
+          setSignupUsername(cleanHandle);
+        }
+      }
+    }
     transitionToView('signup', 1);
   };
 
@@ -401,47 +567,142 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     const trimmed = email.trim().toLowerCase();
     if (trimmed && EMAIL_REGEX.test(trimmed)) {
       setEmail(trimmed);
+      setIdentifier(trimmed);
+      setLoginIdentity({
+        mode: 'email',
+        resolvedEmail: trimmed,
+        username: null,
+        maskedEmail: null,
+        hasPassword: true,
+        hasGoogle: false,
+      });
       transitionToView('signin-choose', -1);
     } else {
+      setLoginIdentity(null);
       transitionToView('signin-email', -1);
     }
   };
 
   /**
-   * Step 1 Submit (Sign In): Validate email and advance to stacked method chooser
+   * Step 1 Submit (Sign In): Accept Email or @Username and advance to stacked method chooser.
+   * Email inputs advance directly (zero email enumeration). Username inputs resolve via
+   * `resolve_login_identifier` RPC into volatile state (`resolvedEmail` never exposed in UI).
    */
-  const handleContinueEmail = (e: React.FormEvent) => {
+  const handleContinueEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     clearTransientFeedback();
 
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed) {
+    const raw = identifier.trim();
+    if (!raw) {
       triggerHaptic('error');
-      setError('Please enter your email address.');
+      setError('Please enter your email address or username.');
       emailInputRef.current?.focus();
       return;
     }
 
-    if (!EMAIL_REGEX.test(trimmed)) {
+    // Path A: Email address input (neutral direct transition — prevents email enumeration)
+    if (isLikelyEmailIdentifier(raw)) {
+      const cleanEmail = raw.toLowerCase();
+      if (!EMAIL_REGEX.test(cleanEmail)) {
+        triggerHaptic('error');
+        setError('Please enter a valid email address.');
+        emailInputRef.current?.focus();
+        return;
+      }
+
+      if (otpSentForEmailRef.current && otpSentForEmailRef.current !== cleanEmail) {
+        setSignInOtpSent(false);
+        setSignInOtpCooldown(0);
+        setForgotPasswordCooldown(0);
+        setOtpCode('');
+        setRecoveryOtpCode('');
+        otpSentForEmailRef.current = '';
+      }
+
+      triggerHaptic('light');
+      setEmail(cleanEmail);
+      setIdentifier(cleanEmail);
+      setLoginIdentity({
+        mode: 'email',
+        resolvedEmail: cleanEmail,
+        username: null,
+        maskedEmail: null,
+        hasPassword: true,
+        hasGoogle: false,
+      });
+      transitionToView('signin-choose', 1);
+      return;
+    }
+
+    // Path B: Username input (optional leading '@')
+    const handle = normalizeUsernameInput(raw, { stripLeadingAt: true });
+    const formatCheck = validateUsernameFormat(handle);
+    if (!formatCheck.valid && formatCheck.reason !== 'reserved') {
       triggerHaptic('error');
-      setError('Please enter a valid email address.');
+      setError(
+        'Please enter a valid email address or username (3–24 chars: lowercase letters, numbers, _, .).'
+      );
       emailInputRef.current?.focus();
       return;
     }
 
-    // Reset stale OTP flags if user changed to a different email
-    if (otpSentForEmailRef.current && otpSentForEmailRef.current !== trimmed) {
-      setSignInOtpSent(false);
-      setSignInOtpCooldown(0);
-      setForgotPasswordCooldown(0);
-      setOtpCode('');
-      setRecoveryOtpCode('');
-      otpSentForEmailRef.current = '';
-    }
+    setIsResolvingIdentifier(true);
+    try {
+      const { data, error: rpcError } = await supabase.rpc(DB_RPCS.RESOLVE_LOGIN_IDENTIFIER, {
+        p_identifier: raw,
+      });
 
-    triggerHaptic('light');
-    setEmail(trimmed);
-    transitionToView('signin-choose', 1);
+      if (rpcError) throw rpcError;
+
+      const resolved = data as {
+        found?: boolean;
+        username?: string | null;
+        masked_email?: string | null;
+        resolved_email?: string | null;
+        has_password?: boolean;
+        has_google?: boolean;
+      } | null;
+
+      if (!resolved?.found || !resolved.resolved_email) {
+        triggerHaptic('error');
+        setLoginIdentity(null);
+        setError(
+          `No MindFlow account found for "@${handle}". Check the spelling or sign in with your email address.`
+        );
+        emailInputRef.current?.focus();
+        return;
+      }
+
+      const resolvedEmail = String(resolved.resolved_email).trim().toLowerCase();
+      const canonicalHandle = resolved.username || handle;
+      const masked = resolved.masked_email || maskEmailAddress(resolvedEmail);
+
+      if (otpSentForEmailRef.current && otpSentForEmailRef.current !== resolvedEmail) {
+        setSignInOtpSent(false);
+        setSignInOtpCooldown(0);
+        setForgotPasswordCooldown(0);
+        setOtpCode('');
+        setRecoveryOtpCode('');
+        otpSentForEmailRef.current = '';
+      }
+
+      triggerHaptic('light');
+      setLoginIdentity({
+        mode: 'username',
+        resolvedEmail,
+        username: canonicalHandle,
+        maskedEmail: masked,
+        hasPassword: Boolean(resolved.has_password),
+        hasGoogle: Boolean(resolved.has_google),
+      });
+      transitionToView('signin-choose', 1);
+    } catch (err: any) {
+      setLoginIdentity(null);
+      setError(formatAuthError(err, 'signin').message);
+      triggerHaptic('error');
+    } finally {
+      setIsResolvingIdentifier(false);
+    }
   };
 
   /**
@@ -463,11 +724,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       return;
     }
 
+    if (!activeAuthEmail) {
+      transitionToView('signin-email', -1);
+      return;
+    }
+
     setIsEmailLoading(true);
 
     try {
       const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
+        email: activeAuthEmail,
         password,
       });
 
@@ -479,7 +745,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
         }
 
         if (signInError.message === 'Invalid login credentials') {
-          throw new Error('Invalid email or password. Please verify your credentials or reset your password.');
+          if (isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword) {
+            throw new Error(
+              'This account was created with Google and has no password yet. Use Login with Email OTP or Continue with Google, then link a password in Edit Profile.'
+            );
+          }
+          throw new Error(
+            isUsernameSignIn
+              ? 'Invalid username or password. Please verify your password or use Email OTP.'
+              : 'Invalid email or password. Please verify your credentials or reset your password.'
+          );
         }
         if (signInError.message?.toLowerCase().includes('email not confirmed')) {
           throw new Error('Email not confirmed. Please verify your inbox or click Resend below.');
@@ -504,7 +779,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   };
 
   /**
-   * Mutex-guarded Email + Password Account Creation (single vertical Create Account form)
+   * Mutex-guarded Email + Username + Password Account Creation (single vertical Create Account form)
    */
   const executeSignUp = async () => {
     if (isSubmittingSignUpRef.current) return;
@@ -518,6 +793,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     if (!cleanName) {
       setError('Please enter your full name.');
       fullNameInputRef.current?.focus();
+      return;
+    }
+
+    setUsernameTouched(true);
+    const usernameCheck = validateUsernameFormat(signupUsername);
+    if (!usernameCheck.valid) {
+      setUsernameStatus(usernameCheck.reason === 'reserved' ? 'reserved' : 'invalid');
+      setUsernameStatusMessage(usernameCheck.message);
+      setError(usernameCheck.message || 'Please choose a valid username.');
+      signupUsernameInputRef.current?.focus();
+      return;
+    }
+    const cleanUsername = usernameCheck.normalized;
+    setSignupUsername(cleanUsername);
+
+    if (usernameStatus === 'taken') {
+      setError(`@${cleanUsername} is already taken. Please choose another username.`);
+      signupUsernameInputRef.current?.focus();
+      return;
+    }
+    if (usernameStatus === 'reserved') {
+      setError('This username is reserved. Please choose another.');
+      signupUsernameInputRef.current?.focus();
       return;
     }
 
@@ -550,6 +848,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     setIsEmailLoading(true);
 
     try {
+      // Authoritative pre-flight uniqueness check if not already confirmed available
+      if (usernameStatus !== 'available' && typeof (supabase as any)?.rpc === 'function') {
+        const { data: availData, error: availErr } = await supabase.rpc(
+          DB_RPCS.CHECK_USERNAME_AVAILABLE,
+          { p_username: cleanUsername }
+        );
+        if (!availErr && availData && (availData as any).available === false) {
+          const reason = (availData as any).reason;
+          const msg =
+            reason === 'reserved'
+              ? 'This username is reserved. Please pick another.'
+              : reason === 'taken'
+              ? `@${cleanUsername} is already taken. Please choose another username.`
+              : 'Use 3–24 lowercase letters, numbers, underscores, or dots.';
+          setUsernameStatus(reason === 'reserved' ? 'reserved' : reason === 'taken' ? 'taken' : 'invalid');
+          setUsernameStatusMessage(msg);
+          setError(msg);
+          triggerHaptic('error');
+          signupUsernameInputRef.current?.focus();
+          return;
+        }
+      }
+
       const emailRedirectTo = buildAuthRedirectUrl('signup');
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -559,6 +880,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
           data: {
             full_name: cleanName,
             display_name: cleanName,
+            username: cleanUsername,
             terms_accepted_version: CURRENT_TERMS_VERSION,
             terms_accepted_at: new Date().toISOString(),
             age_confirmed: CURRENT_AGE_ATTESTATION,
@@ -758,13 +1080,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
    */
   const handleResendConfirmation = async () => {
     if (resendCooldown > 0 && view === 'verify-email') return;
+    if (!activeAuthEmail) return;
     setIsResendingConfirmation(true);
     setError(null);
     try {
       const emailRedirectTo = buildAuthRedirectUrl('signup');
       const { error: resendError } = await supabase.auth.resend({
         type: 'signup',
-        email: email.trim().toLowerCase(),
+        email: activeAuthEmail,
         options: {
           emailRedirectTo,
         },
@@ -773,10 +1096,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       setResendCooldown(60);
       showToast({
         title: 'Confirmation Resent',
-        message: `A fresh verification link was sent to ${email}.`,
+        message: `A fresh verification link was sent to ${displayContact}.`,
         variant: 'success',
       });
-      setSuccessNotice(`Fresh verification code and link sent to ${email}. Check your inbox and spam folder.`);
+      setSuccessNotice(`Fresh verification code and link sent to ${displayContact}. Check your inbox and spam folder.`);
       triggerHaptic('success');
     } catch (err: any) {
       setError(formatAuthError(err, 'resend').message);
@@ -798,7 +1121,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     }
     triggerHaptic('light');
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = activeAuthEmail;
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       transitionToView('signin-email', -1);
       return;
@@ -819,10 +1142,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       setRecoveryOtpCode('');
       setForgotPasswordCooldown(60);
       transitionToView('signin-recovery', 1);
-      setSuccessNotice(`6-digit recovery code and reset link sent to ${cleanEmail}.`);
+      setSuccessNotice(`6-digit recovery code and reset link sent to ${displayAccountSummary}.`);
       showToast({
         title: 'Reset Code & Link Sent',
-        message: `6-digit recovery code and reset link delivered to ${cleanEmail}`,
+        message: `6-digit recovery code and reset link delivered to ${displayContact}`,
         variant: 'success',
       });
       triggerHaptic('success');
@@ -891,7 +1214,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
    * Send Passwordless Sign-In Email OTP (`shouldCreateUser: false` enforces DPDP consent on Create Account)
    */
   const handleSendSignInOtp = async (navigateOnSuccess = true) => {
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = activeAuthEmail;
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       transitionToView('signin-email', -1);
       return;
@@ -953,10 +1276,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       if (navigateOnSuccess) {
         transitionToView('signin-otp', 1);
       }
-      setSuccessNotice(`6-digit sign-in code sent to ${cleanEmail}. Check your inbox and spam folder.`);
+      setSuccessNotice(
+        `6-digit sign-in code sent to ${displayAccountSummary}. Check your inbox and spam folder.`
+      );
       showToast({
         title: 'Sign-In Code Sent',
-        message: `We sent a 6-digit code to ${cleanEmail}.`,
+        message: `We sent a 6-digit code to ${displayContact}.`,
         variant: 'success',
       });
       triggerHaptic('success');
@@ -988,7 +1313,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = activeAuthEmail;
     setIsVerifyingOtp(true);
     try {
       const { data, error: verifyError } = await supabase.auth.verifyOtp({
@@ -1039,7 +1364,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = activeAuthEmail;
     setIsVerifyingRecoveryOtp(true);
 
     // Prevent NavigationManager GUEST_ONLY policy from redirecting to /dashboard before /reset-password mounts
@@ -1317,29 +1642,36 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         </div>
                         <div className="relative flex justify-center text-xs">
                           <span className="px-3 bg-white dark:bg-slate-900 text-slate-400 font-medium">
-                            or continue with email
+                            or continue with email or username
                           </span>
                         </div>
                       </div>
 
-                      <form onSubmit={handleContinueEmail} noValidate className="space-y-4">
+                      <form onSubmit={(e) => void handleContinueEmail(e)} noValidate className="space-y-4">
                         <div>
                           <label
                             htmlFor="email-input"
                             className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
                           >
-                            Email Address
+                            Email or Username
                           </label>
                           <div className="relative flex items-center">
-                            <Mail
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
+                            {identifier.trim().startsWith('@') ? (
+                              <AtSign
+                                className="w-4 h-4 text-indigo-500 dark:text-indigo-400 absolute left-3.5 pointer-events-none"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Mail
+                                className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
+                                aria-hidden="true"
+                              />
+                            )}
                             <input
                               ref={emailInputRef}
                               id="email-input"
-                              name="email"
-                              type="email"
+                              name="username"
+                              type="text"
                               inputMode="email"
                               enterKeyHint="next"
                               autoComplete="username"
@@ -1347,13 +1679,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                               autoCapitalize="none"
                               spellCheck={false}
                               required
-                              value={email}
+                              value={identifier}
                               onChange={(e) => {
-                                setEmail(e.target.value);
+                                const nextVal = e.target.value;
+                                setIdentifier(nextVal);
+                                // Clear volatile resolved identity immediately on any identifier edit
+                                setLoginIdentity(null);
+                                if (isLikelyEmailIdentifier(nextVal)) {
+                                  setEmail(nextVal);
+                                }
                                 if (error) setError(null);
                               }}
-                              aria-invalid={error ? 'true' : undefined}
-                              placeholder="Enter your email address"
+                              aria-invalid={error ? 'true' : 'false'}
+                              placeholder="Enter your email or @username"
                               className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
                             />
                           </div>
@@ -1377,9 +1715,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
                         <button
                           type="submit"
-                          className="w-full min-h-[48px] flex justify-center items-center gap-2 bg-indigo-600 text-white font-semibold px-4 rounded-xl hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none"
+                          disabled={isResolvingIdentifier || isGoogleLoading}
+                          className="w-full min-h-[48px] flex justify-center items-center gap-2 bg-indigo-600 text-white font-semibold px-4 rounded-xl hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none disabled:opacity-60"
                         >
-                          <span>Continue</span>
+                          {isResolvingIdentifier ? (
+                            <>
+                              <BrandSpinner variant="inline" size="sm" />
+                              <span>Finding Account...</span>
+                            </>
+                          ) : (
+                            <span>Continue</span>
+                          )}
                         </button>
                       </form>
 
@@ -1411,7 +1757,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                       data-testid="auth-view-signin-choose"
                       className="w-full flex flex-col gap-4"
                     >
-                      <ReadOnlyEmailField email={email} onChangeEmail={handleEditEmail} />
+                      <ReadOnlyEmailField
+                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
+                        mode={isUsernameSignIn ? 'username' : 'email'}
+                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
+                        onChangeEmail={handleEditEmail}
+                      />
+
+                      {/* Guided banner for Google-created accounts with no linked password yet */}
+                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword && (
+                        <div
+                          data-testid="google-no-password-notice"
+                          className="flex items-start gap-2.5 p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-800 dark:text-indigo-200 text-xs leading-relaxed"
+                        >
+                          <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>
+                            This account uses <strong>Google Sign-In</strong> and doesn&apos;t have a password yet. Sign in instantly with <strong>Email OTP</strong> or <strong>Google</strong> — you can set a password anytime in <strong>Edit Profile</strong>.
+                          </span>
+                        </div>
+                      )}
 
                       {/* Error Alert (e.g., Unregistered Email DPDP Redirect or Lockout) */}
                       <AnimatePresence>
@@ -1449,68 +1813,133 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         </div>
                       )}
 
-                      {/* Two Vertically Stacked Method Buttons (Zero Tabs) */}
-                      <div className="flex flex-col gap-3 pt-1">
-                        <button
-                          type="button"
-                          data-testid="choose-login-password"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            transitionToView('signin-password', 1);
-                          }}
-                          disabled={isSendingSignInOtp || isSendingRecovery}
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                        >
-                          <span className="flex items-center gap-3">
-                            <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>Login with Password</span>
-                          </span>
-                          <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
-                        </button>
-
-                        <button
-                          type="button"
-                          data-testid="choose-login-otp"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            void handleSendSignInOtp(true);
-                          }}
-                          disabled={isSendingSignInOtp || isSendingRecovery || lockoutRemaining > 0}
-                          className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                        >
-                          {isSendingSignInOtp ? (
-                            <span className="flex items-center gap-3 mx-auto">
-                              <BrandSpinner variant="inline" size="sm" className="text-indigo-600 dark:text-indigo-400" />
-                              <span>Sending 6-Digit Code...</span>
-                            </span>
-                          ) : (
-                            <>
-                              <span className="flex items-center gap-3">
-                                <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
-                                <span>Login with Email OTP</span>
+                      {/* Vertically Stacked Method Buttons (Zero Tabs) */}
+                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword ? (
+                        <div className="flex flex-col gap-3 pt-1">
+                          <button
+                            type="button"
+                            data-testid="choose-login-otp"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              void handleSendSignInOtp(true);
+                            }}
+                            disabled={isSendingSignInOtp || isSendingRecovery || lockoutRemaining > 0}
+                            className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                          >
+                            {isSendingSignInOtp ? (
+                              <span className="flex items-center gap-3 mx-auto">
+                                <BrandSpinner variant="inline" size="sm" />
+                                <span>Sending 6-Digit Code...</span>
                               </span>
-                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                            </>
-                          )}
-                        </button>
-                      </div>
+                            ) : (
+                              <>
+                                <span className="flex items-center gap-3">
+                                  <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                  <span>Login with Email OTP</span>
+                                </span>
+                                <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
+                              </>
+                            )}
+                          </button>
 
-                      {/* Subtle Hyperlink: Forgot Password */}
-                      <div className="flex justify-center pt-1">
-                        <button
-                          type="button"
-                          data-testid="choose-forgot-password"
-                          onClick={() => void handleForgotPassword()}
-                          disabled={isSendingRecovery || isSendingSignInOtp}
-                          className="min-h-[44px] px-3 inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all disabled:opacity-50"
-                        >
-                          {isSendingRecovery
-                            ? 'Sending Reset Code...'
-                            : forgotPasswordCooldown > 0
-                            ? `Reset Code Sent (${forgotPasswordCooldown}s)`
-                            : 'Forgot Password?'}
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            data-testid="choose-login-google"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              void handleGoogleSignIn();
+                            }}
+                            disabled={isSendingSignInOtp || isGoogleLoading}
+                            className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                          >
+                            <span className="flex items-center gap-3">
+                              <GoogleIcon />
+                              <span>{isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                          </button>
+
+                          <div className="flex justify-center pt-1">
+                            <button
+                              type="button"
+                              data-testid="choose-forgot-password"
+                              onClick={() => void handleForgotPassword()}
+                              disabled={isSendingRecovery || isSendingSignInOtp}
+                              className="min-h-[44px] px-3 inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all disabled:opacity-50"
+                            >
+                              {isSendingRecovery
+                                ? 'Sending Reset Code...'
+                                : forgotPasswordCooldown > 0
+                                ? `Reset Code Sent (${forgotPasswordCooldown}s)`
+                                : 'Set a Password via Email Code'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-col gap-3 pt-1">
+                            <button
+                              type="button"
+                              data-testid="choose-login-password"
+                              onClick={() => {
+                                triggerHaptic('light');
+                                transitionToView('signin-password', 1);
+                              }}
+                              disabled={isSendingSignInOtp || isSendingRecovery}
+                              className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                            >
+                              <span className="flex items-center gap-3">
+                                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                <span>Login with Password</span>
+                              </span>
+                              <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
+                            </button>
+
+                            <button
+                              type="button"
+                              data-testid="choose-login-otp"
+                              onClick={() => {
+                                triggerHaptic('light');
+                                void handleSendSignInOtp(true);
+                              }}
+                              disabled={isSendingSignInOtp || isSendingRecovery || lockoutRemaining > 0}
+                              className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                            >
+                              {isSendingSignInOtp ? (
+                                <span className="flex items-center gap-3 mx-auto">
+                                  <BrandSpinner variant="inline" size="sm" className="text-indigo-600 dark:text-indigo-400" />
+                                  <span>Sending 6-Digit Code...</span>
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="flex items-center gap-3">
+                                    <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+                                    <span>Login with Email OTP</span>
+                                  </span>
+                                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Subtle Hyperlink: Forgot Password */}
+                          <div className="flex justify-center pt-1">
+                            <button
+                              type="button"
+                              data-testid="choose-forgot-password"
+                              onClick={() => void handleForgotPassword()}
+                              disabled={isSendingRecovery || isSendingSignInOtp}
+                              className="min-h-[44px] px-3 inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all disabled:opacity-50"
+                            >
+                              {isSendingRecovery
+                                ? 'Sending Reset Code...'
+                                : forgotPasswordCooldown > 0
+                                ? `Reset Code Sent (${forgotPasswordCooldown}s)`
+                                : 'Forgot Password?'}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </motion.div>
                   )}
 
@@ -1527,14 +1956,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                       data-testid="auth-view-signin-password"
                       className="w-full flex flex-col gap-4"
                     >
-                      <ReadOnlyEmailField email={email} onChangeEmail={handleEditEmail} />
+                      <ReadOnlyEmailField
+                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
+                        mode={isUsernameSignIn ? 'username' : 'email'}
+                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
+                        onChangeEmail={handleEditEmail}
+                      />
 
                       <form onSubmit={handleSignIn} noValidate className="space-y-4">
-                        {/* Hidden username for browser Password Manager autofill compliance */}
+                        {/* Hidden username for browser Password Manager autofill compliance (never exposes raw email in username mode) */}
                         <input
-                          type="email"
+                          type={isUsernameSignIn ? 'text' : 'email'}
                           name="username"
-                          value={email}
+                          value={isUsernameSignIn ? (loginIdentity?.username || '') : email}
                           autoComplete="username"
                           tabIndex={-1}
                           className="sr-only"
@@ -1688,7 +2122,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                       data-testid="auth-view-signin-otp"
                       className="w-full flex flex-col gap-4"
                     >
-                      <ReadOnlyEmailField email={email} onChangeEmail={handleEditEmail} />
+                      <ReadOnlyEmailField
+                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
+                        mode={isUsernameSignIn ? 'username' : 'email'}
+                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
+                        onChangeEmail={handleEditEmail}
+                      />
 
                       {successNotice && (
                         <div
@@ -1733,7 +2172,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         isResending={isSendingSignInOtp}
                         disabled={lockoutRemaining > 0}
                         label="6-Digit Sign-In Code"
-                        hint="Enter or paste the 6-digit code from your email."
+                        hint={
+                          isUsernameSignIn && loginIdentity?.maskedEmail
+                            ? `Enter the 6-digit code sent to ${loginIdentity.maskedEmail} for @${loginIdentity.username}.`
+                            : 'Enter or paste the 6-digit code from your email.'
+                        }
                         submitLabel="Verify & Sign In"
                         verifyingLabel="Signing In..."
                         resendLabel="Resend Sign-In Code"
@@ -1741,18 +2184,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         testIdPrefix="signin-otp"
                       />
 
-                      <div className="flex justify-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            transitionToView('signin-password', -1);
-                          }}
-                          className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
-                        >
-                          Login with Password instead
-                        </button>
-                      </div>
+                      {(!isUsernameSignIn || loginIdentity?.hasPassword) && (
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              transitionToView('signin-password', -1);
+                            }}
+                            className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
+                          >
+                            Login with Password instead
+                          </button>
+                        </div>
+                      )}
                     </motion.div>
                   )}
 
@@ -1769,7 +2214,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                       data-testid="recovery-otp-card"
                       className="w-full flex flex-col gap-4"
                     >
-                      <ReadOnlyEmailField email={email} onChangeEmail={handleEditEmail} />
+                      <ReadOnlyEmailField
+                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
+                        mode={isUsernameSignIn ? 'username' : 'email'}
+                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
+                        onChangeEmail={handleEditEmail}
+                      />
 
                       {successNotice && (
                         <div
@@ -1806,7 +2256,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         isVerifying={isVerifyingRecoveryOtp}
                         isResending={isSendingRecovery}
                         label="6-Digit Recovery Code"
-                        hint="Enter the recovery code from your inbox, or click the reset link."
+                        hint={
+                          isUsernameSignIn && loginIdentity?.maskedEmail
+                            ? `Enter the 6-digit recovery code sent to ${loginIdentity.maskedEmail} for @${loginIdentity.username}.`
+                            : 'Enter the recovery code from your inbox, or click the reset link.'
+                        }
                         submitLabel="Verify Recovery Code"
                         verifyingLabel="Verifying Recovery Code..."
                         resendLabel="Resend Reset Code"
@@ -1897,6 +2351,105 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                           </div>
                         </div>
 
+                        {/* Unique Username */}
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label
+                              htmlFor="signup-username-input"
+                              className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
+                            >
+                              Username
+                            </label>
+                            <span
+                              id="signup-username-hint"
+                              className="text-[11px] text-slate-500 dark:text-slate-400"
+                            >
+                              {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} chars (a-z, 0-9, _, .)
+                            </span>
+                          </div>
+                          <div className="relative flex items-center">
+                            <AtSign
+                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
+                              aria-hidden="true"
+                            />
+                            <input
+                              ref={signupUsernameInputRef}
+                              id="signup-username-input"
+                              name="username"
+                              type="text"
+                              enterKeyHint="next"
+                              autoComplete="username"
+                              autoCorrect="off"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              required
+                              minLength={USERNAME_MIN_LENGTH}
+                              maxLength={USERNAME_MAX_LENGTH}
+                              value={signupUsername}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.toLowerCase().replace(/\s+/g, '');
+                                setSignupUsername(cleaned);
+                                if (error) setError(null);
+                              }}
+                              onBlur={() => setUsernameTouched(true)}
+                              aria-describedby={
+                                usernameStatusMessage
+                                  ? 'signup-username-hint signup-username-status'
+                                  : 'signup-username-hint'
+                              }
+                              aria-invalid={
+                                usernameStatus === 'invalid' ||
+                                usernameStatus === 'taken' ||
+                                usernameStatus === 'reserved'
+                                  ? 'true'
+                                  : 'false'
+                              }
+                              placeholder="e.g. aarav_sharma"
+                              className={`select-text block w-full pl-10 pr-10 min-h-[48px] bg-white dark:bg-slate-800 border rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 transition-all shadow-sm ${
+                                usernameStatus === 'available'
+                                  ? 'border-emerald-500 focus:border-emerald-600 focus:ring-emerald-500/20'
+                                  : usernameStatus === 'taken' ||
+                                    usernameStatus === 'reserved' ||
+                                    usernameStatus === 'invalid'
+                                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20'
+                                  : 'border-slate-200 dark:border-slate-700 focus:border-indigo-600 focus:ring-indigo-600/20'
+                              }`}
+                            />
+                            <span
+                              className="absolute right-3.5 flex items-center pointer-events-none"
+                              aria-hidden="true"
+                            >
+                              {usernameStatus === 'checking' && (
+                                <Loader2 className="w-4 h-4 text-indigo-500 animate-spin" />
+                              )}
+                              {usernameStatus === 'available' && (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                              )}
+                              {(usernameStatus === 'taken' ||
+                                usernameStatus === 'reserved' ||
+                                usernameStatus === 'invalid') && (
+                                <AlertCircle className="w-4 h-4 text-rose-500" />
+                              )}
+                            </span>
+                          </div>
+                          {usernameStatusMessage && (
+                            <p
+                              id="signup-username-status"
+                              data-testid="signup-username-status"
+                              aria-live="polite"
+                              className={`mt-1 text-xs font-medium ${
+                                usernameStatus === 'available'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : usernameStatus === 'checking'
+                                  ? 'text-slate-500 dark:text-slate-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {usernameStatusMessage}
+                            </p>
+                          )}
+                        </div>
+
                         {/* Email Address */}
                         <div>
                           <label
@@ -1917,7 +2470,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                               type="email"
                               inputMode="email"
                               enterKeyHint="next"
-                              autoComplete="username"
+                              autoComplete="email"
                               autoCorrect="off"
                               autoCapitalize="none"
                               spellCheck={false}
