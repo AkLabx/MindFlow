@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.5] - 28 November 2026, 09:18 PM IST
+
+**Executive Summary:** Overhauled MindFlow's Custom Quiz Builder (`/quiz/config`) with a 5-group semantic color hierarchy, responsive smart collapsible rows (`1A`), a permutation-safe `<4ms` filter engine fixing `Clear All` and multi-subject pruning bugs, an offline local Tag & Keyword Search sheet (`3A`), and a 2-row `"All Available"` bottom bar (`2A`) launching a clean Learning vs Mock mode sheet.
+
+### ✨ Features Added
+- **5 Color-Coded Bordered Cards & Smart Collapsible Rows (`FilterGroup.tsx`, `CollapsibleFilterRow.tsx`, `ActiveFiltersBar.tsx`, `QuizConfig.tsx`):**
+  - Grouped filters into 5 visually distinct bordered cards (`Classification`=Indigo, `Source`=Emerald, `Properties`=Amber, `Format`=Sky, `Deep Diagnostics`=Violet) with CSS layout/style containment, `>=48px` vertical-accent (`▌`) rows, single-open auto-collapse on Mobile (`<768px`), multi-open on Desktop (`>=768px`), lazy-mounted option lists, and color-matched chips in `ActiveFiltersBar`.
+- **Offline Tag & Keyword Search Sheet (`TagSearchBottomSheet.tsx`):**
+  - Added dual entry points (sticky header `🔍 Tags` lens button + Deep Diagnostics `Tags` row) opening a native `<NativeDialog variant="bottom-sheet">` with `150ms`-debounced local `questionIndex.tags` search, exact intersected `(count)` badges, pinned selected tags, and Indigo Topic/Sub-Topic Keyword Hint chips.
+- **2-Row Sticky Bottom Bar & Mode Launch Sheet (`CreateQuizModeSheet.tsx`, `QuizConfig.tsx`):**
+  - Removed the top `Learning | Mock | God Mode` segmented bar (preserving `initialMode === 'god'` for Exam Blueprints); defaulted question count to `"All (N)"` (up to `300`) alongside `10|25|50|100|150|300|Custom`; tapping `Create Quiz` opens `<CreateQuizModeSheet />` with plain-language **Learning Mode** vs **Mock Exam Mode** cards, `<InfoHintPopover />` help, optional Quiz Name input, and 1-tap launch.
+
+### 🐛 Bug Fixes
+- **Fixed `Clear All` & Auto-Exam Expansion:** Separated route-locked exam context (`fixedExamContext` / `?exam=`) from user-picked `filters.examName` so `Clear All` resets user-selected exams cleanly without expanding sibling `dbExamNames`, and added `hasHydratedInitialFiltersRef` so background metadata refreshes never overwrite user edits.
+- **Fixed Blank Capsule Headers:** Updated `ScrollableCapsules.tsx` empty detection from `options.length === 0` to `visibleOptions.length === 0`.
+
+### ⚡ Performance & Refactoring
+- **Permutation-Safe `<4ms` Filter Engine (`useDependentFilters.ts`, `useOptimizedFilterCounts.ts`):**
+  - Replaced destructive `topic`/`subTopic` wipes with non-destructive orphan pruning, dropped silent `examYear`/`examDateShift` delete effects, preserved sibling parent facets during multi-select, precomputed active category unions once per pass, and lazily gated the 3,000+ `tags` loop behind `includeTags: isTagSheetOpen`.
+- **Verification & Manifests:** Verified with `tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`51/51` files / `357/357` tests), `vite build` (`5509` modules, `216` PWA entries / `7298.96 KiB`), `playwright test --workers=1` (`2/2`), and live Desktop (`1280x800`) + Mobile (`390x844`) Chromium/DevTools checks (`0` console errors, `0px` horizontal overflow, `0` sub-44px controls). Bumped `package.json` (`1.0.385.5`) and `android/app/build.gradle` (`versionCode 17`, `versionName "1.17"`).
+
 ## [v1.0.385.4] - 27 November 2026, 01:48 PM IST
 
 **Executive Summary:** Overhauled MindFlow's Sign-In and Create Account UI/UX into a clean, zero-tab linear flow built for rural and urban mobile learners alike—replacing parallel tab bars and toy-like UI details with stacked method buttons, a proper labeled `ReadOnlyEmailField`, and a focused single vertical Create Account screen.
