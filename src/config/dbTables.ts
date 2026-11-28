@@ -67,4 +67,6 @@ export const DB_RPCS = {
   ADMIN_ACTIVATE_COURSE_ENTITLEMENT: 'admin_activate_course_entitlement',
   ADMIN_REJECT_COURSE_PAYMENT_REQUEST: 'admin_reject_course_payment_request',
   GET_QUESTION_TAXONOMY_TREE: 'get_question_taxonomy_tree',
+  CHECK_USERNAME_AVAILABLE: 'check_username_available',
+  RESOLVE_LOGIN_IDENTIFIER: 'resolve_login_identifier',
 } as const;

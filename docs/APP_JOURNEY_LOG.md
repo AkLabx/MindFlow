@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.7] - 29 November 2026, 12:55 AM IST
+
+**Executive Summary:** Delivered Gen 2 Bridge Release `v1.0.385.7` (`Step 5G`) introducing centralized unique lowercase `@username` registration and sign-in (supporting Email+Password, Email+OTP, and Google-created `has_password=false` accounts with masked UI), hardening `public.profiles` RLS and RPC grants, and overhauling `/profile` into a strictly read-only Native Android Style A view alongside a Dark-Mode-ready `/settings` Edit Profile & Security flow.
+
+### ✨ Features Added
+- **Centralized Unique Username Sign-In (`AuthPage.tsx`, `usernameUtils.ts`, `dbTables.ts`):**
+  - Added required `3–24` char `[a-z0-9_.]` Username field with live debounced `check_username_available` feedback on Create Account and `"Email or Username"` input on Sign In.
+  - Supported `@username` sign-in across Email+Password, Email+OTP, and Google-created (`has_password=false`) accounts while keeping resolved emails strictly in volatile state and rendering only `@username` + masked email (`a***k@gmail.com`) in UI.
+- **Native Android Style A `ProfilePage` & Dark-Mode `SettingsPage` (`MainLayout.tsx`, `ProfilePage.tsx`, `SettingsPage.tsx`):**
+  - Suppressed global header on `/profile` and `/settings` (`isHeaderHiddenRoute`) and mounted sticky `<DedicatedPageHeader>` on both screens.
+  - Converted `/profile` to strictly read-only Style A: compact Profile Card with all 6 fields (Full Name, `@username`, `MIND-XXXXXX` Student ID + Copy, Email, Phone, Membership `FREE`/`PLUS`/`PRO` badge & tier-colored avatar rings with `'spark' -> 'PLUS'`), 1-row 4-Stat Strip, and hairline grouped lists (`"Saved Quizzes"`, `ManageTargetExamsModal`, `Admin Command Center`).
+  - Upgraded `/settings` with full Dark Mode support, `<NativeDialog>` `react-easy-crop` avatar upload, live `@username` editor, `EditableField` async `profileData` sync + `try/finally` recovery + `refreshProfile()`, cleared optional field persistence, and `validatePasswordPolicy()` enforcement.
+
+### 🔒 Security & Architecture
+- **Database Migration & `profiles` RLS Hardening (`20261129000000_v1_0_385_7_username_signin_profile_rls.sql`):**
+  - Backfilled collision-safe unique lowercase usernames across all `13/13` profiles, enforced `UNIQUE (lower(username))` + `NOT NULL`, updated `handle_new_user()` and `sync_user_profile()`, revoked all `anon` grants on `public.profiles`, restricted helper functions (`generate_unique_username`, `get_blocked_users`, `search_profiles_trgm`), and added enumeration-safe `SECURITY DEFINER SET search_path = public, pg_temp` RPCs (`check_username_available`, `resolve_login_identifier`).
+- **Verification & Manifests:** Passed `supabase_mcp.get_advisors` (`0` ERRORs), `tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`51/51` files / `368/368` tests), `vite build` (`5510` modules, `216` PWA entries / `7327.51 KiB`), `playwright test --workers=1` (`2/2`), and Desktop (`1280x800`) + Mobile (`390x844`) Chrome DevTools MCP (`0px` horizontal overflow, `0` sub-44px controls on `/profile` & `/settings`). Bumped `package.json` (`1.0.385.7`) and `android/app/build.gradle` (`versionCode 19`, `versionName "1.19"`).
+
+---
+
 ## [v1.0.385.6] - 28 November 2026, 11:30 PM IST
 
 **Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.6` (`Step 5F`) reserving Exam Blueprints (God-Mode) strictly for Admin users everywhere, upgrading `/mcqs` and `/notifications` to sticky `<DedicatedPageHeader>` shells with inside-border card popovers and safe link validation, adding progressive Subject $\rightarrow$ Topic $\rightarrow$ Sub-Topic auto-unfold in `/quiz/config`, and adding Cloudinary Mock Test Series cover image uploads with graceful gradient fallback.

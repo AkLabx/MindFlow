@@ -76,6 +76,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/mcqs/uploadcustomquiz',
     '/notification',
     '/notifications',
+    '/profile',
+    '/settings',
     '/quiz/config',
     '/vocab/synonyms/config',
     '/vocab/idioms/config',

@@ -1,91 +1,268 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
+import Cropper from 'react-easy-crop';
+import {
+  User,
+  Mail,
+  Lock,
+  Loader2,
+  Check,
+  AlertTriangle,
+  Pencil,
+  X,
+  Phone,
+  Calendar,
+  Target,
+  FileText,
+  Trash2,
+  ShieldAlert,
+  ChevronRight,
+  AtSign,
+  Camera,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { supabase } from '../../../lib/supabase';
 import { Button } from '../../../components/Button/Button';
-import { ArrowLeft, User, Mail, Lock, Loader2, Check, AlertTriangle, Pencil, X, Phone, Calendar, Target, FileText, Trash2, ShieldAlert, ChevronRight } from 'lucide-react';
+import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
+import { NativeDialog } from '@/components/ui/NativeDialog';
+import { PresenceAvatar } from '@/components/ui/PresenceAvatar';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 import { MIN_PASSWORD_LENGTH } from '../utils/authRedirect';
+import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
+import {
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  normalizeUsernameInput,
+  validateUsernameFormat,
+} from '../utils/usernameUtils';
+import { DB_RPCS } from '@/config/dbTables';
+import { getCanonicalAvatarUrl } from '@/utils/avatar';
+import { triggerHaptic } from '@/lib/haptics';
+import { useNotificationStore } from '@/stores/useNotificationStore';
+import { useExamContextStore } from '@/stores/useExamContextStore';
+import { getCanonicalExamById } from '@/features/dashboard';
+import { ROUTES } from '@/config/routes';
 
 interface SettingsPageProps {
   onBack: () => void;
 }
 
-const EditableField: React.FC<{
-  value: string,
-  onSave: (newValue: string) => Promise<void>,
-  icon: React.ElementType,
-  placeholder?: string,
-  type?: string
-}> = ({ value, onSave, icon: Icon, placeholder, type = "text" }) => {
-    const [isEditing, setIsEditing] = useState(false);
-    const [currentValue, setCurrentValue] = useState(value);
-    const [loading, setLoading] = useState(false);
-    const inputRef = useRef<HTMLInputElement>(null);
+const createImage = (url: string): Promise<HTMLImageElement> =>
+  new Promise((resolve, reject) => {
+    const image = new Image();
+    image.addEventListener('load', () => resolve(image));
+    image.addEventListener('error', (error) => reject(error));
+    image.setAttribute('crossOrigin', 'anonymous');
+    image.src = url;
+  });
 
-    useEffect(() => {
-        if (isEditing) {
-            inputRef.current?.focus();
+async function getCroppedImg(
+  imageSrc: string,
+  pixelCrop: { x: number; y: number; width: number; height: number }
+): Promise<Blob | null> {
+  const image = await createImage(imageSrc);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  canvas.width = pixelCrop.width;
+  canvas.height = pixelCrop.height;
+
+  ctx.drawImage(
+    image,
+    pixelCrop.x,
+    pixelCrop.y,
+    pixelCrop.width,
+    pixelCrop.height,
+    0,
+    0,
+    pixelCrop.width,
+    pixelCrop.height
+  );
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Canvas is empty'));
+          return;
         }
-    }, [isEditing]);
-
-    const handleSave = async () => {
-        setLoading(true);
-        await onSave(currentValue);
-        setLoading(false);
-        setIsEditing(false);
-    };
-
-    return (
-        <div className="relative flex items-center">
-            <Icon className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-            <input
-                ref={inputRef}
-                type={type}
-                placeholder={placeholder}
-                value={currentValue}
-                onChange={(e) => setCurrentValue(e.target.value)}
-                readOnly={!isEditing}
-                className={`w-full pl-10 py-3 border rounded-lg outline-none transition-shadow ${isEditing ? 'pr-24 border-indigo-300 ring-2 ring-indigo-200' : 'pr-12 border-slate-300 bg-slate-50'}`}
-            />
-            <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
-                {isEditing ? (
-                    <>
-                        <button type="button" onClick={handleSave} disabled={loading} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md hover:bg-green-100 text-green-600" aria-label="Save changes">
-                            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                        </button>
-                        <button type="button" onClick={() => { setIsEditing(false); setCurrentValue(value); }} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md hover:bg-red-100 text-red-600" aria-label="Cancel editing">
-                            <X className="w-4 h-4" />
-                        </button>
-                    </>
-                ) : (
-                    <button type="button" onClick={() => setIsEditing(true)} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md hover:bg-slate-200 text-slate-500 dark:text-slate-400" aria-label="Edit field">
-                        <Pencil className="w-4 h-4" />
-                    </button>
-                )}
-            </div>
-        </div>
+        resolve(blob);
+      },
+      'image/jpeg',
+      0.92
     );
+  });
 }
+
+const EditableField: React.FC<{
+  id: string;
+  label: string;
+  value: string;
+  onSave: (newValue: string) => Promise<void>;
+  icon: React.ElementType;
+  placeholder?: string;
+  type?: string;
+  allowClear?: boolean;
+}> = ({ id, label, value, onSave, icon: Icon, placeholder, type = 'text', allowClear = false }) => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [currentValue, setCurrentValue] = useState(value);
+  const [loading, setLoading] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Sync internal value when async profileData loads while not actively editing
+  useEffect(() => {
+    if (!isEditing) {
+      setCurrentValue(value);
+    }
+  }, [value, isEditing]);
+
+  useEffect(() => {
+    if (isEditing) {
+      inputRef.current?.focus();
+    }
+  }, [isEditing]);
+
+  const handleSave = async () => {
+    setLoading(true);
+    try {
+      await onSave(currentValue.trim());
+      setIsEditing(false);
+    } catch {
+      // Keep edit mode open so user can correct invalid/conflicting input
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div>
+      <label
+        htmlFor={id}
+        className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5"
+      >
+        {label}
+      </label>
+      <div className="relative flex items-center">
+        <Icon
+          className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500 pointer-events-none"
+          aria-hidden="true"
+        />
+        <input
+          id={id}
+          ref={inputRef}
+          type={type}
+          placeholder={placeholder}
+          value={currentValue}
+          onChange={(e) => setCurrentValue(e.target.value)}
+          readOnly={!isEditing}
+          className={`w-full min-h-[48px] pl-10 py-2.5 border rounded-xl outline-none text-sm transition-all ${
+            isEditing
+              ? 'pr-24 bg-white dark:bg-slate-800 border-indigo-400 dark:border-indigo-500 text-slate-900 dark:text-white ring-2 ring-indigo-500/20'
+              : 'pr-12 bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200'
+          } placeholder-slate-400 dark:placeholder-slate-500`}
+        />
+        <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
+          {isEditing ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={loading}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                aria-label={`Save ${label}`}
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEditing(false);
+                  setCurrentValue(value);
+                }}
+                disabled={loading}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 active:scale-95 transition-all cursor-pointer"
+                aria-label={`Cancel editing ${label}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setIsEditing(true);
+              }}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 active:scale-95 transition-all cursor-pointer"
+              aria-label={`Edit ${label}`}
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+      {allowClear && isEditing && currentValue.length > 0 && (
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          Clear the field and tap save to remove it.
+        </p>
+      )}
+    </div>
+  );
+};
+
+type UsernameCheckState = 'idle' | 'checking' | 'available' | 'current' | 'taken' | 'reserved' | 'invalid' | 'error';
 
 const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   const navigate = useNavigate();
-  const { user, refreshUser } = useAuth();
+  const { user, profile: contextProfile, refreshUser, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
-  const [profile, setProfile] = useState<any>(null);
-  const [profileLoading, setProfileLoading] = useState(true);
+  const showToast = useNotificationStore((state) => state.showToast);
+  const { activeExamId } = useExamContextStore();
+  const activeExamObj = getCanonicalExamById(activeExamId);
 
-  const { data: profileData, isLoading: profileLoadingData } = useQuery({
+  const [profile, setProfile] = useState<any>(contextProfile || null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const messageTimerRef = useRef<number | null>(null);
+
+  // Avatar crop/upload state (moved from ProfilePage)
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [crop, setCrop] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState<any>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  // Live @username editor state
+  const [isEditingUsername, setIsEditingUsername] = useState(false);
+  const [usernameDraft, setUsernameDraft] = useState('');
+  const [usernameCheckState, setUsernameCheckState] = useState<UsernameCheckState>('idle');
+  const [usernameCheckMsg, setUsernameCheckMsg] = useState<string | null>(null);
+  const [savingUsername, setSavingUsername] = useState(false);
+  const usernameSeqRef = useRef(0);
+
+  // Security / Password state
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const { data: profileData } = useQuery({
     queryKey: ['settings-profile', user?.id],
     queryFn: async () => {
       if (!user) return null;
-      const { data, error } = await supabase
+      const { data, error: fetchErr } = await supabase
         .from('profiles')
         .select('*')
         .eq('id', user.id)
         .maybeSingle();
-      if (error) throw error;
+      if (fetchErr) throw fetchErr;
       return data;
     },
     enabled: !!user,
@@ -94,85 +271,279 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   useEffect(() => {
     if (profileData) {
       setProfile(profileData);
+    } else if (contextProfile) {
+      setProfile(contextProfile);
     }
-  }, [profileData]);
+  }, [profileData, contextProfile]);
 
   useEffect(() => {
-    setProfileLoading(profileLoadingData);
-  }, [profileLoadingData]);
-  
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+    if (!isEditingUsername) {
+      setUsernameDraft(profile?.username || '');
+    }
+  }, [profile?.username, isEditingUsername]);
 
-  const showMessage = (msg: string, isError = false) => {
-    if (isError) setError(msg);
-    else setMessage(msg);
-    setTimeout(() => { setError(null); setMessage(null); }, 3000);
-  };
+  useEffect(() => {
+    return () => {
+      if (messageTimerRef.current !== null) {
+        window.clearTimeout(messageTimerRef.current);
+      }
+    };
+  }, []);
 
-    const updateUsername = async (value: string) => {
-    if (!user) return;
+  const showMessage = useCallback((msg: string, isError = false) => {
+    if (isError) {
+      setError(msg);
+      setMessage(null);
+    } else {
+      setMessage(msg);
+      setError(null);
+    }
+    if (messageTimerRef.current !== null) {
+      window.clearTimeout(messageTimerRef.current);
+    }
+    messageTimerRef.current = window.setTimeout(() => {
+      setError(null);
+      setMessage(null);
+    }, 4500);
+  }, []);
 
-    // Validation
-    const isValid = /^[a-z0-9_\.]+(\.[a-z0-9_\.]+)*$/.test(value) && value.length <= 30 && !value.includes(' ');
-    if (!isValid) {
-      showMessage('Invalid username. Use lowercase, numbers, underscores, or periods. No spaces, max 30 chars.', true);
-      throw new Error('Invalid format');
+  // Debounced live @username availability check while editing
+  useEffect(() => {
+    if (!isEditingUsername) {
+      setUsernameCheckState('idle');
+      setUsernameCheckMsg(null);
+      return;
     }
 
-    // Update the profiles table
-    const { error } = await supabase
-      .from('profiles')
-      .update({ username: value })
-      .eq('id', user.id);
+    const clean = normalizeUsernameInput(usernameDraft);
+    const current = normalizeUsernameInput(profile?.username || '');
 
-    if (error) {
-      if (error.code === '23505') { // Unique constraint violation
-        showMessage('Username is already taken.', true);
-      } else {
-        showMessage(error.message, true);
+    if (!clean) {
+      usernameSeqRef.current += 1;
+      setUsernameCheckState('invalid');
+      setUsernameCheckMsg('Username cannot be empty.');
+      return;
+    }
+
+    const check = validateUsernameFormat(clean);
+    if (!check.valid) {
+      usernameSeqRef.current += 1;
+      setUsernameCheckState(check.reason === 'reserved' ? 'reserved' : 'invalid');
+      setUsernameCheckMsg(check.message);
+      return;
+    }
+
+    if (clean === current) {
+      usernameSeqRef.current += 1;
+      setUsernameCheckState('current');
+      setUsernameCheckMsg('This is your current username.');
+      return;
+    }
+
+    const seq = ++usernameSeqRef.current;
+    setUsernameCheckState('checking');
+    setUsernameCheckMsg('Checking availability...');
+
+    const timer = window.setTimeout(async () => {
+      try {
+        if (typeof (supabase as any)?.rpc !== 'function') {
+          if (seq === usernameSeqRef.current) {
+            setUsernameCheckState('available');
+            setUsernameCheckMsg(`@${clean} is available`);
+          }
+          return;
+        }
+        const { data, error: rpcErr } = await supabase.rpc(DB_RPCS.CHECK_USERNAME_AVAILABLE, {
+          p_username: clean,
+        });
+        if (seq !== usernameSeqRef.current) return;
+        if (rpcErr) {
+          setUsernameCheckState('error');
+          setUsernameCheckMsg('Could not verify availability right now.');
+          return;
+        }
+        const result = data as { available?: boolean; reason?: string | null; is_current?: boolean } | null;
+        if (result?.is_current) {
+          setUsernameCheckState('current');
+          setUsernameCheckMsg('This is your current username.');
+        } else if (result?.available) {
+          setUsernameCheckState('available');
+          setUsernameCheckMsg(`@${clean} is available`);
+        } else if (result?.reason === 'reserved') {
+          setUsernameCheckState('reserved');
+          setUsernameCheckMsg('This username is reserved. Please pick another.');
+        } else if (result?.reason === 'taken') {
+          setUsernameCheckState('taken');
+          setUsernameCheckMsg(`@${clean} is already taken.`);
+        } else {
+          setUsernameCheckState('invalid');
+          setUsernameCheckMsg('Use 3–24 lowercase letters, numbers, underscores, or dots.');
+        }
+      } catch {
+        if (seq === usernameSeqRef.current) {
+          setUsernameCheckState('error');
+          setUsernameCheckMsg('Could not verify availability right now.');
+        }
       }
-      throw error;
-    } else {
-      showMessage('Username updated successfully!');
-      setProfile((prev: any) => ({ ...prev, username: value }));
-      await refreshUser();
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
-      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-      queryClient.invalidateQueries({ queryKey: ['community-posts'] });
-      queryClient.invalidateQueries({ queryKey: ['community-search'] });
-      queryClient.invalidateQueries({ queryKey: ['user-posts'] });
-      queryClient.invalidateQueries({ queryKey: ['community-comments'] });
-      queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [usernameDraft, isEditingUsername, profile?.username]);
+
+  const invalidateProfileQueries = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['settings-profile', user?.id] });
+    queryClient.invalidateQueries({ queryKey: ['profile'] });
+    queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+    queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+    queryClient.invalidateQueries({ queryKey: ['community-search'] });
+    queryClient.invalidateQueries({ queryKey: ['user-posts'] });
+    queryClient.invalidateQueries({ queryKey: ['community-comments'] });
+    queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
+  }, [queryClient, user?.id]);
+
+  const handleSaveUsername = async () => {
+    if (!user) return;
+    const formatCheck = validateUsernameFormat(usernameDraft);
+    if (!formatCheck.valid) {
+      showMessage(formatCheck.message || 'Invalid username format.', true);
+      return;
+    }
+    const clean = formatCheck.normalized;
+
+    if (clean === normalizeUsernameInput(profile?.username || '')) {
+      setIsEditingUsername(false);
+      return;
+    }
+
+    if (usernameCheckState === 'taken' || usernameCheckState === 'reserved') {
+      showMessage(usernameCheckMsg || 'Username is not available.', true);
+      return;
+    }
+
+    setSavingUsername(true);
+    try {
+      const { error: updateErr } = await supabase
+        .from('profiles')
+        .update({ username: clean })
+        .eq('id', user.id);
+
+      if (updateErr) {
+        if (updateErr.code === '23505') {
+          setUsernameCheckState('taken');
+          setUsernameCheckMsg(`@${clean} is already taken.`);
+          showMessage('Username is already taken.', true);
+        } else {
+          showMessage(updateErr.message || 'Could not update username.', true);
+        }
+        return;
+      }
+
+      setProfile((prev: any) => ({ ...(prev || {}), username: clean }));
+      setIsEditingUsername(false);
+      triggerHaptic('success');
+      showMessage(`Username updated to @${clean}!`);
+      await refreshUser().catch(() => {});
+      if (typeof refreshProfile === 'function') {
+        await refreshProfile().catch(() => {});
+      }
+      invalidateProfileQueries();
+    } finally {
+      setSavingUsername(false);
     }
   };
 
   const updateMetadata = async (key: string, value: string, successMessage: string) => {
     if (!user) return;
+    const trimmed = value.trim();
 
-    // Update auth.users metadata ONLY
-    // Security Definer Trigger will sync this down to the profiles table
-    const { error } = await supabase.auth.updateUser({
-      data: { [key]: value }
+    if (key === 'full_name' && !trimmed) {
+      showMessage('Full name cannot be empty.', true);
+      throw new Error('Full name is required');
+    }
+
+    const { error: updateErr } = await supabase.auth.updateUser({
+      data: { [key]: trimmed },
     });
 
-    if (error) {
-      showMessage(error.message, true);
-    } else {
-      showMessage(successMessage);
-      // Update local state
-      setProfile((prev: any) => ({ ...prev, [key]: value }));
-      await refreshUser();
-      queryClient.invalidateQueries({ queryKey: ['profile'] });
-      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-      queryClient.invalidateQueries({ queryKey: ['community-posts'] });
-      queryClient.invalidateQueries({ queryKey: ['community-search'] });
-      queryClient.invalidateQueries({ queryKey: ['user-posts'] });
-      queryClient.invalidateQueries({ queryKey: ['community-comments'] });
-      queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
+    if (updateErr) {
+      showMessage(updateErr.message, true);
+      throw updateErr;
+    }
+
+    setProfile((prev: any) => ({ ...(prev || {}), [key]: trimmed || null }));
+    triggerHaptic('success');
+    showMessage(trimmed ? successMessage : `${key === 'phone' ? 'Phone number' : 'Field'} cleared.`);
+    await refreshUser().catch(() => {});
+    if (typeof refreshProfile === 'function') {
+      await refreshProfile().catch(() => {});
+    }
+    invalidateProfileQueries();
+  };
+
+  const onCropComplete = useCallback((_croppedArea: any, croppedPixels: any) => {
+    setCroppedAreaPixels(croppedPixels);
+  }, []);
+
+  const handleAvatarFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0];
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        setCrop({ x: 0, y: 0 });
+        setZoom(1);
+        setImageSrc(reader.result as string);
+      });
+      reader.readAsDataURL(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleAvatarUpload = async () => {
+    if (!user || !croppedAreaPixels || !imageSrc) return;
+
+    setUploadingAvatar(true);
+    setError(null);
+    try {
+      const croppedImage = await getCroppedImg(imageSrc, croppedAreaPixels);
+      if (!croppedImage) throw new Error('Failed to crop image.');
+
+      const fileName = `${user.id}-${Date.now()}.jpg`;
+      const filePath = `avatars/${fileName}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, croppedImage, { upsert: true, contentType: 'image/jpeg' });
+
+      if (uploadError) throw uploadError;
+
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from('avatars').getPublicUrl(filePath);
+
+      const { error: updateUserError } = await supabase.auth.updateUser({
+        data: { avatar_url: publicUrl },
+      });
+      if (updateUserError) throw updateUserError;
+
+      setProfile((prev: any) => ({ ...(prev || {}), avatar_url: publicUrl }));
+      await refreshUser().catch(() => {});
+      if (typeof refreshProfile === 'function') {
+        await refreshProfile().catch(() => {});
+      }
+      invalidateProfileQueries();
+      triggerHaptic('success');
+      showToast({
+        title: 'Photo Updated',
+        message: 'Your profile picture has been updated.',
+        variant: 'success',
+      });
+      setImageSrc(null);
+    } catch (err: any) {
+      showMessage(`Photo upload failed: ${err?.message || 'Please try again.'}`, true);
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -186,237 +557,577 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
       showMessage('Password cannot be empty.', true);
       return;
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      showMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`, true);
+
+    const policy = validatePasswordPolicy(password);
+    if (!policy.valid) {
+      showMessage(policy.message || `Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`, true);
       return;
     }
+
     if (password !== confirmPassword) {
       showMessage('Passwords do not match.', true);
       return;
     }
 
     setLoading(true);
-    const { error } = await supabase.auth.updateUser({ password });
-
-    if (error) {
-      showMessage(error.message, true);
-    } else {
-      await refreshUser().catch(() => {});
-      showMessage(
-        hasEmailIdentity
-          ? 'Password updated successfully!'
-          : 'Password linked! You can now also sign in using email and password.'
-      );
-      setPassword('');
-      setConfirmPassword('');
+    try {
+      const { error: pwdError } = await supabase.auth.updateUser({ password });
+      if (pwdError) {
+        showMessage(formatAuthError(pwdError, 'password_update').message, true);
+      } else {
+        await refreshUser().catch(() => {});
+        triggerHaptic('success');
+        showMessage(
+          hasEmailIdentity
+            ? 'Password updated successfully!'
+            : 'Password linked! You can now also sign in using your username or email and password.'
+        );
+        setPassword('');
+        setConfirmPassword('');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleDeleteAccount = () => {
-    // Navigate to the dedicated delete account page
-    navigate('/settings/deleteaccount');
+    navigate(ROUTES.SETTINGS.DELETE_ACCOUNT);
   };
 
+  const displayAvatarUrl = getCanonicalAvatarUrl(profile, user);
+  const displayTargetExam =
+    activeExamObj?.displayName ||
+    profile?.target_exam ||
+    (user?.user_metadata?.target_exam as string) ||
+    'Not Set';
+
   return (
-    <div className="min-h-full bg-slate-50 p-4 sm:p-6 lg:p-8 animate-fade-in pb-32 md:pb-20">
-      <div className="max-w-2xl mx-auto space-y-6">
-        
-        <div className="flex items-center mb-6">
-            <button type="button" onClick={onBack} className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-slate-200 transition-colors" aria-label="Go back"><ArrowLeft className="w-5 h-5 text-slate-600 dark:text-slate-300" /></button>
-            <h1 className="text-2xl font-bold text-slate-800 dark:text-slate-100 ml-3">Profile Settings</h1>
-        </div>
+    <>
+      <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-32 md:pb-20 scroll-mb-28 overflow-x-clip transition-colors duration-200">
+        <DedicatedPageHeader
+          title="Edit Profile & Security"
+          onBack={onBack}
+          backLabel="Back to Profile"
+          maxWidthClass="max-w-2xl"
+        />
 
-        {error && (
-          <div className="mb-4 bg-red-100 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex items-center gap-3"><AlertTriangle className="w-5 h-5"/><span className="text-sm font-medium">{error}</span></div>
-        )}
-        {message && (
-           <div className="mb-4 bg-green-100 border border-green-200 text-green-700 px-4 py-3 rounded-xl flex items-center gap-3"><Check className="w-5 h-5"/><span className="text-sm font-medium">{message}</span></div>
-        )}
-
-        {/* --- Personal Information Card --- */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200/80 shadow-sm p-6">
-          <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-5">Personal Information</h2>
-          <div className="space-y-4">
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Full Name</label>
-              <EditableField icon={User} value={profile?.full_name || user?.user_metadata?.full_name || ''} onSave={(v) => updateMetadata('full_name', v, 'Name updated!')} placeholder="Enter your full name" />
-              <div className="mt-4"><EditableField icon={User} value={profile?.username || ''} onSave={updateUsername} placeholder="Enter username (e.g. mindflow_user)" /></div>
+        <div className="max-w-2xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+          {error && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 px-4 py-3 rounded-xl flex items-center gap-3"
+            >
+              <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span className="text-sm font-medium">{error}</span>
             </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Bio</label>
-              <EditableField icon={FileText} value={profile?.bio || user?.user_metadata?.bio || ''} onSave={(v) => updateMetadata('bio', v, 'Bio updated!')} placeholder="Write a short bio" />
+          )}
+          {message && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-300 px-4 py-3 rounded-xl flex items-center gap-3"
+            >
+              <Check className="w-5 h-5 shrink-0" aria-hidden="true" />
+              <span className="text-sm font-medium">{message}</span>
             </div>
+          )}
 
-            <div>
-               <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Target Exam</label>
-               <EditableField icon={Target} value={profile?.target_exam || user?.user_metadata?.target_exam || ''} onSave={(v) => updateMetadata('target_exam', v, 'Target exam updated!')} placeholder="e.g. UPSC, SSC, Banking" />
+          {/* --- Profile Photo Card (Relocated from Read-Only ProfilePage) --- */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-5">
+            <div className="flex items-center gap-4">
+              <div className="relative shrink-0">
+                <PresenceAvatar
+                  userId={user?.id || ''}
+                  avatarUrl={displayAvatarUrl}
+                  altText="Profile avatar"
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-slate-200 dark:border-slate-700"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">Profile Photo</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Upload a clear square image (JPG or PNG).
+                </p>
+                <input
+                  type="file"
+                  ref={avatarInputRef}
+                  className="hidden"
+                  onChange={handleAvatarFileSelect}
+                  accept="image/png, image/jpeg, image/webp"
+                />
+                <button
+                  type="button"
+                  data-testid="settings-change-photo-btn"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    avatarInputRef.current?.click();
+                  }}
+                  disabled={uploadingAvatar}
+                  className="mt-2.5 min-h-[44px] px-4 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold inline-flex items-center gap-2 hover:bg-indigo-100 dark:hover:bg-indigo-950/80 active:scale-95 transition-all touch-manipulation cursor-pointer disabled:opacity-50"
+                >
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                  <span>Change Photo</span>
+                </button>
+              </div>
             </div>
+          </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-               <div>
-                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Phone Number</label>
-                  <EditableField icon={Phone} type="tel" value={profile?.phone || user?.user_metadata?.phone || ''} onSave={(v) => updateMetadata('phone', v, 'Phone updated!')} placeholder="+91 XXXXX XXXXX" />
-               </div>
-               <div>
-                  <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Date of Birth</label>
-                  <EditableField icon={Calendar} type="date" value={profile?.dob || user?.user_metadata?.dob || ''} onSave={(v) => updateMetadata('dob', v, 'DOB updated!')} />
-               </div>
-            </div>
+          {/* --- Personal Information Card --- */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-5 sm:p-6">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mb-4">
+              Personal Information
+            </h2>
+            <div className="space-y-4">
+              <EditableField
+                id="settings-fullname"
+                label="Full Name"
+                icon={User}
+                value={profile?.full_name || (user?.user_metadata?.full_name as string) || ''}
+                onSave={(v) => updateMetadata('full_name', v, 'Full name updated!')}
+                placeholder="Enter your full name"
+              />
 
-            <div>
-               <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">Email Address</label>
-               <div className="relative">
-                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                   <input
-                       type="email"
-                       value={user?.email || ''}
-                       readOnly
-                       className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-lg bg-slate-50 text-slate-500 dark:text-slate-400 cursor-not-allowed text-base"
-                   />
-               </div>
-            </div>
-
-          </div>
-        </div>
-
-
-        {/* --- Safety & Activity Card --- */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200/80 shadow-sm p-6">
-           <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-5">Safety & Activity</h2>
-           <div className="space-y-2">
-              <button type="button" onClick={() => navigate('/settings/my-reports')} className="w-full min-h-[44px] flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-700/30 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors group">
-                  <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-red-100 dark:bg-red-900/30 rounded-lg flex items-center justify-center text-red-600 dark:text-red-400">
-                          <ShieldAlert className="w-5 h-5" />
-                      </div>
-                      <div className="text-left">
-                          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">My Reports</h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Track the status of your reports</p>
-                      </div>
+              {/* Dedicated Live @Username Editor */}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="settings-username"
+                    className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider"
+                  >
+                    Username
+                  </label>
+                  <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} chars (a-z, 0-9, _, .)
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <AtSign
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-indigo-500 dark:text-indigo-400 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="settings-username"
+                    data-testid="settings-username-input"
+                    type="text"
+                    autoComplete="username"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    maxLength={USERNAME_MAX_LENGTH}
+                    readOnly={!isEditingUsername}
+                    value={usernameDraft}
+                    onChange={(e) =>
+                      setUsernameDraft(e.target.value.toLowerCase().replace(/\s+/g, ''))
+                    }
+                    placeholder="your_username"
+                    className={`w-full min-h-[48px] pl-10 py-2.5 border rounded-xl outline-none text-sm transition-all ${
+                      isEditingUsername
+                        ? 'pr-24 bg-white dark:bg-slate-800 border-indigo-400 dark:border-indigo-500 text-slate-900 dark:text-white ring-2 ring-indigo-500/20'
+                        : 'pr-12 bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200'
+                    }`}
+                  />
+                  <div className="absolute right-1 top-1/2 -translate-y-1/2 flex gap-0.5">
+                    {isEditingUsername ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="settings-username-save"
+                          onClick={() => void handleSaveUsername()}
+                          disabled={
+                            savingUsername ||
+                            usernameCheckState === 'taken' ||
+                            usernameCheckState === 'reserved' ||
+                            usernameCheckState === 'invalid'
+                          }
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 active:scale-95 transition-all cursor-pointer disabled:opacity-40"
+                          aria-label="Save Username"
+                        >
+                          {savingUsername ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Check className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingUsername(false);
+                            setUsernameDraft(profile?.username || '');
+                          }}
+                          disabled={savingUsername}
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 active:scale-95 transition-all cursor-pointer"
+                          aria-label="Cancel editing Username"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="settings-username-edit"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          setIsEditingUsername(true);
+                        }}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 active:scale-95 transition-all cursor-pointer"
+                        aria-label="Edit Username"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 transition-colors" />
-              </button>
-           </div>
-        </div>
+                </div>
+                {isEditingUsername && usernameCheckMsg && (
+                  <p
+                    data-testid="settings-username-status"
+                    aria-live="polite"
+                    className={`mt-1.5 text-xs font-medium flex items-center gap-1.5 ${
+                      usernameCheckState === 'available' || usernameCheckState === 'current'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : usernameCheckState === 'checking'
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {usernameCheckState === 'checking' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                    )}
+                    {(usernameCheckState === 'available' || usernameCheckState === 'current') && (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{usernameCheckMsg}</span>
+                  </p>
+                )}
+              </div>
 
-        {/* --- Legal & Privacy Card --- */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200/80 shadow-sm p-6">
-           <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-5">Legal &amp; Privacy</h2>
-           <div className="space-y-2">
-              <button type="button" onClick={() => navigate('/privacy-policy')} className="w-full min-h-[44px] flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-700/30 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/50 active:scale-95 transition-all group">
-                  <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/30 rounded-lg flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                          <FileText className="w-5 h-5" />
-                      </div>
-                      <div className="text-left">
-                          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Privacy Policy</h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">DPDP Act 2023 compliance &amp; data disclosures</p>
-                      </div>
+              <EditableField
+                id="settings-bio"
+                label="Bio"
+                icon={FileText}
+                value={profile?.bio || (user?.user_metadata?.bio as string) || ''}
+                onSave={(v) => updateMetadata('bio', v, 'Bio updated!')}
+                placeholder="Write a short bio"
+                allowClear
+              />
+
+              {/* Read-Only Target Exam Link (Single Owner: ProfilePage ManageTargetExamsModal per DEC-0029) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">
+                  Target Exam
+                </label>
+                <div className="flex items-center justify-between gap-2 min-h-[48px] pl-3.5 pr-1.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Target className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {displayTargetExam}
+                    </span>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 transition-colors" />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onBack();
+                    }}
+                    className="min-h-[44px] px-3 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all shrink-0 cursor-pointer"
+                  >
+                    Manage on Profile
+                  </button>
+                </div>
+              </div>
 
-              <button type="button" onClick={() => navigate('/about/terms-of-use')} className="w-full min-h-[44px] flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-700/30 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700/50 active:scale-95 transition-all group">
-                  <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-                          <FileText className="w-5 h-5" />
-                      </div>
-                      <div className="text-left">
-                          <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Terms of Use</h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Service agreements and user conduct rules</p>
-                      </div>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200 transition-colors" />
-              </button>
-           </div>
-        </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <EditableField
+                  id="settings-phone"
+                  label="Phone Number"
+                  icon={Phone}
+                  type="tel"
+                  value={profile?.phone || (user?.user_metadata?.phone as string) || ''}
+                  onSave={(v) => updateMetadata('phone', v, 'Phone updated!')}
+                  placeholder="+91 XXXXX XXXXX"
+                  allowClear
+                />
+                <EditableField
+                  id="settings-dob"
+                  label="Date of Birth"
+                  icon={Calendar}
+                  type="date"
+                  value={profile?.dob || (user?.user_metadata?.dob as string) || ''}
+                  onSave={(v) => updateMetadata('dob', v, 'Date of birth updated!')}
+                  allowClear
+                />
+              </div>
 
-        {/* --- Security Settings Card --- */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl border border-slate-200/80 shadow-sm p-6">
-           <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-              <h2 className="text-lg font-bold text-slate-800 dark:text-slate-100">Security Settings</h2>
+              <div>
+                <label
+                  htmlFor="settings-email"
+                  className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5"
+                >
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="settings-email"
+                    type="email"
+                    value={user?.email || ''}
+                    readOnly
+                    className="w-full min-h-[48px] pl-10 pr-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 cursor-not-allowed text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* --- Safety & Activity Card --- */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-5 sm:p-6">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white mb-4">
+              Safety &amp; Activity
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate(ROUTES.SETTINGS.MY_REPORTS)}
+              className="w-full min-h-[52px] flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-[0.99] transition-all cursor-pointer group"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-rose-100 dark:bg-rose-950/50 rounded-xl flex items-center justify-center text-rose-600 dark:text-rose-400">
+                  <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="text-left">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">My Reports</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Track the status of your reports
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+            </button>
+          </section>
+
+          {/* --- Security Settings Card --- */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                Security Settings
+              </h2>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
                 {hasGoogleIdentity && (
-                  <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                     Google Connected
                   </span>
                 )}
                 {hasEmailIdentity && (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                     Password Enabled
                   </span>
                 )}
               </div>
-           </div>
+            </div>
 
-           <div className="mb-8">
-               <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
-                 {hasEmailIdentity ? 'Change Password' : 'Set a Password (Link Email Login)'}
-               </h3>
-               {!hasEmailIdentity && (
-                 <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-                   You signed in with Google. Add an {MIN_PASSWORD_LENGTH}+ character password to also sign in with your email and password.
-                 </p>
-               )}
-               <form onSubmit={handleUpdatePassword} className="space-y-4">
-                  <div>
-                      <div className="relative">
-                          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                          <input
-                              id="settings-new-password"
-                              name="new-password"
-                              type="password"
-                              autoComplete="new-password"
-                              minLength={MIN_PASSWORD_LENGTH}
-                              aria-label="New Password"
-                              placeholder={`New Password (min ${MIN_PASSWORD_LENGTH} chars)`}
-                              value={password}
-                              onChange={(e) => setPassword(e.target.value)}
-                              className="w-full min-h-[44px] pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-shadow"
-                          />
-                      </div>
-                      <PasswordStrengthMeter password={password} />
+            <div className="mb-6">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-1">
+                {hasEmailIdentity ? 'Change Password' : 'Set a Password (Link Email Login)'}
+              </h3>
+              {!hasEmailIdentity && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
+                  You signed in with Google. Add an {MIN_PASSWORD_LENGTH}+ character password
+                  (uppercase, lowercase, number &amp; symbol) to also sign in with your username or
+                  email and password.
+                </p>
+              )}
+              <form onSubmit={handleUpdatePassword} noValidate className="space-y-3.5">
+                <div>
+                  <div className="relative flex items-center">
+                    <Lock
+                      className="absolute left-3.5 w-4 h-4 text-slate-400 dark:text-slate-500 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="settings-new-password"
+                      name="new-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      minLength={MIN_PASSWORD_LENGTH}
+                      aria-label="New Password"
+                      placeholder={`New Password (min ${MIN_PASSWORD_LENGTH} chars)`}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full min-h-[48px] pl-10 pr-12 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide new password' : 'Show new password'}
+                      aria-pressed={showPassword}
+                      className="absolute right-0 inset-y-0 min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
-                  <div className="relative">
-                       <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                       <input
-                          id="settings-confirm-password"
-                          name="confirm-password"
-                          type="password"
-                          autoComplete="new-password"
-                          minLength={MIN_PASSWORD_LENGTH}
-                          aria-label="Confirm New Password"
-                          placeholder="Confirm New Password"
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          className="w-full min-h-[44px] pl-10 pr-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-shadow"
-                      />
-                  </div>
-                <Button type="submit" disabled={loading} variant="secondary" className="w-full sm:w-auto min-h-[44px] active:scale-95">
-                  {loading ? <><Loader2 className="w-4 h-4 animate-spin mr-2"/> Updating...</> : hasEmailIdentity ? 'Update Password' : 'Link Password'}
+                  <PasswordStrengthMeter password={password} />
+                </div>
+
+                <div className="relative flex items-center">
+                  <Lock
+                    className="absolute left-3.5 w-4 h-4 text-slate-400 dark:text-slate-500 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="settings-confirm-password"
+                    name="confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    aria-label="Confirm New Password"
+                    placeholder="Confirm New Password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full min-h-[48px] pl-10 pr-12 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                    aria-pressed={showConfirmPassword}
+                    className="absolute right-0 inset-y-0 min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={loading}
+                  variant="secondary"
+                  className="w-full sm:w-auto min-h-[44px] active:scale-95"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin mr-2" /> Updating...
+                    </>
+                  ) : hasEmailIdentity ? (
+                    'Update Password'
+                  ) : (
+                    'Link Password'
+                  )}
                 </Button>
               </form>
-           </div>
+            </div>
 
-           <div className="pt-6 border-t border-slate-200">
-               <h3 className="text-sm font-bold text-red-600 flex items-center gap-2 mb-2">
-                   <AlertTriangle className="w-4 h-4" /> Danger Zone
-               </h3>
-               <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">Once you delete your account, there is no going back. Please be certain.</p>
-               <button
-                  type="button"
-                  onClick={handleDeleteAccount}
-                  className="min-h-[44px] px-4 py-2 border border-red-200 text-red-600 font-bold rounded-lg hover:bg-red-50 transition-colors flex items-center gap-2"
-               >
-                  <Trash2 className="w-4 h-4" /> Delete Account</button>
-           </div>
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2 mb-1.5">
+                <AlertTriangle className="w-4 h-4" aria-hidden="true" /> Danger Zone
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mb-3.5">
+                Once you delete your account, there is no going back. Please be certain.
+              </p>
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                className="min-h-[44px] px-4 py-2 border border-rose-200 dark:border-rose-900/70 bg-rose-50/40 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 font-bold text-sm rounded-xl hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" /> Delete Account
+              </button>
+            </div>
+          </section>
         </div>
-
       </div>
-    </div>
+
+      {/* Native Top-Layer Avatar Cropper Dialog (Android HW back safe) */}
+      <NativeDialog
+        isOpen={!!imageSrc}
+        onClose={() => {
+          if (!uploadingAvatar) setImageSrc(null);
+        }}
+        ariaLabelledBy="avatar-cropper-title"
+        panelClassName="max-w-md w-full bg-white dark:bg-slate-900 rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800"
+      >
+        <div className="p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2
+              id="avatar-cropper-title"
+              className="text-base font-bold text-slate-900 dark:text-white"
+            >
+              Crop Profile Photo
+            </h2>
+            <button
+              type="button"
+              onClick={() => !uploadingAvatar && setImageSrc(null)}
+              disabled={uploadingAvatar}
+              aria-label="Close cropper"
+              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {imageSrc && (
+            <div className="relative w-full h-64 sm:h-72 rounded-2xl overflow-hidden bg-slate-900">
+              <Cropper
+                image={imageSrc}
+                crop={crop}
+                zoom={zoom}
+                aspect={1}
+                onCropChange={setCrop}
+                onZoomChange={setZoom}
+                onCropComplete={onCropComplete}
+                cropShape="round"
+                showGrid={false}
+              />
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="avatar-zoom-range"
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5"
+            >
+              Zoom
+            </label>
+            <input
+              id="avatar-zoom-range"
+              type="range"
+              min={1}
+              max={3}
+              step={0.1}
+              value={zoom}
+              onChange={(e) => setZoom(parseFloat(e.target.value))}
+              className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg accent-indigo-600 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setImageSrc(null)}
+              disabled={uploadingAvatar}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-sm hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 transition-all cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleAvatarUpload()}
+              disabled={uploadingAvatar}
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold text-sm hover:bg-indigo-700 active:scale-95 transition-all inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {uploadingAvatar ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Uploading...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4" /> Apply Photo
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </NativeDialog>
+    </>
   );
 };
 

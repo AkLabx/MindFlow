@@ -8,9 +8,16 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { AuthPage } from './AuthPage';
 import { ResetPasswordPage } from './ResetPasswordPage';
 import SettingsPage from './SettingsPage';
+import ProfilePage from './ProfilePage';
 import { EmailOtpInput, sanitizeOtpCode } from './EmailOtpInput';
 import { buildAuthRedirectUrl, extractAuthHashParams } from '../utils/authRedirect';
 import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
+import {
+  isLikelyEmailIdentifier,
+  maskEmailAddress,
+  resolveMembershipTier,
+  validateUsernameFormat,
+} from '../utils/usernameUtils';
 import { CURRENT_AGE_ATTESTATION, CURRENT_TERMS_VERSION } from '@/constants/legal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -23,17 +30,32 @@ const mockResetPasswordForEmail = vi.fn();
 const mockUpdateUser = vi.fn();
 const mockGetSession = vi.fn().mockResolvedValue({ data: { session: null }, error: null });
 const mockRefreshUser = vi.fn().mockResolvedValue(undefined);
+const mockRefreshProfile = vi.fn().mockResolvedValue(undefined);
+const mockSignOut = vi.fn().mockResolvedValue(undefined);
+const mockRpc = vi.fn();
+const mockProfileUpdateEq = vi.fn().mockResolvedValue({ error: null });
+const mockProfileMaybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
 const mockShowToast = vi.fn();
 let mockAuthState: {
   user: any;
+  profile?: any;
+  roles?: string[];
+  isAdmin?: boolean;
   session: any;
   loading: boolean;
   refreshUser: typeof mockRefreshUser;
+  refreshProfile: typeof mockRefreshProfile;
+  signOut: typeof mockSignOut;
 } = {
   user: null,
+  profile: null,
+  roles: [],
+  isAdmin: false,
   session: null,
   loading: false,
   refreshUser: mockRefreshUser,
+  refreshProfile: mockRefreshProfile,
+  signOut: mockSignOut,
 };
 
 vi.mock('@capacitor/core', () => ({
@@ -67,12 +89,40 @@ vi.mock('../../../lib/supabase', () => ({
       signInWithOAuth: vi.fn(),
       signInWithIdToken: vi.fn(),
     },
+    rpc: (...args: any[]) => mockRpc(...args),
     from: vi.fn(() => ({
       select: vi.fn().mockReturnThis(),
+      update: vi.fn(() => ({
+        eq: (...args: any[]) => mockProfileUpdateEq(...args),
+      })),
       eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+      maybeSingle: (...args: any[]) => mockProfileMaybeSingle(...args),
     })),
+    storage: {
+      from: vi.fn(() => ({
+        upload: vi.fn().mockResolvedValue({ error: null }),
+        getPublicUrl: vi.fn(() => ({ data: { publicUrl: 'https://cdn.example.com/avatar.jpg' } })),
+      })),
+    },
   },
+}));
+
+vi.mock('../hooks/useProfileStats', () => ({
+  useProfileStats: () => ({
+    stats: {
+      averageScore: 84,
+      quizzesCompleted: 12,
+      correctAnswers: 210,
+      totalTimeSpentFormatted: '2h 15m',
+      weakTopics: ['Polity'],
+    },
+    loading: false,
+    error: null,
+  }),
+}));
+
+vi.mock('@/features/quiz/hooks/useQuestionMetadata', () => ({
+  useQuestionMetadata: () => ({ metadata: [], loading: false }),
 }));
 
 vi.mock('@/lib/haptics', () => ({
@@ -80,7 +130,10 @@ vi.mock('@/lib/haptics', () => ({
 }));
 
 vi.mock('@/stores/useNotificationStore', () => ({
-  useNotificationStore: (selector: any) => selector({ showToast: mockShowToast }),
+  useNotificationStore: (selector?: any) => {
+    const state = { showToast: mockShowToast };
+    return typeof selector === 'function' ? selector(state) : state;
+  },
 }));
 
 vi.mock('framer-motion', () => ({
@@ -108,6 +161,12 @@ describe('AuthPage linear UX & auth flows', () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+    mockRpc.mockResolvedValue({
+      data: { available: true, normalized: 'valid_user', reason: null, is_current: false },
+      error: null,
+    });
+    mockProfileMaybeSingle.mockResolvedValue({ data: null, error: null });
+    mockProfileUpdateEq.mockResolvedValue({ error: null });
   });
 
   afterEach(() => {
@@ -123,7 +182,7 @@ describe('AuthPage linear UX & auth flows', () => {
     expect(screen.queryByText(/confirm you are 18\+/i)).toBeNull();
 
     // Unmistakable Create Account switch carries typed email into single-page Create Account
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'rural.student@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'rural.student@example.com' } });
     const createAccountSwitch = screen.getByTestId('switch-to-signup-btn');
     expect(createAccountSwitch.textContent).toContain('New to MindFlow?');
     expect(createAccountSwitch.textContent).toContain('Create Account');
@@ -147,11 +206,11 @@ describe('AuthPage linear UX & auth flows', () => {
     mockSignInWithPassword.mockResolvedValue({ data: { session: { access_token: 'tok' } }, error: null });
     renderAuthPage('signin');
 
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'aspirant@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'aspirant@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
 
     // Screen 2: Clean chooser with zero tabs and proper labeled read-only Email box
-    expect(screen.getByTestId('auth-view-signin-choose')).toBeTruthy();
+    expect(await screen.findByTestId('auth-view-signin-choose')).toBeTruthy();
     expect(screen.queryByRole('tablist')).toBeNull();
 
     const lockedBox = screen.getByTestId('auth-locked-email-field');
@@ -209,6 +268,7 @@ describe('AuthPage linear UX & auth flows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'I Understand' }));
 
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Aarav Sharma' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'aarav_sharma' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'newuser@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
@@ -239,6 +299,7 @@ describe('AuthPage linear UX & auth flows', () => {
           data: expect.objectContaining({
             full_name: 'Aarav Sharma',
             display_name: 'Aarav Sharma',
+            username: 'aarav_sharma',
             terms_accepted_version: CURRENT_TERMS_VERSION,
             age_confirmed: CURRENT_AGE_ATTESTATION,
             terms_accepted_at: expect.any(String),
@@ -264,6 +325,7 @@ describe('AuthPage linear UX & auth flows', () => {
 
     renderAuthPage('signup');
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Auto Tester' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'auto_tester' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'auto@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
@@ -349,6 +411,7 @@ describe('AuthPage linear UX & auth flows', () => {
     renderAuthPage('signup');
 
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Existing User' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'existing_usr' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'existing@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
@@ -384,9 +447,9 @@ describe('AuthPage linear UX & auth flows', () => {
     mockResend.mockResolvedValue({ error: null });
 
     renderAuthPage('signin');
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'pending@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'pending@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
-    fireEvent.click(screen.getByTestId('choose-login-password'));
+    fireEvent.click(await screen.findByTestId('choose-login-password'));
 
     fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'StrongPass1!' } });
     const signInBtn = screen
@@ -415,9 +478,14 @@ describe('AuthPage linear UX & auth flows', () => {
         email: 'oauth@example.com',
         identities: [{ provider: 'google', id: 'g-1' }],
       },
+      profile: { id: 'oauth-u-1', username: 'oauth_user', full_name: 'OAuth User' },
+      roles: [],
+      isAdmin: false,
       session: { access_token: 'tok-rec' },
       loading: false,
       refreshUser: mockRefreshUser,
+      refreshProfile: mockRefreshProfile,
+      signOut: mockSignOut,
     };
     mockUpdateUser.mockResolvedValue({ data: { user: mockAuthState.user }, error: null });
 
@@ -523,6 +591,7 @@ describe('AuthPage linear UX & auth flows', () => {
 
     renderAuthPage('signup');
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'OTP Aspirant' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'otp_aspirant' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'otpnew@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
@@ -563,10 +632,10 @@ describe('AuthPage linear UX & auth flows', () => {
     });
 
     renderAuthPage('signin');
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'unregistered@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'unregistered@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
 
-    expect(screen.getByTestId('auth-view-signin-choose')).toBeTruthy();
+    expect(await screen.findByTestId('auth-view-signin-choose')).toBeTruthy();
     fireEvent.click(screen.getByTestId('choose-login-otp'));
 
     await waitFor(() => {
@@ -598,7 +667,7 @@ describe('AuthPage linear UX & auth flows', () => {
       error: null,
     });
 
-    fireEvent.click(screen.getByTestId('choose-login-otp'));
+    fireEvent.click(await screen.findByTestId('choose-login-otp'));
     expect(await screen.findByTestId('auth-view-signin-otp')).toBeTruthy();
     expect(screen.getByTestId('signin-otp-input')).toBeTruthy();
     expect((screen.getByTestId('signin-otp-resend') as HTMLButtonElement).disabled).toBe(true);
@@ -631,10 +700,10 @@ describe('AuthPage linear UX & auth flows', () => {
       </MemoryRouter>
     );
 
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'recover@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'recover@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
 
-    fireEvent.click(screen.getByTestId('choose-forgot-password'));
+    fireEvent.click(await screen.findByTestId('choose-forgot-password'));
 
     expect(await screen.findByTestId('recovery-otp-card')).toBeTruthy();
     expect(mockResetPasswordForEmail).toHaveBeenCalledWith('recover@example.com', {
@@ -684,6 +753,7 @@ describe('AuthPage linear UX & auth flows', () => {
 
     renderAuthPage('signup');
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Timeout Tester' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'timeout_usr' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'timeoutuser@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
@@ -724,6 +794,7 @@ describe('AuthPage linear UX & auth flows', () => {
 
     renderAuthPage('signup');
     fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Mutex User' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'mutex_user' } });
     fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'mutex@example.com' } });
     fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'lowercase123' } });
     fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'lowercase123' } });
@@ -750,12 +821,12 @@ describe('AuthPage linear UX & auth flows', () => {
     expect(await screen.findByTestId('auth-verify-email-step')).toBeTruthy();
   });
 
-  it('follows deterministic hierarchical back across Sign-In screens without losing the entered email', () => {
+  it('follows deterministic hierarchical back across Sign-In screens without losing the entered email', async () => {
     renderAuthPage('signin');
-    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'backflow@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: 'backflow@example.com' } });
     fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
 
-    expect(screen.getByTestId('auth-view-signin-choose')).toBeTruthy();
+    expect(await screen.findByTestId('auth-view-signin-choose')).toBeTruthy();
     fireEvent.click(screen.getByTestId('choose-login-password'));
     expect(screen.getByTestId('auth-view-signin-password')).toBeTruthy();
 
@@ -767,6 +838,219 @@ describe('AuthPage linear UX & auth flows', () => {
     // Back from Chooser returns to Email input (preserving email for typo edits)
     fireEvent.click(screen.getByTestId('auth-mobile-back-btn'));
     expect(screen.getByTestId('auth-view-signin-email')).toBeTruthy();
-    expect((screen.getByLabelText(/Email Address/i) as HTMLInputElement).value).toBe('backflow@example.com');
+    expect((screen.getByLabelText(/Email or Username/i) as HTMLInputElement).value).toBe('backflow@example.com');
+  });
+
+  it('validates usernames, masks emails, and maps membership tiers (including spark -> PLUS)', () => {
+    expect(validateUsernameFormat('aalok_k.01').valid).toBe(true);
+    expect(validateUsernameFormat('ab').reason).toBe('too_short');
+    expect(validateUsernameFormat('a'.repeat(25)).reason).toBe('too_long');
+    expect(validateUsernameFormat('user@mail').reason).toBe('has_at');
+    expect(validateUsernameFormat('admin').reason).toBe('reserved');
+    expect(validateUsernameFormat('foo..bar').reason).toBe('consecutive_dots');
+    expect(validateUsernameFormat('.leading').reason).toBe('edge_dot');
+    expect(isLikelyEmailIdentifier('user@gmail.com')).toBe(true);
+    expect(isLikelyEmailIdentifier('@aalok_k')).toBe(false);
+
+    expect(maskEmailAddress('aalok@gmail.com')).toBe('a***k@gmail.com');
+    expect(maskEmailAddress('ab@gmail.com')).toBe('a***@gmail.com');
+
+    expect(resolveMembershipTier('pro')).toBe('PRO');
+    expect(resolveMembershipTier('PLUS')).toBe('PLUS');
+    expect(resolveMembershipTier('spark')).toBe('PLUS');
+    expect(resolveMembershipTier('free')).toBe('FREE');
+    expect(resolveMembershipTier(null)).toBe('FREE');
+  });
+
+  it('resolves @username sign-in for Google-created accounts (has_password=false), masks email everywhere in UI, and dispatches Email OTP', async () => {
+    mockRpc.mockResolvedValueOnce({
+      data: {
+        found: true,
+        identifier_type: 'username',
+        username: 'aalok_dev',
+        masked_email: 'a***k@gmail.com',
+        resolved_email: 'aalok.secret@gmail.com',
+        has_password: false,
+        has_google: true,
+      },
+      error: null,
+    });
+    mockSignInWithOtp.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+
+    renderAuthPage('signin');
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), { target: { value: '@aalok_dev' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
+
+    expect(await screen.findByTestId('auth-view-signin-choose')).toBeTruthy();
+    expect(mockRpc).toHaveBeenCalledWith('resolve_login_identifier', { p_identifier: '@aalok_dev' });
+
+    // Masked email & @username shown; raw email NEVER rendered anywhere in DOM
+    expect((screen.getByLabelText(/^Username$/i) as HTMLInputElement).value).toBe('@aalok_dev');
+    expect(screen.getByTestId('auth-masked-email-hint').textContent).toContain('a***k@gmail.com');
+    expect(screen.getByTestId('google-no-password-notice')).toBeTruthy();
+    expect(screen.getByTestId('choose-login-google')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('aalok.secret@gmail.com');
+
+    // Clicking Login with Email OTP sends OTP to internal resolved email while UI stays masked
+    fireEvent.click(screen.getByTestId('choose-login-otp'));
+    expect(await screen.findByTestId('auth-view-signin-otp')).toBeTruthy();
+    expect(mockSignInWithOtp).toHaveBeenCalledWith({
+      email: 'aalok.secret@gmail.com',
+      options: {
+        shouldCreateUser: false,
+        emailRedirectTo: expect.stringContaining('#/'),
+      },
+    });
+    expect(document.body.textContent).toContain('a***k@gmail.com');
+    expect(document.body.textContent).toContain('@aalok_dev');
+    expect(document.body.textContent).not.toContain('aalok.secret@gmail.com');
+  });
+
+  it('blocks Create Account when check_username_available reports taken username', async () => {
+    mockRpc.mockResolvedValue({
+      data: { available: false, normalized: 'taken_user', reason: 'taken', is_current: false },
+      error: null,
+    });
+
+    renderAuthPage('signup');
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Taken Test' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'taken_user' } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'taken@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    const submitBtn = screen
+      .getAllByRole('button', { name: /^Create Account$/i })
+      .find((btn) => btn.getAttribute('type') === 'submit');
+    fireEvent.click(submitBtn!);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('already taken');
+    expect(mockSignUp).not.toHaveBeenCalled();
+  });
+
+  it('renders strictly read-only Native Android Style A ProfilePage with all 6 fields, tier rings, Saved Quizzes, and zero inline file inputs', () => {
+    mockAuthState = {
+      user: {
+        id: 'u-style-a',
+        email: 'aspirant@mindflow.in',
+        user_metadata: {},
+      },
+      profile: {
+        id: 'u-style-a',
+        full_name: 'Riya Verma',
+        username: 'riya_bpsc',
+        student_id: 'MIND-100088',
+        email: 'aspirant@mindflow.in',
+        phone: null,
+        subscription_status: 'spark',
+      },
+      roles: ['admin'],
+      isAdmin: true,
+      session: { access_token: 'tok' },
+      loading: false,
+      refreshUser: mockRefreshUser,
+      refreshProfile: mockRefreshProfile,
+      signOut: mockSignOut,
+    };
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/profile']}>
+          <ProfilePage onNavigateToSettings={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Strictly read-only: zero file upload inputs on /profile
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+
+    // All 6 compact card fields + spark -> PLUS tier ring
+    expect(screen.getByTestId('profile-full-name').textContent).toContain('Riya Verma');
+    expect(screen.getByTestId('profile-username').textContent).toBe('@riya_bpsc');
+    expect(screen.getByTestId('profile-student-id').textContent).toBe('MIND-100088');
+    expect(screen.getByTestId('profile-email').textContent).toBe('aspirant@mindflow.in');
+    expect(screen.getByTestId('profile-phone').textContent).toBe('Not added');
+    expect(screen.getByTestId('profile-membership-badge').textContent).toContain('PLUS');
+    expect(screen.getByTestId('profile-avatar-ring').getAttribute('data-membership-tier')).toBe('PLUS');
+
+    // Style A 1-row 4-Stat Strip & renamed "Saved Quizzes" + Admin link preserved
+    expect(screen.getByTestId('profile-stats-strip').textContent).toContain('84%');
+    expect(screen.getByTestId('profile-saved-quizzes-row').textContent).toContain('Saved Quizzes');
+    expect(screen.queryByText('Created Quizzes')).toBeNull();
+    expect(screen.getByTestId('profile-admin-command-row')).toBeTruthy();
+  });
+
+  it('enforces validatePasswordPolicy, syncs async profileData, handles failed saves without stuck spinner, and calls refreshProfile on SettingsPage', async () => {
+    mockAuthState = {
+      user: {
+        id: 'u-settings-1',
+        email: 'edit@example.com',
+        identities: [{ provider: 'google', id: 'g-1' }],
+      },
+      profile: { id: 'u-settings-1', username: 'old_handle', full_name: 'Initial Name', phone: '' },
+      roles: [],
+      isAdmin: false,
+      session: { access_token: 'tok' },
+      loading: false,
+      refreshUser: mockRefreshUser,
+      refreshProfile: mockRefreshProfile,
+      signOut: mockSignOut,
+    };
+    mockProfileMaybeSingle.mockResolvedValue({
+      data: {
+        id: 'u-settings-1',
+        username: 'old_handle',
+        full_name: 'Synced Async Name',
+        phone: '+91 9876543210',
+        bio: 'BPSC Aspirant',
+      },
+      error: null,
+    });
+    mockRpc.mockResolvedValue({
+      data: { available: true, normalized: 'fresh_handle', reason: null, is_current: false },
+      error: null,
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage onBack={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // Async profileData syncs into EditableField when not editing
+    await waitFor(() => {
+      expect((screen.getByLabelText(/^Full Name$/i) as HTMLInputElement).value).toBe('Synced Async Name');
+    });
+
+    // No free-text Target Exam input (single owner is ProfilePage ManageTargetExamsModal)
+    expect(screen.getByRole('button', { name: /Manage on Profile/i })).toBeTruthy();
+
+    // Password policy enforces complexity (rejects lowercase-only >=8 chars)
+    fireEvent.change(screen.getByLabelText(/^New Password$/i), { target: { value: 'lowercase123' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm New Password$/i), { target: { value: 'lowercase123' } });
+    fireEvent.click(screen.getByRole('button', { name: /Link Password/i }));
+    expect((await screen.findByRole('alert')).textContent).toContain('uppercase letter');
+    expect(mockUpdateUser).not.toHaveBeenCalled();
+
+    // Failed save (23505) on username recovers cleanly (no stuck spinner), then valid save calls refreshProfile
+    mockProfileUpdateEq.mockResolvedValueOnce({ error: { code: '23505', message: 'duplicate' } });
+    fireEvent.click(screen.getByTestId('settings-username-edit'));
+    fireEvent.change(screen.getByTestId('settings-username-input'), { target: { value: 'fresh_handle' } });
+    fireEvent.click(screen.getByTestId('settings-username-save'));
+    expect((await screen.findByRole('alert')).textContent).toContain('already taken');
+
+    // Retry succeeds and calls refreshProfile
+    mockProfileUpdateEq.mockResolvedValueOnce({ error: null });
+    fireEvent.change(screen.getByTestId('settings-username-input'), { target: { value: 'fresh_handle2' } });
+    fireEvent.click(screen.getByTestId('settings-username-save'));
+    await waitFor(() => {
+      expect(mockRefreshProfile).toHaveBeenCalled();
+    });
   });
 });
