@@ -10,6 +10,7 @@ import { cn } from '../../../utils/cn';
 
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
+import { DB_TABLES } from '../../../config/dbTables';
 
 // Mock data for future "24-hour Status Updates"
 const mockStories = [
@@ -32,7 +33,7 @@ export const SocialHeader: React.FC = () => {
     queryKey: ['my-username', user?.id],
     queryFn: async () => {
       if (!user) return null;
-      const { data } = await supabase.from('profiles').select('username').eq('id', user.id).maybeSingle();
+      const { data } = await supabase.from(DB_TABLES.USER.PUBLIC_PROFILES).select('username').eq('id', user.id).maybeSingle();
       return data?.username || null;
     },
     enabled: !!user,

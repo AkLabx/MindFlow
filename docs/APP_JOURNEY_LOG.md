@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8] - 29 November 2026, 02:27 AM IST
+
+**Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8` (`Step 5H`) isolating public display/presence columns into trigger-synced `public.public_profiles` while restricting `public.profiles` `SELECT` RLS strictly to owner/admin, updating community, chat, search, and leaderboard readers to `public_profiles`, and adding a one-time Google OAuth `@username` confirmation modal, 1-shot `check_username_available` transient retry, and `>=44px` `AuthPage` signup legal links.
+
+### 🔒 Security & Architecture
+- **Public Profiles Security Split (`supabase/migrations/20261129100000_v1_0_385_8_public_profiles_split.sql`):** Created `public.public_profiles` (`id`, `username`, `full_name`, `avatar_url`, `last_seen`) with lowercase-unique and trigram GIN indexes, auto-synced via `sync_public_profile_from_profiles()` trigger on `public.profiles`, locked `public.profiles` `SELECT` RLS to a single consolidated `(SELECT auth.uid()) = id OR (SELECT public.is_admin())` policy, and switched `search_profiles_trgm` & `get_test_leaderboard` to `public.public_profiles`.
+- **Community & Chat Reader Migration (`src/config/dbTables.ts`, `src/features/community/`):** Registered `DB_TABLES.USER`, extracted batch helpers (`fetchPublicProfileMap`, `fetchChatParticipantProfileMap`) querying `public_profiles` across `communityApi.ts`, `chatApi.ts`, `PostPage.tsx`, `ReelCommentsPage.tsx`, and `SocialHeader.tsx`, and added a `@username` fallback in `UserProfile.tsx` when `created_at` is absent.
+
+### ✨ Features Added & UX Polish
+- **One-Time Google OAuth `@username` Claim (`GoogleUsernameClaimDialog.tsx`, `AuthContext.tsx`, `usernameUtils.ts`):** Added a modal `<NativeDialog>` onboarding step allowing newly created Google OAuth users to review or claim a custom `@username` with live checking, `23505` collision handling, and `user_metadata` + per-user `localStorage` confirmation persistence.
+- **Transient RPC Retry & Signup Touch Targets (`usernameUtils.ts`, `AuthPage.tsx`, `SettingsPage.tsx`):** Added `checkUsernameAvailability()` with a 1-shot `250ms` retry on transient network/5xx errors plus 1-tap `Retry` UI, stamped `username_confirmed: true` on email sign-up, and separated `>=44px` `Terms of Service` & `Privacy Policy` buttons outside the DPDP consent `<label>`.
+
+### Modules Impacted
+`supabase/migrations/`, `src/config/dbTables.ts`, `src/features/community/`, `src/features/auth/`.
+
+---
+
 ## [v1.0.385.7] - 29 November 2026, 12:55 AM IST
 
 **Executive Summary:** Delivered Gen 2 Bridge Release `v1.0.385.7` (`Step 5G`) introducing centralized unique lowercase `@username` registration and sign-in (supporting Email+Password, Email+OTP, and Google-created `has_password=false` accounts with masked UI), hardening `public.profiles` RLS and RPC grants, and overhauling `/profile` into a strictly read-only Native Android Style A view alongside a Dark-Mode-ready `/settings` Edit Profile & Security flow.

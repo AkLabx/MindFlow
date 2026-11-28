@@ -9,13 +9,18 @@ import { AuthPage } from './AuthPage';
 import { ResetPasswordPage } from './ResetPasswordPage';
 import SettingsPage from './SettingsPage';
 import ProfilePage from './ProfilePage';
+import { GoogleUsernameClaimDialog } from './GoogleUsernameClaimDialog';
 import { EmailOtpInput, sanitizeOtpCode } from './EmailOtpInput';
 import { buildAuthRedirectUrl, extractAuthHashParams } from '../utils/authRedirect';
 import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
 import {
+  checkUsernameAvailability,
+  getOAuthUsernameConfirmedStorageKey,
   isLikelyEmailIdentifier,
+  markOAuthUsernameConfirmedLocally,
   maskEmailAddress,
   resolveMembershipTier,
+  shouldPromptGoogleUsernameClaim,
   validateUsernameFormat,
 } from '../utils/usernameUtils';
 import { CURRENT_AGE_ATTESTATION, CURRENT_TERMS_VERSION } from '@/constants/legal';
@@ -1051,6 +1056,186 @@ describe('AuthPage linear UX & auth flows', () => {
     fireEvent.click(screen.getByTestId('settings-username-save'));
     await waitFor(() => {
       expect(mockRefreshProfile).toHaveBeenCalled();
+    });
+  });
+
+  it('retries checkUsernameAvailability once on transient 503/network drops and never retries 403 or taken responses', async () => {
+    mockRpc
+      .mockResolvedValueOnce({ data: null, error: { status: 503, message: 'Service Unavailable' } })
+      .mockResolvedValueOnce({
+        data: { available: true, normalized: 'retry_handle', reason: null, is_current: false },
+        error: null,
+      });
+
+    const recovered = await checkUsernameAvailability('retry_handle', { retryDelayMs: 0 });
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+    expect(recovered.status).toBe('available');
+    expect(recovered.available).toBe(true);
+    expect(recovered.retried).toBe(true);
+
+    mockRpc.mockClear();
+    mockRpc.mockResolvedValueOnce({ data: null, error: { status: 403, message: 'Forbidden' } });
+    const forbidden = await checkUsernameAvailability('blocked_rpc', { retryDelayMs: 0 });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(forbidden.status).toBe('error');
+    expect(forbidden.retried).toBe(false);
+
+    mockRpc.mockClear();
+    mockRpc.mockResolvedValueOnce({
+      data: { available: false, normalized: 'taken_user', reason: 'taken', is_current: false },
+      error: null,
+    });
+    const taken = await checkUsernameAvailability('taken_user', { retryDelayMs: 0 });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(taken.status).toBe('taken');
+  });
+
+  it('gates Google OAuth username claim strictly to newly created Google accounts outside recovery', () => {
+    const recentGoogleUser: any = {
+      id: 'g-new-1',
+      created_at: '2026-11-29T00:10:00Z',
+      app_metadata: { provider: 'google' },
+      user_metadata: {},
+      identities: [{ provider: 'google' }],
+    };
+    const legacyGoogleUser: any = {
+      ...recentGoogleUser,
+      id: 'g-legacy-1',
+      created_at: '2026-01-15T10:00:00Z',
+    };
+    const emailUser: any = {
+      id: 'e-new-1',
+      created_at: '2026-11-29T00:10:00Z',
+      app_metadata: { provider: 'email' },
+      user_metadata: { username: 'email_user', username_confirmed: true },
+      identities: [{ provider: 'email' }],
+    };
+
+    expect(shouldPromptGoogleUsernameClaim(recentGoogleUser, { username: 'aarav_12' }, '#/dashboard')).toBe(true);
+    expect(shouldPromptGoogleUsernameClaim(recentGoogleUser, { username: 'aarav_12' }, '#/reset-password')).toBe(false);
+    expect(shouldPromptGoogleUsernameClaim(legacyGoogleUser, { username: 'legacy_9' }, '#/dashboard')).toBe(false);
+    expect(shouldPromptGoogleUsernameClaim(emailUser, { username: 'email_user' }, '#/dashboard')).toBe(false);
+
+    markOAuthUsernameConfirmedLocally('g-new-1');
+    expect(shouldPromptGoogleUsernameClaim(recentGoogleUser, { username: 'aarav_12' }, '#/dashboard')).toBe(false);
+  });
+
+  it('renders GoogleUsernameClaimDialog in NativeDialog, recovers from 23505 collisions, claims handle, and persists confirmation', async () => {
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    const originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    });
+
+    try {
+      const onConfirmed = vi.fn();
+      mockUpdateUser.mockResolvedValue({ data: { user: { id: 'g-new-2' } }, error: null });
+      mockRpc.mockResolvedValue({
+        data: { available: true, normalized: 'custom_topper', reason: null, is_current: false },
+        error: null,
+      });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <GoogleUsernameClaimDialog
+            isOpen={true}
+            user={
+              {
+                id: 'g-new-2',
+                created_at: '2026-11-29T00:10:00Z',
+                app_metadata: { provider: 'google' },
+                user_metadata: {},
+              } as any
+            }
+            profile={{ id: 'g-new-2', username: 'suggested_12' }}
+            onConfirmed={onConfirmed}
+            refreshUser={mockRefreshUser}
+            refreshProfile={mockRefreshProfile}
+          />
+        </QueryClientProvider>
+      );
+
+      expect(screen.getByRole('heading', { level: 1, name: /Choose Your @username/i })).toBeTruthy();
+      const input = screen.getByTestId('google-claim-username-input') as HTMLInputElement;
+      expect(input.value).toBe('suggested_12');
+
+      mockProfileUpdateEq.mockResolvedValueOnce({ error: { code: '23505', message: 'duplicate' } });
+      fireEvent.change(input, { target: { value: 'custom_topper' } });
+      fireEvent.click(screen.getByTestId('google-claim-submit-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('google-claim-username-status').textContent).toContain('already taken');
+      });
+      expect((screen.getByTestId('google-claim-submit-btn') as HTMLButtonElement).disabled).toBe(true);
+      expect(onConfirmed).not.toHaveBeenCalled();
+
+      mockProfileUpdateEq.mockResolvedValueOnce({ error: null });
+      fireEvent.change(input, { target: { value: 'custom_topper_2' } });
+      fireEvent.click(screen.getByTestId('google-claim-submit-btn'));
+
+      await waitFor(() => {
+        expect(mockUpdateUser).toHaveBeenCalledWith({
+          data: {
+            username: 'custom_topper_2',
+            username_confirmed: true,
+          },
+        });
+      });
+      expect(localStorage.getItem(getOAuthUsernameConfirmedStorageKey('g-new-2'))).toBe('true');
+      expect(mockRefreshProfile).toHaveBeenCalled();
+      expect(onConfirmed).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLDialogElement.prototype.showModal = originalShowModal;
+      HTMLDialogElement.prototype.close = originalClose;
+    }
+  });
+
+  it('separates >=44px Terms/Privacy buttons outside DPDP consent label and includes username_confirmed on Email Sign Up', async () => {
+    mockSignUp.mockResolvedValue({ data: { user: { id: 'u-legal-1' } }, error: null });
+    renderAuthPage('signup');
+
+    const consentTarget = screen.getByTestId('terms-consent-target');
+    const termsBtn = screen.getByTestId('signup-terms-link');
+    const privacyBtn = screen.getByTestId('signup-privacy-link');
+    const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+
+    expect(consentTarget.className).toContain('min-h-[44px]');
+    expect(termsBtn.className).toContain('min-h-[44px]');
+    expect(privacyBtn.className).toContain('min-h-[44px]');
+    expect(consentTarget.contains(termsBtn)).toBe(false);
+    expect(consentTarget.contains(privacyBtn)).toBe(false);
+
+    fireEvent.click(termsBtn);
+    expect(checkbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'I Understand' }));
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Priya Singh' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'priya_upsc' } });
+    fireEvent.change(screen.getByLabelText(/Email Address/i), { target: { value: 'priya@example.com' } });
+    fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.click(checkbox);
+
+    const submitBtn = screen
+      .getAllByRole('button', { name: /^Create Account$/i })
+      .find((btn) => btn.getAttribute('type') === 'submit');
+    fireEvent.click(submitBtn!);
+
+    await waitFor(() => {
+      expect(mockSignUp).toHaveBeenCalledWith(
+        expect.objectContaining({
+          options: expect.objectContaining({
+            data: expect.objectContaining({
+              username: 'priya_upsc',
+              username_confirmed: true,
+            }),
+          }),
+        })
+      );
     });
   });
 });

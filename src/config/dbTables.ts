@@ -47,6 +47,10 @@ export const DB_TABLES = {
     PAYMENTS: 'payments',
     ENTITLEMENTS: 'user_course_entitlements',
   },
+  USER: {
+    PROFILES: 'profiles',
+    PUBLIC_PROFILES: 'public_profiles',
+  },
 } as const;
 
 export const DB_RPCS = {

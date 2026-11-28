@@ -1,4 +1,43 @@
 import { supabase } from '../../../lib/supabase';
+import { DB_TABLES } from '../../../config/dbTables';
+
+export type PublicProfileSummary = {
+  id: string;
+  full_name: string | null;
+  username: string;
+  avatar_url: string | null;
+  last_seen?: string | null;
+};
+
+/**
+ * Batch-fetches non-PII public profile cards from `public.public_profiles` for community authors.
+ */
+export const fetchPublicProfileMap = async (
+  userIds: Array<string | null | undefined>
+): Promise<Map<string, PublicProfileSummary>> => {
+  const uniqueIds = [
+    ...new Set(userIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)),
+  ];
+  const map = new Map<string, PublicProfileSummary>();
+  if (uniqueIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from(DB_TABLES.USER.PUBLIC_PROFILES)
+    .select('id, full_name, username, avatar_url, last_seen')
+    .in('id', uniqueIds);
+
+  if (error) {
+    console.warn('[Supabase Warning - fetchPublicProfileMap]:', error);
+    return map;
+  }
+
+  for (const row of data || []) {
+    if (row?.id) {
+      map.set(row.id, row as PublicProfileSummary);
+    }
+  }
+  return map;
+};
 
 export type Post = {
   id: string;
@@ -50,10 +89,7 @@ export const fetchPosts = async (limit = 20, cursor?: string): Promise<{ data: P
     if (followingIds.length > 0) {
         let q = supabase
             .from('posts')
-            .select(`
-            *,
-            profiles:user_id(id, full_name, username, avatar_url)
-            `)
+            .select('*')
             .in('user_id', followingIds)
             .order('created_at', { ascending: false })
             .limit(limit);
@@ -67,10 +103,7 @@ export const fetchPosts = async (limit = 20, cursor?: string): Promise<{ data: P
     if (!postsData || postsData.length === 0) {
         let fallbackQuery = supabase
             .from('posts')
-            .select(`
-            *,
-            profiles:user_id(id, full_name, username, avatar_url)
-            `)
+            .select('*')
             .order('created_at', { ascending: false })
             .limit(limit);
 
@@ -84,10 +117,11 @@ export const fetchPosts = async (limit = 20, cursor?: string): Promise<{ data: P
 
     const postIds = postsData.map((p: any) => p.id);
 
-    const [likesReq, commentsReq, myLikesReq] = await Promise.all([
+    const [likesReq, commentsReq, myLikesReq, profileMap] = await Promise.all([
       supabase.from('post_likes').select('post_id', { count: 'exact' }).in('post_id', postIds),
       supabase.from('post_comments').select('post_id', { count: 'exact' }).in('post_id', postIds),
-      user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).in('post_id', postIds) : Promise.resolve({ data: [] })
+      user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).in('post_id', postIds) : Promise.resolve({ data: [] }),
+      fetchPublicProfileMap(postsData.map((p: any) => p.user_id)),
     ]);
 
     const likesCountMap = (likesReq.data || []).reduce((acc: any, curr: any) => {
@@ -104,7 +138,7 @@ export const fetchPosts = async (limit = 20, cursor?: string): Promise<{ data: P
 
     const formattedData = postsData.map((p: any) => ({
       ...p,
-      profiles: Array.isArray(p.profiles) ? p.profiles[0] : p.profiles,
+      profiles: profileMap.get(p.user_id),
       likes_count: likesCountMap[p.id] || 0,
       comments_count: commentsCountMap[p.id] || 0,
       is_liked_by_me: myLikedPostIds.has(p.id)
@@ -138,10 +172,7 @@ export const fetchComments = async (postId: string, userId?: string): Promise<Co
     try {
         const { data: commentsData, error } = await supabase
             .from('post_comments')
-            .select(`
-                *,
-                profiles:user_id(id, full_name, username, avatar_url)
-            `)
+            .select('*')
             .eq('post_id', postId)
             .order('created_at', { ascending: true });
 
@@ -150,9 +181,10 @@ export const fetchComments = async (postId: string, userId?: string): Promise<Co
 
         const commentIds = commentsData.map((c: any) => c.id);
 
-        const [likesReq, myLikesReq] = await Promise.all([
+        const [likesReq, myLikesReq, profileMap] = await Promise.all([
             supabase.from('comment_likes').select('comment_id', { count: 'exact' }).in('comment_id', commentIds),
-            userId ? supabase.from('comment_likes').select('comment_id').eq('user_id', userId).in('comment_id', commentIds) : Promise.resolve({ data: [] })
+            userId ? supabase.from('comment_likes').select('comment_id').eq('user_id', userId).in('comment_id', commentIds) : Promise.resolve({ data: [] }),
+            fetchPublicProfileMap(commentsData.map((c: any) => c.user_id)),
         ]);
 
         const likesCountMap = (likesReq.data || []).reduce((acc: any, curr: any) => {
@@ -164,7 +196,7 @@ export const fetchComments = async (postId: string, userId?: string): Promise<Co
 
         const formattedComments: Comment[] = commentsData.map((c: any) => ({
             ...c,
-            profiles: Array.isArray(c.profiles) ? c.profiles[0] : c.profiles,
+            profiles: profileMap.get(c.user_id),
             likes_count: likesCountMap[c.id] || 0,
             is_liked_by_me: myLikedCommentIds.has(c.id),
             replies: []
@@ -211,16 +243,15 @@ export const createComment = async (postId: string, userId: string, content: str
         user_id: userId,
         content: content.trim(),
         parent_comment_id: parentCommentId
-    }).select(`
-        *,
-        profiles:user_id(id, full_name, username, avatar_url)
-    `).single();
+    }).select('*').single();
 
     if (error) throw error;
 
+    const profileMap = await fetchPublicProfileMap([data.user_id]);
+
     return {
         ...data,
-        profiles: Array.isArray(data.profiles) ? data.profiles[0] : data.profiles,
+        profiles: profileMap.get(data.user_id),
         likes_count: 0,
         is_liked_by_me: false,
         replies: []
@@ -322,7 +353,8 @@ export type UserProfileDetails = {
     full_name: string | null;
     username: string;
     avatar_url: string | null;
-    created_at: string;
+    last_seen?: string | null;
+    created_at?: string | null;
     followers_count: number;
     following_count: number;
     is_following: boolean;
@@ -333,8 +365,8 @@ export const fetchUserProfile = async (identifier: string, currentUserId?: strin
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
 
         let query = supabase
-            .from('profiles')
-            .select('id, full_name, username, avatar_url, created_at');
+            .from(DB_TABLES.USER.PUBLIC_PROFILES)
+            .select('id, full_name, username, avatar_url, last_seen');
 
         if (isUUID) {
             query = query.eq('id', identifier);
@@ -368,10 +400,7 @@ export const fetchUserPosts = async (profileId: string, limit = 20): Promise<Pos
     try {
         const { data: postsData, error } = await supabase
             .from('posts')
-            .select(`
-                *,
-                profiles:user_id(id, full_name, username, avatar_url)
-            `)
+            .select('*')
             .eq('user_id', profileId)
             .order('created_at', { ascending: false })
             .limit(limit);
@@ -382,10 +411,11 @@ export const fetchUserPosts = async (profileId: string, limit = 20): Promise<Pos
         const postIds = postsData.map((p: any) => p.id);
         const { data: { user } } = await supabase.auth.getUser();
 
-        const [likesReq, commentsReq, myLikesReq] = await Promise.all([
+        const [likesReq, commentsReq, myLikesReq, profileMap] = await Promise.all([
             supabase.from('post_likes').select('post_id', { count: 'exact' }).in('post_id', postIds),
             supabase.from('post_comments').select('post_id', { count: 'exact' }).in('post_id', postIds),
-            user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).in('post_id', postIds) : Promise.resolve({ data: [] })
+            user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).in('post_id', postIds) : Promise.resolve({ data: [] }),
+            fetchPublicProfileMap([profileId]),
         ]);
 
         const likesCountMap = (likesReq.data || []).reduce((acc: any, curr: any) => {
@@ -402,7 +432,7 @@ export const fetchUserPosts = async (profileId: string, limit = 20): Promise<Pos
 
         return postsData.map((p: any) => ({
             ...p,
-            profiles: Array.isArray(p.profiles) ? p.profiles[0] : p.profiles,
+            profiles: profileMap.get(p.user_id),
             likes_count: likesCountMap[p.id] || 0,
             comments_count: commentsCountMap[p.id] || 0,
             is_liked_by_me: myLikedPostIds.has(p.id)
@@ -495,24 +525,18 @@ export const fetchReels = async (limit = 20, cursor?: string): Promise<{ data: R
     if (!reelsData || reelsData.length === 0) return { data: [], nextCursor: null };
 
     const reelIds = reelsData.map((p: any) => p.id);
-    const userIds = [...new Set(reelsData.map((p: any) => p.user_id))];
+    const userIds: string[] = reelsData.map((p: any) => p.user_id);
 
-    const [myLikesReq, profilesReq] = await Promise.all([
+    const [myLikesReq, profilesMap] = await Promise.all([
       user ? supabase.from('reel_likes').select('reel_id').eq('user_id', user.id).in('reel_id', reelIds) : Promise.resolve({ data: [] }),
-      supabase.from('profiles').select('id, full_name, username, avatar_url').in('id', userIds)
+      fetchPublicProfileMap(userIds),
     ]);
 
     const myLikedReelIds = new Set((myLikesReq.data || []).map((l: any) => l.reel_id));
 
-    // Map profiles
-    const profilesMap = (profilesReq.data || []).reduce((acc: any, profile: any) => {
-        acc[profile.id] = profile;
-        return acc;
-    }, {});
-
     const formattedData = reelsData.map((p: any) => ({
       ...p,
-      profiles: profilesMap[p.user_id],
+      profiles: profilesMap.get(p.user_id),
       is_liked_by_me: myLikedReelIds.has(p.id)
     }));
 
@@ -530,22 +554,23 @@ export const fetchReel = async (id: string, currentUserId?: string): Promise<Ree
     try {
         const { data, error } = await supabase
             .from('reels')
-            .select(`*, profiles:user_id(id, full_name, username, avatar_url)`)
+            .select('*')
             .eq('id', id)
             .maybeSingle();
 
         if (error) throw error;
         if (!data) return null;
 
-        const [likesReq, commentsReq, myLikesReq] = await Promise.all([
+        const [likesReq, commentsReq, myLikesReq, profileMap] = await Promise.all([
             supabase.from('reel_likes').select('reel_id', { count: 'exact' }).eq('reel_id', id),
             supabase.from('reel_comments').select('reel_id', { count: 'exact' }).eq('reel_id', id),
-            currentUserId ? supabase.from('reel_likes').select('reel_id').eq('user_id', currentUserId).eq('reel_id', id).maybeSingle() : Promise.resolve({ data: null })
+            currentUserId ? supabase.from('reel_likes').select('reel_id').eq('user_id', currentUserId).eq('reel_id', id).maybeSingle() : Promise.resolve({ data: null }),
+            fetchPublicProfileMap([data.user_id]),
         ]);
 
         return {
             ...data,
-            profiles: Array.isArray(data.profiles) ? data.profiles[0] : data.profiles,
+            profiles: profileMap.get(data.user_id),
             likes_count: likesReq.count || 0,
             comments_count: commentsReq.count || 0,
             is_liked_by_me: !!myLikesReq.data
@@ -589,10 +614,7 @@ export const fetchReelComments = async (reelId: string, userId?: string): Promis
     try {
         const { data: commentsData, error } = await supabase
             .from('reel_comments')
-            .select(`
-                *,
-                profiles:user_id(id, full_name, username, avatar_url)
-            `)
+            .select('*')
             .eq('reel_id', reelId)
             .order('created_at', { ascending: true });
 
@@ -601,9 +623,10 @@ export const fetchReelComments = async (reelId: string, userId?: string): Promis
 
         const commentIds = commentsData.map((c: any) => c.id);
 
-        const [likesReq, myLikesReq] = await Promise.all([
+        const [likesReq, myLikesReq, profileMap] = await Promise.all([
             supabase.from('reel_comment_likes').select('comment_id', { count: 'exact' }).in('comment_id', commentIds),
-            userId ? supabase.from('reel_comment_likes').select('comment_id').eq('user_id', userId).in('comment_id', commentIds) : Promise.resolve({ data: [] })
+            userId ? supabase.from('reel_comment_likes').select('comment_id').eq('user_id', userId).in('comment_id', commentIds) : Promise.resolve({ data: [] }),
+            fetchPublicProfileMap(commentsData.map((c: any) => c.user_id)),
         ]);
 
         const likesCountMap = (likesReq.data || []).reduce((acc: any, curr: any) => {
@@ -615,7 +638,7 @@ export const fetchReelComments = async (reelId: string, userId?: string): Promis
 
         const formattedComments: ReelComment[] = commentsData.map((c: any) => ({
             ...c,
-            profiles: Array.isArray(c.profiles) ? c.profiles[0] : c.profiles,
+            profiles: profileMap.get(c.user_id),
             likes_count: likesCountMap[c.id] || 0,
             is_liked_by_me: myLikedCommentIds.has(c.id),
             replies: []
@@ -663,16 +686,15 @@ export const createReelComment = async (reelId: string, userId: string, content:
             user_id: userId,
             content: content.trim(),
             parent_comment_id: parentCommentId
-        }).select(`
-            *,
-            profiles:user_id(id, full_name, username, avatar_url)
-        `).single();
+        }).select('*').single();
 
         if (error) throw error;
 
+        const profileMap = await fetchPublicProfileMap([data.user_id]);
+
         return {
             ...data,
-            profiles: Array.isArray(data.profiles) ? data.profiles[0] : data.profiles,
+            profiles: profileMap.get(data.user_id),
             likes_count: 0,
             is_liked_by_me: false,
             replies: []
@@ -745,7 +767,7 @@ export const checkBlockStatus = async (currentUserId: string, otherUserId: strin
 
 // Fetch Profile Username
 export const fetchProfileUsername = async (userId: string) => {
-  const { data, error } = await supabase.from('profiles').select('username').eq('id', userId).maybeSingle();
+  const { data, error } = await supabase.from(DB_TABLES.USER.PUBLIC_PROFILES).select('username').eq('id', userId).maybeSingle();
   if (error) throw error;
   return data?.username || null;
 };

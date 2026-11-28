@@ -1,3 +1,7 @@
+import type { User } from '@supabase/supabase-js';
+import { DB_RPCS } from '@/config/dbTables';
+import { supabase } from '@/lib/supabase';
+
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 24;
 
@@ -259,4 +263,286 @@ export const getMembershipTierVisuals = (
           'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
       };
   }
+};
+
+export type UsernameAvailabilityStatus =
+  | 'idle'
+  | 'invalid'
+  | 'checking'
+  | 'available'
+  | 'current'
+  | 'taken'
+  | 'reserved'
+  | 'error';
+
+export interface UsernameAvailabilityCheckResult {
+  status: Exclude<UsernameAvailabilityStatus, 'idle' | 'checking'>;
+  available: boolean;
+  isCurrent: boolean;
+  normalized: string;
+  message: string;
+  retried: boolean;
+}
+
+export const GOOGLE_USERNAME_CLAIM_CUTOFF_ISO = '2026-11-28T18:00:00Z';
+const OAUTH_USERNAME_CONFIRMED_PREFIX = 'mindflow_oauth_username_confirmed_';
+
+export const getOAuthUsernameConfirmedStorageKey = (userId: string): string =>
+  `${OAUTH_USERNAME_CONFIRMED_PREFIX}${userId}`;
+
+export const markOAuthUsernameConfirmedLocally = (userId: string): void => {
+  if (!userId || typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(getOAuthUsernameConfirmedStorageKey(userId), 'true');
+  } catch {
+    // Ignore private browsing or storage quota errors
+  }
+};
+
+/**
+ * Determines whether an error from `check_username_available` is likely transient
+ * (network drop, timeout, or 5xx gateway error) and safe for a 1-shot retry.
+ */
+export const isTransientUsernameRpcError = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return true;
+  const anyErr = err as { status?: unknown; code?: unknown; message?: unknown; name?: unknown };
+  const status = typeof anyErr.status === 'number' ? anyErr.status : Number(anyErr.status);
+  if (Number.isFinite(status)) {
+    if (status === 401 || status === 403 || status === 400 || status === 404) return false;
+    if (status === 408 || status === 429 || status >= 500) return true;
+  }
+
+  const name = String(anyErr.name || '').toLowerCase();
+  if (name === 'aborterror') return false;
+
+  const message = `${String(anyErr.code || '')} ${String(anyErr.message || '')}`.toLowerCase();
+  if (
+    message.includes('unauthorized') ||
+    message.includes('forbidden') ||
+    message.includes('permission denied') ||
+    message.includes('jwt')
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const sleepWithSignal = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted || ms <= 0) {
+      resolve();
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+/**
+ * Checks username format locally, then queries `check_username_available` with a single
+ * automatic retry (`250ms` backoff) if a transient network/5xx drop occurs.
+ */
+export async function checkUsernameAvailability(
+  rawUsername: string,
+  options?: {
+    signal?: AbortSignal;
+    retryDelayMs?: number;
+    unavailableFallbackMessage?: string;
+  }
+): Promise<UsernameAvailabilityCheckResult> {
+  const formatCheck = validateUsernameFormat(rawUsername);
+  const clean = formatCheck.normalized;
+
+  if (!formatCheck.valid) {
+    return {
+      status: formatCheck.reason === 'reserved' ? 'reserved' : 'invalid',
+      available: false,
+      isCurrent: false,
+      normalized: clean,
+      message: formatCheck.message || 'Use 3–24 lowercase letters, numbers, underscores, or dots.',
+      retried: false,
+    };
+  }
+
+  if (typeof (supabase as any)?.rpc !== 'function') {
+    return {
+      status: 'available',
+      available: true,
+      isCurrent: false,
+      normalized: clean,
+      message: `@${clean} is available`,
+      retried: false,
+    };
+  }
+
+  const fallbackErrorMsg =
+    options?.unavailableFallbackMessage || 'Could not check availability right now.';
+  const retryDelayMs = options?.retryDelayMs ?? 250;
+
+  let retried = false;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (options?.signal?.aborted) {
+      return {
+        status: 'error',
+        available: false,
+        isCurrent: false,
+        normalized: clean,
+        message: fallbackErrorMsg,
+        retried,
+      };
+    }
+
+    try {
+      const { data, error: rpcError } = await supabase.rpc(DB_RPCS.CHECK_USERNAME_AVAILABLE, {
+        p_username: clean,
+      });
+
+      if (rpcError) {
+        if (attempt === 0 && isTransientUsernameRpcError(rpcError) && !options?.signal?.aborted) {
+          retried = true;
+          await sleepWithSignal(retryDelayMs, options?.signal);
+          continue;
+        }
+        return {
+          status: 'error',
+          available: false,
+          isCurrent: false,
+          normalized: clean,
+          message: fallbackErrorMsg,
+          retried,
+        };
+      }
+
+      const result = data as {
+        available?: boolean;
+        reason?: string | null;
+        is_current?: boolean;
+      } | null;
+
+      if (result?.is_current) {
+        return {
+          status: 'current',
+          available: true,
+          isCurrent: true,
+          normalized: clean,
+          message: 'This is your current username.',
+          retried,
+        };
+      }
+      if (result?.available) {
+        return {
+          status: 'available',
+          available: true,
+          isCurrent: false,
+          normalized: clean,
+          message: `@${clean} is available`,
+          retried,
+        };
+      }
+      if (result?.reason === 'reserved') {
+        return {
+          status: 'reserved',
+          available: false,
+          isCurrent: false,
+          normalized: clean,
+          message: 'This username is reserved. Please pick another.',
+          retried,
+        };
+      }
+      if (result?.reason === 'taken') {
+        return {
+          status: 'taken',
+          available: false,
+          isCurrent: false,
+          normalized: clean,
+          message: `@${clean} is already taken.`,
+          retried,
+        };
+      }
+
+      return {
+        status: 'invalid',
+        available: false,
+        isCurrent: false,
+        normalized: clean,
+        message: 'Use 3–24 lowercase letters, numbers, underscores, or dots.',
+        retried,
+      };
+    } catch (err) {
+      if (attempt === 0 && isTransientUsernameRpcError(err) && !options?.signal?.aborted) {
+        retried = true;
+        await sleepWithSignal(retryDelayMs, options?.signal);
+        continue;
+      }
+      return {
+        status: 'error',
+        available: false,
+        isCurrent: false,
+        normalized: clean,
+        message: fallbackErrorMsg,
+        retried,
+      };
+    }
+  }
+
+  return {
+    status: 'error',
+    available: false,
+    isCurrent: false,
+    normalized: clean,
+    message: fallbackErrorMsg,
+    retried,
+  };
+}
+
+/**
+ * Returns true only for newly created Google OAuth accounts that have not yet reviewed/claimed
+ * their initial auto-generated `@username`. Legacy accounts and email-signup users are excluded.
+ */
+export const shouldPromptGoogleUsernameClaim = (
+  user: User | null | undefined,
+  profile: { username?: string | null } | null | undefined,
+  pathname = ''
+): boolean => {
+  if (!user?.id || !profile?.username) return false;
+  if (pathname.includes('/reset-password')) return false;
+
+  const provider = String(user.app_metadata?.provider || '').toLowerCase();
+  const hasGoogleIdentity =
+    Array.isArray(user.identities) &&
+    user.identities.some((ident) => String(ident?.provider || '').toLowerCase() === 'google');
+
+  if (provider !== 'google' && !hasGoogleIdentity) return false;
+
+  const metadata = (user.user_metadata || {}) as Record<string, unknown>;
+  if (metadata.username_confirmed === true) return false;
+  if (typeof metadata.username === 'string' && metadata.username.trim().length >= USERNAME_MIN_LENGTH) {
+    return false;
+  }
+
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      window.localStorage?.getItem(getOAuthUsernameConfirmedStorageKey(user.id)) === 'true'
+    ) {
+      return false;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  const createdAtMs = Date.parse(String(user.created_at || ''));
+  const cutoffMs = Date.parse(GOOGLE_USERNAME_CLAIM_CUTOFF_ISO);
+  if (!Number.isFinite(createdAtMs) || createdAtMs < cutoffMs) {
+    return false;
+  }
+
+  return true;
 };
