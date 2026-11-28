@@ -565,12 +565,80 @@ export const fetchTestSeries = async (
     return rows;
 };
 
+export const SERIES_COVER_CLOUDINARY_FOLDER = 'mindflow/mock-series' as const;
+export const SERIES_COVER_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+export const SERIES_COVER_ALLOWED_MIME_TYPES = new Set([
+    'image/webp',
+    'image/jpeg',
+    'image/png',
+]);
+const SERIES_COVER_ALLOWED_EXTENSIONS = /\.(webp|jpe?g|png)$/i;
+
+/**
+ * Validates a Mock Test Series cover image file before Cloudinary upload.
+ * Enforces <= 2 MB and .webp / .jpg / .jpeg / .png formats.
+ */
+export const validateSeriesCoverFile = (file: File | null | undefined): string | null => {
+    if (!file) return 'Please choose an image file.';
+    const mimeOk = file.type ? SERIES_COVER_ALLOWED_MIME_TYPES.has(file.type.toLowerCase()) : false;
+    const extOk = SERIES_COVER_ALLOWED_EXTENSIONS.test(file.name || '');
+    if (!mimeOk && !extOk) {
+        return 'Only WebP, JPG, and PNG images are supported.';
+    }
+    if (file.type && !mimeOk) {
+        return 'Only WebP, JPG, and PNG images are supported.';
+    }
+    if (file.size > SERIES_COVER_MAX_BYTES) {
+        return 'Cover image must be 2 MB or smaller (recommended 1280×720 16:9).';
+    }
+    return null;
+};
+
+/**
+ * Injects Cloudinary `f_auto,q_auto,w_800` optimization into `res.cloudinary.com`
+ * delivery URLs without duplicating existing transformations.
+ */
+export const optimizeSeriesCoverUrl = (rawUrl: string): string => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            return '';
+        }
+        if (parsed.hostname.endsWith('res.cloudinary.com')) {
+            const uploadMarker = '/upload/';
+            const idx = parsed.pathname.indexOf(uploadMarker);
+            if (idx !== -1) {
+                const afterUpload = parsed.pathname.slice(idx + uploadMarker.length);
+                if (!afterUpload.startsWith('f_auto,q_auto,w_800/')) {
+                    parsed.pathname = `${parsed.pathname.slice(0, idx + uploadMarker.length)}f_auto,q_auto,w_800/${afterUpload}`;
+                }
+            }
+        }
+        return parsed.toString();
+    } catch {
+        return '';
+    }
+};
+
+export const sanitizeSeriesThumbnailUrl = (raw: unknown): string | null => {
+    if (raw === null || raw === undefined) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+    const optimized = optimizeSeriesCoverUrl(trimmed);
+    if (!optimized) {
+        throw new Error('Cover image URL must be a valid HTTP(S) image URL.');
+    }
+    return optimized;
+};
+
 export const createTestSeries = async (payload: {
     category_id: string;
     name: string;
     slug: string;
     description?: string;
-    thumbnail_url?: string;
+    thumbnail_url?: string | null;
     series_type?: 'MOCK' | 'PYQ';
     is_premium?: boolean;
     is_published?: boolean;
@@ -582,9 +650,13 @@ export const createTestSeries = async (payload: {
     target_route?: string | null;
     included_series_ids?: string[];
 }) => {
-    const { included_series_ids, target_route, ...seriesPayload } = payload;
+    const { included_series_ids, target_route, thumbnail_url, ...seriesPayload } = payload;
     const courseType = seriesPayload.course_type ?? 'mock_series';
     const dbInsertPayload: Record<string, any> = { ...seriesPayload };
+
+    if (thumbnail_url !== undefined) {
+        dbInsertPayload.thumbnail_url = sanitizeSeriesThumbnailUrl(thumbnail_url);
+    }
 
     if (courseType === 'video' || courseType === 'pdf') {
         dbInsertPayload.target_route = validateAndNormalizeTargetRoute(target_route);
@@ -614,9 +686,14 @@ export const createTestSeries = async (payload: {
 };
 
 export const updateTestSeries = async (id: string, payload: any) => {
-    const { included_series_ids, target_route, ...seriesPayload } = payload ?? {};
+    const { included_series_ids, target_route, thumbnail_url, ...seriesPayload } = payload ?? {};
     const dbUpdatePayload: Record<string, any> = { ...seriesPayload };
     const hasTargetRoute = Object.prototype.hasOwnProperty.call(payload ?? {}, 'target_route');
+    const hasThumbnailUrl = Object.prototype.hasOwnProperty.call(payload ?? {}, 'thumbnail_url');
+
+    if (hasThumbnailUrl) {
+        dbUpdatePayload.thumbnail_url = sanitizeSeriesThumbnailUrl(thumbnail_url);
+    }
 
     if (
         seriesPayload.course_type === 'mock_series' ||

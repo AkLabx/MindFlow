@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '../../../../utils/cn';
 import { triggerHaptic } from '@/lib/haptics';
@@ -90,6 +91,7 @@ export const CollapsibleFilterRow: React.FC<CollapsibleFilterRowProps> = React.m
     const reactId = useId();
     const panelId = `filter-row-panel-${id}-${reactId}`;
     const accent = ROW_ACCENT_STYLES[colorTheme];
+    const prefersReducedMotion = useReducedMotion();
 
     return (
       <div className="min-w-0" data-filter-row={id}>
@@ -165,14 +167,21 @@ export const CollapsibleFilterRow: React.FC<CollapsibleFilterRowProps> = React.m
           </div>
         </button>
 
-        {/* Lazy-mounted body: zero DOM nodes while collapsed */}
+        {/* Lazy-mounted body: zero DOM nodes while collapsed, smooth reduced-motion-safe reveal on unfold */}
         {!isActionRow && isOpen && (
-          <div
+          <motion.div
             id={panelId}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+            }
             className="px-3.5 sm:px-4 pb-3.5 pt-2.5 bg-slate-50/60 dark:bg-slate-950/35 border-t border-slate-100 dark:border-slate-800/70 space-y-3 min-w-0"
           >
             {children}
-          </div>
+          </motion.div>
         )}
       </div>
     );

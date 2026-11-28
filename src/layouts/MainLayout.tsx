@@ -72,7 +72,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const isHeaderHiddenRoute = [
     '/todays-plan',
     '/daily-mission',
+    '/mcqs',
     '/mcqs/uploadcustomquiz',
+    '/notification',
+    '/notifications',
     '/quiz/config',
     '/vocab/synonyms/config',
     '/vocab/idioms/config',

@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.6] - 28 November 2026, 11:30 PM IST
+
+**Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.6` (`Step 5F`) reserving Exam Blueprints (God-Mode) strictly for Admin users everywhere, upgrading `/mcqs` and `/notifications` to sticky `<DedicatedPageHeader>` shells with inside-border card popovers and safe link validation, adding progressive Subject $\rightarrow$ Topic $\rightarrow$ Sub-Topic auto-unfold in `/quiz/config`, and adding Cloudinary Mock Test Series cover image uploads with graceful gradient fallback.
+
+### ✨ Features Added
+- **Custom Quiz Studio (`/mcqs`) & Notifications (`/notifications`, `/notification`) Dedicated Headers (`MainLayout.tsx`, `McqsQuizHomePage.tsx`, `NotificationsPage.tsx`):**
+  - Suppressed the global header on `/mcqs`, `/notification`, and `/notifications` and mounted native sticky `<DedicatedPageHeader>` shells (including a `>=44x44px` `Mark all read` action and `min-h-[100dvh]` `overflow-x-clip` container on `NotificationsPage`).
+  - Renamed `"Created Custom Quizzes"` $\rightarrow$ `"Saved Quizzes"` and refactored studio cards into bordered flex containers housing each card's `<InfoHintPopover>` cleanly inside the card border (`0` nested `<button>` violations).
+- **Progressive Filter Auto-Unfold (`QuizConfig.tsx`, `CollapsibleFilterRow.tsx`):**
+  - Selecting a Subject automatically unfolds Topic while keeping Subject open, and selecting a Topic automatically unfolds Sub-Topic while keeping Topic open (across both Desktop and `<768px` Mobile), with compositor-only `useReducedMotion()`-safe reveal animation.
+- **Mock Test Series Cover Image Upload (`SeriesDrawer.tsx`, `adminTestSeriesApi.ts`, `BrandedThumbnail.tsx`):**
+  - Integrated `uploadMediaToCloudinary` (`folder: 'mindflow/mock-series'`), `<=2MB` & `.webp/.jpg/.png` validation, `16:9` `1280×720 px` Admin Image Guide, idempotent `f_auto,q_auto,w_800` Cloudinary URL optimization, live 16:9 preview + Upload/Replace/Remove controls, and `onError` gradient fallback in `BrandedThumbnail`.
+
+### 🔒 Security & Architecture
+- **Admin-Only Exam Blueprints (God-Mode) (`McqsQuizHomePage.tsx`, `QuizConfig.tsx`, `AppRoutes.tsx`):**
+  - Hidden `Exam Blueprints (God-Mode)` on `/mcqs` for non-admins, coerced non-admin `initialMode === 'god'` to `'learning'` in `QuizConfig`, guarded `/quiz/session/god/:quizId` via `NavigationManager(RouteAccessType.ADMIN)`, and gated `<GodQuizResult>` + restart mode on `isAdmin`.
+- **Safe Notification Link Validation (`NotificationsPage.tsx`):**
+  - Added `resolveSafeNotificationLink()` validating internal relative paths (leading `/` only, rejecting `//`, `/\`, `javascript:`, `data:`, and control characters) and valid `http(s):` URLs before navigation.
+- **Verification & Manifests:** Passed `tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`51/51` files / `363/363` tests), `vite build` (`5509` modules, `216` PWA entries / `7305.96 KiB`), `playwright test --workers=1` (`2/2`), and Desktop (`1280x800`) + Mobile (`390x844`) Chrome DevTools MCP (`0` console errors, `0px` horizontal overflow). Bumped `package.json` (`1.0.385.6`) and `android/app/build.gradle` (`versionCode 18`, `versionName "1.18"`).
+
 ## [v1.0.385.5] - 28 November 2026, 09:18 PM IST
 
 **Executive Summary:** Overhauled MindFlow's Custom Quiz Builder (`/quiz/config`) with a 5-group semantic color hierarchy, responsive smart collapsible rows (`1A`), a permutation-safe `<4ms` filter engine fixing `Clear All` and multi-subject pruning bugs, an offline local Tag & Keyword Search sheet (`3A`), and a 2-row `"All Available"` bottom bar (`2A`) launching a clean Learning vs Mock mode sheet.

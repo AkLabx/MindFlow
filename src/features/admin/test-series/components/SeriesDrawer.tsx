@@ -1,9 +1,16 @@
-import { Crown, Search, Layers, Route } from 'lucide-react';
-import React, { useState, useEffect, useMemo } from 'react';
+import { Crown, Search, Layers, Route, Upload, Trash2, Image as ImageIcon, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RightDrawer } from './RightDrawer';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { normalizeIncludedSeriesIds } from '@/features/mock-tests/api/mockTestsApi';
-import { fetchTestSeries } from '../api/adminTestSeriesApi';
+import { BrandedThumbnail } from '@/features/mock-tests/components/BrandedThumbnail';
+import { uploadMediaToCloudinary } from '@/services/mediaUploadService';
+import {
+    fetchTestSeries,
+    optimizeSeriesCoverUrl,
+    validateSeriesCoverFile,
+    SERIES_COVER_CLOUDINARY_FOLDER,
+} from '../api/adminTestSeriesApi';
 
 interface SeriesDrawerProps {
     isOpen: boolean;
@@ -19,6 +26,7 @@ interface SeriesFormState {
     name: string;
     slug: string;
     description: string;
+    thumbnail_url: string;
     series_type: 'MOCK' | 'PYQ';
     course_type: 'mock_series' | 'bundle' | 'video' | 'pdf';
     target_route: string;
@@ -36,6 +44,7 @@ const buildInitialSeriesForm = (series: any, categories: any[]): SeriesFormState
     name: series?.name || '',
     slug: series?.slug || '',
     description: series?.description || '',
+    thumbnail_url: typeof series?.thumbnail_url === 'string' ? series.thumbnail_url : '',
     series_type: series?.series_type === 'PYQ' ? 'PYQ' : 'MOCK',
     course_type:
         series?.course_type === 'bundle' ||
@@ -69,9 +78,24 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
     );
     const [loading, setLoading] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
+    const [coverUploadError, setCoverUploadError] = useState<string | null>(null);
+    const [uploadingCover, setUploadingCover] = useState(false);
+    const [coverUploadProgress, setCoverUploadProgress] = useState(0);
     const [bundleSearch, setBundleSearch] = useState('');
     const [fetchedSeries, setFetchedSeries] = useState<any[]>([]);
     const [loadingSeriesList, setLoadingSeriesList] = useState(false);
+
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const isMountedRef = useRef(true);
+    const uploadRequestIdRef = useRef(0);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+            uploadRequestIdRef.current += 1;
+        };
+    }, []);
 
     const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData);
 
@@ -86,10 +110,14 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
         prevSeriesIdRef.current = currentSeriesId;
 
         if (!isOpen || justOpened || switchedSeries) {
+            uploadRequestIdRef.current += 1;
             const data = buildInitialSeriesForm(series, categories);
             setInitialData(data);
             setFormData(data);
             setFormError(null);
+            setCoverUploadError(null);
+            setUploadingCover(false);
+            setCoverUploadProgress(0);
             setBundleSearch('');
         }
     }, [series, isOpen]);
@@ -166,9 +194,64 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
         }
     };
 
+    const handleCoverFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (!file) return;
+
+        setCoverUploadError(null);
+        const validationError = validateSeriesCoverFile(file);
+        if (validationError) {
+            setCoverUploadError(validationError);
+            return;
+        }
+
+        const requestId = ++uploadRequestIdRef.current;
+        setUploadingCover(true);
+        setCoverUploadProgress(0);
+
+        try {
+            const rawUrl = await uploadMediaToCloudinary({
+                file,
+                resourceType: 'image',
+                folder: SERIES_COVER_CLOUDINARY_FOLDER,
+                onProgress: (pct) => {
+                    if (isMountedRef.current && uploadRequestIdRef.current === requestId) {
+                        setCoverUploadProgress(pct);
+                    }
+                },
+            });
+
+            if (!isMountedRef.current || uploadRequestIdRef.current !== requestId) return;
+
+            const optimizedUrl = optimizeSeriesCoverUrl(rawUrl) || rawUrl;
+            setFormData((prev) => ({ ...prev, thumbnail_url: optimizedUrl }));
+        } catch (err: any) {
+            if (!isMountedRef.current || uploadRequestIdRef.current !== requestId) return;
+            setCoverUploadError(err?.message || 'Cover upload failed. Please try again.');
+        } finally {
+            if (isMountedRef.current && uploadRequestIdRef.current === requestId) {
+                setUploadingCover(false);
+            }
+        }
+    };
+
+    const handleRemoveCover = () => {
+        uploadRequestIdRef.current += 1;
+        setUploadingCover(false);
+        setCoverUploadProgress(0);
+        setCoverUploadError(null);
+        setFormData((prev) => ({ ...prev, thumbnail_url: '' }));
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setFormError(null);
+
+        if (uploadingCover) {
+            setFormError('Please wait for the cover image upload to finish.');
+            return;
+        }
 
         const parsedPrice = formData.is_premium
             ? Math.max(0, Math.round(Number(formData.price_inr || 0)))
@@ -197,6 +280,9 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
             return;
         }
 
+        const trimmedCover = formData.thumbnail_url.trim();
+        const normalizedCover = trimmedCover ? optimizeSeriesCoverUrl(trimmedCover) || trimmedCover : null;
+
         setLoading(true);
         try {
             await onSave({
@@ -204,6 +290,7 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                 name: formData.name,
                 slug: formData.slug,
                 description: formData.description,
+                thumbnail_url: normalizedCover,
                 series_type: formData.series_type,
                 course_type: formData.course_type,
                 target_route: isRouteTarget ? (trimmedRoute || null) : null,
@@ -242,10 +329,10 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                     <button
                         type="submit"
                         form="series-form"
-                        disabled={loading || !formData.name || !formData.slug || !formData.category_id}
+                        disabled={loading || uploadingCover || !formData.name || !formData.slug || !formData.category_id}
                         className="min-h-[44px] px-6 py-2.5 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 shadow-sm shadow-indigo-600/20 transition-all active:scale-95 touch-manipulation"
                     >
-                        {loading ? 'Saving...' : 'Save Series'}
+                        {loading ? 'Saving...' : uploadingCover ? 'Uploading...' : 'Save Series'}
                     </button>
                 </div>
             )}
@@ -309,6 +396,89 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                             placeholder="Overview of syllabus, pattern, and included tests..."
                             className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-indigo-500 outline-none transition-all dark:text-white resize-none"
                         />
+                    </div>
+
+                    {/* Cover Image Upload (Cloudinary) */}
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                                <ImageIcon className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden="true" />
+                                <label className="block text-sm font-semibold text-slate-800 dark:text-slate-200">
+                                    Series Cover Image
+                                </label>
+                                <InfoHintPopover
+                                    title="Series Cover Image"
+                                    purpose="Upload a custom 16:9 banner displayed on Mock Test Series cards and course detail headers."
+                                    studentVisibility="Automatically delivered via Cloudinary (f_auto,q_auto,w_800). Falls back to branded gradient if unset or offline."
+                                    example="1280×720 px WebP or JPG under 2 MB."
+                                    align="start"
+                                />
+                            </div>
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                                16:9 • 1280×720
+                            </span>
+                        </div>
+
+                        <BrandedThumbnail
+                            title={formData.name || 'Series Cover'}
+                            type="series"
+                            imageUrl={formData.thumbnail_url || null}
+                            className="w-full aspect-video rounded-xl border border-slate-200 dark:border-slate-700 shadow-xs"
+                        />
+
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                            <strong className="text-slate-700 dark:text-slate-300">Admin Image Guide:</strong> Recommended{' '}
+                            <span className="font-semibold">16:9 (1280×720 px)</span> • Formats:{' '}
+                            <code>.webp</code>, <code>.jpg</code>, <code>.png</code> • Max{' '}
+                            <span className="font-semibold">2 MB</span>. Auto-optimized via Cloudinary (<code>f_auto,q_auto,w_800</code>).
+                        </p>
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept=".webp,.jpg,.jpeg,.png,image/webp,image/jpeg,image/png"
+                            aria-label="Upload series cover image"
+                            onChange={handleCoverFileSelect}
+                            className="hidden"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                disabled={uploadingCover}
+                                onClick={() => fileInputRef.current?.click()}
+                                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 disabled:opacity-60 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                            >
+                                {uploadingCover ? (
+                                    <>
+                                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                                        <span>Uploading ({coverUploadProgress}%)</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Upload className="w-4 h-4" aria-hidden="true" />
+                                        <span>{formData.thumbnail_url ? 'Replace Cover' : 'Upload Cover Image'}</span>
+                                    </>
+                                )}
+                            </button>
+
+                            {formData.thumbnail_url && !uploadingCover && (
+                                <button
+                                    type="button"
+                                    onClick={handleRemoveCover}
+                                    className="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/70 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                >
+                                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                    <span>Remove Cover</span>
+                                </button>
+                            )}
+                        </div>
+
+                        {coverUploadError && (
+                            <p role="alert" className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                                {coverUploadError}
+                            </p>
+                        )}
                     </div>
 
                     <div>
