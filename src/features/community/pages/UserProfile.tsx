@@ -226,7 +226,11 @@ export const UserProfile: React.FC = () => {
                     {profile.full_name}
                     <PresenceDot userId={profile.id} />
                 </h1>
-                <p className="text-gray-600 text-sm mb-6">Joined {new Date(profile.created_at).toLocaleDateString()}</p>
+                {profile.created_at ? (
+                    <p className="text-gray-600 text-sm mb-6">Joined {new Date(profile.created_at).toLocaleDateString()}</p>
+                ) : (
+                    <p className="text-gray-600 text-sm mb-6">@{profile.username}</p>
+                )}
 
                 <div className="flex gap-8 mb-6 text-center">
                     <div>

@@ -1,5 +1,18 @@
 import { supabase } from '../../../lib/supabase';
+import { DB_TABLES } from '../../../config/dbTables';
 import { chatCacheService } from '../services/chatCacheService';
+
+const fetchChatParticipantProfileMap = async (userIds: string[]) => {
+  const uniqueIds = [...new Set(userIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return new Map<string, any>();
+
+  const { data: profiles } = await supabase
+    .from(DB_TABLES.USER.PUBLIC_PROFILES)
+    .select('id, username, full_name, avatar_url, last_seen')
+    .in('id', uniqueIds);
+
+  return new Map((profiles || []).map((p: any) => [p.id, p]));
+};
 
 export type ChatRoom = {
   id: string;
@@ -79,12 +92,7 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
       r.chat_participants.forEach((p: any) => participantUserIds.add(p.user_id))
     );
 
-    const { data: profiles } = await supabase
-      .from('profiles')
-      .select('id, username, full_name, avatar_url, last_seen')
-      .in('id', Array.from(participantUserIds));
-
-    const profileMap = new Map(profiles?.map((p) => [p.id, p]));
+    const profileMap = await fetchChatParticipantProfileMap(Array.from(participantUserIds));
 
     // 4. Fetch latest message snippet for each room
     const { data: latestMessages } = await supabase
@@ -168,12 +176,7 @@ export const fetchRoomById = async (roomId: string): Promise<ChatRoom | null> =>
     if (rError || !room) return null;
 
     const participantUserIds = (room.chat_participants || []).map((p: any) => p.user_id);
-    const { data: profiles } = await supabase
-      .from('profiles')
-      .select('id, username, full_name, avatar_url, last_seen')
-      .in('id', participantUserIds);
-
-    const profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
+    const profileMap = await fetchChatParticipantProfileMap(participantUserIds);
 
     return {
       id: room.id,

@@ -36,10 +36,11 @@ import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMappe
 import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
+  checkUsernameAvailability,
   normalizeUsernameInput,
   validateUsernameFormat,
 } from '../utils/usernameUtils';
-import { DB_RPCS } from '@/config/dbTables';
+import { DB_TABLES } from '@/config/dbTables';
 import { getCanonicalAvatarUrl } from '@/utils/avatar';
 import { triggerHaptic } from '@/lib/haptics';
 import { useNotificationStore } from '@/stores/useNotificationStore';
@@ -340,54 +341,23 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
       return;
     }
 
+    const controller = new AbortController();
     const seq = ++usernameSeqRef.current;
     setUsernameCheckState('checking');
     setUsernameCheckMsg('Checking availability...');
 
     const timer = window.setTimeout(async () => {
-      try {
-        if (typeof (supabase as any)?.rpc !== 'function') {
-          if (seq === usernameSeqRef.current) {
-            setUsernameCheckState('available');
-            setUsernameCheckMsg(`@${clean} is available`);
-          }
-          return;
-        }
-        const { data, error: rpcErr } = await supabase.rpc(DB_RPCS.CHECK_USERNAME_AVAILABLE, {
-          p_username: clean,
-        });
-        if (seq !== usernameSeqRef.current) return;
-        if (rpcErr) {
-          setUsernameCheckState('error');
-          setUsernameCheckMsg('Could not verify availability right now.');
-          return;
-        }
-        const result = data as { available?: boolean; reason?: string | null; is_current?: boolean } | null;
-        if (result?.is_current) {
-          setUsernameCheckState('current');
-          setUsernameCheckMsg('This is your current username.');
-        } else if (result?.available) {
-          setUsernameCheckState('available');
-          setUsernameCheckMsg(`@${clean} is available`);
-        } else if (result?.reason === 'reserved') {
-          setUsernameCheckState('reserved');
-          setUsernameCheckMsg('This username is reserved. Please pick another.');
-        } else if (result?.reason === 'taken') {
-          setUsernameCheckState('taken');
-          setUsernameCheckMsg(`@${clean} is already taken.`);
-        } else {
-          setUsernameCheckState('invalid');
-          setUsernameCheckMsg('Use 3–24 lowercase letters, numbers, underscores, or dots.');
-        }
-      } catch {
-        if (seq === usernameSeqRef.current) {
-          setUsernameCheckState('error');
-          setUsernameCheckMsg('Could not verify availability right now.');
-        }
-      }
+      const result = await checkUsernameAvailability(clean, {
+        signal: controller.signal,
+        unavailableFallbackMessage: 'Could not verify availability right now.',
+      });
+      if (controller.signal.aborted || seq !== usernameSeqRef.current) return;
+      setUsernameCheckState(result.status);
+      setUsernameCheckMsg(result.message);
     }, 350);
 
     return () => {
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [usernameDraft, isEditingUsername, profile?.username]);
@@ -425,7 +395,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
     setSavingUsername(true);
     try {
       const { error: updateErr } = await supabase
-        .from('profiles')
+        .from(DB_TABLES.USER.PROFILES)
         .update({ username: clean })
         .eq('id', user.id);
 

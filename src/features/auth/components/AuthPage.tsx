@@ -38,6 +38,8 @@ import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMappe
 import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
+  type UsernameAvailabilityStatus,
+  checkUsernameAvailability,
   isLikelyEmailIdentifier,
   maskEmailAddress,
   normalizeUsernameInput,
@@ -112,15 +114,6 @@ interface ResolvedLoginIdentity {
   hasPassword: boolean;
   hasGoogle: boolean;
 }
-
-type UsernameAvailabilityStatus =
-  | 'idle'
-  | 'invalid'
-  | 'checking'
-  | 'available'
-  | 'taken'
-  | 'reserved'
-  | 'error';
 
 interface ReadOnlyEmailFieldProps {
   email: string;
@@ -324,51 +317,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
       return;
     }
 
+    const controller = new AbortController();
     const seq = ++usernameCheckSeqRef.current;
     setUsernameStatus('checking');
     setUsernameStatusMessage('Checking availability...');
 
     const timer = window.setTimeout(async () => {
-      try {
-        if (typeof (supabase as any)?.rpc !== 'function') {
-          if (seq === usernameCheckSeqRef.current) {
-            setUsernameStatus('available');
-            setUsernameStatusMessage(`@${clean} is available`);
-          }
-          return;
-        }
-        const { data, error: rpcError } = await supabase.rpc(DB_RPCS.CHECK_USERNAME_AVAILABLE, {
-          p_username: clean,
-        });
-        if (seq !== usernameCheckSeqRef.current) return;
-        if (rpcError) {
-          setUsernameStatus('error');
-          setUsernameStatusMessage('Could not check availability right now.');
-          return;
-        }
-        const result = data as { available?: boolean; reason?: string | null } | null;
-        if (result?.available) {
-          setUsernameStatus('available');
-          setUsernameStatusMessage(`@${clean} is available`);
-        } else if (result?.reason === 'reserved') {
-          setUsernameStatus('reserved');
-          setUsernameStatusMessage('This username is reserved. Please pick another.');
-        } else if (result?.reason === 'taken') {
-          setUsernameStatus('taken');
-          setUsernameStatusMessage(`@${clean} is already taken.`);
-        } else {
-          setUsernameStatus('invalid');
-          setUsernameStatusMessage('Use 3–24 lowercase letters, numbers, underscores, or dots.');
-        }
-      } catch {
-        if (seq === usernameCheckSeqRef.current) {
-          setUsernameStatus('error');
-          setUsernameStatusMessage('Could not check availability right now.');
-        }
-      }
+      const result = await checkUsernameAvailability(clean, {
+        signal: controller.signal,
+        unavailableFallbackMessage: 'Could not check availability right now.',
+      });
+      if (controller.signal.aborted || seq !== usernameCheckSeqRef.current) return;
+      setUsernameStatus(result.status === 'current' ? 'available' : result.status);
+      setUsernameStatusMessage(result.message);
     }, 350);
 
     return () => {
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [signupUsername, usernameTouched, view]);
@@ -849,20 +814,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
     try {
       // Authoritative pre-flight uniqueness check if not already confirmed available
-      if (usernameStatus !== 'available' && typeof (supabase as any)?.rpc === 'function') {
-        const { data: availData, error: availErr } = await supabase.rpc(
-          DB_RPCS.CHECK_USERNAME_AVAILABLE,
-          { p_username: cleanUsername }
-        );
-        if (!availErr && availData && (availData as any).available === false) {
-          const reason = (availData as any).reason;
+      if (usernameStatus !== 'available') {
+        const availResult = await checkUsernameAvailability(cleanUsername, {
+          unavailableFallbackMessage: 'Could not check availability right now.',
+        });
+        if (!availResult.available && availResult.status !== 'error') {
           const msg =
-            reason === 'reserved'
-              ? 'This username is reserved. Please pick another.'
-              : reason === 'taken'
+            availResult.status === 'taken'
               ? `@${cleanUsername} is already taken. Please choose another username.`
-              : 'Use 3–24 lowercase letters, numbers, underscores, or dots.';
-          setUsernameStatus(reason === 'reserved' ? 'reserved' : reason === 'taken' ? 'taken' : 'invalid');
+              : availResult.message;
+          setUsernameStatus(availResult.status);
           setUsernameStatusMessage(msg);
           setError(msg);
           triggerHaptic('error');
@@ -881,6 +842,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
             full_name: cleanName,
             display_name: cleanName,
             username: cleanUsername,
+            username_confirmed: true,
             terms_accepted_version: CURRENT_TERMS_VERSION,
             terms_accepted_at: new Date().toISOString(),
             age_confirmed: CURRENT_AGE_ATTESTATION,
@@ -2433,20 +2395,44 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                             </span>
                           </div>
                           {usernameStatusMessage && (
-                            <p
-                              id="signup-username-status"
-                              data-testid="signup-username-status"
-                              aria-live="polite"
-                              className={`mt-1 text-xs font-medium ${
-                                usernameStatus === 'available'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : usernameStatus === 'checking'
-                                  ? 'text-slate-500 dark:text-slate-400'
-                                  : 'text-rose-600 dark:text-rose-400'
-                              }`}
-                            >
-                              {usernameStatusMessage}
-                            </p>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <p
+                                id="signup-username-status"
+                                data-testid="signup-username-status"
+                                role={usernameStatus === 'error' ? 'alert' : 'status'}
+                                aria-live="polite"
+                                className={`text-xs font-medium ${
+                                  usernameStatus === 'available'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : usernameStatus === 'checking'
+                                    ? 'text-slate-500 dark:text-slate-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                              >
+                                {usernameStatusMessage}
+                              </p>
+                              {usernameStatus === 'error' && (
+                                <button
+                                  type="button"
+                                  data-testid="signup-username-retry"
+                                  onClick={async () => {
+                                    const clean = normalizeUsernameInput(signupUsername);
+                                    const seq = ++usernameCheckSeqRef.current;
+                                    setUsernameStatus('checking');
+                                    setUsernameStatusMessage('Checking availability...');
+                                    const res = await checkUsernameAvailability(clean, {
+                                      unavailableFallbackMessage: 'Could not check availability right now.',
+                                    });
+                                    if (seq !== usernameCheckSeqRef.current) return;
+                                    setUsernameStatus(res.status === 'current' ? 'available' : res.status);
+                                    setUsernameStatusMessage(res.message);
+                                  }}
+                                  className="min-h-[44px] px-2.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 shrink-0 cursor-pointer"
+                                >
+                                  Retry
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
 
@@ -2575,47 +2561,56 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                         </div>
 
                         {/* DPDP Act 2023 Statutory Minor / Learner Consent Clause */}
-                        <div className="flex items-start gap-2.5 pt-0.5">
-                          <input
-                            id="terms-consent"
-                            type="checkbox"
-                            checked={agreedToTerms}
-                            onChange={(e) => {
-                              triggerHaptic('light');
-                              setAgreedToTerms(e.target.checked);
-                              if (error) setError(null);
-                            }}
-                            className="mt-1 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0 accent-indigo-600"
-                          />
-                          <label htmlFor="terms-consent" className="text-xs text-slate-600 dark:text-slate-300 leading-normal select-none">
-                            I confirm I am 18+, or have parental/guardian consent if under 18, and agree to the{' '}
+                        <div className="pt-0.5 space-y-1">
+                          <label
+                            htmlFor="terms-consent"
+                            data-testid="terms-consent-target"
+                            className="flex items-start gap-2.5 min-h-[44px] py-1.5 cursor-pointer select-none"
+                          >
+                            <span className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] shrink-0 mt-0.5">
+                              <input
+                                id="terms-consent"
+                                type="checkbox"
+                                checked={agreedToTerms}
+                                onChange={(e) => {
+                                  triggerHaptic('light');
+                                  setAgreedToTerms(e.target.checked);
+                                  if (error) setError(null);
+                                }}
+                                className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0 accent-indigo-600"
+                              />
+                            </span>
+                            <span className="text-xs text-slate-600 dark:text-slate-300 leading-normal">
+                              I confirm I am 18+, or have parental/guardian consent if under 18, and agree to the MindFlow Terms of Service and Privacy Policy.
+                            </span>
+                          </label>
+                          <div
+                            data-testid="signup-legal-links"
+                            className="flex flex-wrap items-center gap-2 pl-8"
+                          >
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
+                              data-testid="signup-terms-link"
+                              onClick={() => {
                                 triggerHaptic('light');
                                 setLegalModalType('terms');
                               }}
-                              className="text-indigo-600 dark:text-indigo-400 underline font-medium hover:text-indigo-700 active:opacity-75"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-700 active:scale-95 transition-all cursor-pointer"
                             >
                               Terms of Service
                             </button>
-                            {' '}and{' '}
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
+                              data-testid="signup-privacy-link"
+                              onClick={() => {
                                 triggerHaptic('light');
                                 setLegalModalType('privacy');
                               }}
-                              className="text-indigo-600 dark:text-indigo-400 underline font-medium hover:text-indigo-700 active:opacity-75"
+                              className="min-h-[44px] min-w-[44px] inline-flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-700 active:scale-95 transition-all cursor-pointer"
                             >
                               Privacy Policy
                             </button>
-                            .
-                          </label>
+                          </div>
                         </div>
 
                         {/* Error & Success Alerts */}

@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CommentThread } from '../components/CommentThread';
 import { supabase } from '../../../lib/supabase';
-import { fetchComments, toggleLikePost, toggleLikeComment, createComment, Post } from '../api/communityApi';
+import { fetchComments, fetchPublicProfileMap, toggleLikePost, toggleLikeComment, createComment, Post } from '../api/communityApi';
 import { useAuth } from '../../auth/context/AuthContext';
 import { Heart, MessageCircle, Share2, ArrowLeft, Send, Loader2 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
@@ -50,21 +50,22 @@ export const PostPage: React.FC = () => {
       try {
         const { data, error } = await supabase
           .from('posts')
-          .select(`*, profiles:user_id(id, full_name, username, avatar_url)`)
+          .select('*')
           .eq('id', id)
           .maybeSingle();
         if (error) throw error;
         if (!data) return null;
 
-      const [likesReq, commentsReq, myLikesReq] = await Promise.all([
+      const [likesReq, commentsReq, myLikesReq, profileMap] = await Promise.all([
         supabase.from('post_likes').select('post_id', { count: 'exact' }).eq('post_id', id),
         supabase.from('post_comments').select('post_id', { count: 'exact' }).eq('post_id', id),
-        user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).eq('post_id', id).maybeSingle() : Promise.resolve({ data: null })
+        user ? supabase.from('post_likes').select('post_id').eq('user_id', user.id).eq('post_id', id).maybeSingle() : Promise.resolve({ data: null }),
+        fetchPublicProfileMap([data.user_id])
       ]);
 
         return {
           ...data,
-          profiles: Array.isArray(data.profiles) ? data.profiles[0] : data.profiles,
+          profiles: profileMap.get(data.user_id),
           likes_count: likesReq.count || 0,
           comments_count: commentsReq.count || 0,
           is_liked_by_me: !!myLikesReq.data

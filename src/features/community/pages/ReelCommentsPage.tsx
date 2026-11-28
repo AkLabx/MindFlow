@@ -3,7 +3,7 @@ import { getCanonicalAvatarUrl } from '../../../utils/avatar';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
-import { fetchReelComments, toggleLikeReel, createReelComment, Reel } from '../api/communityApi';
+import { fetchPublicProfileMap, fetchReelComments, toggleLikeReel, createReelComment, Reel } from '../api/communityApi';
 import { useAuth } from '../../auth/context/AuthContext';
 import { Heart, ArrowLeft, Send, Loader2, MessageCircle } from 'lucide-react';
 import { cn } from '../../../utils/cn';
@@ -29,21 +29,22 @@ export const ReelCommentsPage: React.FC = () => {
       try {
         const { data, error } = await supabase
           .from('reels')
-          .select(`*, profiles:user_id(id, full_name, username, avatar_url)`)
+          .select('*')
           .eq('id', id)
           .maybeSingle();
         if (error) throw error;
         if (!data) return null;
 
-      const [likesReq, commentsReq, myLikesReq] = await Promise.all([
+      const [likesReq, commentsReq, myLikesReq, profileMap] = await Promise.all([
         supabase.from('reel_likes').select('reel_id', { count: 'exact' }).eq('reel_id', id),
         supabase.from('reel_comments').select('reel_id', { count: 'exact' }).eq('reel_id', id),
-        user ? supabase.from('reel_likes').select('reel_id').eq('user_id', user.id).eq('reel_id', id).maybeSingle() : Promise.resolve({ data: null })
+        user ? supabase.from('reel_likes').select('reel_id').eq('user_id', user.id).eq('reel_id', id).maybeSingle() : Promise.resolve({ data: null }),
+        fetchPublicProfileMap([data.user_id])
       ]);
 
         return {
           ...data,
-          profiles: Array.isArray(data.profiles) ? data.profiles[0] : data.profiles,
+          profiles: profileMap.get(data.user_id),
           likes_count: likesReq.count || 0,
           comments_count: commentsReq.count || 0,
           is_liked_by_me: !!myLikesReq.data

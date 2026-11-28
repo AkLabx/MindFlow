@@ -13,6 +13,8 @@ import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useRecoveryStore } from '../../../stores/useRecoveryStore';
 import type { AppRole } from '../../../config/permissions';
 import { AuthPolicy } from '../../../lib/navigation/policies/AuthPolicy';
+import { GoogleUsernameClaimDialog } from '../components/GoogleUsernameClaimDialog';
+import { shouldPromptGoogleUsernameClaim } from '../utils/usernameUtils';
 
 
 /**
@@ -177,6 +179,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const [isAuthTransitioning, setIsAuthTransitioning] = useState(false);
   const [sessionConflict, setSessionConflict] = useState(false);
+  const [oauthUsernameDismissedForId, setOauthUsernameDismissedForId] = useState<string | null>(null);
   const lastSyncedUserId = useRef<string | null>(null);
   const staleStudentIdHealAttemptedRef = useRef<Set<string>>(new Set());
   const queryClient = useQueryClient();
@@ -751,11 +754,15 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     if (data) {
       applyCanonicalProfile(data);
 
-      // Globally invalidate React Query caches related to avatars/profiles
+      // Globally invalidate React Query caches related to avatars/profiles/usernames
       queryClient.invalidateQueries({ queryKey: ['profile'] });
+      queryClient.invalidateQueries({ queryKey: ['settings-profile', currentUserId] });
       queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+      queryClient.invalidateQueries({ queryKey: ['user-posts'] });
       queryClient.invalidateQueries({ queryKey: ['current-user-profile'] });
       queryClient.invalidateQueries({ queryKey: ['community-posts'] });
+      queryClient.invalidateQueries({ queryKey: ['community-comments'] });
+      queryClient.invalidateQueries({ queryKey: ['community-search'] });
       queryClient.invalidateQueries({ queryKey: ['community-reels'] });
       queryClient.invalidateQueries({ queryKey: ['chat-rooms'] });
       queryClient.invalidateQueries({ queryKey: ['my-username'] });
@@ -767,6 +774,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const isModerator = AuthPolicy.hasRequiredRole(user, roles, 'moderator');
   const isContentCreator = AuthPolicy.hasRequiredRole(user, roles, 'content_creator');
   const hasRole = (required: AppRole | AppRole[]) => AuthPolicy.hasRequiredRole(user, roles, required);
+
+  const currentPath =
+    typeof window !== 'undefined' ? `${window.location.pathname}${window.location.hash}` : '';
+  const showGoogleUsernameClaim =
+    !loading &&
+    !isAuthTransitioning &&
+    !sessionConflict &&
+    !!user &&
+    oauthUsernameDismissedForId !== user.id &&
+    shouldPromptGoogleUsernameClaim(user, profile, currentPath);
 
   const value = {
     profileStatus,
@@ -791,6 +808,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   return (
     <AuthContext.Provider value={value}>
       {children}
+
+      {!sessionConflict && (
+        <GoogleUsernameClaimDialog
+          isOpen={showGoogleUsernameClaim}
+          user={user}
+          profile={profile}
+          onConfirmed={() => setOauthUsernameDismissedForId(user?.id ?? null)}
+          refreshUser={refreshUser}
+          refreshProfile={refreshProfile}
+        />
+      )}
 
       <NativeDialog
         isOpen={!!sessionConflict}
