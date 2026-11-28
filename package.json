@@ -1,7 +1,7 @@
 {
   "name": "mindflow-quiz",
   "private": true,
-  "version": "1.0.385.5",
+  "version": "1.0.385.6",
   "type": "module",
   "scripts": {
     "dev": "vite",

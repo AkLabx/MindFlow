@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, Layers, CheckSquare } from 'lucide-react';
 
 interface BrandedThumbnailProps {
@@ -9,10 +9,24 @@ interface BrandedThumbnailProps {
 }
 
 export const BrandedThumbnail: React.FC<BrandedThumbnailProps> = ({ title, type, imageUrl, className = "" }) => {
-    if (imageUrl) {
+    const normalizedImageUrl = typeof imageUrl === 'string' ? imageUrl.trim() : '';
+    const [imageFailed, setImageFailed] = useState(false);
+
+    useEffect(() => {
+        setImageFailed(false);
+    }, [normalizedImageUrl]);
+
+    if (normalizedImageUrl && !imageFailed) {
         return (
             <div className={`overflow-hidden relative bg-slate-100 dark:bg-slate-800 ${className}`}>
-                <img src={imageUrl} alt={title} className="w-full h-full object-cover" loading="lazy" />
+                <img
+                    src={normalizedImageUrl}
+                    alt={title}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setImageFailed(true)}
+                />
             </div>
         );
     }

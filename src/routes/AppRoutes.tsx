@@ -174,7 +174,7 @@ const AppRoutesContent: React.FC = () => {
         syncGlobalTimer
     } = useQuizContext();
 
-    const { user, signOut } = useAuth();
+    const { user, signOut, isAdmin } = useAuth();
 
     const handleQuizComplete = async (results: any, quizId: string) => {
         try {
@@ -319,7 +319,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                                 onRestart={() => handleReattempt(state.quizId!, state.mode)}
                                 onGoHome={navHome}
                             /></Suspense>
-                        ) : state.mode === 'god' ? (
+                        ) : state.mode === 'god' && isAdmin ? (
                             <Suspense fallback={<SynapticLoader />}><GodQuizResult
                                 score={state.score}
                                 total={state.activeQuestions.length}
@@ -338,7 +338,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                                 answers={state.answers}
                                 timeTaken={state.timeTaken}
                                 bookmarks={state.bookmarks}
-                                onRestart={() => handleReattempt(state.quizId!, state.mode)}
+                                onRestart={() => handleReattempt(state.quizId!, state.mode === 'god' ? 'learning' : state.mode)}
                                 onGoHome={navHome}
                             /></Suspense>
                         )
@@ -381,6 +381,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <Route path={ROUTES.SCHOOL_ROUTES.DOWNLOAD} element={<Suspense fallback={<SynapticLoader />}><SchoolDownloads /></Suspense>} />
 <Route path={ROUTES.TOOLS} element={<Suspense fallback={<SynapticLoader />}><ToolsHome /></Suspense>} />
                     <Route path={ROUTES.NOTIFICATION} element={<Suspense fallback={<SynapticLoader />}><NotificationsPage /></Suspense>} />
+                    <Route path="/notifications" element={<Suspense fallback={<SynapticLoader />}><NotificationsPage /></Suspense>} />
                     <Route path={ROUTES.AI} element={<Suspense fallback={<SynapticLoader />}><AIHome /></Suspense>} />
 
                     <Route path={ROUTES.AI_ROUTES.CHAT} element={<Suspense fallback={<SynapticLoader />}><AIChatPage /></Suspense>} />
@@ -421,9 +422,10 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <Route path={ROUTES.QUIZ.CONFIG} element={
                         <Suspense fallback={<SynapticLoader />}><QuizConfig
                             onStart={(questions, filters, mode, quizName) => {
+                                const safeMode = mode === 'god' && !isAdmin ? 'learning' : mode;
                                 // Note: QuizConfig uses saveQuiz directly and navigates, so this might not be hit, but we pass random UUID just in case
-                                startQuiz(questions, filters || ({} as any), mode, crypto.randomUUID(), quizName);
-                                navTo(`/quiz/session/${mode}/${state.quizId}`);
+                                startQuiz(questions, filters || ({} as any), safeMode, crypto.randomUUID(), quizName);
+                                navTo(`/quiz/session/${safeMode}/${state.quizId}`);
                             }}
                         /></Suspense>
                     } />
@@ -476,15 +478,17 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     </QuizSessionGuard>
                 } />
 
-                {/* God Mode: Stricter timed blueprint simulation */}
+                {/* God Mode: Stricter timed blueprint simulation (Admin-only) */}
                 <Route path={ROUTES.QUIZ.SESSION.god(':quizId')} element={
-                    <QuizSessionGuard>
-                        <GodModeSession
-                            questions={state.activeQuestions}
-                            initialTime={state.quizTimeRemaining}
-                            onComplete={async (results: any) => await handleQuizComplete(results, state.quizId!)}
-                        />
-                    </QuizSessionGuard>
+                    <NavigationManager key="admin-god-session" type={RouteAccessType.ADMIN}>
+                        <QuizSessionGuard>
+                            <GodModeSession
+                                questions={state.activeQuestions}
+                                initialTime={state.quizTimeRemaining}
+                                onComplete={async (results: any) => await handleQuizComplete(results, state.quizId!)}
+                            />
+                        </QuizSessionGuard>
+                    </NavigationManager>
                 } />
 
                 {/* Flashcard Sessions */}

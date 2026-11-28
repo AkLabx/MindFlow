@@ -23,6 +23,64 @@ const mockCreateQuiz = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ quizId: 'quiz-123', reused: false })
 );
 
+const mockAuthState = vi.hoisted(() => ({
+  user: {
+    id: 'user-1',
+    email: 'student@mindflow.test',
+    user_metadata: { onboarding_completed: true },
+  } as any,
+  profile: { id: 'user-1', role: 'student' } as any,
+  roles: [] as string[],
+  isAdmin: false,
+  loading: false,
+  hasRole: () => false,
+}));
+
+const mockUploadMediaToCloudinary = vi.hoisted(() =>
+  vi.fn().mockResolvedValue(
+    'https://res.cloudinary.com/demo/image/upload/v1700000000/mindflow/mock-series/cover.webp'
+  )
+);
+
+const mockNotificationsHook = vi.hoisted(() => ({
+  notifications: [
+    {
+      id: 'n-1',
+      title: 'Safe Internal Link',
+      message: 'New BPSC mock is live',
+      type: 'mock_test',
+      is_read: false,
+      link: '/mcqs/test-series',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'n-2',
+      title: 'Malicious Link',
+      message: 'Should not navigate',
+      type: 'system',
+      is_read: false,
+      link: 'javascript:alert(1)',
+      created_at: new Date().toISOString(),
+    },
+  ],
+  unreadCount: 2,
+  isLoading: false,
+  markAsRead: vi.fn(),
+  markAllAsRead: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/features/auth/context/AuthContext', () => ({
+  useAuth: () => mockAuthState,
+}));
+
+vi.mock('@/services/mediaUploadService', () => ({
+  uploadMediaToCloudinary: mockUploadMediaToCloudinary,
+}));
+
+vi.mock('@/features/notifications', () => ({
+  useNotifications: () => mockNotificationsHook,
+}));
+
 vi.mock('../../hooks/useQuestionMetadata', () => ({
   useQuestionMetadata: () => mockMetadataState,
 }));
@@ -168,7 +226,13 @@ describe('QuizConfig v1.0.385.5 hierarchy, permutation-safe filters, Tag Search 
     ];
     mockMetadataState.isLoading = false;
     mockMetadataState.error = null;
+    mockAuthState.isAdmin = false;
+    mockAuthState.roles = [];
+    mockAuthState.profile = { id: 'user-1', role: 'student' };
     mockCreateQuiz.mockClear();
+    mockUploadMediaToCloudinary.mockClear();
+    mockNotificationsHook.markAsRead.mockClear();
+    mockNotificationsHook.markAllAsRead.mockClear();
   });
 
   afterEach(() => {
@@ -277,9 +341,13 @@ describe('QuizConfig v1.0.385.5 hierarchy, permutation-safe filters, Tag Search 
     const subjectGroupA = screen.getByRole('group', { name: 'Subject' });
     fireEvent.click(within(subjectGroupA).getByRole('button', { name: /History/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: /^Topic/i }));
+    // v1.0.385.6: selecting a Subject auto-unfolds Topic while keeping Subject open
     const topicGroupA = screen.getByRole('group', { name: 'Topic' });
+    expect(screen.getByRole('group', { name: 'Subject' })).toBeTruthy();
     fireEvent.click(within(topicGroupA).getByRole('button', { name: /Ancient History/i }));
+    // Selecting a Topic auto-unfolds Sub-Topic while keeping Topic open
+    expect(screen.getByRole('group', { name: 'Sub-Topic' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Topic' })).toBeTruthy();
 
     // Adding Polity must NOT wipe Ancient History
     fireEvent.click(within(subjectGroupA).getByRole('button', { name: /Polity/i }));
@@ -380,7 +448,54 @@ describe('QuizConfig v1.0.385.5 hierarchy, permutation-safe filters, Tag Search 
     }
   });
 
-  it('preserves initialMode === "god" route for Exam Blueprints', () => {
+  it('auto-unfolds Topic on Subject select and Sub-Topic on Topic select while keeping parent open on mobile (<768px)', () => {
+    mockMatchMedia(false); // Mobile (<768px)
+    render(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(QuizConfig, { onStart: vi.fn() })
+      )
+    );
+
+    // Initially only Subject is open; Topic and Sub-Topic are collapsed
+    expect(screen.getByRole('group', { name: 'Subject' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Topic' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Sub-Topic' })).toBeNull();
+
+    // Select a Subject -> Topic auto-unfolds while Subject stays open
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Subject' })).getByRole('button', { name: /History/i })
+    );
+    expect(screen.getByRole('group', { name: 'Subject' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Topic' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Sub-Topic' })).toBeNull();
+
+    // Select a Topic -> Sub-Topic auto-unfolds while Topic stays open
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Topic' })).getByRole('button', { name: /Ancient History/i })
+    );
+    expect(screen.getByRole('group', { name: 'Topic' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Sub-Topic' })).toBeTruthy();
+  });
+
+  it('coerces initialMode === "god" to learning for non-admins and preserves Exam Blueprints strictly for admins', () => {
+    // Non-admin: coerced to standard learning config (no ExamBlueprintsHubPage)
+    mockAuthState.isAdmin = false;
+    render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: [{ pathname: '/quiz/config', state: { initialMode: 'god' } }] },
+        React.createElement(QuizConfig, { onStart: vi.fn() })
+      )
+    );
+    expect(screen.queryByText('Mock Blueprints')).toBeNull();
+    expect(screen.getByRole('button', { name: /Create Quiz/i })).toBeTruthy();
+
+    cleanup();
+
+    // Admin: allowed into Exam Blueprints (God-Mode)
+    mockAuthState.isAdmin = true;
     render(
       React.createElement(
         MemoryRouter,
@@ -490,5 +605,260 @@ describe('QuizConfig v1.0.385.5 hierarchy, permutation-safe filters, Tag Search 
       })
     );
     expect(screen.getByText('No exam years match current filters')).toBeTruthy();
+  });
+});
+
+describe('v1.0.385.6 Studio RBAC/UX, NotificationsPage, BrandedThumbnail & SeriesDrawer Cloudinary', () => {
+  beforeEach(() => {
+    mockAuthState.isAdmin = false;
+    mockAuthState.roles = [];
+    mockAuthState.profile = { id: 'user-1', role: 'student' };
+    mockUploadMediaToCloudinary.mockClear();
+    mockNotificationsHook.markAsRead.mockClear();
+    mockNotificationsHook.markAllAsRead.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('McqsQuizHomePage hides God-Mode for non-admins, renames Saved Quizzes, mounts DedicatedPageHeader, and avoids nested buttons', async () => {
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+    const { McqsQuizHomePage } = await import('@/pages/McqsQuizHomePage');
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { container } = render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(MemoryRouter, null, React.createElement(McqsQuizHomePage))
+      )
+    );
+
+    expect(screen.getByRole('heading', { level: 1, name: /Custom Quiz Studio/i })).toBeTruthy();
+    expect(screen.getAllByText('Saved Quizzes').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Created Custom Quizzes')).toBeNull();
+    expect(screen.queryByText(/Exam Blueprints \(God-Mode\)/i)).toBeNull();
+
+    // Every studio card must keep its InfoHintPopover inside the card border with zero nested <button>
+    const cards = container.querySelectorAll('[data-studio-card]');
+    expect(cards.length).toBe(3);
+    expect(container.querySelectorAll('button button').length).toBe(0);
+    cards.forEach((card) => {
+      const helpBtn = card.querySelector('button[aria-label^="Help:"]');
+      expect(helpBtn).toBeTruthy();
+    });
+
+    cleanup();
+
+    // Admin sees Exam Blueprints (God-Mode)
+    mockAuthState.isAdmin = true;
+    render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(MemoryRouter, null, React.createElement(McqsQuizHomePage))
+      )
+    );
+    expect(screen.getAllByText(/Exam Blueprints \(God-Mode\)/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('NavigationManager(RouteAccessType.ADMIN) redirects non-admins away from /quiz/session/god/:quizId while permitting admins', async () => {
+    const { Routes, Route } = await import('react-router-dom');
+    const { NavigationManager, RouteAccessType } = await import('@/lib/navigation');
+
+    mockAuthState.isAdmin = false;
+    render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/quiz/session/god/test-123'] },
+        React.createElement(
+          Routes,
+          null,
+          React.createElement(Route, {
+            path: '/dashboard',
+            element: React.createElement('div', null, 'Dashboard Redirect Target'),
+          }),
+          React.createElement(Route, {
+            path: '/quiz/session/god/:quizId',
+            element: React.createElement(NavigationManager, {
+              type: RouteAccessType.ADMIN,
+              children: React.createElement('div', null, 'God Mode Active Session'),
+            }),
+          })
+        )
+      )
+    );
+    expect(screen.getByText('Dashboard Redirect Target')).toBeTruthy();
+    expect(screen.queryByText('God Mode Active Session')).toBeNull();
+
+    cleanup();
+
+    mockAuthState.isAdmin = true;
+    mockAuthState.roles = ['admin'];
+    render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/quiz/session/god/test-123'] },
+        React.createElement(
+          Routes,
+          null,
+          React.createElement(Route, {
+            path: '/dashboard',
+            element: React.createElement('div', null, 'Dashboard Redirect Target'),
+          }),
+          React.createElement(Route, {
+            path: '/quiz/session/god/:quizId',
+            element: React.createElement(NavigationManager, {
+              type: RouteAccessType.ADMIN,
+              children: React.createElement('div', null, 'God Mode Active Session'),
+            }),
+          })
+        )
+      )
+    );
+    expect(screen.getByText('God Mode Active Session')).toBeTruthy();
+  });
+
+  it('NotificationsPage mounts DedicatedPageHeader with >=44px Mark All Read and validates internal/external links safely', async () => {
+    const { NotificationsPage, resolveSafeNotificationLink } = await import('@/pages/NotificationsPage');
+
+    expect(resolveSafeNotificationLink('/mcqs/test-series')).toEqual({
+      type: 'internal',
+      href: '/mcqs/test-series',
+    });
+    expect(resolveSafeNotificationLink('https://mindflow.app/help')).toEqual({
+      type: 'external',
+      href: 'https://mindflow.app/help',
+    });
+    expect(resolveSafeNotificationLink('//evil.com/phish')).toBeNull();
+    expect(resolveSafeNotificationLink('javascript:alert(1)')).toBeNull();
+    expect(resolveSafeNotificationLink('data:text/html,<h1>x</h1>')).toBeNull();
+    expect(resolveSafeNotificationLink('relative-without-slash')).toBeNull();
+
+    const { container } = render(
+      React.createElement(MemoryRouter, null, React.createElement(NotificationsPage))
+    );
+
+    expect(container.firstElementChild?.className).toContain('min-h-[100dvh]');
+    expect(screen.getByRole('heading', { level: 1, name: 'Notifications' })).toBeTruthy();
+    const markAllBtn = screen.getByRole('button', { name: /Mark all read|Read all/i });
+    expect(markAllBtn.className).toContain('min-h-[44px]');
+    expect(markAllBtn.className).toContain('min-w-[44px]');
+
+    await act(async () => {
+      fireEvent.click(markAllBtn);
+    });
+    expect(mockNotificationsHook.markAllAsRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('BrandedThumbnail falls back cleanly to branded gradient initials on img error and resets when imageUrl updates', async () => {
+    const { BrandedThumbnail } = await import('@/features/mock-tests/components/BrandedThumbnail');
+
+    const { rerender } = render(
+      React.createElement(BrandedThumbnail, {
+        title: 'BPSC Prelims',
+        type: 'series',
+        imageUrl: 'https://res.cloudinary.com/demo/image/upload/broken.webp',
+      })
+    );
+
+    const img = screen.getByRole('img', { name: 'BPSC Prelims' });
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('decoding')).toBe('async');
+
+    fireEvent.error(img);
+    expect(screen.queryByRole('img', { name: 'BPSC Prelims' })).toBeNull();
+    expect(screen.getByText('BP')).toBeTruthy();
+
+    // Updating to a new URL resets error state
+    rerender(
+      React.createElement(BrandedThumbnail, {
+        title: 'BPSC Prelims',
+        type: 'series',
+        imageUrl: 'https://res.cloudinary.com/demo/image/upload/fixed.webp',
+      })
+    );
+    expect(screen.getByRole('img', { name: 'BPSC Prelims' })).toBeTruthy();
+  });
+
+  it('SeriesDrawer & adminTestSeriesApi validate <=2MB .webp/.jpg/.png, optimize Cloudinary URLs (f_auto,q_auto,w_800), and support upload/remove', async () => {
+    const {
+      validateSeriesCoverFile,
+      optimizeSeriesCoverUrl,
+      SERIES_COVER_CLOUDINARY_FOLDER,
+    } = await import('@/features/admin/test-series/api/adminTestSeriesApi');
+    const { SeriesDrawer } = await import('@/features/admin/test-series/components/SeriesDrawer');
+
+    // Validation rules
+    const okFile = new File([new Uint8Array(1024)], 'cover.webp', { type: 'image/webp' });
+    const bigFile = new File([new Uint8Array(2 * 1024 * 1024 + 10)], 'big.png', { type: 'image/png' });
+    const badFile = new File(['<svg/>'], 'bad.svg', { type: 'image/svg+xml' });
+    expect(validateSeriesCoverFile(okFile)).toBeNull();
+    expect(validateSeriesCoverFile(bigFile)).toMatch(/2 MB/i);
+    expect(validateSeriesCoverFile(badFile)).toMatch(/WebP, JPG, and PNG/i);
+
+    // URL optimization idempotency
+    const rawCloudUrl =
+      'https://res.cloudinary.com/demo/image/upload/v1700000000/mindflow/mock-series/cover.webp';
+    const optimized = optimizeSeriesCoverUrl(rawCloudUrl);
+    expect(optimized).toBe(
+      'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_800/v1700000000/mindflow/mock-series/cover.webp'
+    );
+    expect(optimizeSeriesCoverUrl(optimized)).toBe(optimized);
+    expect(optimizeSeriesCoverUrl('javascript:alert(1)')).toBe('');
+
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      React.createElement(SeriesDrawer, {
+        isOpen: true,
+        onClose: vi.fn(),
+        categories: [{ id: 'cat-1', name: 'BPSC' }],
+        series: {
+          id: 'ser-1',
+          category_id: 'cat-1',
+          name: '71st BPSC Series',
+          slug: '71st-bpsc-series',
+          description: 'Full mock tests',
+          series_type: 'MOCK',
+          is_published: true,
+        },
+        onSave,
+      })
+    );
+
+    expect(screen.getAllByText(/1280×720/i).length).toBeGreaterThanOrEqual(1);
+
+    const fileInput = screen.getByLabelText(/Upload series cover image/i) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [okFile] } });
+    });
+
+    expect(mockUploadMediaToCloudinary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        file: okFile,
+        resourceType: 'image',
+        folder: SERIES_COVER_CLOUDINARY_FOLDER,
+      })
+    );
+
+    // Preview image rendered with optimized URL + Remove Cover button visible
+    const previewImg = await screen.findByRole('img', { name: '71st BPSC Series' });
+    expect(previewImg.getAttribute('src')).toBe(optimized);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Series/i }));
+    });
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thumbnail_url: optimized,
+      })
+    );
+
+    // Remove Cover clears thumbnail_url
+    fireEvent.click(screen.getByRole('button', { name: /Remove Cover/i }));
+    expect(screen.queryByRole('img', { name: '71st BPSC Series' })).toBeNull();
   });
 });

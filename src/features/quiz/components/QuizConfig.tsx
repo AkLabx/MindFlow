@@ -53,6 +53,7 @@ import { useOptimizedFilterCounts } from '../hooks/useOptimizedFilterCounts';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import { performanceTracker, PERF_BUDGETS } from '@/lib/performance';
+import { useAuth } from '@/features/auth/context/AuthContext';
 
 interface QuizConfigProps {
   onStart: (
@@ -109,11 +110,29 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
   const [searchParams] = useSearchParams();
   const examQueryParam = searchParams.get('exam');
   const locState = location.state as any;
+  const { isAdmin } = useAuth();
 
-  const [mode, setMode] = useState<QuizMode>(locState?.initialMode || 'learning');
+  const [mode, setMode] = useState<QuizMode>(() => {
+    const requested = locState?.initialMode as QuizMode | undefined;
+    if (requested === 'god' && !isAdmin) return 'learning';
+    return requested || 'learning';
+  });
   const [filters, setFilters] = useState<InitialFilters>(emptyFilters);
+  const filtersRef = useRef<InitialFilters>(filters);
+  filtersRef.current = filters;
   const [quizName, setQuizName] = useState('');
   const [examLockReleased, setExamLockReleased] = useState(false);
+
+  // Enforce Admin-only Exam Blueprints (God-Mode) reactively across auth hydration
+  useEffect(() => {
+    if (!isAdmin && mode === 'god') {
+      setMode('learning');
+    } else if (isAdmin && locState?.initialMode === 'god' && mode !== 'god') {
+      setMode('god');
+    }
+  }, [isAdmin, locState?.initialMode, mode]);
+
+  const isGodMode = mode === 'god' && isAdmin;
 
   // Bottom sheets
   const [isTagSheetOpen, setIsTagSheetOpen] = useState(false);
@@ -172,9 +191,11 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
           }
           return next;
         }
-        // Mobile (<768px): single-open auto-collapse
+        // Mobile (<768px): single-open auto-collapse (closing one open row preserves any auto-unfolded sibling)
         if (prev.has(rowId)) {
-          return new Set<FilterRowId>();
+          const next = new Set(prev);
+          next.delete(rowId);
+          return next;
         }
         return new Set<FilterRowId>([rowId]);
       });
@@ -562,20 +583,24 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
               .sort(() => 0.5 - Math.random())
               .slice(0, targetCount);
 
-      const resolvedMode = modeOverride ?? mode;
+      const rawMode = modeOverride ?? mode;
+      const resolvedMode: QuizMode = rawMode === 'god' && !isAdmin ? 'learning' : rawMode;
       const resolvedName = nameOverride !== undefined ? nameOverride : quizName;
       createQuizWithQuestions(questionsToUse, filters, resolvedMode, resolvedName);
     },
-    [filteredMetadata, selectedQuestionCount, mode, quizName, filters, createQuizWithQuestions]
+    [filteredMetadata, selectedQuestionCount, mode, isAdmin, quizName, filters, createQuizWithQuestions]
   );
 
   const hasAutoStarted = useRef(false);
   useEffect(() => {
     if (locState?.autoStart && !hasAutoStarted.current && filteredMetadata.length > 0) {
       hasAutoStarted.current = true;
-      handleCreate(locState?.questionCount ?? null, locState?.initialMode || 'learning');
+      const requestedMode = locState?.initialMode as QuizMode | undefined;
+      const safeAutoMode: QuizMode =
+        requestedMode === 'god' && !isAdmin ? 'learning' : requestedMode || 'learning';
+      handleCreate(locState?.questionCount ?? null, safeAutoMode);
     }
-  }, [locState, filteredMetadata.length, handleCreate]);
+  }, [locState, isAdmin, filteredMetadata.length, handleCreate]);
 
   // --- Filter Mutations ---
   const handleClearFilters = useCallback(() => {
@@ -631,6 +656,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
 
   const handleToggleOption = useCallback(
     (key: keyof InitialFilters, option: string) => {
+      const wasSelected = ((filtersRef.current[key] || []) as string[]).includes(option);
+
       setFilters((prev) => {
         const current = (prev[key] || []) as string[];
         const exists = current.includes(option);
@@ -641,6 +668,29 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
             : [...current, option],
         };
       });
+
+      // Progressive hierarchical unfold (both desktop & <768px mobile):
+      // Selecting a Subject unfolds Topic while keeping Subject open;
+      // Selecting a Topic unfolds Sub-Topic while keeping Topic open.
+      if (!wasSelected) {
+        if (key === 'subject') {
+          setOpenRows((prev) => {
+            if (prev.has('subject') && prev.has('topic')) return prev;
+            const next = new Set(prev);
+            next.add('subject');
+            next.add('topic');
+            return next;
+          });
+        } else if (key === 'topic') {
+          setOpenRows((prev) => {
+            if (prev.has('topic') && prev.has('subTopic')) return prev;
+            const next = new Set(prev);
+            next.add('topic');
+            next.add('subTopic');
+            return next;
+          });
+        }
+      }
     },
     []
   );
@@ -796,13 +846,13 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
           </button>
           <div className="min-w-0">
             <h1 className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-white m-0 leading-tight tracking-tight truncate">
-              {mode === 'god'
+              {isGodMode
                 ? 'Exam Blueprints'
                 : isFixedSubjectContext && fixedSubject
                   ? `${fixedSubject} Quiz`
                   : 'Create New Quiz'}
             </h1>
-            {mode !== 'god' && (
+            {!isGodMode && (
               <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                 {filteredMetadata.length.toLocaleString()} matching questions
               </p>
@@ -811,7 +861,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         </div>
 
         {/* Header Tag Search Lens Trigger (Decision 3A) */}
-        {mode !== 'god' && (
+        {!isGodMode && (
           <button
             type="button"
             onClick={() => {
@@ -840,7 +890,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       {/* Scrollable Config Content */}
       <div className="px-3.5 py-4 md:px-6 md:py-5 pb-44 space-y-4 flex-1">
         {/* Active Exam Context Banner */}
-        {mode !== 'god' && activeExamInfo && (
+        {!isGodMode && activeExamInfo && (
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-500/10 via-indigo-500/10 to-emerald-500/5 border border-emerald-200/90 dark:border-emerald-800/60 shadow-xs flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -908,8 +958,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
           </div>
         )}
 
-        {/* God Mode Exam Blueprints Hub (Preserved for initialMode === 'god') */}
-        {mode === 'god' && (
+        {/* God Mode Exam Blueprints Hub (Admin-Only) */}
+        {isGodMode && (
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
             <ExamBlueprintsHubPage
               onBack={onBack}
@@ -920,7 +970,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         )}
 
         {/* 5 Color-Coded Semantic Filter Cards */}
-        {mode !== 'god' && (
+        {!isGodMode && (
           <>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 md:gap-5 items-start">
               {/* 1. Classification (Indigo) */}
@@ -1230,7 +1280,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       </div>
 
       {/* 2-Row Compact Sticky Bottom Bar (Decision 2A) */}
-      {mode !== 'god' && (
+      {!isGodMode && (
         <KeyboardAwareBottomBar
           hasGlobalFooter={false}
           fullWidth
