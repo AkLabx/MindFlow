@@ -37,9 +37,12 @@ import {
   USERNAME_MAX_LENGTH,
   USERNAME_MIN_LENGTH,
   checkUsernameAvailability,
+  getVisibleAccountEmail,
+  hasVerifiedRealEmail,
   normalizeUsernameInput,
   validateUsernameFormat,
 } from '../utils/usernameUtils';
+import { VerifyIdentityModal } from './VerifyIdentityModal';
 import { DB_TABLES } from '@/config/dbTables';
 import { getCanonicalAvatarUrl } from '@/utils/avatar';
 import { triggerHaptic } from '@/lib/haptics';
@@ -253,6 +256,7 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [isVerifyEmailOpen, setIsVerifyEmailOpen] = useState(false);
 
   const { data: profileData } = useQuery({
     queryKey: ['settings-profile', user?.id],
@@ -749,25 +753,50 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
                   </div>
                 </div>
                 {isEditingUsername && usernameCheckMsg && (
-                  <p
-                    data-testid="settings-username-status"
-                    aria-live="polite"
-                    className={`mt-1.5 text-xs font-medium flex items-center gap-1.5 ${
-                      usernameCheckState === 'available' || usernameCheckState === 'current'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : usernameCheckState === 'checking'
-                        ? 'text-slate-500 dark:text-slate-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {usernameCheckState === 'checking' && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <p
+                      data-testid="settings-username-status"
+                      role={usernameCheckState === 'error' ? 'alert' : 'status'}
+                      aria-live="polite"
+                      className={`text-xs font-medium flex items-center gap-1.5 ${
+                        usernameCheckState === 'available' || usernameCheckState === 'current'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : usernameCheckState === 'checking'
+                          ? 'text-slate-500 dark:text-slate-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {usernameCheckState === 'checking' && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                      )}
+                      {(usernameCheckState === 'available' || usernameCheckState === 'current') && (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{usernameCheckMsg}</span>
+                    </p>
+                    {usernameCheckState === 'error' && (
+                      <button
+                        type="button"
+                        data-testid="settings-username-retry"
+                        onClick={async () => {
+                          triggerHaptic('light');
+                          const clean = normalizeUsernameInput(usernameDraft);
+                          const seq = ++usernameSeqRef.current;
+                          setUsernameCheckState('checking');
+                          setUsernameCheckMsg('Checking availability...');
+                          const result = await checkUsernameAvailability(clean, {
+                            unavailableFallbackMessage: 'Could not verify availability right now.',
+                          });
+                          if (seq !== usernameSeqRef.current) return;
+                          setUsernameCheckState(result.status);
+                          setUsernameCheckMsg(result.message);
+                        }}
+                        className="min-h-[44px] px-2.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
                     )}
-                    {(usernameCheckState === 'available' || usernameCheckState === 'current') && (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{usernameCheckMsg}</span>
-                  </p>
+                  </div>
                 )}
               </div>
 
@@ -835,19 +864,45 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
                 >
                   Email Address
                 </label>
-                <div className="relative">
-                  <Mail
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="settings-email"
-                    type="email"
-                    value={user?.email || ''}
-                    readOnly
-                    className="w-full min-h-[48px] pl-10 pr-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 cursor-not-allowed text-sm"
-                  />
-                </div>
+                {hasVerifiedRealEmail(user, profile) ? (
+                  <div className="relative">
+                    <Mail
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="settings-email"
+                      data-testid="settings-email-input"
+                      type="email"
+                      value={getVisibleAccountEmail(user, profile) || ''}
+                      readOnly
+                      className="w-full min-h-[48px] pl-10 pr-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 cursor-not-allowed text-sm"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 min-h-[48px] pl-3.5 pr-1.5 py-1.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Mail className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                      <span
+                        data-testid="settings-email-unlinked"
+                        className="text-sm font-medium text-amber-900 dark:text-amber-200 truncate"
+                      >
+                        Not linked — Verify Email
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="settings-verify-email-btn"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setIsVerifyEmailOpen(true);
+                      }}
+                      className="min-h-[44px] px-3 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 active:scale-95 transition-all shrink-0 cursor-pointer"
+                    >
+                      Verify Email
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -902,11 +957,12 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
                 {hasEmailIdentity ? 'Change Password' : 'Set a Password (Link Email Login)'}
               </h3>
               {!hasEmailIdentity && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 leading-relaxed">
-                  You signed in with Google. Add an {MIN_PASSWORD_LENGTH}+ character password
-                  (uppercase, lowercase, number &amp; symbol) to also sign in with your username or
-                  email and password.
-                </p>
+                <div
+                  data-testid="settings-google-password-guidance"
+                  className="mb-3 p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-xs text-indigo-900 dark:text-indigo-200 leading-relaxed"
+                >
+                  <strong>1 Email = 1 Unified Account:</strong> You signed up with Google, so you don&apos;t have a password yet. Set an {MIN_PASSWORD_LENGTH}+ character password below (uppercase, lowercase, number &amp; symbol) to also sign in using your <strong>@username</strong> or <strong>email + password</strong> on the same account.
+                </div>
               )}
               <form onSubmit={handleUpdatePassword} noValidate className="space-y-3.5">
                 <div>
@@ -1097,6 +1153,11 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
           </div>
         </div>
       </NativeDialog>
+
+      <VerifyIdentityModal
+        isOpen={isVerifyEmailOpen}
+        onClose={() => setIsVerifyEmailOpen(false)}
+      />
     </>
   );
 };

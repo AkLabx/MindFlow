@@ -4,6 +4,48 @@ import { supabase } from '@/lib/supabase';
 
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 24;
+export const SYNTHETIC_NOEMAIL_DOMAIN = '@noemail.mindflow.internal';
+
+/**
+ * Returns true when an auth email is an internal bounce-free synthetic placeholder
+ * generated for Username + Password-only accounts. Synthetic emails MUST NEVER be shown in UI.
+ */
+export const isSyntheticPlaceholderEmail = (email?: string | null): boolean => {
+  const clean = String(email || '').trim().toLowerCase();
+  return clean.endsWith(SYNTHETIC_NOEMAIL_DOMAIN);
+};
+
+/**
+ * Returns the user's visible real email address, or `null` when the account uses a synthetic
+ * placeholder email or has no email attached.
+ */
+export const getVisibleAccountEmail = (
+  user?: { email?: string | null } | null,
+  profile?: { email?: string | null } | null
+): string | null => {
+  const candidates = [user?.email, profile?.email];
+  for (const candidate of candidates) {
+    const clean = String(candidate || '').trim();
+    if (clean && !isSyntheticPlaceholderEmail(clean)) {
+      return clean;
+    }
+  }
+  return null;
+};
+
+/**
+ * Returns true when the authenticated user has a real (non-synthetic) email address linked.
+ */
+export const hasVerifiedRealEmail = (
+  user?: User | null,
+  profile?: { email?: string | null } | null
+): boolean => {
+  const visibleEmail = getVisibleAccountEmail(user, profile);
+  if (!visibleEmail) return false;
+  const meta = (user?.user_metadata || {}) as Record<string, unknown>;
+  if (meta.email_verified_real === false) return false;
+  return true;
+};
 
 export const USERNAME_PATTERN = '^[a-z0-9_][a-z0-9_.]{1,22}[a-z0-9_]$';
 const USERNAME_REGEX = /^[a-z0-9_][a-z0-9_.]{1,22}[a-z0-9_]$/;
@@ -196,6 +238,7 @@ export const validateUsernameFormat = (raw: string): UsernameValidationResult =>
  */
 export const maskEmailAddress = (email: string | null | undefined): string => {
   const clean = String(email || '').trim().toLowerCase();
+  if (!clean || isSyntheticPlaceholderEmail(clean)) return '';
   const atIndex = clean.indexOf('@');
   if (atIndex <= 0 || atIndex === clean.length - 1) return '';
 
