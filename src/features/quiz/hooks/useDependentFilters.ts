@@ -1,78 +1,152 @@
-import { useState, useEffect, Dispatch, SetStateAction, useRef } from 'react';
+import { useEffect, useMemo, Dispatch, SetStateAction } from 'react';
 import { InitialFilters } from '../types';
 
 /**
- * Custom hook to manage dependent dropdown filters (cascading selects).
+ * Custom hook to manage dependent classification filters (Subject -> Topic -> Sub-Topic)
+ * with permutation-safe, non-destructive pruning.
  *
- * This hook handles the logic for updating available options in child filters
- * based on the selection in parent filters.
- * Logic: Subject -> Topic -> SubTopic.
- *
- * @param {object} props - The hook properties.
- * @param {InitialFilters} props.selectedFilters - The current state of all selected filters.
- * @param {Dispatch<SetStateAction<InitialFilters>>} props.setSelectedFilters - State setter for updating filters.
- * @param {Map<string, Map<string, Set<string>>>} props.classificationMap - A nested map structure representing the hierarchy: Subject -> Topic -> SubTopics.
- *
- * @returns {object} An object containing:
- * - `availableTopics` {string[]}: List of topics available based on selected subjects.
- * - `availableSubTopics` {string[]}: List of sub-topics available based on selected subjects and topics.
+ * - Adding a parent (e.g. a second Subject) retains all valid child selections.
+ * - Removing a parent prunes ONLY orphaned child selections that no longer belong to any active parent.
+ * - When no parent is selected, all topics / sub-topics remain selectable so users can filter in any order.
  */
-export function useDependentFilters({ selectedFilters, setSelectedFilters, classificationMap }: {
+export function useDependentFilters({
+  selectedFilters,
+  setSelectedFilters,
+  classificationMap,
+}: {
   selectedFilters: InitialFilters;
   setSelectedFilters: Dispatch<SetStateAction<InitialFilters>>;
   classificationMap: Map<string, Map<string, Set<string>>>;
 }) {
-  const [availableTopics, setAvailableTopics] = useState<string[]>([]);
-  const [availableSubTopics, setAvailableSubTopics] = useState<string[]>([]);
-  const isInitialMount = useRef(true);
-
-  // Update Topics when Subject changes
-  useEffect(() => {
-    const newTopics = new Set<string>();
+  const availableTopicsSet = useMemo(() => {
+    const topics = new Set<string>();
     if (selectedFilters.subject.length > 0) {
-      selectedFilters.subject.forEach(subject => {
-        classificationMap.get(subject)?.forEach((_, topic) => newTopics.add(topic));
+      selectedFilters.subject.forEach((subject) => {
+        classificationMap.get(subject)?.forEach((_, topic) => {
+          if (topic) topics.add(topic);
+        });
+      });
+    } else {
+      classificationMap.forEach((topicMap) => {
+        topicMap.forEach((_, topic) => {
+          if (topic) topics.add(topic);
+        });
       });
     }
-    setAvailableTopics(Array.from(newTopics).filter(Boolean).sort());
+    return topics;
+  }, [selectedFilters.subject, classificationMap]);
 
-    // Reset dependent fields if not initial mount to avoid invalid selections
-    if (!isInitialMount.current) {
-      setSelectedFilters(prev => ({
-          ...prev,
-          topic: [],
-          subTopic: [],
-      }));
+  const availableTopics = useMemo(
+    () => Array.from(availableTopicsSet).sort(),
+    [availableTopicsSet]
+  );
+
+  const availableSubTopicsSet = useMemo(() => {
+    const subTopics = new Set<string>();
+    const hasSubjects = selectedFilters.subject.length > 0;
+    const hasTopics = selectedFilters.topic.length > 0;
+
+    const visitTopicMap = (topicMap: Map<string, Set<string>> | undefined) => {
+      if (!topicMap) return;
+      if (hasTopics) {
+        selectedFilters.topic.forEach((topic) => {
+          topicMap.get(topic)?.forEach((sub) => {
+            if (sub) subTopics.add(sub);
+          });
+        });
+      } else {
+        topicMap.forEach((subs) => {
+          subs.forEach((sub) => {
+            if (sub) subTopics.add(sub);
+          });
+        });
+      }
+    };
+
+    if (hasSubjects) {
+      selectedFilters.subject.forEach((subject) => {
+        visitTopicMap(classificationMap.get(subject));
+      });
+    } else {
+      classificationMap.forEach((topicMap) => {
+        visitTopicMap(topicMap);
+      });
     }
-  }, [selectedFilters.subject, classificationMap, setSelectedFilters]);
 
-  // Update SubTopics when Topic changes
+    return subTopics;
+  }, [selectedFilters.subject, selectedFilters.topic, classificationMap]);
+
+  const availableSubTopics = useMemo(
+    () => Array.from(availableSubTopicsSet).sort(),
+    [availableSubTopicsSet]
+  );
+
+  // Non-destructive pruning: remove ONLY orphaned topics/subTopics when a parent constraint is active
   useEffect(() => {
-    const newSubTopics = new Set<string>();
-    if (selectedFilters.topic.length > 0 && selectedFilters.subject.length > 0) {
-      selectedFilters.subject.forEach(subject => {
-        const topicsMap = classificationMap.get(subject);
-        if (topicsMap) {
-          selectedFilters.topic.forEach(topic => {
-            topicsMap.get(topic)?.forEach(subTopic => newSubTopics.add(subTopic));
+    if (classificationMap.size === 0) return;
+
+    const shouldPruneTopics =
+      selectedFilters.subject.length > 0 && selectedFilters.topic.length > 0;
+    const nextTopics = shouldPruneTopics
+      ? selectedFilters.topic.filter((t) => availableTopicsSet.has(t))
+      : selectedFilters.topic;
+
+    const shouldPruneSubTopics =
+      (selectedFilters.subject.length > 0 || nextTopics.length > 0) &&
+      selectedFilters.subTopic.length > 0;
+
+    let validSubsForNext = availableSubTopicsSet;
+    if (shouldPruneSubTopics && nextTopics.length !== selectedFilters.topic.length) {
+      validSubsForNext = new Set<string>();
+      const visit = (topicMap: Map<string, Set<string>> | undefined) => {
+        if (!topicMap) return;
+        if (nextTopics.length > 0) {
+          nextTopics.forEach((t) => {
+            topicMap.get(t)?.forEach((sub) => {
+              if (sub) validSubsForNext.add(sub);
+            });
+          });
+        } else {
+          topicMap.forEach((subs) => {
+            subs.forEach((sub) => {
+              if (sub) validSubsForNext.add(sub);
+            });
           });
         }
-      });
+      };
+      if (selectedFilters.subject.length > 0) {
+        selectedFilters.subject.forEach((s) => visit(classificationMap.get(s)));
+      } else {
+        classificationMap.forEach((tm) => visit(tm));
+      }
     }
-    setAvailableSubTopics(Array.from(newSubTopics).filter(Boolean).sort());
 
-    if (isInitialMount.current) {
-      isInitialMount.current = false;
-    } else {
-      setSelectedFilters(prev => ({
+    const nextSubTopics = shouldPruneSubTopics
+      ? selectedFilters.subTopic.filter((st) => validSubsForNext.has(st))
+      : selectedFilters.subTopic;
+
+    const topicsChanged = nextTopics.length !== selectedFilters.topic.length;
+    const subTopicsChanged = nextSubTopics.length !== selectedFilters.subTopic.length;
+
+    if (topicsChanged || subTopicsChanged) {
+      setSelectedFilters((prev) => ({
         ...prev,
-        subTopic: [],
+        ...(topicsChanged ? { topic: nextTopics } : {}),
+        ...(subTopicsChanged ? { subTopic: nextSubTopics } : {}),
       }));
     }
-  }, [selectedFilters.topic, selectedFilters.subject, classificationMap, setSelectedFilters]);
+  }, [
+    classificationMap,
+    selectedFilters.subject,
+    selectedFilters.topic,
+    selectedFilters.subTopic,
+    availableTopicsSet,
+    availableSubTopicsSet,
+    setSelectedFilters,
+  ]);
 
   return {
     availableTopics,
-    availableSubTopics
+    availableSubTopics,
   };
 }
