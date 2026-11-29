@@ -98,7 +98,10 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     if (/^\/community\/reels\/[^/]+\/comments$/.test(normalized)) {
         return '/community/reels';
     }
-    if (normalized.startsWith('/community/post/') || normalized === '/community/search' || normalized.startsWith('/u/')) {
+    if (normalized.startsWith('/u/')) {
+        return resolveSafeReturnPath(locationState) ?? '/community';
+    }
+    if (normalized.startsWith('/community/post/') || normalized === '/community/search') {
         return '/community';
     }
     if (normalized === '/messages') {
@@ -295,14 +298,16 @@ export const useHardwareBackButton = () => {
                 // Record time for dashboard exit timeout logic and debounce
                 lastBackPress.current = currentTime;
 
-                // Preserve Inbox returnTo context when stepping back from an active chatroom
+                // Preserve Inbox returnTo context when stepping back from an active chatroom or user profile
                 const inboxReturnCandidate = (location.state as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
                 const preservedState =
-                    currentPath.startsWith('/messages/') &&
+                    (currentPath.startsWith('/messages/') || currentPath.startsWith('/u/')) &&
                     typeof inboxReturnCandidate === 'string' &&
                     inboxReturnCandidate.startsWith('/') &&
                     !inboxReturnCandidate.startsWith('//')
-                        ? { returnTo: inboxReturnCandidate }
+                        ? (currentPath.startsWith('/u/')
+                            ? { inboxReturnTo: inboxReturnCandidate }
+                            : { returnTo: inboxReturnCandidate })
                         : undefined;
 
                 // Navigate hierarchically (replace prevents infinite back stacks)

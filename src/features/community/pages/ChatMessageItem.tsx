@@ -1,7 +1,8 @@
 import React, { useState, useCallback, useTransition, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { FileText, Reply, Ban, Download } from 'lucide-react';
-import { ChatMessage } from '../api/chatApi';
+import * as chatApi from '../api/chatApi';
+import type { ChatMessage } from '../api/chatApi';
 import { useAuth } from '../../auth/context/AuthContext';
 import { ChatReceiptTicks } from '../components/chat/ChatReceiptTicks';
 import { ChatBubbleTail } from '../components/chat/ChatBubbleTail';
@@ -9,14 +10,26 @@ import { ChatDatePill } from '../components/chat/ChatDatePill';
 import { QuotedMessagePreview } from '../components/chat/QuotedMessagePreview';
 import { VoiceNotePlayer } from '../components/chat/VoiceNotePlayer';
 import { FloatingReactionPill } from '../components/chat/FloatingReactionPill';
+import { ChatDeleteDialog } from '../components/chat/ChatDeleteDialog';
 import { useSwipeToReply } from '../hooks/useSwipeToReply';
 import { formatMessageTime, formatFileSize } from '../utils/chatTheme';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
+import { triggerHaptic } from '../../../lib/haptics';
 
 const URL_SPLIT_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
 
-function renderTextWithSafeLinks(text: string, isMine: boolean): React.ReactNode {
-  const parts = text.split(URL_SPLIT_REGEX);
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function renderTextWithSafeLinks(text: string, isMine: boolean): React.ReactNode {
+  const sanitizedInput = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  const parts = sanitizedInput.split(URL_SPLIT_REGEX);
   return parts.map((part, idx) => {
     if (!/^https?:\/\//i.test(part)) {
       return <React.Fragment key={idx}>{part}</React.Fragment>;
@@ -27,7 +40,7 @@ function renderTextWithSafeLinks(text: string, isMine: boolean): React.ReactNode
       trailing = cleanUrl.slice(-1) + trailing;
       cleanUrl = cleanUrl.slice(0, -1);
     }
-    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(cleanUrl)) {
+    if (!isSafeHttpUrl(cleanUrl)) {
       return <React.Fragment key={idx}>{part}</React.Fragment>;
     }
     return (
@@ -51,41 +64,67 @@ function renderTextWithSafeLinks(text: string, isMine: boolean): React.ReactNode
   });
 }
 
+export interface ChatDeleteTarget {
+  messageIds: string[];
+  isMine: boolean;
+  createdAt: string;
+}
+
 interface ChatMessageItemProps {
   msg: ChatMessage;
+  albumMessages?: ChatMessage[];
   isMine: boolean;
   showTimeSeparator: boolean;
   timeSeparatorText?: string;
+  showUnreadDivider?: boolean;
+  unreadCountBanner?: number;
   isGroupedWithPrev?: boolean;
   showTail?: boolean;
+  isHighlighted?: boolean;
   otherParticipantAvatar?: string | null;
   otherParticipantName?: string;
   onReply?: (msg: ChatMessage) => void;
   onOpenMedia?: (url: string, senderName?: string, timestamp?: string, messageId?: string) => void;
   onLikeToggle?: (messageId: string, isLiked: boolean) => void;
   onDelete?: (messageId: string) => void;
+  onRequestDelete?: (target: ChatDeleteTarget) => void;
+  onDeleteForMe?: (messageIds: string[]) => Promise<void> | void;
+  onDeleteForEveryone?: (messageIds: string[]) => Promise<void> | void;
   onReact?: (messageId: string, emoji: string) => void;
   onScrollToMessage?: (messageId: string) => void;
 }
 
 export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
   msg,
+  albumMessages,
   isMine,
   showTimeSeparator,
   timeSeparatorText,
+  showUnreadDivider = false,
+  unreadCountBanner = 0,
   isGroupedWithPrev = false,
   showTail = !isGroupedWithPrev,
+  isHighlighted = false,
   otherParticipantAvatar,
   otherParticipantName = 'User',
   onReply,
   onOpenMedia,
   onDelete,
+  onRequestDelete,
+  onDeleteForMe,
+  onDeleteForEveryone,
   onReact,
   onScrollToMessage,
 }) => {
   const { user } = useAuth();
   const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
+  const [isLocalDeleteOpen, setIsLocalDeleteOpen] = useState(false);
   const [, startTransition] = useTransition();
+
+  const isAlbum = Array.isArray(albumMessages) && albumMessages.length >= 2;
+  const activeAlbum = isAlbum ? albumMessages : [];
+  const allBubbleMessageIds = isAlbum ? activeAlbum.map((m) => m.id) : [msg.id];
+  const lastBubbleMsg = isAlbum ? activeAlbum[activeAlbum.length - 1] : msg;
 
   const handleReply = useCallback(() => {
     if (onReply && !msg.deleted_at) {
@@ -98,10 +137,15 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
     disabled: !onReply || Boolean(msg.deleted_at),
   });
 
+  const albumCaptions = isAlbum
+    ? activeAlbum.map((m) => (m.text_content || '').trim()).filter(Boolean)
+    : [];
+  const displayCaption = isAlbum ? albumCaptions[0] || '' : msg.text_content;
+
   const handleCopy = useCallback(() => {
-    if (msg.text_content && !msg.deleted_at) {
+    if (displayCaption && !msg.deleted_at) {
       navigator.clipboard
-        .writeText(msg.text_content)
+        .writeText(displayCaption)
         .then(() => {
           useNotificationStore.getState().showToast({
             variant: 'success',
@@ -117,10 +161,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
           });
         });
     }
-  }, [msg.text_content, msg.deleted_at]);
+  }, [displayCaption, msg.deleted_at]);
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapAtRef = useRef<number>(0);
 
   useEffect(() => {
     return () => {
@@ -133,9 +178,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
 
   const triggerReactionMenu = useCallback(() => {
     if (msg.deleted_at) return;
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(25);
-    }
+    triggerHaptic('light');
     startTransition(() => {
       setIsReactionMenuOpen(true);
     });
@@ -147,6 +190,25 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
       triggerReactionMenu();
     },
     [triggerReactionMenu]
+  );
+
+  const handleBubbleTapForQuickReact = useCallback(
+    (e: React.MouseEvent) => {
+      if (msg.deleted_at || !onReact) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, a, input, textarea, [role="slider"]')) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTapAtRef.current < 280) {
+        lastTapAtRef.current = 0;
+        triggerHaptic('light');
+        onReact(msg.id, '❤️');
+      } else {
+        lastTapAtRef.current = now;
+      }
+    },
+    [msg.deleted_at, msg.id, onReact]
   );
 
   const handleTouchStart = useCallback(
@@ -200,10 +262,9 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
     touchStartPosRef.current = null;
   }, [touchHandlers]);
 
-  const timeFormatted = formatMessageTime(msg.created_at);
+  const timeFormatted = formatMessageTime(lastBubbleMsg.created_at);
   const myReaction = msg.reactions?.find((r) => r.user_id === user?.id)?.emoji || null;
 
-  // Extract file extension and display name for document attachments
   const getFileExtension = (nameOrUrl?: string | null) => {
     if (!nameOrUrl) return 'FILE';
     const clean = nameOrUrl.split('?')[0];
@@ -213,16 +274,55 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
 
   const isDeleted = Boolean(msg.deleted_at);
   const shouldRenderTail = showTail && !isDeleted;
+  const deleteWindowMs = Object.keys(chatApi).includes('DELETE_FOR_EVERYONE_WINDOW_MS')
+    ? chatApi.DELETE_FOR_EVERYONE_WINDOW_MS
+    : 60 * 60 * 60 * 1000;
+  const canDeleteForEveryone = Boolean(
+    isMine &&
+      !isDeleted &&
+      msg.created_at &&
+      Date.now() - new Date(msg.created_at).getTime() <= deleteWindowMs
+  );
+
+  const handleTriggerDeleteFlow = () => {
+    if (onRequestDelete) {
+      onRequestDelete({
+        messageIds: allBubbleMessageIds,
+        isMine,
+        createdAt: msg.created_at,
+      });
+    } else {
+      setIsLocalDeleteOpen(true);
+    }
+  };
+
+  const visibleAlbumTiles = activeAlbum.slice(0, 4);
+  const remainingAlbumCount = Math.max(0, activeAlbum.length - 4);
 
   return (
     <div
       data-testid={`chat-message-${msg.id}`}
       data-grouped={isGroupedWithPrev ? 'true' : 'false'}
+      data-highlighted={isHighlighted ? 'true' : 'false'}
       className="w-full flex flex-col select-none relative"
     >
       {/* Sticky Date Pill */}
       {showTimeSeparator && (
         <ChatDatePill dateString={msg.created_at || timeSeparatorText} />
+      )}
+
+      {/* Unread Messages Divider Banner */}
+      {showUnreadDivider && (
+        <div
+          data-testid="chat-unread-divider"
+          className="my-2 px-4 flex items-center justify-center"
+        >
+          <div className="px-4 py-1 rounded-full bg-indigo-50/95 dark:bg-indigo-950/75 border border-indigo-200/80 dark:border-indigo-800/80 text-[11px] font-bold tracking-wide text-indigo-700 dark:text-indigo-300 shadow-xs">
+            {unreadCountBanner > 1
+              ? `${unreadCountBanner} Unread Messages`
+              : 'Unread Messages'}
+          </div>
+        </div>
       )}
 
       {/* Message Row with Swipe-to-Reply Translation */}
@@ -236,7 +336,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
         onTouchCancel={handleTouchCancel}
         onContextMenu={handleLongPress}
       >
-        {/* Swipe-to-Reply Arrow Indicator (Revealed on Swipe Right) */}
+        {/* Swipe-to-Reply Arrow Indicator */}
         {offsetX > 0 && (
           <div
             style={{
@@ -249,17 +349,23 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
           </div>
         )}
 
-        {/* Speech Bubble Container with Elastic Horizontal Offset */}
+        {/* Speech Bubble Container */}
         <div
           style={{ transform: `translateX(${offsetX}px)` }}
-          className="relative max-w-[84%] sm:max-w-[72%] transition-transform duration-75"
+          className={`relative max-w-[84%] sm:max-w-[72%] transition-transform duration-75 ${
+            isAlbum ? 'w-[min(280px,80vw)]' : ''
+          }`}
         >
-          {/* Bubble Tail (shown on first message of consecutive group) */}
           {shouldRenderTail && <ChatBubbleTail isMine={isMine} />}
 
           {/* Speech Bubble Card */}
           <div
-            className={`px-3 pt-2 pb-1.5 rounded-[14px] shadow-[0_1px_2px_rgba(0,0,0,0.06)] select-text relative ${
+            onClick={handleBubbleTapForQuickReact}
+            className={`px-3 pt-2 pb-1.5 rounded-[14px] shadow-[0_1px_2px_rgba(0,0,0,0.06)] select-text relative transition-all duration-300 ${
+              isHighlighted
+                ? 'ring-2 ring-indigo-400 dark:ring-indigo-300 ring-offset-2 ring-offset-slate-50 dark:ring-offset-slate-950 shadow-lg shadow-indigo-500/25'
+                : ''
+            } ${
               isDeleted
                 ? 'bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 text-slate-400 italic'
                 : isMine
@@ -271,9 +377,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                   }`
             }`}
           >
-            {/* Deleted Message State */}
             {isDeleted ? (
-              <div className="flex items-center gap-1.5 text-[13px] py-0.5">
+              <div className="flex items-center gap-1.5 text-[13px] py-0.5 pr-12">
                 <Ban size={15} className="shrink-0 text-slate-400" />
                 <span>This message was deleted</span>
               </div>
@@ -289,33 +394,88 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                   />
                 )}
 
-                {/* Media: Image (semantic button opening multi-image gallery lightbox) */}
-                {msg.media_url && msg.media_type === 'image' && (
-                  <button
-                    type="button"
-                    data-testid={`chat-image-btn-${msg.id}`}
-                    onClick={() =>
-                      onOpenMedia?.(
-                        msg.media_url!,
-                        isMine ? 'You' : otherParticipantName,
-                        timeFormatted,
-                        msg.id
-                      )
-                    }
-                    aria-label="Open photo in media viewer"
-                    className="block w-full min-h-[44px] mb-1.5 rounded-xl overflow-hidden bg-black/10 -mx-0.5 -mt-0.5 cursor-pointer hover:opacity-95 active:scale-[0.99] transition-all text-left"
+                {/* Media: Grouped WhatsApp Photo Album Collage (2..10 images) */}
+                {isAlbum ? (
+                  <div
+                    data-testid={`chat-album-grid-${msg.id}`}
+                    data-album-count={activeAlbum.length}
+                    className="grid grid-cols-2 gap-1 mb-1.5 -mx-0.5 -mt-0.5 rounded-xl overflow-hidden"
                   >
-                    <img
-                      src={msg.media_url}
-                      alt={msg.text_content || 'Shared media'}
-                      className="w-full h-auto object-cover max-h-72 rounded-xl"
-                      loading="lazy"
-                    />
-                  </button>
+                    {visibleAlbumTiles.map((tile, idx) => {
+                      const isThreeHero = activeAlbum.length === 3 && idx === 0;
+                      const showMoreOverlay = remainingAlbumCount > 0 && idx === 3;
+                      return (
+                        <button
+                          key={tile.id}
+                          type="button"
+                          data-testid={`chat-image-btn-${tile.id}`}
+                          onClick={() =>
+                            onOpenMedia?.(
+                              tile.media_url!,
+                              isMine ? 'You' : otherParticipantName,
+                              timeFormatted,
+                              tile.id
+                            )
+                          }
+                          aria-label={`Open photo ${idx + 1} of ${activeAlbum.length}`}
+                          className={`relative min-h-[44px] min-w-[44px] overflow-hidden bg-black/15 cursor-pointer hover:opacity-95 active:scale-[0.98] transition-all ${
+                            isThreeHero
+                              ? 'col-span-2 aspect-[16/10]'
+                              : activeAlbum.length === 2
+                              ? 'aspect-[4/5]'
+                              : 'aspect-square'
+                          }`}
+                        >
+                          <img
+                            src={tile.media_url!}
+                            alt={tile.text_content || `Shared photo ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                          {showMoreOverlay && (
+                            <div
+                              data-testid="chat-album-more-overlay"
+                              className="absolute inset-0 bg-black/55 backdrop-blur-[1px] flex items-center justify-center text-white text-xl font-extrabold tracking-tight"
+                            >
+                              +{remainingAlbumCount}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  /* Media: Single Image */
+                  msg.media_url &&
+                  msg.media_type === 'image' && (
+                    <button
+                      type="button"
+                      data-testid={`chat-image-btn-${msg.id}`}
+                      onClick={() =>
+                        onOpenMedia?.(
+                          msg.media_url!,
+                          isMine ? 'You' : otherParticipantName,
+                          timeFormatted,
+                          msg.id
+                        )
+                      }
+                      aria-label="Open photo in media viewer"
+                      className="block w-full min-h-[44px] mb-1.5 rounded-xl overflow-hidden bg-black/10 -mx-0.5 -mt-0.5 cursor-pointer hover:opacity-95 active:scale-[0.99] transition-all text-left"
+                    >
+                      <img
+                        src={msg.media_url}
+                        alt={msg.text_content || 'Shared media'}
+                        className="w-full h-auto object-cover max-h-72 rounded-xl"
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    </button>
+                  )
                 )}
 
-                {/* Media: Voice Note Player with Waveform */}
-                {msg.media_url && msg.media_type === 'voice' && (
+                {/* Media: Voice Note Player */}
+                {!isAlbum && msg.media_url && msg.media_type === 'voice' && (
                   <VoiceNotePlayer
                     audioUrl={msg.media_url}
                     duration={msg.voice_duration}
@@ -326,8 +486,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                   />
                 )}
 
-                {/* Media: Document / PDF Attachment with Real Name & Size */}
-                {msg.media_url && msg.media_type === 'file' && (
+                {/* Media: Document / PDF Attachment */}
+                {!isAlbum && msg.media_url && msg.media_type === 'file' && isSafeHttpUrl(msg.media_url) && (
                   <a
                     href={msg.media_url}
                     target="_blank"
@@ -373,14 +533,15 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                 )}
 
                 {/* Text Message Content / Photo Caption + Safe URL Linkification */}
-                {msg.text_content ? (
+                {displayCaption ? (
                   <div className="leading-[1.38] text-[14.5px] break-words whitespace-pre-wrap">
-                    {renderTextWithSafeLinks(msg.text_content, isMine)}
-                    {/* Inline-block spacer so text never overlaps timestamp */}
+                    {renderTextWithSafeLinks(displayCaption, isMine)}
                     <span className="inline-block w-14 h-3" />
                   </div>
                 ) : (
-                  msg.media_type === 'image' && <div className="h-3.5" aria-hidden="true" />
+                  (isAlbum || msg.media_type === 'image') && (
+                    <div className="h-3.5" aria-hidden="true" />
+                  )
                 )}
               </>
             )}
@@ -395,12 +556,12 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                 {timeFormatted}
               </span>
               {isMine && !isDeleted && (
-                <ChatReceiptTicks status={msg.status} inOutgoingBubble={true} />
+                <ChatReceiptTicks status={lastBubbleMsg.status} inOutgoingBubble={true} />
               )}
             </div>
           </div>
 
-          {/* Docked Reactions Badge Pill (Bottom Edge) */}
+          {/* Docked Reactions Badge Pill */}
           {!isDeleted && msg.reactions && msg.reactions.length > 0 && (
             <motion.button
               type="button"
@@ -431,12 +592,37 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
         onClose={() => setIsReactionMenuOpen(false)}
         onReact={(emoji) => onReact?.(msg.id, emoji)}
         onReply={handleReply}
-        onCopy={msg.text_content ? handleCopy : undefined}
-        onDelete={() => onDelete?.(msg.id)}
-        canDelete={isMine}
+        onCopy={displayCaption ? handleCopy : undefined}
+        onDelete={handleTriggerDeleteFlow}
+        canDelete={!isDeleted}
         isMine={isMine}
         currentReaction={myReaction}
       />
+
+      {/* Fallback Local Delete Dialog when rendered standalone */}
+      {!onRequestDelete && (
+        <ChatDeleteDialog
+          isOpen={isLocalDeleteOpen}
+          onClose={() => setIsLocalDeleteOpen(false)}
+          isMine={isMine}
+          canDeleteForEveryone={canDeleteForEveryone}
+          itemCount={allBubbleMessageIds.length}
+          onDeleteForMe={async () => {
+            await onDeleteForMe?.(allBubbleMessageIds);
+            setIsLocalDeleteOpen(false);
+          }}
+          onDeleteForEveryone={async () => {
+            if (onDeleteForEveryone) {
+              await onDeleteForEveryone(allBubbleMessageIds);
+            } else {
+              for (const id of allBubbleMessageIds) {
+                await onDelete?.(id);
+              }
+            }
+            setIsLocalDeleteOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 });

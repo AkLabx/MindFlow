@@ -35,6 +35,7 @@ interface MediaLightboxProps {
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
 const DOUBLE_TAP_SCALE = 2.5;
+const SLIDE_ANIM_MS = 240;
 
 export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   isOpen,
@@ -61,6 +62,12 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
 
+  // 3-panel carousel directional animation state
+  // trackOffsetPct: +100% -> 0% on 'next' (enters from right); -100% -> 0% on 'prev' (enters from left)
+  const [trackOffsetPct, setTrackOffsetPct] = useState(0);
+  const [isSlideAnimating, setIsSlideAnimating] = useState(false);
+  const [lastSlideDirection, setLastSlideDirection] = useState<'none' | 'next' | 'prev'>('none');
+
   // Gesture state refs
   const stageRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -69,6 +76,19 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   const pinchStartRef = useRef<{ distance: number; scale: number } | null>(null);
   const lastTapRef = useRef<number>(0);
   const mouseDragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const animRafRef = useRef<number | null>(null);
+  const animEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearSlideAnimationTimers = useCallback(() => {
+    if (animRafRef.current !== null) {
+      cancelAnimationFrame(animRafRef.current);
+      animRafRef.current = null;
+    }
+    if (animEndTimerRef.current !== null) {
+      clearTimeout(animEndTimerRef.current);
+      animEndTimerRef.current = null;
+    }
+  }, []);
 
   const resetZoomAndOffsets = useCallback(() => {
     setScale(MIN_SCALE);
@@ -80,43 +100,119 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   // Sync active index whenever lightbox opens or initialIndex changes
   useEffect(() => {
     if (!isOpen) return;
+    clearSlideAnimationTimers();
     const bounded =
       resolvedItems.length > 0
         ? Math.min(Math.max(0, initialIndex), resolvedItems.length - 1)
         : 0;
     setActiveIndex(bounded);
+    setTrackOffsetPct(0);
+    setIsSlideAnimating(false);
+    setLastSlideDirection('none');
     resetZoomAndOffsets();
-  }, [isOpen, initialIndex, resolvedItems.length, resetZoomAndOffsets]);
+  }, [isOpen, initialIndex, resolvedItems.length, resetZoomAndOffsets, clearSlideAnimationTimers]);
 
-  // Clamp activeIndex if room media list shrinks while viewer is open
+  useEffect(() => {
+    return () => {
+      clearSlideAnimationTimers();
+    };
+  }, [clearSlideAnimationTimers]);
+
   const safeIndex =
     resolvedItems.length > 0
       ? Math.min(Math.max(0, activeIndex), resolvedItems.length - 1)
       : 0;
+  const prevItem = safeIndex > 0 ? resolvedItems[safeIndex - 1] : null;
   const currentItem = resolvedItems[safeIndex] || null;
+  const nextItem = safeIndex < resolvedItems.length - 1 ? resolvedItems[safeIndex + 1] : null;
   const hasMultiple = resolvedItems.length > 1;
 
-  const goToIndex = useCallback(
-    (nextIdx: number) => {
-      if (resolvedItems.length <= 1) return;
-      const wrapped = (nextIdx + resolvedItems.length) % resolvedItems.length;
-      setActiveIndex(wrapped);
-      resetZoomAndOffsets();
+  // Eagerly prefetch neighbor images (±1) with async decoding for instant swipe feel
+  useEffect(() => {
+    if (!isOpen || typeof Image === 'undefined') return;
+    const neighbors = [prevItem?.url, nextItem?.url].filter(Boolean) as string[];
+    neighbors.forEach((src) => {
+      try {
+        const preloader = new Image();
+        preloader.decoding = 'async';
+        preloader.src = src;
+      } catch {
+        // Ignore in restricted environments
+      }
+    });
+  }, [isOpen, prevItem?.url, nextItem?.url]);
+
+  const startDirectionalSlide = useCallback(
+    (direction: 'next' | 'prev', residualDragX = 0) => {
+      clearSlideAnimationTimers();
+      setLastSlideDirection(direction);
+      setIsSlideAnimating(false);
+      // Frame 0: position track at +100% (next) or -100% (prev) + residual finger offset, 0ms transition
+      setTrackOffsetPct(direction === 'next' ? 100 : -100);
+      setDragOffset({ x: residualDragX, y: 0 });
+
+      const reduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (reduced || typeof requestAnimationFrame !== 'function') {
+        setTrackOffsetPct(0);
+        setDragOffset({ x: 0, y: 0 });
+        setIsSlideAnimating(false);
+        return;
+      }
+
+      // Frame 1: animate smoothly over 240ms to 0% so next enters from right / prev enters from left
+      animRafRef.current = requestAnimationFrame(() => {
+        animRafRef.current = requestAnimationFrame(() => {
+          setIsSlideAnimating(true);
+          setTrackOffsetPct(0);
+          setDragOffset({ x: 0, y: 0 });
+          animEndTimerRef.current = setTimeout(() => {
+            setIsSlideAnimating(false);
+          }, SLIDE_ANIM_MS);
+        });
+      });
     },
-    [resolvedItems.length, resetZoomAndOffsets]
+    [clearSlideAnimationTimers]
   );
 
-  const goPrev = useCallback(() => {
-    if (safeIndex > 0) {
-      goToIndex(safeIndex - 1);
-    }
-  }, [safeIndex, goToIndex]);
+  const goToIndex = useCallback(
+    (nextIdx: number, residualDragX = 0) => {
+      if (resolvedItems.length <= 1) return;
+      const bounded = Math.min(Math.max(0, nextIdx), resolvedItems.length - 1);
+      if (bounded === safeIndex) {
+        setDragOffset({ x: 0, y: 0 });
+        return;
+      }
+      const direction: 'next' | 'prev' = bounded > safeIndex ? 'next' : 'prev';
+      setActiveIndex(bounded);
+      setScale(MIN_SCALE);
+      setPan({ x: 0, y: 0 });
+      gestureAxisRef.current = 'none';
+      startDirectionalSlide(direction, residualDragX);
+    },
+    [resolvedItems.length, safeIndex, startDirectionalSlide]
+  );
 
-  const goNext = useCallback(() => {
-    if (safeIndex < resolvedItems.length - 1) {
-      goToIndex(safeIndex + 1);
-    }
-  }, [safeIndex, resolvedItems.length, goToIndex]);
+  const goPrev = useCallback(
+    (residualDragX = 0) => {
+      if (safeIndex > 0) {
+        goToIndex(safeIndex - 1, residualDragX);
+      }
+    },
+    [safeIndex, goToIndex]
+  );
+
+  const goNext = useCallback(
+    (residualDragX = 0) => {
+      if (safeIndex < resolvedItems.length - 1) {
+        goToIndex(safeIndex + 1, residualDragX);
+      }
+    },
+    [safeIndex, resolvedItems.length, goToIndex]
+  );
 
   const clampPan = useCallback(
     (nextX: number, nextY: number, currentScale: number) => {
@@ -184,7 +280,7 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     }
   };
 
-  // Touch handlers: Pinch-to-zoom, Drag-pan when zoomed, Left/Right swipe & Swipe-down close at 1x
+  // Touch handlers: Pinch-to-zoom, Drag-pan when zoomed, 3-panel Left/Right swipe & Swipe-down close at 1x
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
       const [t1, t2] = [e.touches[0], e.touches[1]];
@@ -210,6 +306,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         gestureAxisRef.current = 'pan';
         panStartRef.current = { x: t.clientX, y: t.clientY, panX: pan.x, panY: pan.y };
       } else {
+        clearSlideAnimationTimers();
+        setIsSlideAnimating(false);
+        setTrackOffsetPct(0);
         gestureAxisRef.current = 'none';
       }
     }
@@ -246,7 +345,9 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     }
 
     if (gestureAxisRef.current === 'horizontal' && hasMultiple) {
-      setDragOffset({ x: dx * 0.65, y: 0 });
+      const atEdge =
+        (safeIndex === 0 && dx > 0) || (safeIndex === resolvedItems.length - 1 && dx < 0);
+      setDragOffset({ x: atEdge ? dx * 0.28 : dx, y: 0 });
     } else if (gestureAxisRef.current === 'vertical' && dy > 0) {
       setDragOffset({ x: 0, y: dy * 0.75 });
     }
@@ -270,27 +371,41 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     const dx = endX - touchStartRef.current.x;
     const dy = endY - touchStartRef.current.y;
 
-    // Movement > 10px is a drag/swipe, not a tap — clear double-tap timer
     if (Math.hypot(dx, dy) > 10) {
       lastTapRef.current = 0;
     }
 
+    let didNavigate = false;
+
     if (scale <= 1.05) {
       if (gestureAxisRef.current === 'horizontal' && hasMultiple) {
         if (dx < -60 && safeIndex < resolvedItems.length - 1) {
-          goNext();
+          didNavigate = true;
+          goNext(dx);
         } else if (dx > 60 && safeIndex > 0) {
-          goPrev();
+          didNavigate = true;
+          goPrev(dx);
+        } else {
+          // Snap back smoothly to 0px
+          setIsSlideAnimating(true);
+          setDragOffset({ x: 0, y: 0 });
+          animEndTimerRef.current = setTimeout(() => setIsSlideAnimating(false), SLIDE_ANIM_MS);
         }
       } else if (gestureAxisRef.current === 'vertical' && dy > 90) {
         onClose();
+      } else {
+        setIsSlideAnimating(true);
+        setDragOffset({ x: 0, y: 0 });
+        animEndTimerRef.current = setTimeout(() => setIsSlideAnimating(false), SLIDE_ANIM_MS);
       }
     }
 
     touchStartRef.current = null;
     panStartRef.current = null;
     gestureAxisRef.current = 'none';
-    setDragOffset({ x: 0, y: 0 });
+    if (!didNavigate) {
+      setDragOffset({ x: 0, y: 0 });
+    }
   };
 
   // Mouse pan when zoomed
@@ -330,7 +445,8 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
     }
   };
 
-  const imageTransform = `translate3d(${pan.x + dragOffset.x}px, ${pan.y + dragOffset.y}px, 0) scale(${scale})`;
+  const trackTransform = `translate3d(calc(${trackOffsetPct}% + ${dragOffset.x}px), ${dragOffset.y}px, 0)`;
+  const activeImageTransform = `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${scale})`;
 
   return (
     <NativeDialog
@@ -433,11 +549,11 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         </div>
       </div>
 
-      {/* Main Zoom / Pan / Swipe Stage */}
+      {/* Main 3-Panel Directional Swipe / Zoom Stage */}
       <div
         ref={stageRef}
         data-testid="media-lightbox-stage"
-        className="flex-1 min-h-0 relative flex items-center justify-center p-2 overflow-hidden touch-none"
+        className="flex-1 min-h-0 relative overflow-hidden touch-none"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -448,19 +564,76 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
         onMouseLeave={handleMouseUp}
         onDoubleClick={toggleDoubleTapZoom}
       >
-        {currentItem && (
-          <img
-            src={currentItem.url}
-            alt={currentItem.caption || currentItem.fileName || 'Chat media'}
-            data-testid="media-lightbox-image"
-            data-zoom-scale={scale}
-            draggable={false}
-            style={{ transform: imageTransform }}
-            className={`max-h-full max-w-full object-contain transition-transform duration-100 ease-out ${
-              scale > 1.05 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
-            }`}
-          />
-        )}
+        <div
+          data-testid="media-lightbox-track"
+          data-track-offset={trackOffsetPct}
+          data-slide-direction={lastSlideDirection}
+          style={{
+            transform: trackTransform,
+            transitionProperty: isSlideAnimating ? 'transform' : 'none',
+            transitionDuration: isSlideAnimating ? `${SLIDE_ANIM_MS}ms` : '0ms',
+            transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            willChange: 'transform',
+          }}
+          className="relative w-full h-full"
+        >
+          {/* Previous Slide Panel (-100%) */}
+          {prevItem && (
+            <div
+              data-testid="media-lightbox-slide-prev"
+              style={{ transform: 'translate3d(-100%, 0, 0)' }}
+              className="absolute inset-0 flex items-center justify-center p-2"
+              aria-hidden="true"
+            >
+              <img
+                src={prevItem.url}
+                alt={prevItem.caption || prevItem.fileName || 'Previous media'}
+                draggable={false}
+                decoding="async"
+                className="max-h-full max-w-full object-contain pointer-events-none"
+              />
+            </div>
+          )}
+
+          {/* Active Center Slide Panel (0%) */}
+          {currentItem && (
+            <div
+              data-testid="media-lightbox-slide-current"
+              className="absolute inset-0 flex items-center justify-center p-2"
+            >
+              <img
+                src={currentItem.url}
+                alt={currentItem.caption || currentItem.fileName || 'Chat media'}
+                data-testid="media-lightbox-image"
+                data-zoom-scale={scale}
+                draggable={false}
+                decoding="async"
+                style={{ transform: activeImageTransform }}
+                className={`max-h-full max-w-full object-contain transition-transform duration-100 ease-out ${
+                  scale > 1.05 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+                }`}
+              />
+            </div>
+          )}
+
+          {/* Next Slide Panel (+100%) */}
+          {nextItem && (
+            <div
+              data-testid="media-lightbox-slide-next"
+              style={{ transform: 'translate3d(100%, 0, 0)' }}
+              className="absolute inset-0 flex items-center justify-center p-2"
+              aria-hidden="true"
+            >
+              <img
+                src={nextItem.url}
+                alt={nextItem.caption || nextItem.fileName || 'Next media'}
+                draggable={false}
+                decoding="async"
+                className="max-h-full max-w-full object-contain pointer-events-none"
+              />
+            </div>
+          )}
+        </div>
 
         {/* Prev / Next Gallery Arrows */}
         {hasMultiple && safeIndex > 0 && (

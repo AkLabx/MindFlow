@@ -5,6 +5,21 @@ const DB_VERSION = 1;
 const ROOMS_STORE = 'rooms';
 const MESSAGES_STORE = 'messages';
 const SYNC_META_STORE = 'sync_meta';
+const MAX_CACHED_MESSAGES_PER_ROOM = 200;
+const DRAFT_STORAGE_PREFIX = 'mindflow_chat_draft_';
+
+export interface ChatRoomDraft {
+  text: string;
+  replyingTo?: {
+    id: string;
+    sender_id?: string;
+    sender_name?: string;
+    text_content: string;
+    media_type?: string | null;
+    media_url?: string | null;
+  } | null;
+  updatedAt: number;
+}
 
 class ChatCacheService {
   private dbPromise: Promise<IDBDatabase> | null = null;
@@ -106,11 +121,30 @@ class ChatCacheService {
     try {
       if (!messages || messages.length === 0) return;
       const db = await this.getDB();
-      const tx = db.transaction(MESSAGES_STORE, 'readwrite');
-      const store = tx.objectStore(MESSAGES_STORE);
-      for (const msg of messages) {
-        store.put({ ...msg, room_id: roomId });
-      }
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(MESSAGES_STORE, 'readwrite');
+        const store = tx.objectStore(MESSAGES_STORE);
+        for (const msg of messages) {
+          store.put({ ...msg, room_id: roomId });
+        }
+
+        const index = store.index('room_id');
+        const req = index.getAll(IDBKeyRange.only(roomId));
+        req.onsuccess = () => {
+          const allRoomMsgs: ChatMessage[] = req.result || [];
+          if (allRoomMsgs.length > MAX_CACHED_MESSAGES_PER_ROOM) {
+            allRoomMsgs.sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+            const excessCount = allRoomMsgs.length - MAX_CACHED_MESSAGES_PER_ROOM;
+            for (let i = 0; i < excessCount; i += 1) {
+              store.delete(allRoomMsgs[i].id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
     } catch (e) {
       console.warn('[ChatCache] Failed to save messages cache:', e);
     }
@@ -119,11 +153,59 @@ class ChatCacheService {
   async upsertCachedMessage(message: ChatMessage): Promise<void> {
     try {
       const db = await this.getDB();
-      const tx = db.transaction(MESSAGES_STORE, 'readwrite');
-      const store = tx.objectStore(MESSAGES_STORE);
-      store.put(message);
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(MESSAGES_STORE, 'readwrite');
+        const store = tx.objectStore(MESSAGES_STORE);
+        store.put(message);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
     } catch (e) {
       console.warn('[ChatCache] Failed to upsert message:', e);
+    }
+  }
+
+  // --- Draft Persistence (Per Room) ---
+
+  getChatDraft(roomId: string): ChatRoomDraft | null {
+    if (!roomId || typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      const raw = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${roomId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as ChatRoomDraft;
+      if (!parsed || (typeof parsed.text !== 'string' && !parsed.replyingTo)) return null;
+      if (!parsed.text?.trim() && !parsed.replyingTo) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  saveChatDraft(roomId: string, draft: Omit<ChatRoomDraft, 'updatedAt'>): void {
+    if (!roomId || typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const hasContent = Boolean(draft.text?.trim() || draft.replyingTo);
+      if (!hasContent) {
+        window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${roomId}`);
+        return;
+      }
+      const payload: ChatRoomDraft = {
+        text: draft.text || '',
+        replyingTo: draft.replyingTo || null,
+        updatedAt: Date.now(),
+      };
+      window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${roomId}`, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  clearChatDraft(roomId: string): void {
+    if (!roomId || typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${roomId}`);
+    } catch {
+      // Ignore
     }
   }
 
