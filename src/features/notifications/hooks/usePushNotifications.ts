@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../auth/context/AuthContext';
+import { registerNativeChatPush } from '../../community/services/nativePushService';
 
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY;
 
@@ -9,13 +11,19 @@ export function usePushNotifications() {
   const [isSupported, setIsSupported] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const isNative = Capacitor.isNativePlatform();
 
   useEffect(() => {
+    if (isNative) {
+      setIsSupported(true);
+      setIsSubscribed(Boolean(localStorage.getItem('mindflow_active_native_push_token')));
+      return;
+    }
     if ('serviceWorker' in navigator && 'PushManager' in window) {
       setIsSupported(true);
       checkSubscription();
     }
-  }, [user]);
+  }, [user, isNative]);
 
   const urlBase64ToUint8Array = (base64String: string) => {
     const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -45,14 +53,22 @@ export function usePushNotifications() {
   const subscribe = async () => {
     if (!isSupported || !user) return;
 
+    if (isNative) {
+      const ok = await registerNativeChatPush(user.id);
+      setIsSubscribed(ok);
+      return ok;
+    }
+
     if (!VAPID_PUBLIC_KEY) {
       console.warn('VAPID public key not found in env variables');
       setError(new Error('Push notifications not configured (Missing VAPID key)'));
-      return;
+      return false;
     }
 
     try {
-      const registration = await navigator.serviceWorker.register('/sw.js');
+      const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+      const registration = await navigator.serviceWorker.register(`${base}sw.js`);
+      await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)

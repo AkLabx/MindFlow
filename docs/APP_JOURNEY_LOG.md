@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.3] - 30 November 2026, 02:02 AM IST
+
+**Executive Summary:** Released Gen 2 Bridge `v1.0.385.8.2.3` (`Step 5L-B`), upgrading MindFlow Chats with native Android FCM & Web Push message notifications (including 3 lockscreen privacy modes), bi-directional Android `ACTION_SEND` / PWA `share_target` media receiving + `3-dot -> Share` outgoing sharing, private signed `chat_media` storage, offline outbox queue & delta sync, and 30 WhatsApp-parity Power UX, performance, and security enhancements.
+
+### ✨ Features Added
+- **Native Mobile Push & Web Push Alerts:** Deployed `send-chat-push` Edge Function (FCM HTTP v1 + VAPID Web Push) triggered automatically on message insert with `push_dispatched_at` deduplication, per-room mutes, and lockscreen privacy (`full | sender_only | hidden`); wired `@capacitor/push-notifications` (`mindflow_chat_messages` channel), `public/sw-custom.js`, `NotificationSettings`, and `AuthContext.signOut` token revocation.
+- **WhatsApp-Style External Share Bridge (`In & Out`):** Added Android `SEND` / `SEND_MULTIPLE` intent filters + native `SharedInboxPlugin.java`, PWA `share_target` manifest & SW `mf-share-target-v1` staging, `<ShareToChatSheet />` recipient picker, and `3-dot -> Share` inside `MediaLightbox.tsx` + `ChatTopBar` selection mode (`shareChatMediaOut`).
+- **Power UX, Performance & Privacy Suite (30 Enhancements):** Added multi-select mode, Forward (`<=5` chats, `"Forwarded many times"` badge at `>=5`), 15-min message editing (`"edited"`), message info sheet, starring & Starred drawer, in-chat Search (`Up/Down` matches), `Media, links, and docs` vault, ChatRooms `All | Unread | Media | Archived` filter pills + Pin/Mute/Archive/Unread menu, `"recording audio..."` activity, `hidden="until-found"` + `beforematch` `"Read more"` collapse (`>700 chars`), clipboard paste & drag-drop image staging, `IntersectionObserver` lazy `VoiceNotePlayer` (`mindflow:voice-play` + pre-computed `waveform_peaks`), 12x12 `blur_preview`, delta sync + `chat_outbox` offline queue, reciprocal read receipts, per-room disappearing messages + `pg_cron` cleanup, EXIF stripping, and SHA-256 PIN `<ChatLockOverlay />` + blur shield.
+
+### 🔒 Security & Architecture
+- Set `storage.buckets.public = false` on `chat_media` with `can_read_chat_media()` room-member `SELECT` RLS, canonical DB path normalization (`canonicalizeChatMediaUrl` + token-stripped `/__mf_chat_media__/` SW cache), `20261130000000` + `20261130000001` migrations revoking trigger `EXECUTE` grants, lazy `SharedInbox` plugin resolution, and `QueryClient`-independent `<ShareToChatSheet />`.
+
+---
+
 ## [v1.0.385.8.2.2] - 29 November 2026, 09:52 PM IST
 
 **Executive Summary:** Released Gen 2 Bridge `v1.0.385.8.2.2` (`Step 5L`) resolving all 9 audited WhatsApp-parity chatroom bugs, tightening live Supabase chat & `chat_media` RLS via additive migration `20261129210000`, and shipping 30 UI/UX, performance, and security enhancements (`SECURITY DEFINER` receipt/delete/inbox RPCs, 3-panel `MediaLightbox`, `/u/:username` header & dark-mode overhaul, `batch_id` photo albums, `Delete for Me` vs `Everyone`, `w-14` attachment icons, categorized `>=44px` `ChatEmojiPicker`, Option A composer alignment, and Hold-to-Record / Slide-to-Cancel / Lock direct voice notes).

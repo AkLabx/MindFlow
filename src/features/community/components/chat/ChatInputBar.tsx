@@ -10,6 +10,8 @@ import {
   Pause,
   Play,
   ChevronLeft,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { AttachmentBottomSheet } from './AttachmentBottomSheet';
 import { QuotedMessagePreview } from './QuotedMessagePreview';
@@ -17,7 +19,7 @@ import { MultiPhotoComposerSheet, StagedPhotoItem } from './MultiPhotoComposerSh
 import { ChatEmojiPicker } from './ChatEmojiPicker';
 import { KeyboardAwareBottomBar } from '../../../../components/ui/KeyboardAwareBottomBar';
 import { isNativeApp } from '../../../../utils/platform';
-import { compressImageToWebP } from '../../utils/mediaCompression';
+import { compressImageToWebP, stripImageExif } from '../../utils/mediaCompression';
 import { useNotification } from '../../../../hooks/useNotification';
 import { triggerHaptic } from '../../../../lib/haptics';
 import { yieldToMain } from '../../../../utils/yieldToMain';
@@ -84,22 +86,28 @@ export interface BatchMediaUploadItem {
   name?: string;
   size?: number;
   caption?: string;
+  blurPreview?: string | null;
 }
 
 interface ChatInputBarProps {
   roomId?: string;
   onSend: (text: string) => void;
-  onSendVoice?: (audioBlob: Blob, durationSecs: number, fileExt?: string) => void;
+  onSendVoice?: (
+    audioBlob: Blob,
+    durationSecs: number,
+    fileExt?: string,
+    waveformPeaks?: number[]
+  ) => void;
   onUploadMedia: (
     file: File | Blob,
     type: 'image' | 'file',
-    metadata?: { name?: string; size?: number; caption?: string }
+    metadata?: { name?: string; size?: number; caption?: string; blurPreview?: string | null }
   ) => Promise<void> | void;
   onUploadMediaBatch?: (
     items: BatchMediaUploadItem[],
     onProgress?: (completed: number, total: number) => void
   ) => Promise<boolean | void>;
-  onTyping: (isTyping: boolean) => void;
+  onTyping: (isTyping: boolean, activity?: 'typing' | 'recording') => void;
   isUploading: boolean;
   replyingTo: {
     id: string;
@@ -114,6 +122,12 @@ interface ChatInputBarProps {
   isBlocked?: boolean;
   isBlocker?: boolean;
   onUnblock?: () => void;
+  editingMessage?: { id: string; text_content: string } | null;
+  onSaveEdit?: (messageId: string, newText: string) => Promise<void> | void;
+  onCancelEdit?: () => void;
+  externalSharedFiles?: File[] | null;
+  externalSharedText?: string | null;
+  onConsumeExternalShare?: () => void;
 }
 
 export const ChatInputBar: React.FC<ChatInputBarProps> = ({
@@ -130,6 +144,12 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   isBlocked,
   isBlocker,
   onUnblock,
+  editingMessage = null,
+  onSaveEdit,
+  onCancelEdit,
+  externalSharedFiles = null,
+  externalSharedText = null,
+  onConsumeExternalShare,
 }) => {
   const { showToast } = useNotification();
   const [text, setText] = useState('');
@@ -142,6 +162,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   const [isRecordPaused, setIsRecordPaused] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [slideOffset, setSlideOffset] = useState({ x: 0, y: 0 });
+  const [isDragOver, setIsDragOver] = useState(false);
   const [waveformLevels, setWaveformLevels] = useState<number[]>(() =>
     Array.from({ length: WAVEFORM_BAR_COUNT }, () => 25)
   );
@@ -171,6 +192,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRafRef = useRef<number | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const waveformLevelsRef = useRef<number[]>(Array.from({ length: WAVEFORM_BAR_COUNT }, () => 25));
 
   const segmentStartMsRef = useRef<number>(0);
   const accumulatedMsRef = useRef<number>(0);
@@ -191,16 +213,31 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   } | null>(null);
   const stagedObjectUrlsRef = useRef<Set<string>>(new Set());
   const hydratedDraftRoomRef = useRef<string | null>(null);
+  const activeEditingIdRef = useRef<string | null>(null);
 
   isRecordingRef.current = isRecording;
   isRecordLockedRef.current = isRecordLocked;
 
   const hasText = text.trim().length > 0;
 
-  // Hydrate per-room draft on room enter
+  // Sync incoming 15-min Edit Message target into composer
+  useEffect(() => {
+    if (editingMessage && editingMessage.id !== activeEditingIdRef.current) {
+      activeEditingIdRef.current = editingMessage.id;
+      setText(editingMessage.text_content);
+      setIsEmojiOpen(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    } else if (!editingMessage && activeEditingIdRef.current !== null) {
+      activeEditingIdRef.current = null;
+      setText('');
+    }
+  }, [editingMessage]);
+
+  // Hydrate per-room draft on room enter (never overwrite an active edit payload)
   useEffect(() => {
     if (!roomId || hydratedDraftRoomRef.current === roomId) return;
     hydratedDraftRoomRef.current = roomId;
+    if (editingMessage || activeEditingIdRef.current) return;
     const draft =
       hasCacheExport('getChatDraft') && typeof chatCacheService.getChatDraft === 'function'
         ? chatCacheService.getChatDraft(roomId)
@@ -215,15 +252,15 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     } else {
       setText('');
     }
-  }, [roomId, onRestoreDraftReply]);
+  }, [roomId, onRestoreDraftReply, editingMessage]);
 
-  // Persist draft per room
+  // Persist draft per room (skip overwriting draft while actively editing an existing bubble)
   useEffect(() => {
-    if (!roomId || hydratedDraftRoomRef.current !== roomId) return;
+    if (!roomId || hydratedDraftRoomRef.current !== roomId || editingMessage) return;
     if (hasCacheExport('saveChatDraft') && typeof chatCacheService.saveChatDraft === 'function') {
       chatCacheService.saveChatDraft(roomId, { text, replyingTo });
     }
-  }, [roomId, text, replyingTo]);
+  }, [roomId, text, replyingTo, editingMessage]);
 
   // Close Emoji Picker on outside pointerdown or Escape key
   useEffect(() => {
@@ -341,10 +378,25 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     }
   };
 
-  const handleSubmit = (e?: React.FormEvent) => {
+  const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!hasText || isUploading) return;
-    onSend(text.trim());
+    const cleanText = text.trim();
+
+    if (editingMessage && onSaveEdit) {
+      await onSaveEdit(editingMessage.id, cleanText);
+      activeEditingIdRef.current = null;
+      setText('');
+      setIsEmojiOpen(false);
+      onTyping(false);
+      onCancelEdit?.();
+      if (textareaRef.current) {
+        textareaRef.current.style.height = '42px';
+      }
+      return;
+    }
+
+    onSend(cleanText);
     setText('');
     setIsEmojiOpen(false);
     onTyping(false);
@@ -360,96 +412,188 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     }
   };
 
+  const stagePhotoFiles = useCallback(
+    async (pickedFiles: File[]) => {
+      if (pickedFiles.length === 0) return;
+
+      const validSizedFiles: File[] = [];
+      for (const file of pickedFiles) {
+        if (file.size > 25 * 1024 * 1024) {
+          showToast({
+            title: 'File Too Large',
+            message: `"${file.name}" exceeds the 25 MB limit.`,
+            variant: 'error',
+          });
+          continue;
+        }
+        if (file.type && !file.type.startsWith('image/')) {
+          showToast({
+            title: 'Unsupported Image',
+            message: `"${file.name}" is not a supported image format.`,
+            variant: 'error',
+          });
+          continue;
+        }
+        validSizedFiles.push(file);
+      }
+
+      if (validSizedFiles.length === 0) return;
+
+      const remainingSlots = Math.max(0, MAX_BATCH_PHOTOS - stagedPhotos.length);
+      if (remainingSlots <= 0) {
+        showToast({
+          title: 'Photo Limit Reached',
+          message: `You can attach up to ${MAX_BATCH_PHOTOS} photos at once.`,
+          variant: 'info',
+        });
+        return;
+      }
+
+      const filesToProcess = validSizedFiles.slice(0, remainingSlots);
+      if (validSizedFiles.length > remainingSlots) {
+        showToast({
+          title: 'Photo Limit',
+          message: `Selected the first ${remainingSlots} photos (max ${MAX_BATCH_PHOTOS} per send).`,
+          variant: 'info',
+        });
+      }
+
+      const compressedItems: StagedPhotoItem[] = [];
+      for (const file of filesToProcess) {
+        try {
+          const compressed = await compressImageToWebP(file);
+          stagedObjectUrlsRef.current.add(compressed.previewUrl);
+          compressedItems.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            originalFile: file,
+            uploadBlob: compressed.file,
+            previewUrl: compressed.previewUrl,
+            blurPreview: compressed.blurPreview ?? null,
+            fileName: file.name,
+            size: compressed.file.size,
+            caption: '',
+          });
+        } catch {
+          const strippedBlob = await stripImageExif(file).catch(() => file);
+          const fallbackUrl = URL.createObjectURL(strippedBlob);
+          stagedObjectUrlsRef.current.add(fallbackUrl);
+          compressedItems.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            originalFile: file,
+            uploadBlob: strippedBlob,
+            previewUrl: fallbackUrl,
+            blurPreview: null,
+            fileName: file.name,
+            size: strippedBlob.size,
+            caption: '',
+          });
+        }
+        await yieldToMain();
+      }
+
+      if (compressedItems.length === 0) return;
+
+      setStagedPhotos((prev) => {
+        const next = [...prev, ...compressedItems];
+        if (prev.length === 0) {
+          setActivePhotoIndex(0);
+        } else {
+          setActivePhotoIndex(prev.length);
+        }
+        return next;
+      });
+      setIsPhotoComposerOpen(true);
+    },
+    [showToast, stagedPhotos.length]
+  );
+
+  // Consume external shared files / text pushed via Android Share Intent or PWA Share Target
+  useEffect(() => {
+    const hasSharedFiles = Boolean(externalSharedFiles && externalSharedFiles.length > 0);
+    const hasSharedText = Boolean(externalSharedText && externalSharedText.trim().length > 0);
+    if (!hasSharedFiles && !hasSharedText) return;
+
+    if (hasSharedText && externalSharedText) {
+      setText((prev) => (prev.trim() ? `${prev.trim()}\n${externalSharedText}` : externalSharedText));
+    }
+
+    if (hasSharedFiles && externalSharedFiles) {
+      const images: File[] = [];
+      const docs: File[] = [];
+      for (const f of externalSharedFiles) {
+        if (f.type.startsWith('image/')) {
+          images.push(f);
+        } else {
+          docs.push(f);
+        }
+      }
+      if (images.length > 0) {
+        void stagePhotoFiles(images);
+      }
+      for (const doc of docs) {
+        void onUploadMedia(doc, 'file', { name: doc.name, size: doc.size });
+      }
+    }
+
+    onConsumeExternalShare?.();
+  }, [externalSharedFiles, externalSharedText, onConsumeExternalShare, onUploadMedia, stagePhotoFiles]);
+
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const pickedFiles = Array.from(e.target.files || []);
     e.target.value = '';
-    if (pickedFiles.length === 0) return;
-
-    const validSizedFiles: File[] = [];
-    for (const file of pickedFiles) {
-      if (file.size > 25 * 1024 * 1024) {
-        showToast({
-          title: 'File Too Large',
-          message: `"${file.name}" exceeds the 25 MB limit.`,
-          variant: 'error',
-        });
-        continue;
-      }
-      if (file.type && !file.type.startsWith('image/')) {
-        showToast({
-          title: 'Unsupported Image',
-          message: `"${file.name}" is not a supported image format.`,
-          variant: 'error',
-        });
-        continue;
-      }
-      validSizedFiles.push(file);
-    }
-
-    if (validSizedFiles.length === 0) return;
-
-    const remainingSlots = Math.max(0, MAX_BATCH_PHOTOS - stagedPhotos.length);
-    if (remainingSlots <= 0) {
-      showToast({
-        title: 'Photo Limit Reached',
-        message: `You can attach up to ${MAX_BATCH_PHOTOS} photos at once.`,
-        variant: 'info',
-      });
-      return;
-    }
-
-    const filesToProcess = validSizedFiles.slice(0, remainingSlots);
-    if (validSizedFiles.length > remainingSlots) {
-      showToast({
-        title: 'Photo Limit',
-        message: `Selected the first ${remainingSlots} photos (max ${MAX_BATCH_PHOTOS} per send).`,
-        variant: 'info',
-      });
-    }
-
-    const compressedItems: StagedPhotoItem[] = [];
-    for (const file of filesToProcess) {
-      try {
-        const compressed = await compressImageToWebP(file);
-        stagedObjectUrlsRef.current.add(compressed.previewUrl);
-        compressedItems.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          originalFile: file,
-          uploadBlob: compressed.file,
-          previewUrl: compressed.previewUrl,
-          fileName: file.name,
-          size: compressed.file.size,
-          caption: '',
-        });
-      } catch {
-        const fallbackUrl = URL.createObjectURL(file);
-        stagedObjectUrlsRef.current.add(fallbackUrl);
-        compressedItems.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          originalFile: file,
-          uploadBlob: file,
-          previewUrl: fallbackUrl,
-          fileName: file.name,
-          size: file.size,
-          caption: '',
-        });
-      }
-      await yieldToMain();
-    }
-
-    if (compressedItems.length === 0) return;
-
-    setStagedPhotos((prev) => {
-      const next = [...prev, ...compressedItems];
-      if (prev.length === 0) {
-        setActivePhotoIndex(0);
-      } else {
-        setActivePhotoIndex(prev.length);
-      }
-      return next;
-    });
-    setIsPhotoComposerOpen(true);
+    await stagePhotoFiles(pickedFiles);
   };
+
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const clipboardItems = e.clipboardData?.items;
+      if (!clipboardItems || clipboardItems.length === 0) return;
+      const pastedImages: File[] = [];
+      for (const item of Array.from(clipboardItems)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) pastedImages.push(file);
+        }
+      }
+      if (pastedImages.length > 0) {
+        e.preventDefault();
+        void stagePhotoFiles(pastedImages);
+      }
+    },
+    [stagePhotoFiles]
+  );
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      if (!isDragOver) setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsDragOver(false);
+      const droppedFiles = Array.from(e.dataTransfer?.files || []);
+      if (droppedFiles.length === 0) return;
+
+      const images = droppedFiles.filter((f) => f.type.startsWith('image/'));
+      const nonImages = droppedFiles.filter((f) => !f.type.startsWith('image/'));
+      if (images.length > 0) {
+        void stagePhotoFiles(images);
+      }
+      for (const doc of nonImages) {
+        void onUploadMedia(doc, 'file', { name: doc.name, size: doc.size });
+      }
+    },
+    [onUploadMedia, stagePhotoFiles]
+  );
 
   const handleRemoveStagedPhoto = useCallback(
     (id: string) => {
@@ -484,6 +628,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         name: item.fileName,
         size: item.size,
         caption: item.caption.trim(),
+        blurPreview: item.blurPreview ?? null,
       }));
 
       if (onUploadMediaBatch) {
@@ -500,6 +645,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             name: item.name,
             size: item.size,
             caption: item.caption,
+            blurPreview: item.blurPreview ?? null,
           });
           setUploadProgress({ completed: i + 1, total: batchPayload.length });
         }
@@ -562,6 +708,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
             const pct = Math.max(18, Math.min(100, Math.round((sample / 255) * 100)));
             nextLevels.push(pct);
           }
+          waveformLevelsRef.current = nextLevels;
           setWaveformLevels(nextLevels);
         }
         analyserRafRef.current = requestAnimationFrame(tick);
@@ -637,9 +784,11 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       setIsRecordLocked(initialMode === 'locked');
       setIsRecordPaused(false);
       setRecordSeconds(0);
+      waveformLevelsRef.current = Array.from({ length: WAVEFORM_BAR_COUNT }, () => 25);
       setSlideOffset({ x: 0, y: 0 });
       setIsEmojiOpen(false);
       triggerHaptic('light');
+      onTyping(true, 'recording');
       startWaveformMeter(stream);
 
       timerRef.current = setInterval(() => {
@@ -686,6 +835,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       cleanupRecordingResources();
 
       if (isShortAccidentalTap && chunks.length === 0) {
+        onTyping(false, 'recording');
         showToast({
           title: 'Hold to Record',
           message: 'Hold the mic button while speaking, then release to send.',
@@ -695,8 +845,12 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       }
 
       const audioBlob = new Blob(chunks, { type: finalMime });
+      const quantizedPeaks = waveformLevelsRef.current.map((lvl) =>
+        Math.max(1, Math.min(15, Math.round((lvl / 100) * 15)))
+      );
+      onTyping(false, 'recording');
       if (onSendVoice) {
-        onSendVoice(audioBlob, durationSecs, fileExt);
+        onSendVoice(audioBlob, durationSecs, fileExt, quantizedPeaks);
       }
     };
 
@@ -729,6 +883,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     segmentStartMsRef.current = 0;
     accumulatedMsRef.current = 0;
     audioChunksRef.current = [];
+    onTyping(false, 'recording');
 
     if (recorder) {
       recorder.onstop = () => {
@@ -1059,8 +1214,49 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         />
       )}
 
-      {/* Composer + Categorized Emoji Drawer Wrapper (for tap-outside close) */}
-      <div ref={composerRootRef} className="relative w-full">
+      {/* Editing Existing Message Banner */}
+      {editingMessage && (
+        <div
+          data-testid="chat-editing-banner"
+          className="mb-1.5 px-3 py-2 rounded-2xl bg-indigo-50/95 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/80 flex items-center justify-between gap-2 shadow-xs"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Pencil size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 leading-tight">
+                Editing message
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                {editingMessage.text_content}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="chat-cancel-edit-btn"
+            onClick={() => {
+              activeEditingIdRef.current = null;
+              setText('');
+              onCancelEdit?.();
+            }}
+            aria-label="Cancel message edit"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 active:scale-95 transition-all cursor-pointer shrink-0"
+          >
+            <X size={18} />
+          </button>
+        </div>
+      )}
+
+      {/* Composer + Categorized Emoji Drawer + Drag-Drop Wrapper */}
+      <div
+        ref={composerRootRef}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`relative w-full rounded-[28px] transition-all ${
+          isDragOver ? 'ring-2 ring-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/20' : ''
+        }`}
+      >
         {isEmojiOpen && !isRecording && (
           <ChatEmojiPicker
             onSelectEmoji={handleSelectEmoji}
@@ -1187,6 +1383,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
                   value={text}
                   onChange={handleTextChange}
                   onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
                   onFocus={() => setIsEmojiOpen(false)}
                   onBlur={() => onTyping(false)}
                   placeholder="Message..."

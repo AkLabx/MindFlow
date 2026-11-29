@@ -78,10 +78,27 @@ export default defineConfig(({ mode }) => {
                 type: 'image/svg+xml',
                 purpose: 'any maskable'
               }
-            ]
+            ],
+            share_target: {
+              action: `${base}share-target`,
+              method: 'POST',
+              enctype: 'multipart/form-data',
+              params: {
+                title: 'title',
+                text: 'text',
+                url: 'url',
+                files: [
+                  {
+                    name: 'media',
+                    accept: ['image/*', 'application/pdf', 'audio/*', 'text/plain'],
+                  },
+                ],
+              },
+            },
           },
           workbox: {
-            maximumFileSizeToCacheInBytes: 15000000
+            maximumFileSizeToCacheInBytes: 15000000,
+            importScripts: ['sw-custom.js'],
           }
         })
       ],
@@ -90,6 +107,7 @@ export default defineConfig(({ mode }) => {
         // Handles fallback logic to ensure keys are populated
         'process.env.SUPABASE_URL': JSON.stringify(env.SUPABASE_URL),
         'process.env.SUPABASE_ANON_KEY': JSON.stringify(env.SUPABASE_ANON_KEY),
+        'process.env.VITE_VAPID_PUBLIC_KEY': JSON.stringify(env.VITE_VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || ''),
         'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version)
       },
       resolve: {

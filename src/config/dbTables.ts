@@ -59,6 +59,8 @@ export const DB_TABLES = {
     REACTIONS: 'chat_message_reactions',
     LIKES: 'chat_message_likes',
     HIDDEN: 'chat_message_hidden',
+    STARRED: 'chat_starred_messages',
+    DEVICE_PUSH_TOKENS: 'device_push_tokens',
   },
 } as const;
 
@@ -85,7 +87,15 @@ export const DB_RPCS = {
   MARK_CHAT_ROOM_READ: 'mark_chat_room_read',
   MARK_CHAT_MESSAGES_DELIVERED: 'mark_chat_messages_delivered',
   GET_CHAT_INBOX_SUMMARY: 'get_chat_inbox_summary',
+  GET_CHAT_INBOX_EXTENDED: 'get_chat_inbox_extended',
   DELETE_CHAT_MESSAGE_FOR_ME: 'delete_chat_message_for_me',
   DELETE_CHAT_MESSAGE_FOR_EVERYONE: 'delete_chat_message_for_everyone',
   CREATE_OR_GET_DIRECT_CHAT_ROOM: 'create_or_get_direct_chat_room',
+  REGISTER_DEVICE_PUSH_TOKEN: 'register_device_push_token',
+  REVOKE_DEVICE_PUSH_TOKEN: 'revoke_device_push_token',
+  EDIT_CHAT_MESSAGE: 'edit_chat_message',
+  FORWARD_CHAT_MESSAGES: 'forward_chat_messages',
+  UPDATE_CHAT_PARTICIPANT_PREFS: 'update_chat_participant_prefs',
+  SET_ROOM_DISAPPEARING_MODE: 'set_room_disappearing_mode',
+  TOGGLE_CHAT_MESSAGE_STAR: 'toggle_chat_message_star',
 } as const;

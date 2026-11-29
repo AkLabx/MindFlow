@@ -8,6 +8,7 @@ export interface StagedPhotoItem {
   originalFile: File;
   uploadBlob: Blob;
   previewUrl: string;
+  blurPreview?: string | null;
   fileName: string;
   size: number;
   caption: string;

@@ -8,6 +8,7 @@ const defaultCategories = {
   tests_quizzes: true,
   study_materials: true,
   daily_reminders: true,
+  chat_messages: true,
 };
 
 export function useNotificationPreferences() {

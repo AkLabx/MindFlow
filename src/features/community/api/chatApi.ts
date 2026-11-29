@@ -4,6 +4,92 @@ import { chatCacheService } from '../services/chatCacheService';
 
 export const CHAT_MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB (matches chat_media.file_size_limit)
 export const DELETE_FOR_EVERYONE_WINDOW_MS = 60 * 60 * 60 * 1000; // 60h server limit
+export const EDIT_MESSAGE_WINDOW_MS = 15 * 60 * 1000; // 15m edit window
+export const MAX_FORWARD_ROOMS = 5;
+const SIGNED_URL_CACHE_MS = 45 * 60 * 1000;
+
+const signedUrlCache = new Map<string, { signedUrl: string; expiresAtMs: number }>();
+
+export function extractChatMediaStoragePath(urlOrPath?: string | null): string | null {
+  if (!urlOrPath || typeof urlOrPath !== 'string') return null;
+  const trimmed = urlOrPath.trim();
+  if (!trimmed || trimmed.startsWith('blob:') || trimmed.startsWith('data:')) return null;
+  const marker = 'chat_media/';
+  const idx = trimmed.indexOf(marker);
+  if (idx !== -1) {
+    const after = trimmed.slice(idx + marker.length).split('?')[0].split('#')[0];
+    return after || null;
+  }
+  if (!/^https?:/i.test(trimmed) && trimmed.includes('/')) {
+    return trimmed.split('?')[0];
+  }
+  return null;
+}
+
+export function canonicalizeChatMediaUrl(urlOrPath?: string | null): string | null | undefined {
+  if (!urlOrPath) return urlOrPath;
+  const storagePath = extractChatMediaStoragePath(urlOrPath);
+  if (!storagePath) return urlOrPath;
+  if (urlOrPath.includes('?token=')) {
+    const prefix = urlOrPath.split('chat_media/')[0];
+    return `${prefix}chat_media/${storagePath}`;
+  }
+  return urlOrPath;
+}
+
+export async function resolveChatMediaUrls(
+  urls: (string | null | undefined)[]
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const pathToOrig = new Map<string, string[]>();
+  const now = Date.now();
+
+  for (const raw of urls) {
+    if (!raw || typeof raw !== 'string') continue;
+    const storagePath = extractChatMediaStoragePath(raw);
+    if (!storagePath) {
+      result.set(raw, raw);
+      continue;
+    }
+
+    const cached = signedUrlCache.get(storagePath);
+    if (cached && cached.expiresAtMs > now) {
+      result.set(raw, cached.signedUrl);
+      continue;
+    }
+
+    const list = pathToOrig.get(storagePath) || [];
+    list.push(raw);
+    pathToOrig.set(storagePath, list);
+  }
+
+  const uncachedPaths = Array.from(pathToOrig.keys());
+  if (uncachedPaths.length === 0) return result;
+
+  try {
+    const bucket = supabase.storage.from('chat_media') as any;
+    if (typeof bucket?.createSignedUrls === 'function') {
+      const { data: signedList, error } = await bucket.createSignedUrls(uncachedPaths, 3600);
+      if (!error && Array.isArray(signedList)) {
+        for (const entry of signedList) {
+          if (entry?.path && entry?.signedUrl) {
+            signedUrlCache.set(entry.path, {
+              signedUrl: entry.signedUrl,
+              expiresAtMs: now + SIGNED_URL_CACHE_MS,
+            });
+            for (const orig of pathToOrig.get(entry.path) || []) {
+              result.set(orig, entry.signedUrl);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Gracefully retain original URLs in offline/test environments
+  }
+
+  return result;
+}
 
 export const CHAT_ALLOWED_MIME_TYPES = new Set<string>([
   'image/jpeg',
@@ -116,10 +202,19 @@ export type ChatRoom = {
     last_seen?: string | null;
   }[];
   last_message?: string | null;
+  last_message_media_type?: string | null;
   last_message_created_at?: string | null;
   last_message_sender_id?: string | null;
   last_message_status?: 'sent' | 'delivered' | 'read' | null;
   unread_count?: number;
+  pinned_at?: string | null;
+  muted_until?: string | null;
+  archived_at?: string | null;
+  marked_unread?: boolean;
+  disappearing_seconds?: number | null;
+  caller_read_receipts?: boolean;
+  peer_read_receipts?: boolean;
+  peer_online_visible?: boolean;
 };
 
 export const getTotalUnreadCount = (rooms?: ChatRoom[] | null): number => {
@@ -133,6 +228,7 @@ export type ChatMessage = {
   sender_id: string;
   text_content: string;
   media_url?: string | null;
+  raw_media_url?: string | null;
   media_type?: string | null;
   batch_id?: string | null;
   voice_duration?: number | null;
@@ -149,6 +245,12 @@ export type ChatMessage = {
   } | null;
   created_at: string;
   updated_at?: string;
+  edited_at?: string | null;
+  expires_at?: string | null;
+  forward_count?: number;
+  waveform_peaks?: number[] | null;
+  blur_preview?: string | null;
+  starred_by_me?: boolean;
   delivered_at?: string | null;
   read_at?: string | null;
   deleted_at?: string | null;
@@ -214,7 +316,20 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
         });
 
         const profileMap = await fetchChatParticipantProfileMap(Array.from(participantIds));
+        const extMap = new Map<string, any>();
+        try {
+          const extRes = await supabase.rpc(DB_RPCS.GET_CHAT_INBOX_EXTENDED);
+          if (!extRes?.error && Array.isArray(extRes?.data)) {
+            for (const ext of extRes.data) {
+              if (ext?.room_id) extMap.set(ext.room_id, ext);
+            }
+          }
+        } catch {
+          // Safe fallback when mock/older client omits extended RPC
+        }
+
         const assembledRooms: ChatRoom[] = rpcRows.map((row: any) => {
+          const ext = extMap.get(row.room_id);
           const hasLatest = Boolean(row.last_message_id || row.last_message_created_at);
           const snippet = hasLatest
             ? buildRoomSnippet({
@@ -240,15 +355,38 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
             last_message_created_at: row.last_message_created_at || row.room_created_at,
             last_message_sender_id: row.last_message_sender_id || null,
             last_message_status: status,
-            unread_count: Math.max(0, Number(row.unread_count ?? 0)),
-            participants: (row.participant_ids || []).map((pid: string) => ({
-              user_id: pid,
-              ...profileMap.get(pid),
-            })),
+            unread_count: Math.max(
+              0,
+              Number(ext?.unread_count_effective ?? row.unread_count ?? 0)
+            ),
+            pinned_at: ext?.pinned_at || null,
+            muted_until: ext?.muted_until || null,
+            archived_at: ext?.archived_at || null,
+            marked_unread: Boolean(ext?.marked_unread),
+            disappearing_seconds: ext?.disappearing_seconds ?? null,
+            caller_read_receipts:
+              typeof ext?.caller_read_receipts === 'boolean' ? ext.caller_read_receipts : true,
+            peer_read_receipts:
+              typeof ext?.peer_read_receipts === 'boolean' ? ext.peer_read_receipts : true,
+            peer_online_visible:
+              typeof ext?.peer_online_visible === 'boolean' ? ext.peer_online_visible : true,
+            participants: (row.participant_ids || []).map((pid: string) => {
+              const prof = profileMap.get(pid);
+              if (pid !== userId && ext && ext.peer_online_visible === false && prof) {
+                return { user_id: pid, ...prof, last_seen: null };
+              }
+              return {
+                user_id: pid,
+                ...prof,
+              };
+            }),
           };
         });
 
         assembledRooms.sort((a, b) => {
+          const pinA = a.pinned_at ? new Date(a.pinned_at).getTime() : 0;
+          const pinB = b.pinned_at ? new Date(b.pinned_at).getTime() : 0;
+          if (pinA !== pinB) return pinB - pinA;
           const timeA = new Date(a.last_message_created_at || a.created_at).getTime();
           const timeB = new Date(b.last_message_created_at || b.created_at).getTime();
           return timeB - timeA;
@@ -411,11 +549,12 @@ export const fetchSharedRoomMedia = async (
       .order('created_at', { ascending: false })
       .limit(30);
 
+    const signedMap = await resolveChatMediaUrls((mediaRows || []).map((m: any) => m.media_url));
     const images = (mediaRows || [])
       .filter((m: any) => typeof m.media_url === 'string' && m.media_url.length > 0)
       .map((m: any) => ({
         id: m.id,
-        url: m.media_url as string,
+        url: signedMap.get(m.media_url) || (m.media_url as string),
         created_at: m.created_at as string,
       }));
 
@@ -484,19 +623,23 @@ export interface FetchMessagesPageResult {
 
 export const fetchMessagesPage = async (
   roomId: string,
-  options?: { limit?: number; beforeCreatedAt?: string }
+  options?: { limit?: number; beforeCreatedAt?: string; afterCreatedAt?: string }
 ): Promise<FetchMessagesPageResult> => {
   const pageLimit = Math.max(1, Math.min(100, options?.limit ?? 50));
+  const isDeltaSync = Boolean(options?.afterCreatedAt);
 
   let query = supabase
     .from(DB_TABLES.CHAT.MESSAGES)
     .select('*, reactions:chat_message_reactions(emoji, user_id)')
     .eq('room_id', roomId)
-    .order('created_at', { ascending: false })
+    .order('created_at', { ascending: isDeltaSync })
     .limit(pageLimit + 1);
 
   if (options?.beforeCreatedAt) {
     query = query.lt('created_at', options.beforeCreatedAt);
+  }
+  if (options?.afterCreatedAt) {
+    query = query.gt('created_at', options.afterCreatedAt);
   }
 
   const { data, error } = await query;
@@ -506,9 +649,11 @@ export const fetchMessagesPage = async (
   const hasMore = rawRows.length > pageLimit;
   const trimmedRows = hasMore ? rawRows.slice(0, pageLimit) : rawRows;
 
-  // Exclude messages deleted-for-me by the signed-in user
+  // Exclude messages deleted-for-me or expired via disappearing mode
+  const nowMs = Date.now();
   const rowIds = trimmedRows.map((m: any) => m.id).filter(Boolean);
   const hiddenIdSet = new Set<string>();
+  const starredIdSet = new Set<string>();
   if (rowIds.length > 0) {
     try {
       const { data: hiddenRows } = await supabase
@@ -523,9 +668,27 @@ export const fetchMessagesPage = async (
     } catch {
       // Gracefully continue if hidden table is mocked out
     }
+
+    try {
+      const { data: starredRows } = await supabase
+        .from(DB_TABLES.CHAT.STARRED)
+        .select('message_id')
+        .in('message_id', rowIds);
+      if (Array.isArray(starredRows)) {
+        for (const row of starredRows) {
+          if (row?.message_id) starredIdSet.add(row.message_id);
+        }
+      }
+    } catch {
+      // Gracefully continue if starred table is mocked out
+    }
   }
 
-  const visibleRows = trimmedRows.filter((m: any) => !hiddenIdSet.has(m.id));
+  const visibleRows = trimmedRows.filter((m: any) => {
+    if (hiddenIdSet.has(m.id)) return false;
+    if (m.expires_at && new Date(m.expires_at).getTime() <= nowMs && !m.deleted_at) return false;
+    return true;
+  });
 
   // Fetch reply_to references in batch if present (including media_url for quote thumbnails)
   const replyIds = visibleRows.map((m: any) => m.reply_to_id).filter(Boolean);
@@ -540,29 +703,51 @@ export const fetchMessagesPage = async (
     }
   }
 
-  const messages: ChatMessage[] = (visibleRows as ChatMessage[])
-    .reverse()
-    .map((m: any) => {
-      let replyObj = null;
-      if (m.reply_to_id && replyMap.has(m.reply_to_id)) {
-        const rawReply = replyMap.get(m.reply_to_id);
-        replyObj = {
-          id: rawReply.id,
-          sender_id: rawReply.sender_id,
-          text_content: rawReply.text_content,
-          media_type: rawReply.media_type,
-          media_url: rawReply.media_url,
-        };
-      }
+  const orderedRows = isDeltaSync ? visibleRows : [...visibleRows].reverse();
 
-      return {
-        ...m,
-        reply_to: replyObj || m.reply_to,
-        status: m.read_at ? 'read' : m.delivered_at ? 'delivered' : 'sent',
+  // Batch sign private chat_media URLs in a single call
+  const mediaUrlsToResolve: (string | null | undefined)[] = [];
+  for (const m of orderedRows) {
+    if (m.media_url) mediaUrlsToResolve.push(m.media_url);
+    const rep = m.reply_to_id ? replyMap.get(m.reply_to_id) : m.reply_to;
+    if (rep?.media_url) mediaUrlsToResolve.push(rep.media_url);
+  }
+  const signedMap = await resolveChatMediaUrls(mediaUrlsToResolve);
+
+  const messages: ChatMessage[] = orderedRows.map((m: any) => {
+    let replyObj = null;
+    if (m.reply_to_id && replyMap.has(m.reply_to_id)) {
+      const rawReply = replyMap.get(m.reply_to_id);
+      replyObj = {
+        id: rawReply.id,
+        sender_id: rawReply.sender_id,
+        text_content: rawReply.text_content,
+        media_type: rawReply.media_type,
+        media_url: rawReply.media_url ? signedMap.get(rawReply.media_url) || rawReply.media_url : null,
       };
-    });
+    } else if (m.reply_to) {
+      replyObj = {
+        ...m.reply_to,
+        media_url: m.reply_to.media_url
+          ? signedMap.get(m.reply_to.media_url) || m.reply_to.media_url
+          : m.reply_to.media_url,
+      };
+    }
 
-  if (!options?.beforeCreatedAt) {
+    const rawMediaUrl = m.media_url || null;
+    const resolvedMediaUrl = rawMediaUrl ? signedMap.get(rawMediaUrl) || rawMediaUrl : null;
+
+    return {
+      ...m,
+      raw_media_url: rawMediaUrl,
+      media_url: resolvedMediaUrl,
+      starred_by_me: starredIdSet.has(m.id),
+      reply_to: replyObj,
+      status: m.read_at ? 'read' : m.delivered_at ? 'delivered' : 'sent',
+    };
+  });
+
+  if (!options?.beforeCreatedAt && !options?.afterCreatedAt) {
     chatCacheService.saveCachedMessages(roomId, messages).catch(() => {});
   }
 
@@ -580,11 +765,12 @@ export const fetchMessages = async (roomId: string, limit = 50): Promise<ChatMes
 };
 
 export const sendMessage = async (message: Partial<ChatMessage>): Promise<ChatMessage> => {
+  const canonicalUrl = canonicalizeChatMediaUrl(message.raw_media_url || message.media_url);
   const insertPayload: any = {
     room_id: message.room_id,
     sender_id: message.sender_id,
     text_content: message.text_content || '',
-    media_url: message.media_url,
+    media_url: canonicalUrl,
     media_type: message.media_type,
   };
 
@@ -603,6 +789,12 @@ export const sendMessage = async (message: Partial<ChatMessage>): Promise<ChatMe
   if (message.file_size) {
     insertPayload.file_size = message.file_size;
   }
+  if (Array.isArray(message.waveform_peaks) && message.waveform_peaks.length > 0) {
+    insertPayload.waveform_peaks = message.waveform_peaks;
+  }
+  if (typeof message.blur_preview === 'string' && message.blur_preview.length > 0) {
+    insertPayload.blur_preview = message.blur_preview;
+  }
 
   const { data, error } = await supabase
     .from(DB_TABLES.CHAT.MESSAGES)
@@ -612,13 +804,32 @@ export const sendMessage = async (message: Partial<ChatMessage>): Promise<ChatMe
 
   if (error) throw error;
 
+  const inserted = data as ChatMessage;
+  const signedMap = inserted.media_url
+    ? await resolveChatMediaUrls([inserted.media_url])
+    : new Map<string, string>();
+
   const realMsg: ChatMessage = {
-    ...(data as ChatMessage),
+    ...inserted,
+    raw_media_url: inserted.media_url || null,
+    media_url: inserted.media_url
+      ? signedMap.get(inserted.media_url) || inserted.media_url
+      : inserted.media_url,
     reply_to: message.reply_to,
     status: 'sent',
   };
 
   chatCacheService.upsertCachedMessage(realMsg).catch(() => {});
+
+  // Non-blocking fallback dispatch (DB trigger pushes immediately when headers exist; push_dispatched_at dedups 100%)
+  try {
+    (supabase as any).functions?.invoke?.('send-chat-push', {
+      body: { message_id: realMsg.id },
+    })?.catch?.(() => {});
+  } catch {
+    // Ignore when functions API isn't mocked
+  }
+
   return realMsg;
 };
 
@@ -728,5 +939,166 @@ export const toggleMessageLike = async (
       .from(DB_TABLES.CHAT.LIKES)
       .insert({ message_id: messageId, user_id: userId });
     if (error) throw error;
+  }
+};
+
+export const editChatMessage = async (
+  messageId: string,
+  newText: string
+): Promise<ChatMessage> => {
+  const { data, error } = await supabase.rpc(DB_RPCS.EDIT_CHAT_MESSAGE, {
+    p_message_id: messageId,
+    p_new_text: newText,
+  });
+  if (error) throw error;
+  return data as ChatMessage;
+};
+
+export const forwardChatMessages = async (
+  sourceMessageIds: string[],
+  targetRoomIds: string[]
+): Promise<ChatMessage[]> => {
+  if (targetRoomIds.length === 0 || targetRoomIds.length > MAX_FORWARD_ROOMS) {
+    throw new Error(`You can forward to between 1 and ${MAX_FORWARD_ROOMS} chats at once.`);
+  }
+  const { data, error } = await supabase.rpc(DB_RPCS.FORWARD_CHAT_MESSAGES, {
+    p_source_message_ids: sourceMessageIds,
+    p_target_room_ids: targetRoomIds,
+  });
+  if (error) throw error;
+  return (Array.isArray(data) ? data : []) as ChatMessage[];
+};
+
+export const toggleChatMessageStar = async (messageId: string): Promise<boolean> => {
+  const { data, error } = await supabase.rpc(DB_RPCS.TOGGLE_CHAT_MESSAGE_STAR, {
+    p_message_id: messageId,
+  });
+  if (error) throw error;
+  return Boolean(data);
+};
+
+export const fetchStarredMessages = async (roomId?: string): Promise<ChatMessage[]> => {
+  try {
+    const { data: starRows, error: starErr } = await supabase
+      .from(DB_TABLES.CHAT.STARRED)
+      .select('message_id, starred_at')
+      .order('starred_at', { ascending: false })
+      .limit(100);
+    if (starErr || !starRows || starRows.length === 0) return [];
+
+    const ids = starRows.map((s: any) => s.message_id).filter(Boolean);
+    let q = supabase
+      .from(DB_TABLES.CHAT.MESSAGES)
+      .select('*')
+      .in('id', ids)
+      .is('deleted_at', null);
+
+    if (roomId) {
+      q = q.eq('room_id', roomId);
+    }
+
+    const { data: msgs, error: msgErr } = await q;
+    if (msgErr || !msgs) return [];
+
+    const signedMap = await resolveChatMediaUrls(msgs.map((m: any) => m.media_url));
+    return msgs.map((m: any) => ({
+      ...m,
+      raw_media_url: m.media_url || null,
+      media_url: m.media_url ? signedMap.get(m.media_url) || m.media_url : null,
+      starred_by_me: true,
+    })) as ChatMessage[];
+  } catch {
+    return [];
+  }
+};
+
+export const updateChatParticipantPrefs = async (
+  roomId: string,
+  prefs: {
+    pinned?: boolean;
+    mutedUntil?: string | null;
+    clearMute?: boolean;
+    archived?: boolean;
+    markedUnread?: boolean;
+  }
+): Promise<void> => {
+  const { error } = await supabase.rpc(DB_RPCS.UPDATE_CHAT_PARTICIPANT_PREFS, {
+    p_room_id: roomId,
+    p_pinned: prefs.pinned ?? null,
+    p_muted_until: prefs.mutedUntil ?? null,
+    p_clear_mute: Boolean(prefs.clearMute),
+    p_archived: prefs.archived ?? null,
+    p_marked_unread: prefs.markedUnread ?? null,
+  });
+  if (error) throw error;
+};
+
+export const setRoomDisappearingMode = async (
+  roomId: string,
+  seconds: number | null
+): Promise<number | null> => {
+  const { data, error } = await supabase.rpc(DB_RPCS.SET_ROOM_DISAPPEARING_MODE, {
+    p_room_id: roomId,
+    p_seconds: seconds,
+  });
+  if (error) throw error;
+  return data ?? null;
+};
+
+export const fetchRoomMediaDocsLinks = async (roomId: string): Promise<{
+  media: ChatMessage[];
+  docs: ChatMessage[];
+  links: { messageId: string; url: string; text: string; created_at: string }[];
+}> => {
+  try {
+    const { data, error } = await supabase
+      .from(DB_TABLES.CHAT.MESSAGES)
+      .select('*')
+      .eq('room_id', roomId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(200);
+
+    if (error || !data) return { media: [], docs: [], links: [] };
+
+    const signedMap = await resolveChatMediaUrls(data.map((m: any) => m.media_url));
+    const resolved = data.map((m: any) => ({
+      ...m,
+      raw_media_url: m.media_url || null,
+      media_url: m.media_url ? signedMap.get(m.media_url) || m.media_url : null,
+    })) as ChatMessage[];
+
+    const media = resolved.filter((m) => m.media_type === 'image' && Boolean(m.media_url));
+    const docs = resolved.filter(
+      (m) => (m.media_type === 'file' || m.media_type === 'voice') && Boolean(m.media_url)
+    );
+
+    const urlRegex = /https?:\/\/[^\s<>"']+/gi;
+    const links: { messageId: string; url: string; text: string; created_at: string }[] = [];
+    for (const m of resolved) {
+      if (!m.text_content) continue;
+      const matches = m.text_content.match(urlRegex);
+      if (matches) {
+        for (const rawUrl of matches) {
+          try {
+            const parsed = new URL(rawUrl);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+              links.push({
+                messageId: m.id,
+                url: rawUrl,
+                text: m.text_content,
+                created_at: m.created_at,
+              });
+            }
+          } catch {
+            // Skip invalid URLs
+          }
+        }
+      }
+    }
+
+    return { media, docs, links };
+  } catch {
+    return { media: [], docs: [], links: [] };
   }
 };

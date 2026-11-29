@@ -28,6 +28,7 @@ jobs:
         run: npm run build
         env:
           VITE_BASE_URL: '/'
+          VITE_VAPID_PUBLIC_KEY: ${{ secrets.VITE_VAPID_PUBLIC_KEY }}
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -37,6 +38,17 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Firebase google-services.json
+        run: |
+          RAW_GS="${{ secrets.GOOGLE_SERVICES_JSON }}"
+          if [ -n "$RAW_GS" ]; then
+            if [[ "$RAW_GS" == \{* ]]; then
+              printf '%s' "$RAW_GS" > android/app/google-services.json
+            else
+              printf '%s' "$RAW_GS" | base64 --decode > android/app/google-services.json
+            fi
+          fi
 
       - name: Sync Capacitor
         run: npx cap sync android

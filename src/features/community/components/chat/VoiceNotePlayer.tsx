@@ -1,10 +1,30 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { Play, Pause, Mic } from 'lucide-react';
 import { PresenceAvatar } from '../../../../components/ui/PresenceAvatar';
+
+const VOICE_PLAY_EVENT = 'mindflow:voice-play';
+const DEFAULT_WAVEFORM_BARS = [
+  30, 45, 80, 60, 40, 75, 90, 65, 50, 85, 100, 70, 55, 90, 65, 45, 80, 50, 40, 70, 85, 60, 40,
+  30,
+];
+
+function normalizeWaveformPeaks(peaks?: number[] | null): number[] {
+  if (!Array.isArray(peaks) || peaks.length === 0) {
+    return DEFAULT_WAVEFORM_BARS;
+  }
+  const maxRaw = Math.max(...peaks, 1);
+  // Peaks captured in chat_room_messages are 0..15 quantized integers; scale safely to 22..100%
+  const scaleMax = maxRaw <= 15 ? 15 : 100;
+  return peaks.slice(0, 32).map((val) => {
+    const ratio = Math.max(0, Math.min(1, Number(val || 0) / scaleMax));
+    return Math.round(22 + ratio * 78);
+  });
+}
 
 interface VoiceNotePlayerProps {
   audioUrl: string;
   duration?: number | null;
+  peaks?: number[] | null;
   senderAvatar?: string | null;
   senderId?: string;
   senderName?: string;
@@ -14,16 +34,24 @@ interface VoiceNotePlayerProps {
 export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   audioUrl,
   duration = 0,
+  peaks = null,
   senderAvatar,
   senderId = '',
   senderName = 'User',
   isMine,
 }) => {
+  const playerId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisibleNearViewport, setIsVisibleNearViewport] = useState(
+    () => typeof IntersectionObserver === 'undefined'
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDuration, setTotalDuration] = useState(duration || 0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlLoadedRef = useRef<string | null>(null);
+  const isSeekingRef = useRef(false);
   const totalDurationRef = useRef<number>(duration || 0);
   totalDurationRef.current = totalDuration;
 
@@ -35,10 +63,44 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     }
   }, [duration]);
 
-  // Create Audio element ONLY when audioUrl or prop duration changes (never on totalDuration state updates)
+  // Lazy-hydrate offscreen audio elements via IntersectionObserver
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisibleNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisibleNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
+    if (!audioUrl) return null;
+    if (audioRef.current && audioUrlLoadedRef.current === audioUrl) {
+      return audioRef.current;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+
     const audio = new Audio(audioUrl);
+    try {
+      audio.preload = 'metadata';
+    } catch {
+      // Ignore read-only preload in partial test mocks
+    }
     audioRef.current = audio;
+    audioUrlLoadedRef.current = audioUrl;
 
     audio.onloadedmetadata = () => {
       if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
@@ -53,7 +115,9 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     };
 
     audio.ontimeupdate = () => {
-      setCurrentTime(audio.currentTime);
+      if (!isSeekingRef.current) {
+        setCurrentTime(audio.currentTime);
+      }
       if (!isFinite(totalDurationRef.current) || totalDurationRef.current <= 0) {
         if (audio.duration && isFinite(audio.duration)) {
           const rounded = Math.round(audio.duration);
@@ -72,20 +136,53 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       setCurrentTime(0);
     };
 
-    return () => {
-      audio.pause();
-      audioRef.current = null;
-    };
+    return audio;
   }, [audioUrl, duration]);
 
+  // Preload metadata once bubble approaches viewport; teardown on unmount or URL rotation
+  useEffect(() => {
+    if (isVisibleNearViewport && audioUrl) {
+      ensureAudioElement();
+    }
+  }, [isVisibleNearViewport, audioUrl, ensureAudioElement]);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+      audioUrlLoadedRef.current = null;
+      setIsPlaying(false);
+    };
+  }, [audioUrl]);
+
+  // Single-active-player coordination across all mounted voice bubbles
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOtherPlay = (event: Event) => {
+      const detail = (event as CustomEvent<{ id?: string }>).detail;
+      if (detail?.id && detail.id !== playerId && audioRef.current) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      }
+    };
+    window.addEventListener(VOICE_PLAY_EVENT, handleOtherPlay);
+    return () => window.removeEventListener(VOICE_PLAY_EVENT, handleOtherPlay);
+  }, [playerId]);
+
   const togglePlay = () => {
-    if (!audioRef.current) return;
+    const audio = ensureAudioElement();
+    if (!audio) return;
     if (isPlaying) {
-      audioRef.current.pause();
+      audio.pause();
       setIsPlaying(false);
     } else {
-      audioRef.current.playbackRate = playbackRate;
-      audioRef.current.play().catch(console.error);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(VOICE_PLAY_EVENT, { detail: { id: playerId } }));
+      }
+      audio.playbackRate = playbackRate;
+      audio.play().catch(console.error);
       setIsPlaying(true);
     }
   };
@@ -98,14 +195,50 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     }
   };
 
-  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!audioRef.current || !totalDuration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+  const seekByClientX = (containerEl: HTMLDivElement, clientX: number) => {
+    const audio = ensureAudioElement();
+    const effectiveDuration = totalDuration || duration || 0;
+    if (!audio || !effectiveDuration) return;
+    const rect = containerEl.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const targetTime = pos * totalDuration;
-    audioRef.current.currentTime = targetTime;
+    const pos = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const targetTime = pos * effectiveDuration;
+    audio.currentTime = targetTime;
     setCurrentTime(targetTime);
+  };
+
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    seekByClientX(e.currentTarget, e.clientX);
+  };
+
+  const handleWaveformPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    isSeekingRef.current = true;
+    seekByClientX(e.currentTarget, e.clientX);
+  };
+
+  const handleWaveformPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isSeekingRef.current) return;
+    seekByClientX(e.currentTarget, e.clientX);
+  };
+
+  const handleWaveformPointerEnd = () => {
+    isSeekingRef.current = false;
+  };
+
+  const handleSliderKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const audio = ensureAudioElement();
+    if (!audio || !totalDuration) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = Math.min(totalDuration, currentTime + 2);
+      audio.currentTime = next;
+      setCurrentTime(next);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = Math.max(0, currentTime - 2);
+      audio.currentTime = next;
+      setCurrentTime(next);
+    }
   };
 
   const formatSecs = (secs: number) => {
@@ -114,15 +247,17 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const bars = [
-    30, 45, 80, 60, 40, 75, 90, 65, 50, 85, 100, 70, 55, 90, 65, 45, 80, 50, 40, 70, 85, 60, 40,
-    30,
-  ];
+  const bars = normalizeWaveformPeaks(peaks);
 
   const progressPercent = totalDuration > 0 ? (currentTime / totalDuration) * 100 : 0;
 
   return (
-    <div className="flex items-center gap-2 py-1 min-w-[220px] max-w-[280px] select-none">
+    <div
+      ref={containerRef}
+      data-testid="voice-note-player"
+      data-audio-hydrated={isVisibleNearViewport ? 'true' : 'false'}
+      className="flex items-center gap-2 py-1 min-w-[220px] max-w-[280px] select-none"
+    >
       {/* Sender Avatar with Microphone badge (w-5 h-5 valid Tailwind v3) */}
       <div className="relative w-10 h-10 rounded-full shrink-0">
         <PresenceAvatar
@@ -163,13 +298,18 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       <div className="flex-1 min-w-0 flex flex-col justify-center">
         <div
           onClick={handleSeek}
+          onPointerDown={handleWaveformPointerDown}
+          onPointerMove={handleWaveformPointerMove}
+          onPointerUp={handleWaveformPointerEnd}
+          onPointerCancel={handleWaveformPointerEnd}
+          onKeyDown={handleSliderKeyDown}
           role="slider"
           aria-label="Seek voice message"
           aria-valuemin={0}
           aria-valuemax={totalDuration}
           aria-valuenow={Math.round(currentTime)}
           tabIndex={0}
-          className="flex items-center gap-[2.5px] h-6 cursor-pointer relative py-1"
+          className="flex items-center gap-[2.5px] h-6 cursor-pointer relative py-1 touch-none"
           title="Seek voice message"
         >
           {bars.map((barHeight, idx) => {

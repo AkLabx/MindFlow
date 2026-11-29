@@ -15,6 +15,7 @@ import type { AppRole } from '../../../config/permissions';
 import { AuthPolicy } from '../../../lib/navigation/policies/AuthPolicy';
 import { GoogleUsernameClaimDialog } from '../components/GoogleUsernameClaimDialog';
 import { shouldPromptGoogleUsernameClaim } from '../utils/usernameUtils';
+import { revokeNativeChatPushToken } from '../../community/services/nativePushService';
 
 
 /**
@@ -621,6 +622,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsAuthTransitioning(true);
 
     try {
+      // Revoke active device FCM / push token BEFORE clearing auth session
+      await revokeNativeChatPushToken().catch(() => {});
+
       // 1. Immediately purge React Query Cache
       queryClient.clear();
 
