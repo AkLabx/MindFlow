@@ -4,7 +4,7 @@ import { HydrationDebugger } from '../components/debug/HydrationDebugger';
 import { useDebugStore } from '../stores/useDebugStore';
 import { PresenceAvatar } from '../components/ui/PresenceAvatar';
 import { getCanonicalAvatarUrl } from '../utils/avatar';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { BrainCircuit, LayoutDashboard, ClipboardCheck, ShoppingBag, User, Settings, Brain, Menu, Search, Play, MessageSquare, ArrowLeft } from 'lucide-react';
 import { cn } from '../utils/cn';
@@ -13,6 +13,13 @@ import { useQuizContext } from '../features/quiz/context/QuizContext';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { useLayoutStore } from '../stores/useLayoutStore';
 import { useSocialStore } from '@/features/community';
+import { ShareToChatSheet } from '@/features/community/components/chat/ShareToChatSheet';
+import {
+  attachNativeShareListener,
+  consumePendingExternalShare,
+  usePendingShareStore,
+} from '@/features/community/services/shareBridgeService';
+import { registerNativeChatPush } from '@/features/community/services/nativePushService';
 import { ClaymorphismSwitch } from '../features/quiz/components/ui/ClaymorphismSwitch';
 import { NotificationBell } from '../features/notifications/components/NotificationBell';
 import { SidePanel } from './SidePanel';
@@ -66,6 +73,44 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const { isSocialMode, toggleSocialMode } = useSocialStore();
   const { hideGlobalFooter, hideGlobalHeader } = useLayoutStore();
   const location = useLocation();
+  const navigate = useNavigate();
+  const pendingShare = usePendingShareStore((s) => s.pendingShare);
+
+  // Wire External Share Target, Native Push Deep-Links & Service Worker Navigation Bridges
+  useEffect(() => {
+    if (!user?.id) return;
+
+    void consumePendingExternalShare();
+    const detachShare = attachNativeShareListener();
+    void registerNativeChatPush(user.id);
+
+    const handlePushNavigate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ route?: string }>).detail;
+      if (detail?.route) {
+        navigate(detail.route);
+      }
+    };
+
+    const handleSwMessage = (ev: MessageEvent) => {
+      const data = ev.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'MINDFLOW_NAVIGATE' && typeof data.url === 'string') {
+        const cleaned = data.url.replace(/^#/, '');
+        navigate(cleaned.startsWith('/') ? cleaned : `/${cleaned}`);
+      } else if (data.type === 'MINDFLOW_CONSUME_SHARE') {
+        void consumePendingExternalShare();
+      }
+    };
+
+    window.addEventListener('mindflow:push-navigate', handlePushNavigate);
+    navigator.serviceWorker?.addEventListener('message', handleSwMessage);
+
+    return () => {
+      detachShare();
+      window.removeEventListener('mindflow:push-navigate', handlePushNavigate);
+      navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
+    };
+  }, [user?.id, navigate]);
   const isAIFullScreen = location.pathname.startsWith('/ai/chat') || location.pathname.startsWith('/ai/talk') || location.pathname.startsWith('/tools/text-exporter') || location.pathname.startsWith('/tools/flashcard-maker');
   const isReelsFullScreen = location.pathname.startsWith('/community/reels');
   const isMessagingFullScreen = location.pathname.startsWith('/messages');
@@ -526,6 +571,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           )}
         </div>
 </nav>
+      {user?.id && pendingShare && <ShareToChatSheet />}
     </div>
   );
 };

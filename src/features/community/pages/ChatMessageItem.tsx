@@ -1,6 +1,16 @@
 import React, { useState, useCallback, useTransition, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { FileText, Reply, Ban, Download } from 'lucide-react';
+import {
+  FileText,
+  Reply,
+  Ban,
+  Download,
+  Forward,
+  Star,
+  Timer,
+  RotateCw,
+  Check,
+} from 'lucide-react';
 import * as chatApi from '../api/chatApi';
 import type { ChatMessage } from '../api/chatApi';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -17,6 +27,89 @@ import { useNotificationStore } from '../../../stores/useNotificationStore';
 import { triggerHaptic } from '../../../lib/haptics';
 
 const URL_SPLIT_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
+const LONG_MESSAGE_THRESHOLD = 700;
+
+interface ExpandableMessageTextProps {
+  text: string;
+  isMine: boolean;
+  forceExpand?: boolean;
+  searchQuery?: string;
+}
+
+const ExpandableMessageText: React.FC<ExpandableMessageTextProps> = ({
+  text,
+  isMine,
+  forceExpand = false,
+  searchQuery = '',
+}) => {
+  const isLong = text.length > LONG_MESSAGE_THRESHOLD;
+  const [isExpanded, setIsExpanded] = useState(false);
+  const hiddenTailRef = useRef<HTMLSpanElement>(null);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const tailHasMatch =
+    isLong && normalizedQuery.length > 0 && text.slice(LONG_MESSAGE_THRESHOLD).toLowerCase().includes(normalizedQuery);
+  const effectiveExpanded = isExpanded || forceExpand || tailHasMatch;
+
+  useEffect(() => {
+    const el = hiddenTailRef.current;
+    if (!el || !isLong) return;
+    if (effectiveExpanded) {
+      el.removeAttribute('hidden');
+    } else {
+      el.setAttribute('hidden', 'until-found');
+    }
+  }, [isLong, effectiveExpanded]);
+
+  useEffect(() => {
+    const el = hiddenTailRef.current;
+    if (!el || !isLong) return;
+    const handleBeforeMatch = () => {
+      setIsExpanded(true);
+    };
+    el.addEventListener('beforematch', handleBeforeMatch);
+    return () => {
+      el.removeEventListener('beforematch', handleBeforeMatch);
+    };
+  }, [isLong]);
+
+  if (!isLong) {
+    return (
+      <>
+        {renderTextWithSafeLinks(text, isMine)}
+        <span className="inline-block w-16 h-3" />
+      </>
+    );
+  }
+
+  const headText = text.slice(0, LONG_MESSAGE_THRESHOLD);
+  const tailText = text.slice(LONG_MESSAGE_THRESHOLD);
+
+  return (
+    <>
+      {renderTextWithSafeLinks(headText, isMine)}
+      {!effectiveExpanded && <span>… </span>}
+      <span ref={hiddenTailRef} data-testid="chat-message-hidden-tail">
+        {renderTextWithSafeLinks(tailText, isMine)}
+      </span>
+      <button
+        type="button"
+        data-testid="chat-message-read-more-btn"
+        aria-expanded={effectiveExpanded}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsExpanded((prev) => !prev);
+        }}
+        className={`mt-1 min-h-[44px] inline-flex items-center font-bold text-xs underline underline-offset-2 cursor-pointer ${
+          isMine ? 'text-indigo-100 hover:text-white' : 'text-indigo-600 dark:text-indigo-400'
+        }`}
+      >
+        {effectiveExpanded ? 'Show less' : 'Read more'}
+      </button>
+      <span className="inline-block w-16 h-3" />
+    </>
+  );
+};
 
 function isSafeHttpUrl(rawUrl: string): boolean {
   try {
@@ -92,6 +185,19 @@ interface ChatMessageItemProps {
   onDeleteForEveryone?: (messageIds: string[]) => Promise<void> | void;
   onReact?: (messageId: string, emoji: string) => void;
   onScrollToMessage?: (messageId: string) => void;
+
+  // WhatsApp-parity extended interactions (optional)
+  isSelectionMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: (messageIds: string[]) => void;
+  onEdit?: (msg: ChatMessage) => void;
+  onForward?: (messageIds: string[]) => void;
+  onStarToggle?: (messageId: string) => void;
+  onShowInfo?: (msg: ChatMessage) => void;
+  onRetryOutbox?: (msg: ChatMessage) => void;
+  searchQuery?: string;
+  isActiveSearchMatch?: boolean;
+  hideReadTicks?: boolean;
 }
 
 export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
@@ -115,6 +221,17 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
   onDeleteForEveryone,
   onReact,
   onScrollToMessage,
+  isSelectionMode = false,
+  isSelected = false,
+  onToggleSelect,
+  onEdit,
+  onForward,
+  onStarToggle,
+  onShowInfo,
+  onRetryOutbox,
+  searchQuery = '',
+  isActiveSearchMatch = false,
+  hideReadTicks = false,
 }) => {
   const { user } = useAuth();
   const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
@@ -134,7 +251,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
 
   const { offsetX, touchHandlers } = useSwipeToReply({
     onReply: handleReply,
-    disabled: !onReply || Boolean(msg.deleted_at),
+    disabled: isSelectionMode || !onReply || Boolean(msg.deleted_at),
   });
 
   const albumCaptions = isAlbum
@@ -194,6 +311,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
 
   const handleBubbleTapForQuickReact = useCallback(
     (e: React.MouseEvent) => {
+      if (isSelectionMode && onToggleSelect) {
+        e.stopPropagation();
+        onToggleSelect(allBubbleMessageIds);
+        return;
+      }
       if (msg.deleted_at || !onReact) return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest('button, a, input, textarea, [role="slider"]')) {
@@ -208,7 +330,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
         lastTapAtRef.current = now;
       }
     },
-    [msg.deleted_at, msg.id, onReact]
+    [isSelectionMode, onToggleSelect, allBubbleMessageIds, msg.deleted_at, msg.id, onReact]
   );
 
   const handleTouchStart = useCallback(
@@ -283,6 +405,26 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
       msg.created_at &&
       Date.now() - new Date(msg.created_at).getTime() <= deleteWindowMs
   );
+  const editWindowMs = Object.keys(chatApi).includes('EDIT_MESSAGE_WINDOW_MS')
+    ? chatApi.EDIT_MESSAGE_WINDOW_MS
+    : 15 * 60 * 1000;
+  const canEdit = Boolean(
+    isMine &&
+      !isDeleted &&
+      !isAlbum &&
+      msg.media_type !== 'voice' &&
+      Boolean(msg.text_content?.trim()) &&
+      msg.created_at &&
+      Date.now() - new Date(msg.created_at).getTime() <= editWindowMs
+  );
+  const effectiveStatus =
+    hideReadTicks && lastBubbleMsg.status === 'read' ? 'delivered' : lastBubbleMsg.status;
+  const forwardLabel =
+    (msg.forward_count || 0) >= 5
+      ? 'Forwarded many times'
+      : (msg.forward_count || 0) >= 1
+      ? 'Forwarded'
+      : null;
 
   const handleTriggerDeleteFlow = () => {
     if (onRequestDelete) {
@@ -325,17 +467,48 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
         </div>
       )}
 
-      {/* Message Row with Swipe-to-Reply Translation */}
+      {/* Message Row with Swipe-to-Reply Translation & Multi-Select Toggle */}
       <div
-        className={`px-3 flex items-end gap-1.5 relative group ${
+        onClick={() => {
+          if (isSelectionMode && !isDeleted && onToggleSelect) {
+            onToggleSelect(allBubbleMessageIds);
+          }
+        }}
+        className={`px-3 flex items-end gap-1.5 relative group transition-colors ${
           isGroupedWithPrev ? 'py-0.5' : 'pt-1.5 pb-1'
-        } ${isMine ? 'justify-end' : 'justify-start'}`}
+        } ${isMine ? 'justify-end' : 'justify-start'} ${
+          isSelected ? 'bg-indigo-500/12 dark:bg-indigo-400/15' : ''
+        }`}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
         onContextMenu={handleLongPress}
       >
+        {isSelectionMode && !isDeleted && (
+          <button
+            type="button"
+            data-testid={`chat-select-checkbox-${msg.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect?.(allBubbleMessageIds);
+            }}
+            aria-label={isSelected ? 'Deselect message' : 'Select message'}
+            aria-pressed={isSelected}
+            className="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center shrink-0 self-center cursor-pointer"
+          >
+            <span
+              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${
+                isSelected
+                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                  : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+              }`}
+            >
+              {isSelected && <Check size={12} strokeWidth={3} />}
+            </span>
+          </button>
+        )}
+
         {/* Swipe-to-Reply Arrow Indicator */}
         {offsetX > 0 && (
           <div
@@ -347,6 +520,22 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
           >
             <Reply size={16} strokeWidth={2.5} />
           </div>
+        )}
+
+        {/* Failed Outbox Retry Action */}
+        {isMine && lastBubbleMsg.status === 'error' && onRetryOutbox && (
+          <button
+            type="button"
+            data-testid={`chat-retry-btn-${lastBubbleMsg.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryOutbox(lastBubbleMsg);
+            }}
+            aria-label="Retry sending message"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 active:scale-95 transition-all shrink-0 self-center cursor-pointer"
+          >
+            <RotateCw size={18} />
+          </button>
         )}
 
         {/* Speech Bubble Container */}
@@ -362,8 +551,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
           <div
             onClick={handleBubbleTapForQuickReact}
             className={`px-3 pt-2 pb-1.5 rounded-[14px] shadow-[0_1px_2px_rgba(0,0,0,0.06)] select-text relative transition-all duration-300 ${
-              isHighlighted
-                ? 'ring-2 ring-indigo-400 dark:ring-indigo-300 ring-offset-2 ring-offset-slate-50 dark:ring-offset-slate-950 shadow-lg shadow-indigo-500/25'
+              isHighlighted || isActiveSearchMatch
+                ? 'ring-2 ring-amber-400 dark:ring-amber-300 ring-offset-2 ring-offset-slate-50 dark:ring-offset-slate-950 shadow-lg shadow-amber-500/20'
                 : ''
             } ${
               isDeleted
@@ -384,6 +573,18 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
               </div>
             ) : (
               <>
+                {forwardLabel && (
+                  <div
+                    data-testid="chat-forwarded-badge"
+                    className={`flex items-center gap-1 text-[11px] italic font-medium mb-1 ${
+                      isMine ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    <Forward size={11} />
+                    <span>{forwardLabel}</span>
+                  </div>
+                )}
+
                 {/* Embedded Quoted Reply Snippet */}
                 {msg.reply_to && (
                   <QuotedMessagePreview
@@ -410,14 +611,25 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                           type="button"
                           data-testid={`chat-image-btn-${tile.id}`}
                           onClick={() =>
-                            onOpenMedia?.(
-                              tile.media_url!,
-                              isMine ? 'You' : otherParticipantName,
-                              timeFormatted,
-                              tile.id
-                            )
+                            isSelectionMode && onToggleSelect
+                              ? onToggleSelect(allBubbleMessageIds)
+                              : onOpenMedia?.(
+                                  tile.media_url!,
+                                  isMine ? 'You' : otherParticipantName,
+                                  timeFormatted,
+                                  tile.id
+                                )
                           }
                           aria-label={`Open photo ${idx + 1} of ${activeAlbum.length}`}
+                          style={
+                            tile.blur_preview
+                              ? {
+                                  backgroundImage: `url("${tile.blur_preview}")`,
+                                  backgroundSize: 'cover',
+                                  backgroundPosition: 'center',
+                                }
+                              : undefined
+                          }
                           className={`relative min-h-[44px] min-w-[44px] overflow-hidden bg-black/15 cursor-pointer hover:opacity-95 active:scale-[0.98] transition-all ${
                             isThreeHero
                               ? 'col-span-2 aspect-[16/10]'
@@ -453,14 +665,25 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                       type="button"
                       data-testid={`chat-image-btn-${msg.id}`}
                       onClick={() =>
-                        onOpenMedia?.(
-                          msg.media_url!,
-                          isMine ? 'You' : otherParticipantName,
-                          timeFormatted,
-                          msg.id
-                        )
+                        isSelectionMode && onToggleSelect
+                          ? onToggleSelect(allBubbleMessageIds)
+                          : onOpenMedia?.(
+                              msg.media_url!,
+                              isMine ? 'You' : otherParticipantName,
+                              timeFormatted,
+                              msg.id
+                            )
                       }
                       aria-label="Open photo in media viewer"
+                      style={
+                        msg.blur_preview
+                          ? {
+                              backgroundImage: `url("${msg.blur_preview}")`,
+                              backgroundSize: 'cover',
+                              backgroundPosition: 'center',
+                            }
+                          : undefined
+                      }
                       className="block w-full min-h-[44px] mb-1.5 rounded-xl overflow-hidden bg-black/10 -mx-0.5 -mt-0.5 cursor-pointer hover:opacity-95 active:scale-[0.99] transition-all text-left"
                     >
                       <img
@@ -479,6 +702,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                   <VoiceNotePlayer
                     audioUrl={msg.media_url}
                     duration={msg.voice_duration}
+                    peaks={msg.waveform_peaks}
                     senderAvatar={isMine ? user?.user_metadata?.avatar_url : otherParticipantAvatar}
                     senderName={isMine ? 'You' : otherParticipantName}
                     senderId={msg.sender_id}
@@ -532,11 +756,15 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                   </a>
                 )}
 
-                {/* Text Message Content / Photo Caption + Safe URL Linkification */}
+                {/* Text Message Content / Photo Caption + Safe URL Linkification + hidden="until-found" Read More */}
                 {displayCaption ? (
                   <div className="leading-[1.38] text-[14.5px] break-words whitespace-pre-wrap">
-                    {renderTextWithSafeLinks(displayCaption, isMine)}
-                    <span className="inline-block w-14 h-3" />
+                    <ExpandableMessageText
+                      text={displayCaption}
+                      isMine={isMine}
+                      forceExpand={isActiveSearchMatch}
+                      searchQuery={searchQuery}
+                    />
                   </div>
                 ) : (
                   (isAlbum || msg.media_type === 'image') && (
@@ -546,8 +774,32 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
               </>
             )}
 
-            {/* Micro-Timestamp and Delivery Ticks docked bottom-right */}
+            {/* Micro-Timestamp, Edited, Star, Disappearing & Delivery Ticks docked bottom-right */}
             <div className="absolute right-2 bottom-1 flex items-center gap-1 select-none pointer-events-none">
+              {msg.expires_at && !isDeleted && (
+                <Timer
+                  size={10}
+                  aria-label="Disappearing message"
+                  className={isMine ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'}
+                />
+              )}
+              {msg.starred_by_me && !isDeleted && (
+                <Star
+                  size={10}
+                  aria-label="Starred message"
+                  className="fill-amber-400 text-amber-400"
+                />
+              )}
+              {msg.edited_at && !isDeleted && (
+                <span
+                  data-testid="chat-edited-stamp"
+                  className={`text-[10px] italic ${
+                    isMine ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  edited
+                </span>
+              )}
               <span
                 className={`text-[10px] tracking-tight ${
                   isMine ? 'text-indigo-200' : 'text-slate-400 dark:text-slate-500'
@@ -556,7 +808,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                 {timeFormatted}
               </span>
               {isMine && !isDeleted && (
-                <ChatReceiptTicks status={lastBubbleMsg.status} inOutgoingBubble={true} />
+                <ChatReceiptTicks status={effectiveStatus} inOutgoingBubble={true} />
               )}
             </div>
           </div>
@@ -592,7 +844,14 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
         onClose={() => setIsReactionMenuOpen(false)}
         onReact={(emoji) => onReact?.(msg.id, emoji)}
         onReply={handleReply}
+        canEdit={canEdit}
+        onEdit={canEdit && onEdit ? () => onEdit(msg) : undefined}
         onCopy={displayCaption ? handleCopy : undefined}
+        onForward={onForward ? () => onForward(allBubbleMessageIds) : undefined}
+        onStar={onStarToggle ? () => onStarToggle(msg.id) : undefined}
+        isStarred={Boolean(msg.starred_by_me)}
+        onInfo={onShowInfo ? () => onShowInfo(msg) : undefined}
+        onSelect={onToggleSelect ? () => onToggleSelect(allBubbleMessageIds) : undefined}
         onDelete={handleTriggerDeleteFlow}
         canDelete={!isDeleted}
         isMine={isMine}

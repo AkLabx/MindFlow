@@ -2,7 +2,7 @@ import React from 'react';
 import { useNotificationPreferences, usePushNotifications } from '../hooks';
 import { cn } from '../../../utils/cn';
 import { Switch } from '@headlessui/react';
-import { Bell, Volume2, Calendar, FileText, Megaphone } from 'lucide-react';
+import { Bell, Volume2, Calendar, FileText, Megaphone, MessageCircle } from 'lucide-react';
 
 export const NotificationSettings: React.FC = () => {
   const { preferences, isLoading, updatePreferences } = useNotificationPreferences();
@@ -40,6 +40,7 @@ export const NotificationSettings: React.FC = () => {
   };
 
   const categories = [
+    { id: 'chat_messages', label: 'Chat Messages', description: 'Direct messages and media alerts', icon: MessageCircle },
     { id: 'announcements', label: 'Announcements', description: 'Platform updates and news', icon: Megaphone },
     { id: 'tests_quizzes', label: 'Tests & Quizzes', description: 'Reminders for upcoming mock tests', icon: Calendar },
     { id: 'study_materials', label: 'Study Materials', description: 'Alerts when new PDFs are added', icon: FileText },

@@ -5,37 +5,37 @@
 ---
 
 ## 1. Verified Baseline Snapshot
-- **Latest Completed Release:** **`v1.0.385.8.2.2`** *(Gen 2 Step `5L` on `main`)*
-  - `package.json`: `1.0.385.8.2.2` | `android/app/build.gradle`: `versionCode 24`, `versionName "1.24"`
-- **Verification Proof:**
-  - `npx.cmd tsc --noEmit` (post-final-edit): **0 errors** | `npx.cmd vite build` (post-final-edit): **5,518 modules, 218 PWA entries (`7448.31 KiB`), 0 CSS warnings**
-  - `npx.cmd vitest --run --pool=forks --maxWorkers=1 src/features/community/` (post-final-edit): **4/4 files, 28/28 passed** (`v1_0_385_8_2_2_chatApiRls` `8/8`, `v1_0_385_8_2_2_chatroomParityRlsVoiceEmoji` `7/7`, `v1_0_385_8_2_1_chatroomMediaUx` `9/9`, `communityApi.publicProfiles` `4/4`)
-  - Full `vitest --run --pool=forks --maxWorkers=1` (prior to final `ChatEmojiPicker` `44px` CSS class update): **57/57 files, 417/417 passed (`481.19s`)** | `playwright test --workers=1`: **2/2 passed (`1.6m`)**
-  - `supabase_mcp.get_advisors`: **0 security `ERROR`s, 0 new `auth_rls_initplan` or chat index issues**
-  - Chrome DevTools MCP (`1280x800` & `390x844`): `#/messages`, `#/messages/:roomId` (`56x56px` `AttachmentBottomSheet` tiles, `>=44x44px` `ChatEmojiPicker`, Option A composer), & `#/u/:username` (`global-header` hidden, `<DedicatedPageHeader>`, `0px` overflow, `0` console errors)
+- **Latest Completed Release:** **`v1.0.385.8.2.3`** *(Gen 2 Step `5L-B` on `main`)*
+  - `package.json`: `1.0.385.8.2.3` | `android/app/build.gradle`: `versionCode 25`, `versionName "1.25"`
+- **Verification Proof (post-final-edit):**
+  - `npx.cmd tsc --noEmit`: **0 errors** | `npx.cmd vite build`: **5,529 modules, 218 PWA entries (`7551.39 KiB`), `share_target` + `sw-custom.js` verified**
+  - `npx.cmd cap sync android`: **10 Capacitor plugins synced incl. `@capacitor/push-notifications@8.0.0`**
+  - Full `npx.cmd vitest run --pool=forks --maxWorkers=1`: **59/59 files, 429/429 tests passed (`566.83s`)** (incl. `v1_0_385_8_2_3_servicesAndApi` `6/6` + `v1_0_385_8_2_3_pushSharePrivacyPowerUx` `6/6`)
+  - `npx.cmd playwright test --workers=1`: **2/2 passed (`1.2m`)** | `supabase_mcp.get_advisors`: **0 errors / trigger execute warnings cleared**
+  - Chrome DevTools MCP (`1280x800` & `390x844` on port `3000`): `#/messages` -> `#/` (`0px` overflow, `0` `<44px` controls, `0` runtime errors)
 - **Live Cloud Artifacts:**
-  - Migrations live (`0` pending SQL): `20261126220000`, `20261129000000`, `20261129100000`, `v1_0_385_8_1_*`, `20261129210000` (4 applied `v1_0_385_8_2_2_*` parts). Edge Fn live: `register-username-account`.
+  - Migrations live (`0` pending SQL): `20261126220000`, `20261129000000`, `20261129100000`, `v1_0_385_8_1_*`, `20261129210000`, `20261130000000` (4 parts), `20261130000001`. Edge Fns live: `register-username-account`, `send-chat-push`.
 
 ## 2. Workstation & Runtime Rules
 - **Multi-Slot Ports:** Slot 1 (`main` owner) = `:3000` | Slot 2 (`worker-1`) = `:3001` | Slot 3 (`worker-2`) = `:3002`.
 - **Windows Shell:** Always use `npx.cmd` / `npm.cmd` in PowerShell (`;`, not `&&`), `--pool=forks --maxWorkers=1` for Vitest, `--workers=1` for Playwright.
 - **Handover Size Rule (`DEC-0044`):** Keep `CURRENT_HANDOVER.md` **strictly `< 10 KB`** (`< 10,240 bytes`).
 
-## 3. Critical Do-Not-Break Invariants (`DECISIONS_MASTER.md` `DEC-0001`–`0047`)
+## 3. Critical Do-Not-Break Invariants (`DECISIONS_MASTER.md` `DEC-0001`–`0048`)
 - Preserve `<HashRouter>`, OAuth hash parsing (`useAppBootstrap.ts`, `extractAuthHashParams`), `0ms` IndexedDB, `DB_TABLES`/`DB_RPCS`, real auth only (`DEC-0001`–`0006`, `0018`).
 - Keep 13-subject `question_taxonomy`, 5-key `<QuizExplanation />`, `DedicatedPageHeader` + `isHeaderHiddenRoute`, 5-tab footer (`My Purchase`), `#/exam/:testId` `resolveMockTestAccess`, `overflow-x-clip`+`fixed bottom-0` CBT footers, `<TestLeaderboardCard />` only in `Leaderboard`, `1:1` `SwipeableTabViewport`, `MIND-`/`ORD-`, `MAX_QUIZ_QUESTIONS = 300`, `__cbt_meta` stripped (`DEC-0029`–`0035`).
 - Keep `validatePasswordPolicy()`, `formatAuthError()`, `AUTH_EMAIL_TIMEOUT_MS = 30000`, zero-tab `AuthPage`, `<EmailOtpInput />` (`shouldCreateUser: false`), `>=44x44px` `type="button"` `active:scale-95`, `<KeyboardAwareBottomBar fullWidth>`, `<NativeDialog>`, zero `navigate(-1)`, 5-color `QuizConfig`, Admin-only God-Mode, Cloudinary covers (`DEC-0036`–`0041`).
 - Keep `3–24` `[a-z0-9_.]` `UNIQUE (lower(username))`, enumeration-safe `resolve_login_identifier()`, read-only `ProfilePage` + Dark-Mode `SettingsPage`, owner/admin `profiles` `SELECT` RLS, trigger-synced `public_profiles`, `<GoogleUsernameClaimDialog />`, `useVerificationGate`, 1-tap `Link Google Account`, `[-#:]` regex hygiene (`DEC-0042`–`0045`).
-- Keep chat overlays inside `<NativeDialog>`, `URL.revokeObjectURL()` cleanup, `VoiceNotePlayer` `totalDuration`-free `Audio` deps + `w-5 h-5`, `MediaLightbox` 3-panel carousel (`-100%/0%/+100%`) & zoom/swipe lock, `returnTo`/`inboxReturnTo` back state, `useNotificationStore` toasts, `mark_chat_room_read`/`delivered`/`get_chat_inbox_summary`/`delete_chat_message_for_me`/`delete_chat_message_for_everyone`/`create_or_get_direct_chat_room` RPCs, `/u/` in `isHeaderHiddenRoute`, `batch_id` photo albums, `w-14 h-14` `AttachmentBottomSheet`, `ChatEmojiPicker` outside-dismiss + Option A composer, window-scoped Hold-to-Record voice gestures, and `chat_media` folder-ownership RLS (`DEC-0046`, `DEC-0047`).
+- Keep chat overlays in `<NativeDialog>`, `3-panel` `MediaLightbox` + `3-dot` Share, `batch_id` albums, `ChatDeleteDialog`, `ChatEmojiPicker` tap-away, Option A composer, window-scoped Hold-to-Record + quantized `waveform_peaks`, `IntersectionObserver` lazy `VoiceNotePlayer` (`mindflow:voice-play`), `hidden="until-found"`/`beforematch` long messages, private `chat_media` + `canonicalizeChatMediaUrl` + SW `/__mf_chat_media__/` cache, lazy `getSharedInboxPlugin()`, non-`QueryClient` `ShareToChatSheet`, `MAX_FORWARD_ROOMS = 5`, reciprocal `read_receipts`, offline `chat_outbox` + delta sync, SHA-256 `ChatLockOverlay`, and FCM/VAPID `send-chat-push` (`DEC-0046`–`0048`).
 
 ---
 
 ## 4. Next Target Brief: `v1.0.385.8.3` (Step `5M` — Legacy Header/Dark-Mode Audit, Post-OAuth Link Toast & Playwright Stability)
 - **Full Spec in [`v2.0_blueprint.md`](../blueprint/v2.0_blueprint.md) (`Step 5M`):** `0` new deps, `0` SQL/Edge Fn edits:
-  1. **Legacy Header, Dark-Mode & `navigate(-1)` Migration (`SupportPage.tsx`, `PostPage.tsx`, `ReelCommentsPage.tsx`, `MyReportsPage.tsx` / `PerformanceAnalytics.tsx`, `MainLayout.tsx`):** Migrate remaining legacy sub-pages to `<DedicatedPageHeader />` + `isHeaderHiddenRoute` suppression where appropriate, full dark-mode contrast (`dark:bg-slate-950`), `>=44x44px` `type="button"` `active:scale-95` controls, and deterministic back targets (`resolveHardwareBackTarget` + `returnTo`, zero `navigate(-1)`).
+  1. **Legacy Header, Dark-Mode & `navigate(-1)` Migration (`SupportPage.tsx`, `PostPage.tsx`, `ReelCommentsPage.tsx`, `MyReportsPage.tsx` / `PerformanceAnalytics.tsx`, `MainLayout.tsx`):** Migrate remaining legacy sub-pages to `<DedicatedPageHeader />` + `isHeaderHiddenRoute` suppression where appropriate, dark-mode contrast (`dark:bg-slate-950`), `>=44x44px` `type="button"` `active:scale-95` controls, and deterministic back targets (`resolveHardwareBackTarget` + `returnTo`, zero `navigate(-1)`).
   2. **Post-OAuth `Link Google Account` Confirmation Toast (`SettingsPage.tsx`, `AuthContext.tsx`):** Surface clear confirmation feedback when returning from `supabase.auth.linkIdentity({ provider: 'google' })` OAuth redirect and sync `Google Connected` + `Password Enabled` badges immediately.
-  3. **Playwright Dev-Server Hydration Stability (`e2e/mock-tests-smoke.spec.ts`, `playwright.config.ts`):** Harden cold-start `domcontentloaded` / splash readiness so `playwright test --workers=1` passes consistently on first cold local runs.
-- **Circuit Breakers to Check Before Editing:** `CB#1` if `>10` files, `CB#5` for `MainLayout` / `AuthContext` OAuth linking redirects (`useAppBootstrap.ts` OAuth hash parser must remain intact).
+  3. **Playwright Dev-Server Hydration Stability (`e2e/mock-tests-smoke.spec.ts`, `playwright.config.ts`):** Harden cold-start `domcontentloaded` / splash readiness so `playwright test --workers=1` passes reliably on initial cold runs.
+- **Circuit Breakers:** Check `CB#1` if `>10` files, `CB#5` for `MainLayout` / `AuthContext` OAuth linking (`useAppBootstrap.ts` OAuth hash parser must stay intact).
 - **Queued After `v1.0.385.8.3`:** `v1.0.386` (`Step 6` Offline Mock Caching, Entitlement Hydration & Sync Resilience).
 
 ## 5. Mandatory Phase 4 Closeout Checklist (Next Session)

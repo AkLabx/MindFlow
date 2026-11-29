@@ -8,9 +8,13 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
+  MoreVertical,
+  Share2,
+  MessageSquare,
 } from 'lucide-react';
 import { NativeDialog } from '../../../../components/ui/NativeDialog';
 import { useNotificationStore } from '../../../../stores/useNotificationStore';
+import { shareChatMediaOut } from '../../services/shareBridgeService';
 
 export interface MediaLightboxItem {
   id?: string;
@@ -30,6 +34,7 @@ interface MediaLightboxProps {
   senderName?: string;
   timestamp?: string;
   caption?: string | null;
+  onShowInChat?: (messageId: string) => void;
 }
 
 const MIN_SCALE = 1;
@@ -46,7 +51,12 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
   senderName = 'Photo',
   timestamp,
   caption,
+  onShowInChat,
 }) => {
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isSharingMedia, setIsSharingMedia] = useState(false);
+  const moreMenuContainerRef = useRef<HTMLDivElement>(null);
+  const moreFocusgroupRef = useRef<HTMLDivElement>(null);
   const resolvedItems = useMemo<MediaLightboxItem[]>(() => {
     if (Array.isArray(items) && items.length > 0) {
       return items.filter((item) => Boolean(item?.url));
@@ -249,6 +259,86 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
       applyScale(DOUBLE_TAP_SCALE);
     }
   }, [scale, applyScale]);
+
+  useEffect(() => {
+    setIsMoreMenuOpen(false);
+  }, [isOpen, activeIndex]);
+
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const handleOutside = (ev: PointerEvent) => {
+      if (
+        moreMenuContainerRef.current &&
+        ev.target instanceof Node &&
+        !moreMenuContainerRef.current.contains(ev.target)
+      ) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        setIsMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+
+    const groupEl = moreFocusgroupRef.current;
+    if (groupEl && !('focusGroup' in HTMLElement.prototype)) {
+      groupEl.setAttribute('role', 'menu');
+      groupEl.querySelectorAll('button:not([role])').forEach((btn) => {
+        btn.setAttribute('role', 'menuitem');
+      });
+    }
+
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isMoreMenuOpen]);
+
+  const handleMoreMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    if ('focusGroup' in HTMLElement.prototype) return;
+    const groupEl = moreFocusgroupRef.current;
+    if (!groupEl) return;
+    const buttons = Array.from(groupEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    if (buttons.length === 0) return;
+    const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIdx =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+        ? buttons.length - 1
+        : (currentIdx + (e.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+    e.preventDefault();
+    buttons[nextIdx]?.focus({ preventScroll: true });
+  };
+
+  const handleShareMedia = async () => {
+    if (!currentItem?.url || isSharingMedia) return;
+    setIsSharingMedia(true);
+    setIsMoreMenuOpen(false);
+    try {
+      const outcome = await shareChatMediaOut({
+        url: currentItem.url,
+        fileName: currentItem.fileName || undefined,
+        mimeType: 'image/webp',
+        title: currentItem.senderName ? `Photo from ${currentItem.senderName}` : 'MindFlow Photo',
+        text: currentItem.caption || undefined,
+      });
+      if (outcome === 'copied') {
+        useNotificationStore.getState().showToast({
+          title: 'Link Copied',
+          message: 'Media link copied — share sheet is unavailable in this browser.',
+          variant: 'info',
+        });
+      }
+    } finally {
+      setIsSharingMedia(false);
+    }
+  };
 
   const handleDownload = async () => {
     if (!currentItem?.url) return;
@@ -537,6 +627,79 @@ export const MediaLightbox: React.FC<MediaLightboxProps> = ({
           >
             <Download size={20} />
           </button>
+
+          {/* 3-Dot More Options Menu (Share, Save, Show in Chat) */}
+          <div ref={moreMenuContainerRef} className="relative">
+            <button
+              type="button"
+              id="media-lightbox-more-trigger"
+              data-testid="media-lightbox-more-btn"
+              aria-haspopup="menu"
+              aria-expanded={isMoreMenuOpen}
+              aria-controls="media-lightbox-more-menu"
+              aria-label="More media options"
+              onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-white/20 active:scale-95 transition-all cursor-pointer"
+            >
+              <MoreVertical size={20} />
+            </button>
+
+            {isMoreMenuOpen && (
+              <div
+                id="media-lightbox-more-menu"
+                onKeyDown={handleMoreMenuKeyDown}
+                className="absolute right-0 mt-1.5 w-48 origin-top-right rounded-2xl bg-slate-900/95 backdrop-blur-md text-white shadow-2xl border border-white/15 py-1.5 z-50"
+              >
+                <div
+                  ref={moreFocusgroupRef}
+                  {...({ focusgroup: 'menu nomemory' } as Record<string, string>)}
+                  aria-labelledby="media-lightbox-more-trigger"
+                  className="flex flex-col"
+                >
+                  <button
+                    type="button"
+                    data-testid="media-lightbox-share-btn"
+                    disabled={isSharingMedia}
+                    onClick={handleShareMedia}
+                    className="w-full min-h-[44px] px-4 py-2.5 text-left text-sm font-medium flex items-center gap-2.5 hover:bg-white/10 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Share2 size={16} />
+                    <span>Share</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="media-lightbox-menu-download-btn"
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      handleDownload();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 text-left text-sm font-medium flex items-center gap-2.5 hover:bg-white/10 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <Download size={16} />
+                    <span>Save to device</span>
+                  </button>
+
+                  {onShowInChat && currentItem?.id && (
+                    <button
+                      type="button"
+                      data-testid="media-lightbox-show-in-chat-btn"
+                      onClick={() => {
+                        const targetId = currentItem.id!;
+                        setIsMoreMenuOpen(false);
+                        onClose();
+                        onShowInChat(targetId);
+                      }}
+                      className="w-full min-h-[44px] px-4 py-2.5 text-left text-sm font-medium flex items-center gap-2.5 hover:bg-white/10 active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <MessageSquare size={16} />
+                      <span>Show in chat</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

@@ -17,6 +17,18 @@ import { ChatInputBar, BatchMediaUploadItem } from '../components/chat/ChatInput
 import { ChatMessageItem, ChatDeleteTarget } from './ChatMessageItem';
 import { ChatDeleteDialog } from '../components/chat/ChatDeleteDialog';
 import { MediaLightbox, MediaLightboxItem } from '../components/chat/MediaLightbox';
+import { ForwardToChatsSheet } from '../components/chat/ForwardToChatsSheet';
+import { MessageInfoSheet } from '../components/chat/MessageInfoSheet';
+import { RoomMediaDocsLinksSheet } from '../components/chat/RoomMediaDocsLinksSheet';
+import { RoomStarredMessagesSheet } from '../components/chat/RoomStarredMessagesSheet';
+import { ChatPrivacyAndLockSheet } from '../components/chat/ChatPrivacyAndLockSheet';
+import { ChatLockOverlay } from '../components/chat/ChatLockOverlay';
+import { usePendingShareStore, shareChatMediaOut } from '../services/shareBridgeService';
+import {
+  fetchChatPrivacyPreferences,
+  registerNativeChatPush,
+  type ChatPrivacySettings,
+} from '../services/nativePushService';
 import { formatDateDivider, formatMessageTime } from '../utils/chatTheme';
 import { groupChatMessagesIntoStream } from '../utils/chatStreamGrouping';
 import { ReportModal } from '../components/reports/ReportModal';
@@ -69,6 +81,18 @@ export const ActiveChatRoom: React.FC = () => {
   const [isBlockPromptOpen, setIsBlockPromptOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [forwardMessageIds, setForwardMessageIds] = useState<string[] | null>(null);
+  const [isForwarding, setIsForwarding] = useState(false);
+  const [infoMessage, setInfoMessage] = useState<ChatMessage | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [isMediaGalleryOpen, setIsMediaGalleryOpen] = useState(false);
+  const [isRoomStarredOpen, setIsRoomStarredOpen] = useState(false);
+  const [isRoomPrivacyOpen, setIsRoomPrivacyOpen] = useState(false);
+  const [chatPrivacy, setChatPrivacy] = useState<ChatPrivacySettings | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -88,6 +112,15 @@ export const ActiveChatRoom: React.FC = () => {
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const capturedUnreadRoomRef = useRef<string | null>(null);
   const markedReadKeyRef = useRef<string>('');
+  const didInitialUnreadScrollRef = useRef<string | null>(null);
+  const consumedLocationScrollRef = useRef<string | null>(null);
+
+  const pendingShare = usePendingShareStore((s) => s.pendingShare);
+  const clearPendingShare = usePendingShareStore((s) => s.clearPendingShare);
+  const matchingIncomingShare =
+    pendingShare && (!pendingShare.targetRoomId || pendingShare.targetRoomId === roomId)
+      ? pendingShare
+      : null;
 
   // Dynamic visual viewport accommodation for mobile software keyboard
   useEffect(() => {
@@ -118,12 +151,33 @@ export const ActiveChatRoom: React.FC = () => {
   useEffect(() => {
     capturedUnreadRoomRef.current = null;
     markedReadKeyRef.current = '';
+    didInitialUnreadScrollRef.current = null;
     setUnreadBannerState({ firstMessageId: null, count: 0 });
     setHasMoreOlder(false);
     setStickyDateLabel(null);
     setPendingUnreadCount(0);
     setReplyingTo(null);
+    setEditingMessage(null);
+    setSelectedMessageIds([]);
+    setIsSearchOpen(false);
+    setSearchQuery('');
+    setActiveMatchIdx(0);
   }, [roomId]);
+
+  // Load user's chat privacy settings + ensure native/push registration
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    fetchChatPrivacyPreferences(user.id)
+      .then((prefs) => {
+        if (active) setChatPrivacy(prefs);
+      })
+      .catch(() => {});
+    registerNativeChatPush(user.id).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   const scrollToBottom = useCallback((behavior: 'smooth' | 'auto' = 'smooth') => {
     virtuosoRef.current?.scrollToIndex({
@@ -159,8 +213,10 @@ export const ActiveChatRoom: React.FC = () => {
 
   const otherParticipant = room.participants?.find((p) => p.user_id !== user?.id);
 
-  // Realtime Events (Typing, Receipts)
-  const { isOtherUserTyping, sendTypingStatus, broadcastReceipt } = useSocialRealtime(room.id);
+  // Realtime Events (Typing, Audio Recording, Receipts)
+  const { isOtherUserTyping, peerActivity, sendTypingStatus, broadcastReceipt } = useSocialRealtime(
+    room.id
+  );
 
   // Presence Store
   const isOnline = usePresenceStore((state) =>
@@ -249,13 +305,117 @@ export const ActiveChatRoom: React.FC = () => {
         return updated;
       });
 
-      broadcastReceipt('read', ids);
+      const hideRead = chatPrivacy?.read_receipts === false;
+      broadcastReceipt(hideRead ? 'delivered' : 'read', ids);
 
       Promise.resolve(chatApi.markMessagesAsRead(room.id, ids)).finally(() => {
         queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
       });
     }
-  }, [messages, user, room.id, broadcastReceipt, queryClient]);
+  }, [messages, user, room.id, broadcastReceipt, queryClient, chatPrivacy?.read_receipts]);
+
+  // Incremental delta sync on visibility resume or network reconnect
+  const syncLatestDelta = useCallback(async () => {
+    if (
+      !room.id ||
+      !hasChatApiExport('fetchMessagesPage') ||
+      typeof chatApi.fetchMessagesPage !== 'function'
+    ) {
+      return;
+    }
+    const existing = queryClient.getQueryData<ChatMessage[]>(['chat-messages', room.id]) || [];
+    const lastServerMsg = [...existing]
+      .reverse()
+      .find((m) => m.created_at && !m.id.startsWith('temp-') && !m.id.startsWith('outbox-'));
+    if (!lastServerMsg?.created_at) return;
+
+    try {
+      const delta = await chatApi.fetchMessagesPage(room.id, {
+        limit: 100,
+        afterCreatedAt: lastServerMsg.created_at,
+      });
+      if (delta.messages.length > 0) {
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (curr) => {
+          const base = curr || [];
+          const byId = new Set(base.map((m) => m.id));
+          const novel = delta.messages.filter((m) => !byId.has(m.id));
+          return novel.length > 0 ? [...base, ...novel] : base;
+        });
+      }
+    } catch {
+      // Silent delta sync fallback
+    }
+  }, [room.id, queryClient]);
+
+  // Offline outbox auto-flush on online recovery
+  const flushRoomOutbox = useCallback(async () => {
+    if (
+      !room.id ||
+      !user?.id ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+      !hasChatCacheExport('getOutboxMessages') ||
+      typeof chatCacheService.getOutboxMessages !== 'function'
+    ) {
+      return;
+    }
+    const queued = await chatCacheService.getOutboxMessages(room.id);
+    if (!queued.length) return;
+
+    for (const item of queued) {
+      try {
+        let uploadedUrl: string | undefined;
+        if (item.media_blob && item.media_type) {
+          const ext = item.media_type === 'image' ? 'webp' : item.media_type === 'voice' ? 'webm' : undefined;
+          uploadedUrl = await chatApi.uploadChatMedia(item.media_blob, item.sender_id, ext);
+        }
+        const sent = await chatApi.sendMessage({
+          room_id: item.room_id,
+          sender_id: item.sender_id,
+          text_content: item.text_content,
+          media_url: uploadedUrl,
+          media_type: item.media_type ?? undefined,
+          voice_duration: item.voice_duration ?? undefined,
+          waveform_peaks: item.waveform_peaks ?? undefined,
+          blur_preview: item.blur_preview ?? undefined,
+          file_name: item.file_name ?? undefined,
+          file_size: item.file_size ?? undefined,
+          reply_to_id: item.reply_to_id ?? undefined,
+        });
+        await chatCacheService.removeOutboxMessage?.(item.local_id);
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (curr) => {
+          if (!curr) return [sent];
+          const replaced = curr.map((m): ChatMessage =>
+            m.id === item.local_id ? { ...sent, status: 'sent' } : m
+          );
+          return replaced.some((m) => m.id === sent.id)
+            ? replaced
+            : [...replaced, { ...sent, status: 'sent' }];
+        });
+      } catch {
+        break;
+      }
+    }
+    queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+  }, [room.id, user?.id, queryClient]);
+
+  useEffect(() => {
+    if (!room.id || typeof window === 'undefined') return;
+    const onOnline = () => {
+      void flushRoomOutbox().then(() => syncLatestDelta());
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncLatestDelta();
+      }
+    };
+    void flushRoomOutbox();
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [room.id, flushRoomOutbox, syncLatestDelta]);
 
   // Load older cursor page on scroll top
   const handleLoadOlderMessages = useCallback(async () => {
@@ -327,7 +487,8 @@ export const ActiveChatRoom: React.FC = () => {
               });
 
               if (isVisibleNow) {
-                broadcastReceipt('read', [newMsg.id]);
+                const hideRead = chatPrivacy?.read_receipts === false;
+                broadcastReceipt(hideRead ? 'delivered' : 'read', [newMsg.id]);
                 chatApi.markMessagesAsRead(room.id, [newMsg.id]);
               } else {
                 broadcastReceipt('delivered', [newMsg.id]);
@@ -377,15 +538,23 @@ export const ActiveChatRoom: React.FC = () => {
     };
   }, [room.id, queryClient, user, broadcastReceipt]);
 
-  // Send Message Mutation with Optimistic UI & Reconciled Cache
+  // Send Message Mutation with Optimistic UI, Offline Outbox Queue & Retry
   const sendMutation = useMutation({
-    mutationFn: (msg: Partial<ChatMessage>) => chatApi.sendMessage(msg),
+    mutationFn: async (msg: Partial<ChatMessage>) => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw Object.assign(new Error('Offline — queued in outbox'), { isOfflineQueue: true });
+      }
+      return chatApi.sendMessage(msg);
+    },
     onMutate: async (newMsg) => {
       await queryClient.cancelQueries({ queryKey: ['chat-messages', room.id] });
       const previousMessages = queryClient.getQueryData<ChatMessage[]>(['chat-messages', room.id]);
 
+      const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
       const optimisticMsg: ChatMessage = {
-        id: `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: isOfflineNow
+          ? `outbox-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          : `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         room_id: room.id,
         sender_id: user!.id,
         text_content: newMsg.text_content || '',
@@ -393,6 +562,8 @@ export const ActiveChatRoom: React.FC = () => {
         media_type: newMsg.media_type,
         batch_id: newMsg.batch_id,
         voice_duration: newMsg.voice_duration,
+        waveform_peaks: newMsg.waveform_peaks,
+        blur_preview: newMsg.blur_preview,
         file_name: newMsg.file_name,
         file_size: newMsg.file_size,
         reply_to_id: newMsg.reply_to_id,
@@ -433,7 +604,56 @@ export const ActiveChatRoom: React.FC = () => {
       });
       queryClient.invalidateQueries({ queryKey: ['chat-rooms', user?.id] });
     },
-    onError: (_err, _newMsg, context) => {
+    onError: async (err: any, newMsg, context) => {
+      const isOfflineQueue = Boolean(
+        err?.isOfflineQueue || (typeof navigator !== 'undefined' && navigator.onLine === false)
+      );
+      if (
+        (isOfflineQueue || /network|fetch|timeout|offline/i.test(err?.message || '')) &&
+        context?.tempId &&
+        hasChatCacheExport('enqueueOutboxMessage') &&
+        typeof chatCacheService.enqueueOutboxMessage === 'function'
+      ) {
+        const mediaTypeNormalized =
+          newMsg.media_type === 'image' ||
+          newMsg.media_type === 'file' ||
+          newMsg.media_type === 'voice'
+            ? newMsg.media_type
+            : null;
+        await chatCacheService
+          .enqueueOutboxMessage({
+            local_id: context.tempId,
+            room_id: room.id,
+            sender_id: user!.id,
+            text_content: newMsg.text_content || '',
+            media_type: mediaTypeNormalized,
+            voice_duration: newMsg.voice_duration,
+            waveform_peaks: newMsg.waveform_peaks,
+            blur_preview: newMsg.blur_preview,
+            file_name: newMsg.file_name,
+            file_size: newMsg.file_size,
+            reply_to_id: newMsg.reply_to_id,
+            created_at: new Date().toISOString(),
+            retry_count: 0,
+          })
+          .catch(() => {});
+
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
+          if (!old) return old;
+          return old.map((m): ChatMessage =>
+            m.id === context.tempId ? { ...m, status: 'error' } : m
+          );
+        });
+        showToast({
+          title: isOfflineQueue ? 'Offline — Queued' : 'Send Failed',
+          message: isOfflineQueue
+            ? 'Queued in outbox — will send automatically when online.'
+            : 'Tap Retry to resend this message.',
+          variant: isOfflineQueue ? 'info' : 'error',
+        });
+        return;
+      }
+
       if (context?.previousMessages) {
         queryClient.setQueryData(['chat-messages', room.id], context.previousMessages);
       }
@@ -441,11 +661,55 @@ export const ActiveChatRoom: React.FC = () => {
     },
   });
 
+  const handleRetryOutbox = useCallback(
+    async (failedMsg: ChatMessage) => {
+      if (!user) return;
+      queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+        old ? old.map((m): ChatMessage => (m.id === failedMsg.id ? { ...m, status: 'sending' } : m)) : old
+      );
+      try {
+        const sent = await chatApi.sendMessage({
+          room_id: room.id,
+          sender_id: user.id,
+          text_content: failedMsg.text_content,
+          media_url: failedMsg.media_url,
+          media_type: failedMsg.media_type,
+          batch_id: failedMsg.batch_id,
+          voice_duration: failedMsg.voice_duration,
+          waveform_peaks: failedMsg.waveform_peaks,
+          blur_preview: failedMsg.blur_preview,
+          file_name: failedMsg.file_name,
+          file_size: failedMsg.file_size,
+          reply_to_id: failedMsg.reply_to_id,
+        });
+        await chatCacheService.removeOutboxMessage?.(failedMsg.id);
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+          old
+            ? old.map((m): ChatMessage =>
+                m.id === failedMsg.id ? { ...sent, reply_to: m.reply_to, status: 'sent' } : m
+              )
+            : [sent]
+        );
+        queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+      } catch {
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+          old ? old.map((m): ChatMessage => (m.id === failedMsg.id ? { ...m, status: 'error' } : m)) : old
+        );
+        showToast({
+          title: 'Still Offline',
+          message: 'Could not resend message right now.',
+          variant: 'error',
+        });
+      }
+    },
+    [user, room.id, queryClient, showToast]
+  );
+
   // Media Upload Handler (Single File/Image)
   const handleUploadMedia = async (
     fileOrBlob: File | Blob,
     type: 'image' | 'file',
-    metadata?: { name?: string; size?: number; caption?: string }
+    metadata?: { name?: string; size?: number; caption?: string; blurPreview?: string | null }
   ) => {
     if (!user) return;
     verificationGate.requireVerified(
@@ -462,6 +726,7 @@ export const ActiveChatRoom: React.FC = () => {
               type === 'image' ? metadata?.caption || '' : metadata?.name || 'Sent an attachment',
             media_url: publicUrl,
             media_type: type,
+            blur_preview: metadata?.blurPreview ?? null,
             file_name: metadata?.name || (fileOrBlob instanceof File ? fileOrBlob.name : null),
             file_size: metadata?.size || (fileOrBlob instanceof File ? fileOrBlob.size : null),
             reply_to_id: replyingTo?.id,
@@ -528,6 +793,7 @@ export const ActiveChatRoom: React.FC = () => {
                 media_url: uploadedUrls[i],
                 media_type: 'image',
                 batch_id: batchId,
+                blur_preview: item.blurPreview ?? null,
                 file_name: item.name || (item.file instanceof File ? item.file.name : null),
                 file_size: item.size || (item.file instanceof File ? item.file.size : null),
                 reply_to_id: i === 0 ? replyingTo?.id : undefined,
@@ -560,8 +826,13 @@ export const ActiveChatRoom: React.FC = () => {
     return didStartVerified;
   };
 
-  // Voice Note Upload Handler (dynamic extension from negotiated MIME)
-  const handleSendVoice = async (audioBlob: Blob, durationSecs: number, fileExt = 'webm') => {
+  // Voice Note Upload Handler (dynamic extension from negotiated MIME + quantized peaks)
+  const handleSendVoice = async (
+    audioBlob: Blob,
+    durationSecs: number,
+    fileExt = 'webm',
+    waveformPeaks?: number[]
+  ) => {
     if (!user) return;
     verificationGate.requireVerified(
       async () => {
@@ -576,6 +847,7 @@ export const ActiveChatRoom: React.FC = () => {
             media_url: publicUrl,
             media_type: 'voice',
             voice_duration: Math.max(1, durationSecs),
+            waveform_peaks: waveformPeaks ?? null,
             reply_to_id: replyingTo?.id,
           });
         } catch (err: any) {
@@ -854,6 +1126,323 @@ export const ActiveChatRoom: React.FC = () => {
     });
   }, [room.id]);
 
+  // Jump to first unread message on initial room open OR requested messageId from navigation state
+  useEffect(() => {
+    if (!streamEntries.length || !room.id) return;
+    const requestedScrollId = (location.state as { scrollToMessageId?: string } | null)?.scrollToMessageId;
+    if (requestedScrollId && consumedLocationScrollRef.current !== `${room.id}:${requestedScrollId}`) {
+      consumedLocationScrollRef.current = `${room.id}:${requestedScrollId}`;
+      const idx = streamEntries.findIndex((entry) => entry.messageIds.includes(requestedScrollId));
+      if (idx !== -1) {
+        didInitialUnreadScrollRef.current = room.id;
+        requestAnimationFrame(() => {
+          virtuosoRef.current?.scrollToIndex({ index: idx, align: 'center', behavior: 'auto' });
+          setHighlightedMessageId(requestedScrollId);
+        });
+        return;
+      }
+    }
+
+    if (unreadBannerState.firstMessageId && didInitialUnreadScrollRef.current !== room.id) {
+      const idx = streamEntries.findIndex((entry) =>
+        entry.messageIds.includes(unreadBannerState.firstMessageId!)
+      );
+      if (idx !== -1) {
+        didInitialUnreadScrollRef.current = room.id;
+        requestAnimationFrame(() => {
+          virtuosoRef.current?.scrollToIndex({ index: idx, align: 'center', behavior: 'auto' });
+        });
+      }
+    }
+  }, [streamEntries, room.id, unreadBannerState.firstMessageId, location.state]);
+
+  // In-chat Search Matches
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !streamEntries.length) return [];
+    const results: Array<{ streamIndex: number; messageId: string }> = [];
+    streamEntries.forEach((entry, streamIndex) => {
+      const candidateMessages = entry.kind === 'album' ? entry.messages : [entry.msg];
+      const matchedMsg = candidateMessages.find(
+        (m) =>
+          !m.deleted_at &&
+          ((m.text_content || '').toLowerCase().includes(q) ||
+            (m.file_name || '').toLowerCase().includes(q))
+      );
+      if (matchedMsg) {
+        results.push({ streamIndex, messageId: matchedMsg.id });
+      }
+    });
+    return results;
+  }, [searchQuery, streamEntries]);
+
+  useEffect(() => {
+    if (searchMatches.length === 0) {
+      setActiveMatchIdx(0);
+      return;
+    }
+    const clampedIdx = Math.min(activeMatchIdx, searchMatches.length - 1);
+    if (clampedIdx !== activeMatchIdx) {
+      setActiveMatchIdx(clampedIdx);
+    }
+    const target = searchMatches[clampedIdx];
+    if (target) {
+      virtuosoRef.current?.scrollToIndex({
+        index: target.streamIndex,
+        align: 'center',
+        behavior: 'smooth',
+      });
+    }
+  }, [searchMatches, activeMatchIdx]);
+
+  const handleSaveEdit = useCallback(
+    async (messageId: string, newText: string) => {
+      if (!hasChatApiExport('editChatMessage') || typeof chatApi.editChatMessage !== 'function') {
+        return;
+      }
+      try {
+        const updated = await chatApi.editChatMessage(messageId, newText);
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+          old
+            ? old.map((m) =>
+                m.id === messageId
+                  ? { ...m, text_content: updated.text_content, edited_at: updated.edited_at }
+                  : m
+              )
+            : old
+        );
+        if (user?.id) {
+          queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+        }
+      } catch (err: any) {
+        showToast({
+          title: 'Edit Failed',
+          message: err?.message || 'Could not edit message.',
+          variant: 'error',
+        });
+      }
+    },
+    [room.id, user?.id, queryClient, showToast]
+  );
+
+  const handleToggleStar = useCallback(
+    async (messageId: string) => {
+      if (
+        !hasChatApiExport('toggleChatMessageStar') ||
+        typeof chatApi.toggleChatMessageStar !== 'function'
+      ) {
+        return;
+      }
+      queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+        old
+          ? old.map((m) => (m.id === messageId ? { ...m, starred_by_me: !m.starred_by_me } : m))
+          : old
+      );
+      try {
+        const isStarredNow = await chatApi.toggleChatMessageStar(messageId);
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+          old ? old.map((m) => (m.id === messageId ? { ...m, starred_by_me: isStarredNow } : m)) : old
+        );
+      } catch (err: any) {
+        showToast({
+          title: 'Star Failed',
+          message: err?.message || 'Could not update star.',
+          variant: 'error',
+        });
+      }
+    },
+    [room.id, queryClient, showToast]
+  );
+
+  const handleConfirmForward = useCallback(
+    async (targetRoomIds: string[]) => {
+      if (
+        !forwardMessageIds ||
+        forwardMessageIds.length === 0 ||
+        !hasChatApiExport('forwardChatMessages') ||
+        typeof chatApi.forwardChatMessages !== 'function'
+      ) {
+        return;
+      }
+      setIsForwarding(true);
+      try {
+        await chatApi.forwardChatMessages(forwardMessageIds, targetRoomIds);
+        showToast({
+          title: 'Forwarded',
+          message: `Sent to ${targetRoomIds.length} conversation${targetRoomIds.length === 1 ? '' : 's'}.`,
+          variant: 'success',
+        });
+        setForwardMessageIds(null);
+        setSelectedMessageIds([]);
+        if (user?.id) {
+          queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+        }
+      } catch (err: any) {
+        showToast({
+          title: 'Forward Failed',
+          message: err?.message || 'Could not forward messages.',
+          variant: 'error',
+        });
+      } finally {
+        setIsForwarding(false);
+      }
+    },
+    [forwardMessageIds, user?.id, queryClient, showToast]
+  );
+
+  const handleToggleSelect = useCallback((ids: string[]) => {
+    setSelectedMessageIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = ids.every((id) => next.has(id));
+      if (allSelected) {
+        ids.forEach((id) => next.delete(id));
+      } else {
+        ids.forEach((id) => next.add(id));
+      }
+      return Array.from(next);
+    });
+  }, []);
+
+  const selectedMessages = useMemo(
+    () => (messages || []).filter((m) => selectedMessageIds.includes(m.id)),
+    [messages, selectedMessageIds]
+  );
+
+  const selectedShareableMedia = useMemo(
+    () => selectedMessages.find((m) => Boolean(m.media_url) && m.media_type === 'image'),
+    [selectedMessages]
+  );
+
+  const handleSelectionReply = useCallback(() => {
+    if (selectedMessages.length === 1) {
+      setReplyingTo(selectedMessages[0]);
+      setSelectedMessageIds([]);
+    }
+  }, [selectedMessages]);
+
+  const handleSelectionCopy = useCallback(() => {
+    const joined = selectedMessages
+      .map((m) => m.text_content?.trim())
+      .filter(Boolean)
+      .join('\n');
+    if (!joined) return;
+    navigator.clipboard
+      ?.writeText(joined)
+      .then(() => {
+        showToast({ title: 'Copied', message: 'Selected text copied.', variant: 'success' });
+        setSelectedMessageIds([]);
+      })
+      .catch(() => {});
+  }, [selectedMessages, showToast]);
+
+  const handleSelectionStar = useCallback(async () => {
+    for (const id of selectedMessageIds) {
+      await handleToggleStar(id);
+    }
+    setSelectedMessageIds([]);
+  }, [selectedMessageIds, handleToggleStar]);
+
+  const handleSelectionShare = useCallback(async () => {
+    if (!selectedShareableMedia?.media_url) return;
+    const result = await shareChatMediaOut({
+      url: selectedShareableMedia.media_url,
+      fileName: selectedShareableMedia.file_name || undefined,
+      mimeType: 'image/webp',
+      title: 'Shared from MindFlow',
+      text: selectedShareableMedia.text_content || undefined,
+    });
+    if (result === 'copied') {
+      showToast({
+        title: 'Link Copied',
+        message: 'Media link copied to clipboard.',
+        variant: 'info',
+      });
+    }
+    setSelectedMessageIds([]);
+  }, [selectedShareableMedia, showToast]);
+
+  const handleSelectionDelete = useCallback(() => {
+    if (selectedMessages.length === 0) return;
+    const allMine = selectedMessages.every((m) => m.sender_id === user?.id);
+    const earliest = selectedMessages[0]?.created_at || '';
+    setDeleteTarget({
+      messageIds: selectedMessageIds,
+      isMine: allMine,
+      createdAt: earliest,
+    });
+    setSelectedMessageIds([]);
+  }, [selectedMessages, selectedMessageIds, user?.id]);
+
+  const isRoomMuted = Boolean(
+    room.muted_until && new Date(room.muted_until).getTime() > Date.now()
+  );
+
+  const handleToggleMuteRoom = useCallback(async () => {
+    if (
+      !hasChatApiExport('updateChatParticipantPrefs') ||
+      typeof chatApi.updateChatParticipantPrefs !== 'function'
+    ) {
+      return;
+    }
+    try {
+      await chatApi.updateChatParticipantPrefs(
+        room.id,
+        isRoomMuted
+          ? { clearMute: true }
+          : { mutedUntil: new Date(Date.now() + 8 * 3600 * 1000).toISOString() }
+      );
+      if (user?.id) {
+        queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+      }
+      showToast({
+        title: isRoomMuted ? 'Unmuted' : 'Muted for 8 hours',
+        message: isRoomMuted
+          ? 'Notifications re-enabled for this chat.'
+          : 'You will not receive alerts for 8 hours.',
+        variant: 'info',
+      });
+    } catch (err: any) {
+      showToast({
+        title: 'Failed',
+        message: err?.message || 'Could not update mute setting.',
+        variant: 'error',
+      });
+    }
+  }, [room.id, isRoomMuted, user?.id, queryClient, showToast]);
+
+  const handleChangeDisappearingSeconds = useCallback(
+    async (seconds: number) => {
+      if (
+        !hasChatApiExport('setRoomDisappearingMode') ||
+        typeof chatApi.setRoomDisappearingMode !== 'function'
+      ) {
+        return;
+      }
+      try {
+        await chatApi.setRoomDisappearingMode(room.id, seconds);
+        if (user?.id) {
+          queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
+        }
+        queryClient.invalidateQueries({ queryKey: ['chat-room-detail', room.id] });
+        showToast({
+          title: 'Disappearing Messages Updated',
+          message:
+            seconds === 0
+              ? 'New messages will no longer expire.'
+              : 'New messages in this chat will auto-expire.',
+          variant: 'success',
+        });
+      } catch (err: any) {
+        showToast({
+          title: 'Failed',
+          message: err?.message || 'Could not update disappearing timer.',
+          variant: 'error',
+        });
+      }
+    },
+    [room.id, user?.id, queryClient, showToast]
+  );
+
   const canDeleteTargetForEveryone = Boolean(
     deleteTarget &&
       deleteTarget.isMine &&
@@ -868,120 +1457,204 @@ export const ActiveChatRoom: React.FC = () => {
   const otherName = otherParticipant?.full_name || 'User';
 
   return (
-    <div
-      style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
-      className="flex flex-col flex-1 h-[100dvh] w-full bg-slate-50 dark:bg-[#020617] relative md:max-w-2xl md:mx-auto md:border-x md:border-slate-200/80 md:dark:border-slate-800 md:shadow-xl overflow-hidden select-none"
-    >
-      {/* MindFlow Neural Synapse Wallpaper */}
-      <ChatWallpaper />
+    <ChatLockOverlay>
+      <div
+        style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
+        className="flex flex-col flex-1 h-[100dvh] w-full bg-slate-50 dark:bg-[#020617] relative md:max-w-2xl md:mx-auto md:border-x md:border-slate-200/80 md:dark:border-slate-800 md:shadow-xl overflow-hidden select-none"
+      >
+        {/* MindFlow Neural Synapse Wallpaper */}
+        <ChatWallpaper />
 
-      {/* MindFlow Elevated Glass Top Bar */}
-      <ChatTopBar
-        onBack={() =>
-          navigate(
-            '/messages',
-            inboxReturnTo ? { state: { returnTo: inboxReturnTo } } : undefined
-          )
-        }
-        participant={otherParticipant}
-        isOnline={isOnline}
-        isTyping={isOtherUserTyping}
-        isBlockedByMe={Boolean(blockStatus?.hasBlocked)}
-        onToggleBlock={() => {
-          if (blockStatus?.hasBlocked) unblockMutation.mutate();
-          else blockMutation.mutate();
-        }}
-        onOpenReport={() => setIsReportModalOpen(true)}
-        onViewProfile={() => {
-          const target = otherParticipant?.username || otherParticipant?.user_id;
-          if (target) {
-            navigate(`/u/${target}`, {
-              state: { returnTo: `/messages/${room.id}`, inboxReturnTo },
-            });
+        {/* MindFlow Elevated Glass Top Bar (+ Multi-Select Toolbar + Search + Disappearing/Privacy) */}
+        <ChatTopBar
+          onBack={() =>
+            navigate(
+              '/messages',
+              inboxReturnTo ? { state: { returnTo: inboxReturnTo } } : undefined
+            )
           }
-        }}
-      />
+          participant={otherParticipant}
+          isOnline={isOnline}
+          isTyping={isOtherUserTyping}
+          peerActivity={peerActivity}
+          isBlockedByMe={Boolean(blockStatus?.hasBlocked)}
+          onToggleBlock={() => {
+            if (blockStatus?.hasBlocked) unblockMutation.mutate();
+            else blockMutation.mutate();
+          }}
+          onOpenReport={() => setIsReportModalOpen(true)}
+          onViewProfile={() => {
+            const target = otherParticipant?.username || otherParticipant?.user_id;
+            if (target) {
+              navigate(`/u/${target}`, {
+                state: { returnTo: `/messages/${room.id}`, inboxReturnTo },
+              });
+            }
+          }}
+          selectionCount={selectedMessageIds.length}
+          canReplySelected={selectedMessages.length === 1}
+          onClearSelection={() => setSelectedMessageIds([])}
+          onSelectionReply={handleSelectionReply}
+          onSelectionForward={() => setForwardMessageIds([...selectedMessageIds])}
+          onSelectionStar={handleSelectionStar}
+          onSelectionShare={selectedShareableMedia ? handleSelectionShare : undefined}
+          onSelectionCopy={
+            selectedMessages.some((m) => Boolean(m.text_content?.trim()))
+              ? handleSelectionCopy
+              : undefined
+          }
+          onSelectionDelete={handleSelectionDelete}
+          isSearchOpen={isSearchOpen}
+          searchQuery={searchQuery}
+          searchMatchCount={searchMatches.length}
+          activeMatchIdx={activeMatchIdx}
+          onOpenSearch={() => setIsSearchOpen(true)}
+          onCloseSearch={() => {
+            setIsSearchOpen(false);
+            setSearchQuery('');
+            setActiveMatchIdx(0);
+          }}
+          onSearchQueryChange={(q) => {
+            setSearchQuery(q);
+            setActiveMatchIdx(0);
+          }}
+          onPrevMatch={() =>
+            setActiveMatchIdx((idx) =>
+              searchMatches.length > 0 ? (idx - 1 + searchMatches.length) % searchMatches.length : 0
+            )
+          }
+          onNextMatch={() =>
+            setActiveMatchIdx((idx) =>
+              searchMatches.length > 0 ? (idx + 1) % searchMatches.length : 0
+            )
+          }
+          onOpenMediaGallery={() => setIsMediaGalleryOpen(true)}
+          onOpenStarred={() => setIsRoomStarredOpen(true)}
+          isMuted={isRoomMuted}
+          onToggleMute={handleToggleMuteRoom}
+          disappearingSeconds={room.disappearing_seconds || 0}
+          onOpenPrivacy={() => setIsRoomPrivacyOpen(true)}
+        />
 
-      {/* Virtualized Message Stream */}
-      <div className="flex-1 min-h-0 relative z-10 flex flex-col">
-        {/* Sticky Top Floating Date Pill on Scroll */}
-        {stickyDateLabel && showScrollToBottom && (
-          <div
-            data-testid="chat-sticky-date-pill"
-            className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20"
-          >
-            <span className="text-[11px] font-bold tracking-wider uppercase text-slate-600 dark:text-slate-300 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-1 rounded-full shadow-sm border border-slate-200/80 dark:border-slate-800">
-              {stickyDateLabel}
-            </span>
-          </div>
-        )}
+        {/* Virtualized Message Stream */}
+        <div className="flex-1 min-h-0 relative z-10 flex flex-col">
+          {/* Sticky Top Floating Date Pill on Scroll */}
+          {stickyDateLabel && showScrollToBottom && (
+            <div
+              data-testid="chat-sticky-date-pill"
+              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20"
+            >
+              <span className="text-[11px] font-bold tracking-wider uppercase text-slate-600 dark:text-slate-300 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-1 rounded-full shadow-sm border border-slate-200/80 dark:border-slate-800">
+                {stickyDateLabel}
+              </span>
+            </div>
+          )}
 
-        {isLoading && !messages ? (
-          <div className="flex justify-center items-center h-full text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Loading conversation...
-          </div>
-        ) : (
-          <Virtuoso
-            ref={virtuosoRef}
-            style={{ height: '100%' }}
-            followOutput={(isAtBottom) => (isAtBottom ? 'smooth' : false)}
-            data={streamEntries}
-            initialTopMostItemIndex={Math.max(0, streamEntries.length - 1)}
-            startReached={handleLoadOlderMessages}
-            rangeChanged={({ startIndex }) => {
-              const topEntry = streamEntries[startIndex];
-              const createdAt =
-                topEntry?.kind === 'album'
-                  ? topEntry.leadMsg.created_at
-                  : topEntry?.msg.created_at;
-              if (createdAt) {
-                setStickyDateLabel(formatDateDivider(createdAt));
-              }
-            }}
-            atBottomStateChange={(atBottom) => {
-              isAtBottomRef.current = atBottom;
-              setShowScrollToBottom(!atBottom);
-              if (atBottom) {
-                setPendingUnreadCount(0);
-              }
-            }}
-            components={{
-              Header: () =>
-                hasMoreOlder ? (
-                  <div className="py-3 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={handleLoadOlderMessages}
-                      disabled={isLoadingOlder}
-                      data-testid="chat-load-older-btn"
-                      className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-indigo-600 dark:text-indigo-400 shadow-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                    >
-                      {isLoadingOlder ? (
-                        <>
-                          <Loader2 size={13} className="animate-spin" /> Loading older...
-                        </>
-                      ) : (
-                        'Load older messages'
-                      )}
-                    </button>
-                  </div>
-                ) : null,
-            }}
-            itemContent={(_index, entry) => {
-              if (entry.kind === 'album') {
-                const isMine = entry.leadMsg.sender_id === user?.id;
+          {isLoading && !messages ? (
+            <div className="flex justify-center items-center h-full text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Loading conversation...
+            </div>
+          ) : (
+            <Virtuoso
+              ref={virtuosoRef}
+              style={{ height: '100%' }}
+              followOutput={(isAtBottom) => (isAtBottom ? 'smooth' : false)}
+              data={streamEntries}
+              initialTopMostItemIndex={Math.max(0, streamEntries.length - 1)}
+              startReached={handleLoadOlderMessages}
+              rangeChanged={({ startIndex }) => {
+                const topEntry = streamEntries[startIndex];
+                const createdAt =
+                  topEntry?.kind === 'album'
+                    ? topEntry.leadMsg.created_at
+                    : topEntry?.msg.created_at;
+                if (createdAt) {
+                  setStickyDateLabel(formatDateDivider(createdAt));
+                }
+              }}
+              atBottomStateChange={(atBottom) => {
+                isAtBottomRef.current = atBottom;
+                setShowScrollToBottom(!atBottom);
+                if (atBottom) {
+                  setPendingUnreadCount(0);
+                }
+              }}
+              components={{
+                Header: () =>
+                  hasMoreOlder ? (
+                    <div className="py-3 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={handleLoadOlderMessages}
+                        disabled={isLoadingOlder}
+                        data-testid="chat-load-older-btn"
+                        className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-indigo-600 dark:text-indigo-400 shadow-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                      >
+                        {isLoadingOlder ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin" /> Loading older...
+                          </>
+                        ) : (
+                          'Load older messages'
+                        )}
+                      </button>
+                    </div>
+                  ) : null,
+              }}
+              itemContent={(_index, entry) => {
+                const activeMatchMsgId = searchMatches[activeMatchIdx]?.messageId || null;
+                const hideRead = chatPrivacy?.read_receipts === false;
+                const isSelectionMode = selectedMessageIds.length > 0;
+                const isSelected = entry.messageIds.some((id) => selectedMessageIds.includes(id));
+
+                if (entry.kind === 'album') {
+                  const isMine = entry.leadMsg.sender_id === user?.id;
+                  return (
+                    <ChatMessageItem
+                      key={entry.key}
+                      msg={entry.leadMsg}
+                      albumMessages={entry.messages}
+                      isMine={isMine}
+                      showTimeSeparator={entry.showTimeSeparator}
+                      showUnreadDivider={entry.showUnreadDivider}
+                      unreadCountBanner={entry.unreadCountBanner}
+                      isGroupedWithPrev={entry.isGroupedWithPrev}
+                      showTail={!entry.isGroupedWithPrev}
+                      isHighlighted={highlightedMessageId === entry.leadMsg.id}
+                      otherParticipantAvatar={otherAvatar}
+                      otherParticipantName={otherName}
+                      onReply={handleReplySelect}
+                      onOpenMedia={handleOpenMedia}
+                      onReact={handleToggleReaction}
+                      onRequestDelete={setDeleteTarget}
+                      onScrollToMessage={handleScrollToMessage}
+                      isSelectionMode={isSelectionMode}
+                      isSelected={isSelected}
+                      onToggleSelect={handleToggleSelect}
+                      onForward={(ids) => setForwardMessageIds(ids)}
+                      onStarToggle={handleToggleStar}
+                      onShowInfo={setInfoMessage}
+                      onRetryOutbox={handleRetryOutbox}
+                      searchQuery={searchQuery}
+                      isActiveSearchMatch={entry.messageIds.includes(activeMatchMsgId || '')}
+                      hideReadTicks={hideRead}
+                    />
+                  );
+                }
+
+                const msg = entry.msg;
+                const isMine = msg.sender_id === user?.id;
                 return (
                   <ChatMessageItem
                     key={entry.key}
-                    msg={entry.leadMsg}
-                    albumMessages={entry.messages}
+                    msg={msg}
                     isMine={isMine}
                     showTimeSeparator={entry.showTimeSeparator}
                     showUnreadDivider={entry.showUnreadDivider}
                     unreadCountBanner={entry.unreadCountBanner}
                     isGroupedWithPrev={entry.isGroupedWithPrev}
                     showTail={!entry.isGroupedWithPrev}
-                    isHighlighted={highlightedMessageId === entry.leadMsg.id}
+                    isHighlighted={highlightedMessageId === msg.id}
                     otherParticipantAvatar={otherAvatar}
                     otherParticipantName={otherName}
                     onReply={handleReplySelect}
@@ -989,161 +1662,208 @@ export const ActiveChatRoom: React.FC = () => {
                     onReact={handleToggleReaction}
                     onRequestDelete={setDeleteTarget}
                     onScrollToMessage={handleScrollToMessage}
+                    isSelectionMode={isSelectionMode}
+                    isSelected={isSelected}
+                    onToggleSelect={handleToggleSelect}
+                    onEdit={setEditingMessage}
+                    onForward={(ids) => setForwardMessageIds(ids)}
+                    onStarToggle={handleToggleStar}
+                    onShowInfo={setInfoMessage}
+                    onRetryOutbox={handleRetryOutbox}
+                    searchQuery={searchQuery}
+                    isActiveSearchMatch={activeMatchMsgId === msg.id}
+                    hideReadTicks={hideRead}
                   />
                 );
-              }
+              }}
+            />
+          )}
+        </div>
 
-              const msg = entry.msg;
-              const isMine = msg.sender_id === user?.id;
-              return (
-                <ChatMessageItem
-                  key={entry.key}
-                  msg={msg}
-                  isMine={isMine}
-                  showTimeSeparator={entry.showTimeSeparator}
-                  showUnreadDivider={entry.showUnreadDivider}
-                  unreadCountBanner={entry.unreadCountBanner}
-                  isGroupedWithPrev={entry.isGroupedWithPrev}
-                  showTail={!entry.isGroupedWithPrev}
-                  isHighlighted={highlightedMessageId === msg.id}
-                  otherParticipantAvatar={otherAvatar}
-                  otherParticipantName={otherName}
-                  onReply={handleReplySelect}
-                  onOpenMedia={handleOpenMedia}
-                  onReact={handleToggleReaction}
-                  onRequestDelete={setDeleteTarget}
-                  onScrollToMessage={handleScrollToMessage}
-                />
-              );
-            }}
+        {/* Floating Scroll to Bottom Button (with Live Unread Pill) */}
+        <AnimatePresence>
+          {showScrollToBottom && (
+            <motion.button
+              type="button"
+              data-testid="chat-scroll-to-bottom-btn"
+              initial={{ opacity: 0, scale: 0.8, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.8, y: 10 }}
+              onClick={() => {
+                setPendingUnreadCount(0);
+                scrollToBottom('smooth');
+              }}
+              className="absolute right-4 bottom-24 z-30 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/90 dark:border-slate-800 shadow-xl active:scale-90 transition-all flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              aria-label={
+                pendingUnreadCount > 0
+                  ? `Scroll to ${pendingUnreadCount} new messages`
+                  : 'Scroll to latest messages'
+              }
+              title="Scroll to latest messages"
+            >
+              <ArrowDown size={19} strokeWidth={2.4} />
+              {pendingUnreadCount > 0 && (
+                <span
+                  data-testid="chat-scroll-unread-badge"
+                  className="absolute -top-2 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm tabular-nums"
+                >
+                  {pendingUnreadCount > 99 ? '99+' : pendingUnreadCount}
+                </span>
+              )}
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* MindFlow Dual-Capsule Input Bar */}
+        <ChatInputBar
+          roomId={room.id}
+          onSend={(text) => {
+            if (!user) return;
+            verificationGate.requireVerified(
+              () =>
+                sendMutation.mutate({
+                  room_id: room.id,
+                  sender_id: user.id,
+                  text_content: text,
+                  reply_to_id: replyingTo?.id,
+                }),
+              {
+                title: 'Verify Email to Chat',
+                reason:
+                  'Link and verify a real email address with a 6-digit code before sending chat messages.',
+              }
+            );
+          }}
+          onSendVoice={handleSendVoice}
+          onUploadMedia={handleUploadMedia}
+          onUploadMediaBatch={handleUploadMediaBatch}
+          onTyping={(isTyping, activity) => sendTypingStatus(isTyping, activity)}
+          isUploading={isUploading}
+          replyingTo={
+            replyingTo
+              ? {
+                  id: replyingTo.id,
+                  sender_id: replyingTo.sender_id,
+                  sender_name:
+                    replyingTo.sender_id === user?.id
+                      ? 'You'
+                      : otherParticipant?.full_name || 'User',
+                  text_content: replyingTo.text_content,
+                  media_type: replyingTo.media_type,
+                  media_url: replyingTo.media_url,
+                }
+              : null
+          }
+          onDismissReply={() => setReplyingTo(null)}
+          onRestoreDraftReply={handleRestoreDraftReply}
+          editingMessage={
+            editingMessage
+              ? { id: editingMessage.id, text_content: editingMessage.text_content }
+              : null
+          }
+          onSaveEdit={handleSaveEdit}
+          onCancelEdit={() => setEditingMessage(null)}
+          externalSharedFiles={matchingIncomingShare?.files ?? null}
+          externalSharedText={matchingIncomingShare?.text ?? null}
+          onConsumeExternalShare={clearPendingShare}
+          isBlocked={blockStatus?.isBlockedBy}
+          isBlocker={blockStatus?.hasBlocked}
+          onUnblock={() => unblockMutation.mutate()}
+        />
+
+        {/* Full-Screen Zoomable 3-Slide Media Lightbox (+ 3-dot Share Menu) */}
+        <MediaLightbox
+          isOpen={lightboxIndex !== null && roomImages.length > 0}
+          onClose={() => setLightboxIndex(null)}
+          items={roomImages}
+          initialIndex={lightboxIndex ?? 0}
+          onShowInChat={handleScrollToMessage}
+        />
+
+        {/* Forward Messages Picker Sheet (max 5 rooms) */}
+        <ForwardToChatsSheet
+          isOpen={Boolean(forwardMessageIds && forwardMessageIds.length > 0)}
+          onClose={() => setForwardMessageIds(null)}
+          rooms={rooms || []}
+          currentUserId={user?.id || ''}
+          itemCount={forwardMessageIds?.length ?? 1}
+          isSubmitting={isForwarding}
+          onConfirmForward={handleConfirmForward}
+        />
+
+        {/* Message Info Sheet */}
+        <MessageInfoSheet message={infoMessage} onClose={() => setInfoMessage(null)} />
+
+        {/* Room Media, Links & Docs Sheet */}
+        <RoomMediaDocsLinksSheet
+          isOpen={isMediaGalleryOpen}
+          onClose={() => setIsMediaGalleryOpen(false)}
+          roomId={room.id}
+          roomTitle={otherName}
+          onOpenImage={(msg) =>
+            handleOpenMedia(msg.media_url!, otherName, formatMessageTime(msg.created_at), msg.id)
+          }
+          onJumpToMessage={handleScrollToMessage}
+        />
+
+        {/* Room Starred Messages Sheet */}
+        <RoomStarredMessagesSheet
+          isOpen={isRoomStarredOpen}
+          onClose={() => setIsRoomStarredOpen(false)}
+          roomId={room.id}
+          title={`Starred in ${otherName}`}
+          onSelectMessage={(msg) => handleScrollToMessage(msg.id)}
+        />
+
+        {/* Disappearing Timer & Privacy Lock Sheet */}
+        {user?.id && (
+          <ChatPrivacyAndLockSheet
+            isOpen={isRoomPrivacyOpen}
+            onClose={() => setIsRoomPrivacyOpen(false)}
+            userId={user.id}
+            roomId={room.id}
+            currentDisappearingSeconds={room.disappearing_seconds || 0}
+            onChangeDisappearingSeconds={handleChangeDisappearingSeconds}
+            onPrivacyUpdated={setChatPrivacy}
           />
         )}
+
+        {/* Delete for Me / Delete for Everyone Dialog */}
+        <ChatDeleteDialog
+          isOpen={Boolean(deleteTarget)}
+          onClose={() => !isDeletingMessage && setDeleteTarget(null)}
+          isMine={Boolean(deleteTarget?.isMine)}
+          canDeleteForEveryone={canDeleteTargetForEveryone}
+          itemCount={deleteTarget?.messageIds.length ?? 1}
+          isDeleting={isDeletingMessage}
+          onDeleteForMe={handleDeleteForMe}
+          onDeleteForEveryone={handleDeleteForEveryone}
+        />
+
+        {/* Modals */}
+        <ReportModal
+          isOpen={isReportModalOpen}
+          onClose={() => setIsReportModalOpen(false)}
+          onSubmit={(reason, customNote) => reportMutation.mutate({ reason, customNote })}
+          targetName={otherParticipant?.full_name || 'User'}
+          targetType="user"
+        />
+
+        <BlockUserPromptModal
+          isOpen={isBlockPromptOpen}
+          onClose={() => setIsBlockPromptOpen(false)}
+          onBlock={() => blockMutation.mutate()}
+          targetName={otherParticipant?.full_name || 'User'}
+        />
+
+        <VerifyIdentityModal
+          isOpen={verificationGate.isModalOpen}
+          onClose={verificationGate.closeModal}
+          title={verificationGate.modalTitle}
+          reason={verificationGate.modalReason}
+          onVerified={verificationGate.handleVerified}
+        />
       </div>
-
-      {/* Floating Scroll to Bottom Button (with Live Unread Pill) */}
-      <AnimatePresence>
-        {showScrollToBottom && (
-          <motion.button
-            type="button"
-            data-testid="chat-scroll-to-bottom-btn"
-            initial={{ opacity: 0, scale: 0.8, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.8, y: 10 }}
-            onClick={() => {
-              setPendingUnreadCount(0);
-              scrollToBottom('smooth');
-            }}
-            className="absolute right-4 bottom-24 z-30 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/90 dark:border-slate-800 shadow-xl active:scale-90 transition-all flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            aria-label={
-              pendingUnreadCount > 0
-                ? `Scroll to ${pendingUnreadCount} new messages`
-                : 'Scroll to latest messages'
-            }
-            title="Scroll to latest messages"
-          >
-            <ArrowDown size={19} strokeWidth={2.4} />
-            {pendingUnreadCount > 0 && (
-              <span
-                data-testid="chat-scroll-unread-badge"
-                className="absolute -top-2 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm tabular-nums"
-              >
-                {pendingUnreadCount > 99 ? '99+' : pendingUnreadCount}
-              </span>
-            )}
-          </motion.button>
-        )}
-      </AnimatePresence>
-
-      {/* MindFlow Dual-Capsule Input Bar */}
-      <ChatInputBar
-        roomId={room.id}
-        onSend={(text) => {
-          if (!user) return;
-          verificationGate.requireVerified(
-            () =>
-              sendMutation.mutate({
-                room_id: room.id,
-                sender_id: user.id,
-                text_content: text,
-                reply_to_id: replyingTo?.id,
-              }),
-            {
-              title: 'Verify Email to Chat',
-              reason:
-                'Link and verify a real email address with a 6-digit code before sending chat messages.',
-            }
-          );
-        }}
-        onSendVoice={handleSendVoice}
-        onUploadMedia={handleUploadMedia}
-        onUploadMediaBatch={handleUploadMediaBatch}
-        onTyping={(isTyping) => sendTypingStatus(isTyping)}
-        isUploading={isUploading}
-        replyingTo={
-          replyingTo
-            ? {
-                id: replyingTo.id,
-                sender_id: replyingTo.sender_id,
-                sender_name:
-                  replyingTo.sender_id === user?.id
-                    ? 'You'
-                    : otherParticipant?.full_name || 'User',
-                text_content: replyingTo.text_content,
-                media_type: replyingTo.media_type,
-                media_url: replyingTo.media_url,
-              }
-            : null
-        }
-        onDismissReply={() => setReplyingTo(null)}
-        onRestoreDraftReply={handleRestoreDraftReply}
-        isBlocked={blockStatus?.isBlockedBy}
-        isBlocker={blockStatus?.hasBlocked}
-        onUnblock={() => unblockMutation.mutate()}
-      />
-
-      {/* Full-Screen Zoomable 3-Slide Media Lightbox */}
-      <MediaLightbox
-        isOpen={lightboxIndex !== null && roomImages.length > 0}
-        onClose={() => setLightboxIndex(null)}
-        items={roomImages}
-        initialIndex={lightboxIndex ?? 0}
-      />
-
-      {/* Delete for Me / Delete for Everyone Dialog */}
-      <ChatDeleteDialog
-        isOpen={Boolean(deleteTarget)}
-        onClose={() => !isDeletingMessage && setDeleteTarget(null)}
-        isMine={Boolean(deleteTarget?.isMine)}
-        canDeleteForEveryone={canDeleteTargetForEveryone}
-        itemCount={deleteTarget?.messageIds.length ?? 1}
-        isDeleting={isDeletingMessage}
-        onDeleteForMe={handleDeleteForMe}
-        onDeleteForEveryone={handleDeleteForEveryone}
-      />
-
-      {/* Modals */}
-      <ReportModal
-        isOpen={isReportModalOpen}
-        onClose={() => setIsReportModalOpen(false)}
-        onSubmit={(reason, customNote) => reportMutation.mutate({ reason, customNote })}
-        targetName={otherParticipant?.full_name || 'User'}
-        targetType="user"
-      />
-
-      <BlockUserPromptModal
-        isOpen={isBlockPromptOpen}
-        onClose={() => setIsBlockPromptOpen(false)}
-        onBlock={() => blockMutation.mutate()}
-        targetName={otherParticipant?.full_name || 'User'}
-      />
-
-      <VerifyIdentityModal
-        isOpen={verificationGate.isModalOpen}
-        onClose={verificationGate.closeModal}
-        title={verificationGate.modalTitle}
-        reason={verificationGate.modalReason}
-        onVerified={verificationGate.handleVerified}
-      />
-    </div>
+    </ChatLockOverlay>
   );
 };
