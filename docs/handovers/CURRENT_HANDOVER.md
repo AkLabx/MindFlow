@@ -5,7 +5,7 @@
 ---
 
 ## 1. Verified Baseline Snapshot
-- **Latest Completed Release:** **`v1.0.385.8.2.3`** *(Gen 2 Step `5L-B` on `main`)*
+- **Latest Completed Release:** **`v1.0.385.8.2.3`** *(Gen 2 Step `5L-B`, `PR #1156` on `main`)*
   - `package.json`: `1.0.385.8.2.3` | `android/app/build.gradle`: `versionCode 25`, `versionName "1.25"`
 - **Verification Proof (post-final-edit):**
   - `npx.cmd tsc --noEmit`: **0 errors** | `npx.cmd vite build`: **5,529 modules, 218 PWA entries (`7551.39 KiB`), `share_target` + `sw-custom.js` verified**
