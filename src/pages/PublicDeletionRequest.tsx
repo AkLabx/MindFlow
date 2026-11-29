@@ -3,6 +3,7 @@ import { ChevronLeft, Home, Trash2, Mail, CheckCircle2, AlertCircle, Loader2, Sh
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { ROUTES } from '@/config/routes';
+import { isSyntheticPlaceholderEmail } from '@/features/auth/utils/usernameUtils';
 
 export const PublicDeletionRequest: React.FC = () => {
     const navigate = useNavigate();
@@ -19,6 +20,10 @@ export const PublicDeletionRequest: React.FC = () => {
         const trimmedEmail = email.trim();
         if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
             setErrorMessage('Please enter a valid registered email address.');
+            return;
+        }
+        if (isSyntheticPlaceholderEmail(trimmedEmail)) {
+            setErrorMessage('This account does not have a linked email. Sign in with your @username & password, then open Settings > Delete Account.');
             return;
         }
 

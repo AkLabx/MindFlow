@@ -41,6 +41,7 @@ import {
   hasVerifiedRealEmail,
 } from '../utils/usernameUtils';
 import { VerifyIdentityModal } from './VerifyIdentityModal';
+import { UnverifiedAccountBanner } from './UnverifiedAccountBanner';
 import { useExamContextStore } from '@/stores/useExamContextStore';
 import {
   ManageTargetExamsModal,
@@ -380,6 +381,17 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
         />
 
         <div className="max-w-2xl mx-auto">
+          {!isEmailVerifiedReal && (
+            <div className="px-4 pt-3 sm:px-6">
+              <UnverifiedAccountBanner
+                user={user}
+                profile={profile}
+                placement="profile"
+                onVerifyClick={() => setIsVerifyEmailOpen(true)}
+              />
+            </div>
+          )}
+
           {/* --- Section 0: Strictly Read-Only Compact Profile Card (All 6 Fields + Tier Ring) --- */}
           <section
             aria-label="Profile Summary"

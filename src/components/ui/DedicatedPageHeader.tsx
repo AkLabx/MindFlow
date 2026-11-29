@@ -36,7 +36,10 @@ export const DedicatedPageHeader: React.FC<DedicatedPageHeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] pb-3 px-4 sm:px-6">
+    <header
+      data-testid="dedicated-page-header"
+      className="sticky top-0 z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] pb-3 px-4 sm:px-6"
+    >
       <div className={cn(maxWidthClass ?? 'max-w-7xl', 'mx-auto flex items-center justify-between gap-3')}>
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button

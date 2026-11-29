@@ -19,7 +19,7 @@ const TIME_RANGE_REGEX =
 
 const SINGLE_TIME_REGEX = /\b(\d{1,2}):(\d{2})\s*(AM|PM)\b/i;
 
-const SHIFT_NUMBER_REGEX = /\bShift\s*[-:#]?\s*(\d+)\b/i;
+const SHIFT_NUMBER_REGEX = /\bShift\s*[-#:]?\s*(\d+)\b/i;
 
 export const normalizeShiftSlot = (raw: unknown): ShiftSlot | null => {
   if (typeof raw !== 'string') return null;

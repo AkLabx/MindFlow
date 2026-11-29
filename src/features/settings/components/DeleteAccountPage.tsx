@@ -1,11 +1,30 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, AlertTriangle, Trash2, Loader2, Info } from 'lucide-react';
+import { Trash2, Loader2, Info, Download } from 'lucide-react';
 import { useAuth } from '../../auth/context/AuthContext';
+import { isSyntheticPlaceholderEmail } from '../../auth/utils/usernameUtils';
 import { supabase } from '../../../lib/supabase';
 import { useNotification } from '../../../stores/useNotificationStore';
-import { Download } from 'lucide-react';
 import { useJSONDownloader } from '../../../hooks/useJSONDownloader';
+import { ROUTES } from '@/config/routes';
+import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
+
+const scrubSyntheticEmailsDeep = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+        return isSyntheticPlaceholderEmail(value) ? null : value;
+    }
+    if (Array.isArray(value)) {
+        return value.map(scrubSyntheticEmailsDeep);
+    }
+    if (value && typeof value === 'object') {
+        const cleaned: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+            cleaned[k] = scrubSyntheticEmailsDeep(v);
+        }
+        return cleaned;
+    }
+    return value;
+};
 
 export const DeleteAccountPage: React.FC = () => {
     const navigate = useNavigate();
@@ -29,7 +48,8 @@ export const DeleteAccountPage: React.FC = () => {
             // downloadJSON expects an array of data according to its type definition
             // but for this specific usecase since we have a single object we'll wrap it in array
             // or modify the type if needed. Let's wrap in array to respect the generic signature T[]
-            const result = await downloadJSON([data], fileName);
+            const sanitizedData = scrubSyntheticEmailsDeep(data);
+            const result = await downloadJSON([sanitizedData], fileName);
 
             if (result) {
                 // Trigger actual download in browser
@@ -91,29 +111,16 @@ export const DeleteAccountPage: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-slate-50 dark:bg-gray-900 pb-20 pt-4 px-4 animate-in fade-in duration-300">
-            {/* Header */}
-            <header className="flex items-center gap-4 mb-8 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-800">
-                <button
-                    type="button"
-                    onClick={() => navigate(-1)}
-                    aria-label="Go back"
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-700 dark:hover:bg-slate-600 transition-colors group"
-                >
-                    <ArrowLeft className="w-5 h-5 text-slate-600 dark:text-slate-300 group-hover:-translate-x-1 transition-transform" />
-                </button>
-                <div className="flex items-center gap-3">
-                    <div className="p-2 bg-red-50 dark:bg-red-900/30 rounded-xl">
-                        <AlertTriangle className="w-6 h-6 text-red-600 dark:text-red-400" />
-                    </div>
-                    <div>
-                        <h1 className="text-xl font-black text-slate-800 dark:text-white">Delete Account</h1>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Manage your data</p>
-                    </div>
-                </div>
-            </header>
+        <div className="min-h-[100dvh] bg-slate-50 dark:bg-slate-950 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] overflow-x-clip animate-in fade-in duration-300">
+            <DedicatedPageHeader
+                title="Delete Account"
+                subtitle="Manage your data"
+                onBack={() => navigate(ROUTES.SETTINGS.ROOT)}
+                backLabel="Back to Settings"
+                maxWidthClass="max-w-xl"
+            />
 
-            <div className="max-w-xl mx-auto">
+            <div className="max-w-xl mx-auto px-4 pt-6">
                 <div className="bg-white dark:bg-gray-800 rounded-2xl border border-red-200 dark:border-red-900/50 shadow-sm overflow-hidden p-6 md:p-8">
 
                     <div className="flex justify-center mb-6">

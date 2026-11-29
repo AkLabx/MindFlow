@@ -20,6 +20,10 @@
   --scrollbar-track: transparent;
 }
 
+html {
+  overscroll-behavior: none;
+}
+
 body {
   /* Capacitor Safe Area Fixes */
   padding-top: env(safe-area-inset-top);
@@ -33,8 +37,8 @@ body {
   -webkit-user-select: none;
   user-select: none;
   
-  /* Prevents pull-to-refresh on mobile (optional, keeps app-like feel) */
-  overscroll-behavior-y: none;
+  /* Prevents pull-to-refresh & rubber-band bounce on mobile APK */
+  overscroll-behavior: none;
 }
 
 /* Re-enable text selection for specific content areas (Quiz Questions/Explanations) */

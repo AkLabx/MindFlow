@@ -9,6 +9,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCreatePost } from '../hooks/useCreatePost';
 import { Post } from '../api/communityApi';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { VerifyIdentityModal, useVerificationGate } from '../../auth/components/VerifyIdentityModal';
 
 interface CreatePostModalProps {
   isOpen: boolean;
@@ -17,7 +18,8 @@ interface CreatePostModalProps {
 }
 
 export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClose, feedType }) => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const verificationGate = useVerificationGate(user, profile);
   const queryClient = useQueryClient();
   const { showToast } = useNotificationStore();
 
@@ -96,17 +98,8 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClos
   };
 
 
-  const handleSubmit = async () => {
-    if (!content.trim() && !file) {
-      showToast({ title: 'Wait', message: 'Post cannot be empty', variant: 'error' });
-      return;
-    }
-
-    if (!user) {
-        showToast({ title: 'Error', message: 'You must be logged in to post.', variant: 'error' });
-        return;
-    }
-
+  const publishPost = async () => {
+    if (!user) return;
     setIsUploading(true);
     try {
         await createPost({
@@ -123,7 +116,25 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClos
     }
   };
 
+  const handleSubmit = async () => {
+    if (!content.trim() && !file) {
+      showToast({ title: 'Wait', message: 'Post cannot be empty', variant: 'error' });
+      return;
+    }
+
+    if (!user) {
+        showToast({ title: 'Error', message: 'You must be logged in to post.', variant: 'error' });
+        return;
+    }
+
+    verificationGate.requireVerified(publishPost, {
+      title: 'Verify Email to Post',
+      reason: 'Link and verify a real email address with a 6-digit code before creating community posts or reels.',
+    });
+  };
+
   return (
+    <>
     <NativeDialog
       isOpen={isOpen}
       onClose={handleClose}
@@ -240,5 +251,13 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClos
               </div>
             )}
     </NativeDialog>
+    <VerifyIdentityModal
+      isOpen={verificationGate.isModalOpen}
+      onClose={verificationGate.closeModal}
+      title={verificationGate.modalTitle}
+      reason={verificationGate.modalReason}
+      onVerified={verificationGate.handleVerified}
+    />
+    </>
   );
 };

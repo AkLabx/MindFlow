@@ -17,6 +17,7 @@ import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { Trash2, Loader2 } from 'lucide-react';
 
 import { submitReport } from '../api/reportsApi';
+import { VerifyIdentityModal, useVerificationGate } from '../../auth/components/VerifyIdentityModal';
 
 export const PostCard: React.FC<{
   navigate: any;
@@ -25,6 +26,13 @@ export const PostCard: React.FC<{
   onLike: () => void;
   onDoubleTap: (x: number, y: number) => void;
 }> = React.memo(({ post, onLike, onDoubleTap, navigate, user }) => {
+  let authProfile: { email?: string | null } | null = null;
+  try {
+    authProfile = useAuth().profile;
+  } catch {
+    authProfile = null;
+  }
+  const verificationGate = useVerificationGate(user, authProfile);
   const lastTapRef = useRef<number>(0);
   const [showCommentBox, setShowCommentBox] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -122,7 +130,11 @@ export const PostCard: React.FC<{
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim() || !user) return;
-    commentMutation.mutate(commentText);
+    const textToSubmit = commentText;
+    verificationGate.requireVerified(() => commentMutation.mutate(textToSubmit), {
+      title: 'Verify Email to Comment',
+      reason: 'Link and verify a real email address with a 6-digit code before posting comments or replies.',
+    });
   };
 
   return (
@@ -330,6 +342,13 @@ export const PostCard: React.FC<{
           </motion.form>
         )}
       </AnimatePresence>
+      <VerifyIdentityModal
+        isOpen={verificationGate.isModalOpen}
+        onClose={verificationGate.closeModal}
+        title={verificationGate.modalTitle}
+        reason={verificationGate.modalReason}
+        onVerified={verificationGate.handleVerified}
+      />
     </motion.div>
   );
 });

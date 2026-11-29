@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2] - 29 November 2026, 11:50 AM IST
+
+**Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.2` (`Step 5J`) adding progressive Email OTP verification gates across Community & Chat write actions, 1-tap `Link Google Account` inside `SettingsPage` Security Settings, a session-dismissible unverified-account soft banner on `DashboardPage` & `ProfilePage`, synthetic-email privacy scrubbing in `DeleteAccountPage` & `PublicDeletionRequest`, native Android APK overscroll prevention + active-tab scroll-to-top + gesture-bar clearance, `SidePanel` active-route highlighting & pending-verification badge, Vite CSS minifier warning elimination, and expanded Auth/Profile Vitest coverage (`392/392` passing).
+
+### ✨ Features Added
+- **Community & Chat Progressive Verification Gates:** Added reusable `useVerificationGate()` hook (`VerifyIdentityModal.tsx`) gating post/reel creation (`CreatePostModal`), comments/replies (`PostCard`, `PostPage`, `ReelCommentsPage`), and chat messages/media/voice/reactions (`ActiveChatRoom`) for unverified `basic_username` accounts while keeping read/browse 0ms instant.
+- **One-Tap `Link Google Account` (`SettingsPage`):** Added `supabase.auth.linkIdentity({ provider: 'google' })` inside Security Settings for verified Email/Username+Password accounts under the same unified `user_id`, displaying both `Google Connected` & `Password Enabled` badges cleanly.
+- **Dismissible Unverified Account Soft Banner:** Added `<UnverifiedAccountBanner />` on `DashboardPage` and `ProfilePage` (session-dismissible via `sessionStorage`, launching `VerifyIdentityModal`).
+- **Native APK Ergonomics & `SidePanel` Polish:** Added `html`/`body` `overscroll-behavior: none` + `overscroll-none` in `MainLayout`, smooth scroll-to-top on active bottom-tab re-tap, `SidePanel` active-route highlighting (`aria-current="page"`) & pending-verification amber dot/badge, and Android gesture-bar `max(..., env(safe-area-inset-bottom))` clearance.
+
+### 🐛 Bug Fixes & Privacy Hardening
+- **Vite CSS Minifier Warning (`[-:#]`):** Reordered `[-:#]` $\rightarrow$ `[-#:]` in `shiftMetadata.ts` and `shiftSorting.ts`, eliminating the spurious `.[-:#]{-:#}` Tailwind JIT CSS rule during `vite build`.
+- **Delete Account & Support Synthetic-Email Privacy Guard:** Scrubbed `@noemail.mindflow.internal` recursively from `export_user_data` JSON downloads in `DeleteAccountPage.tsx`, migrated it to `<DedicatedPageHeader />` + logical back (`ROUTES.SETTINGS.ROOT`), and blocked synthetic emails in `PublicDeletionRequest.tsx`.
+- **Live SQL Audit Confirmed:** Verified both previously pending SQL items (`profiles_full_name_trgm_idx` drop and `20261126220000` `mock_series_bundle_items` + `MIND-` backfill) are already live in production (`0` legacy `MF-` rows, `0` advisor errors/warnings).
+
+### 🔒 Security & Architecture
+- **Expanded Vitest Coverage:** Added 9 new regression tests (`AuthPage.test.tsx` + `v1_0_385_8_2_verificationGatesAndApkPolish.test.tsx`), bringing the full suite to `54/54` files (`392/392` tests).
+- **Impacted Scope:** `src/features/auth/`, `src/features/community/`, `src/features/settings/`, `src/layouts/`, `src/components/ui/DedicatedPageHeader.tsx`, `src/pages/DashboardPage.tsx`, `src/pages/PublicDeletionRequest.tsx`, `src/index.css`, `src/features/mock-tests/utils/shiftMetadata.ts`, `src/features/quiz/utils/shiftSorting.ts`.
+
+---
+
 ## [v1.0.385.8.1] - 29 November 2026, 04:00 AM IST
 
 **Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.1` (`Step 5I`) delivering unified Google/Email collision & password-fail recovery (`1 Email = 1 Account`), bounce-free `Username + Password` signup (`register-username-account` Edge Function + modular `identityVerificationService` & `VerifyIdentityModal`), a compact `SidePanel`, a collision-free `Capacitor.isNativePlatform()` fixed global header, `@`-strip prefix profile search, chat RLS/FK advisor fixes, 1-tap `Copy @username` on `ProfilePage`, and inline `Retry` on `SettingsPage`.

@@ -23,6 +23,7 @@ import {
   QuickActionsGrid,
   UserProgressCard,
 } from "@/features/dashboard";
+import { UnverifiedAccountBanner } from "@/features/auth/components/UnverifiedAccountBanner";
 
 interface DashboardProps {
   onBackToIntro?: () => void;
@@ -193,6 +194,9 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
       />
 
       <div className="w-full pt-1 sm:pt-2 space-y-3 sm:space-y-4 relative z-10">
+        {/* Soft, session-dismissible verification nudge for basic_username accounts */}
+        <UnverifiedAccountBanner user={user} profile={profile} placement="dashboard" />
+
         {/* 1. Greeting & Immediate Resume / Saved Questions / History */}
         <DashboardGreeting
           user={user}

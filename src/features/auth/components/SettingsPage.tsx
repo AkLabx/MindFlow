@@ -31,7 +31,7 @@ import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { PresenceAvatar } from '@/components/ui/PresenceAvatar';
 import { PasswordStrengthMeter } from './PasswordStrengthMeter';
-import { MIN_PASSWORD_LENGTH } from '../utils/authRedirect';
+import { MIN_PASSWORD_LENGTH, buildAuthRedirectUrl } from '../utils/authRedirect';
 import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
 import {
   USERNAME_MAX_LENGTH,
@@ -524,6 +524,46 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   const identities = Array.isArray(user?.identities) ? user.identities : [];
   const hasEmailIdentity = identities.some((identity) => identity.provider === 'email');
   const hasGoogleIdentity = identities.some((identity) => identity.provider === 'google');
+  const isVerifiedRealEmail = hasVerifiedRealEmail(user, profile);
+  const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
+
+  const handleLinkGoogleAccount = async () => {
+    if (isLinkingGoogle || hasGoogleIdentity) return;
+    triggerHaptic('light');
+    setIsLinkingGoogle(true);
+    try {
+      const { error: linkError } = await supabase.auth.linkIdentity({
+        provider: 'google',
+        options: {
+          redirectTo: buildAuthRedirectUrl('oauth'),
+        },
+      });
+      if (linkError) {
+        const rawMsg = String(linkError.message || '').toLowerCase();
+        if (rawMsg.includes('manual linking is disabled')) {
+          showMessage(
+            'Google account linking is not enabled on the server yet. Please contact support or sign in with your linked email.',
+            true
+          );
+        } else if (rawMsg.includes('already') || rawMsg.includes('linked') || rawMsg.includes('exists')) {
+          showMessage(
+            'This Google account is already linked to another MindFlow account.',
+            true
+          );
+        } else {
+          showMessage(formatAuthError(linkError, 'signin').message, true);
+        }
+      } else {
+        await refreshUser().catch(() => {});
+        triggerHaptic('success');
+        showMessage('Redirecting to Google to link your account...');
+      }
+    } catch (err: any) {
+      showMessage(formatAuthError(err, 'signin').message, true);
+    } finally {
+      setIsLinkingGoogle(false);
+    }
+  };
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -940,17 +980,75 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
               </h2>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
                 {hasGoogleIdentity && (
-                  <span className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                  <span
+                    data-testid="settings-badge-google-connected"
+                    className="px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800"
+                  >
                     Google Connected
                   </span>
                 )}
                 {hasEmailIdentity && (
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <span
+                    data-testid="settings-badge-password-enabled"
+                    className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                  >
                     Password Enabled
                   </span>
                 )}
               </div>
             </div>
+
+            {!hasGoogleIdentity && isVerifiedRealEmail && (
+              <div
+                data-testid="settings-link-google-section"
+                className="mb-5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/90 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Link Google Account
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
+                    Connect Google for 1-tap sign-in under your same unified MindFlow account &amp; purchases.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-link-google-btn"
+                  disabled={isLinkingGoogle}
+                  onClick={() => void handleLinkGoogleAccount()}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 shadow-2xs active:scale-95 transition-all shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  {isLinkingGoogle ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      <span>Connecting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                        />
+                      </svg>
+                      <span>Link Google Account</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             <div className="mb-6">
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-1">
