@@ -29,7 +29,13 @@ export type ChatRoom = {
   last_message?: string | null;
   last_message_created_at?: string | null;
   last_message_sender_id?: string | null;
+  last_message_status?: 'sent' | 'delivered' | 'read' | null;
   unread_count?: number;
+};
+
+export const getTotalUnreadCount = (rooms?: ChatRoom[] | null): number => {
+  if (!Array.isArray(rooms)) return 0;
+  return rooms.reduce((sum, room) => sum + Math.max(0, Number(room?.unread_count ?? 0)), 0);
 };
 
 export type ChatMessage = {
@@ -94,18 +100,22 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
 
     const profileMap = await fetchChatParticipantProfileMap(Array.from(participantUserIds));
 
-    // 4. Fetch latest message snippet for each room
+    // 4. Fetch latest message snippet, delivery/read ticks & unread counts for each room
     const { data: latestMessages } = await supabase
       .from('chat_room_messages')
-      .select('room_id, text_content, media_type, file_name, created_at, sender_id, deleted_at')
+      .select('room_id, text_content, media_type, file_name, created_at, sender_id, deleted_at, delivered_at, read_at')
       .in('room_id', roomIds)
       .order('created_at', { ascending: false });
 
     const latestMessageMap = new Map<string, any>();
+    const unreadCountMap = new Map<string, number>();
     if (latestMessages) {
       for (const msg of latestMessages) {
         if (!latestMessageMap.has(msg.room_id)) {
           latestMessageMap.set(msg.room_id, msg);
+        }
+        if (msg.sender_id !== userId && !msg.read_at && !msg.deleted_at) {
+          unreadCountMap.set(msg.room_id, (unreadCountMap.get(msg.room_id) ?? 0) + 1);
         }
       }
     }
@@ -117,7 +127,8 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
         if (latestMsg.deleted_at) {
           snippet = '🚫 Message was deleted';
         } else if (latestMsg.media_type === 'image') {
-          snippet = '📷 Photo';
+          const caption = typeof latestMsg.text_content === 'string' ? latestMsg.text_content.trim() : '';
+          snippet = caption ? `📷 ${caption}` : '📷 Photo';
         } else if (latestMsg.media_type === 'voice') {
           snippet = '🎤 Voice note';
         } else if (latestMsg.media_type === 'file') {
@@ -127,6 +138,14 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
         }
       }
 
+      const lastMessageStatus: ChatRoom['last_message_status'] = latestMsg
+        ? latestMsg.read_at
+          ? 'read'
+          : latestMsg.delivered_at
+          ? 'delivered'
+          : 'sent'
+        : null;
+
       return {
         id: r.id,
         type: r.type,
@@ -135,6 +154,8 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
         last_message: snippet,
         last_message_created_at: latestMsg?.created_at || r.created_at,
         last_message_sender_id: latestMsg?.sender_id || null,
+        last_message_status: lastMessageStatus,
+        unread_count: unreadCountMap.get(r.id) ?? 0,
         participants: r.chat_participants.map((p: any) => ({
           user_id: p.user_id,
           ...profileMap.get(p.user_id),

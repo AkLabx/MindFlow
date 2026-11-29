@@ -15,6 +15,19 @@ interface QuizConfigBackState {
 }
 
 /**
+ * Extracts a validated internal route path from location state (`returnTo` > `from`)
+ * while rejecting open-redirect protocol-relative (`//`) or external strings.
+ */
+export function resolveSafeReturnPath(locationState?: unknown): string | null {
+    const st = locationState as { returnTo?: unknown; from?: unknown } | null | undefined;
+    const candidate = st?.returnTo ?? st?.from;
+    if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
+        return candidate;
+    }
+    return null;
+}
+
+/**
  * Resolves the deterministic hierarchical parent route for a given pathname
  * when Android hardware back is pressed (Constitution Section 4).
  */
@@ -62,21 +75,11 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     // Test Series & MCQs Hierarchy
     const examRunnerMatch = normalized.match(/^\/exam\/([^/]+)$/);
     if (examRunnerMatch) {
-        const st = locationState as { returnTo?: unknown; from?: unknown } | null | undefined;
-        const candidate = st?.returnTo ?? st?.from;
-        if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
-            return candidate;
-        }
-        return ROUTES.TEST_SERIES.TEST(examRunnerMatch[1]);
+        return resolveSafeReturnPath(locationState) ?? ROUTES.TEST_SERIES.TEST(examRunnerMatch[1]);
     }
     const testResultMatch = normalized.match(/^\/mcqs\/test-series\/test\/([^/]+)\/result\/([^/]+)$/);
     if (testResultMatch) {
-        const st = locationState as { returnTo?: unknown; from?: unknown } | null | undefined;
-        const candidate = st?.returnTo ?? st?.from;
-        if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
-            return candidate;
-        }
-        return ROUTES.TEST_SERIES.TEST(testResultMatch[1]);
+        return resolveSafeReturnPath(locationState) ?? ROUTES.TEST_SERIES.TEST(testResultMatch[1]);
     }
     if (normalized.startsWith('/admin/test-series/')) {
         return '/admin/test-series?tab=tests';
@@ -85,12 +88,7 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
         return ROUTES.ADMIN.ROOT;
     }
     if (normalized.startsWith('/mcqs/test-series/')) {
-        const st = locationState as { returnTo?: unknown; from?: unknown } | null | undefined;
-        const candidate = st?.returnTo ?? st?.from;
-        if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
-            return candidate;
-        }
-        return '/mcqs/test-series';
+        return resolveSafeReturnPath(locationState) ?? '/mcqs/test-series';
     }
     if (normalized.startsWith('/mcqs/')) {
         return '/mcqs';
@@ -102,6 +100,9 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     }
     if (normalized.startsWith('/community/post/') || normalized === '/community/search' || normalized.startsWith('/u/')) {
         return '/community';
+    }
+    if (normalized === '/messages') {
+        return resolveSafeReturnPath(locationState) ?? '/dashboard';
     }
     if (normalized.startsWith('/messages/')) {
         return '/messages';
@@ -173,6 +174,7 @@ export function dismissTopmostOverlay(doc: Document = document): boolean {
                     topmostDialog.close();
                 } else {
                     topmostDialog.removeAttribute('open');
+                    topmostDialog.dispatchEvent(new Event('close'));
                 }
             }
         }
@@ -293,8 +295,18 @@ export const useHardwareBackButton = () => {
                 // Record time for dashboard exit timeout logic and debounce
                 lastBackPress.current = currentTime;
 
+                // Preserve Inbox returnTo context when stepping back from an active chatroom
+                const inboxReturnCandidate = (location.state as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
+                const preservedState =
+                    currentPath.startsWith('/messages/') &&
+                    typeof inboxReturnCandidate === 'string' &&
+                    inboxReturnCandidate.startsWith('/') &&
+                    !inboxReturnCandidate.startsWith('//')
+                        ? { returnTo: inboxReturnCandidate }
+                        : undefined;
+
                 // Navigate hierarchically (replace prevents infinite back stacks)
-                navigate(targetPath, { replace: true });
+                navigate(targetPath, preservedState ? { replace: true, state: preservedState } : { replace: true });
 
             } finally {
                 // Release lock after a short delay

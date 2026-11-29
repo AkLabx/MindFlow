@@ -226,4 +226,99 @@ describe('community & chat readers public_profiles isolation (v1.0.385.8)', () =
     expect(fromCalls.some((c) => c.table === DB_TABLES.USER.PROFILES)).toBe(false);
     expect(fromCalls.filter((c) => c.table === DB_TABLES.USER.PUBLIC_PROFILES).length).toBeGreaterThanOrEqual(2);
   });
+
+  it('chatApi fetchUserRooms computes unread_count, real last_message_status ticks, and image caption snippet', async () => {
+    mockFrom.mockImplementation((table: string) =>
+      createTableBuilder(table, () => {
+        if (table === DB_TABLES.USER.PUBLIC_PROFILES) {
+          return {
+            data: [
+              {
+                id: 'author-1',
+                username: 'aarav_1',
+                full_name: 'Aarav Sharma',
+                avatar_url: null,
+                last_seen: null,
+              },
+            ],
+            error: null,
+          };
+        }
+        if (table === 'chat_participants') {
+          return { data: [{ room_id: 'room-1' }, { room_id: 'room-2' }], error: null };
+        }
+        if (table === 'chat_rooms') {
+          return {
+            data: [
+              {
+                id: 'room-1',
+                type: 'direct',
+                created_at: '2026-11-29T00:00:00Z',
+                updated_at: '2026-11-29T00:00:00Z',
+                chat_participants: [{ user_id: 'viewer-1' }, { user_id: 'author-1' }],
+              },
+              {
+                id: 'room-2',
+                type: 'direct',
+                created_at: '2026-11-29T00:00:00Z',
+                updated_at: '2026-11-29T00:00:00Z',
+                chat_participants: [{ user_id: 'viewer-1' }, { user_id: 'author-1' }],
+              },
+            ],
+            error: null,
+          };
+        }
+        if (table === 'chat_room_messages') {
+          return {
+            data: [
+              {
+                room_id: 'room-1',
+                sender_id: 'author-1',
+                text_content: 'Polity Notes',
+                media_type: 'image',
+                file_name: null,
+                created_at: '2026-11-29T10:05:00Z',
+                deleted_at: null,
+                delivered_at: '2026-11-29T10:05:05Z',
+                read_at: null,
+              },
+              {
+                room_id: 'room-1',
+                sender_id: 'author-1',
+                text_content: 'Hello',
+                media_type: null,
+                file_name: null,
+                created_at: '2026-11-29T10:00:00Z',
+                deleted_at: null,
+                delivered_at: null,
+                read_at: null,
+              },
+              {
+                room_id: 'room-2',
+                sender_id: 'viewer-1',
+                text_content: 'Seen message',
+                media_type: null,
+                file_name: null,
+                created_at: '2026-11-29T09:00:00Z',
+                deleted_at: null,
+                delivered_at: '2026-11-29T09:00:02Z',
+                read_at: '2026-11-29T09:01:00Z',
+              },
+            ],
+            error: null,
+          };
+        }
+        return { data: [], count: 0, error: null };
+      })
+    );
+
+    const rooms = await fetchUserRooms('viewer-1');
+    const r1 = rooms.find((r) => r.id === 'room-1');
+    const r2 = rooms.find((r) => r.id === 'room-2');
+    expect(r1?.unread_count).toBe(2);
+    expect(r1?.last_message).toBe('📷 Polity Notes');
+    expect(r1?.last_message_status).toBe('delivered');
+    expect(r2?.unread_count).toBe(0);
+    expect(r2?.last_message_status).toBe('read');
+  });
 });

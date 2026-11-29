@@ -24,32 +24,45 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const [totalDuration, setTotalDuration] = useState(duration || 0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const totalDurationRef = useRef<number>(duration || 0);
+  totalDurationRef.current = totalDuration;
 
   useEffect(() => {
     if (duration && duration > 0) {
-      setTotalDuration(Math.round(duration));
+      const rounded = Math.round(duration);
+      totalDurationRef.current = rounded;
+      setTotalDuration(rounded);
     }
   }, [duration]);
 
+  // Create Audio element ONLY when audioUrl or prop duration changes (never on totalDuration state updates)
   useEffect(() => {
     const audio = new Audio(audioUrl);
     audioRef.current = audio;
 
     audio.onloadedmetadata = () => {
       if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
-        setTotalDuration(Math.round(audio.duration));
+        const rounded = Math.round(audio.duration);
+        totalDurationRef.current = rounded;
+        setTotalDuration(rounded);
       } else if (duration && duration > 0) {
-        setTotalDuration(Math.round(duration));
+        const rounded = Math.round(duration);
+        totalDurationRef.current = rounded;
+        setTotalDuration(rounded);
       }
     };
 
     audio.ontimeupdate = () => {
       setCurrentTime(audio.currentTime);
-      if (!isFinite(totalDuration) || totalDuration <= 0) {
+      if (!isFinite(totalDurationRef.current) || totalDurationRef.current <= 0) {
         if (audio.duration && isFinite(audio.duration)) {
-          setTotalDuration(Math.round(audio.duration));
+          const rounded = Math.round(audio.duration);
+          totalDurationRef.current = rounded;
+          setTotalDuration(rounded);
         } else if (duration && duration > 0) {
-          setTotalDuration(Math.round(duration));
+          const rounded = Math.round(duration);
+          totalDurationRef.current = rounded;
+          setTotalDuration(rounded);
         }
       }
     };
@@ -63,7 +76,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       audio.pause();
       audioRef.current = null;
     };
-  }, [audioUrl, duration, totalDuration]);
+  }, [audioUrl, duration]);
 
   const togglePlay = () => {
     if (!audioRef.current) return;
@@ -88,7 +101,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!audioRef.current || !totalDuration) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
+    if (rect.width <= 0) return;
+    const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const targetTime = pos * totalDuration;
     audioRef.current.currentTime = targetTime;
     setCurrentTime(targetTime);
@@ -109,7 +123,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const progressPercent = totalDuration > 0 ? (currentTime / totalDuration) * 100 : 0;
 
   return (
-    <div className="flex items-center gap-2.5 py-1 min-w-[220px] max-w-[280px] select-none">
+    <div className="flex items-center gap-2 py-1 min-w-[220px] max-w-[280px] select-none">
       {/* Sender Avatar with Microphone badge */}
       <div className="relative w-10 h-10 rounded-full shrink-0">
         <PresenceAvatar
@@ -118,29 +132,43 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           altText={senderName}
           className="w-full h-full rounded-full object-cover"
         />
-        <div className={`absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full ${isMine ? 'bg-indigo-700 text-white' : 'bg-indigo-600 text-white'} flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-xs`}>
+        <div
+          className={`absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full ${
+            isMine ? 'bg-indigo-700 text-white' : 'bg-indigo-600 text-white'
+          } flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-xs`}
+        >
           <Mic size={10} strokeWidth={2.5} />
         </div>
       </div>
 
-      {/* Play/Pause Button */}
+      {/* Play/Pause Button (44x44px touch target) */}
       <button
         type="button"
         onClick={togglePlay}
-        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition-all ${
+        className={`min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center shrink-0 shadow-sm active:scale-95 transition-all cursor-pointer ${
           isMine
             ? 'bg-white text-indigo-600 hover:bg-white/90'
             : 'bg-indigo-600 text-white hover:bg-indigo-700'
         }`}
         aria-label={isPlaying ? 'Pause voice message' : 'Play voice message'}
       >
-        {isPlaying ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" className="ml-0.5" />}
+        {isPlaying ? (
+          <Pause size={16} fill="currentColor" />
+        ) : (
+          <Play size={16} fill="currentColor" className="ml-0.5" />
+        )}
       </button>
 
       {/* Waveform Scrubber & Timer */}
       <div className="flex-1 min-w-0 flex flex-col justify-center">
         <div
           onClick={handleSeek}
+          role="slider"
+          aria-label="Seek voice message"
+          aria-valuemin={0}
+          aria-valuemax={totalDuration}
+          aria-valuenow={Math.round(currentTime)}
+          tabIndex={0}
           className="flex items-center gap-[2.5px] h-6 cursor-pointer relative py-1"
           title="Seek voice message"
         >
@@ -166,12 +194,19 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           })}
         </div>
 
-        <div className={`flex items-center justify-between text-[11px] font-medium ${isMine ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
-          <span>{isPlaying ? formatSecs(currentTime) : formatSecs(totalDuration)}</span>
+        <div
+          className={`flex items-center justify-between text-[11px] font-medium ${
+            isMine ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <span className="tabular-nums">
+            {isPlaying ? formatSecs(currentTime) : formatSecs(totalDuration)}
+          </span>
           <button
             type="button"
             onClick={cycleSpeed}
-            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full transition-colors ${
+            aria-label={`Playback speed ${playbackRate}x`}
+            className={`min-w-[44px] min-h-[32px] px-2 text-[10px] font-bold rounded-full inline-flex items-center justify-center active:scale-95 transition-all cursor-pointer ${
               isMine
                 ? 'bg-white/20 text-white hover:bg-white/30'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
