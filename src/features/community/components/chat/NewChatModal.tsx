@@ -7,6 +7,7 @@ import { PresenceAvatar } from '../../../../components/ui/PresenceAvatar';
 import { getCanonicalAvatarUrl } from '../../../../utils/avatar';
 import { useNavigate } from 'react-router-dom';
 import { NativeDialog } from '../../../../components/ui/NativeDialog';
+import { useNotification } from '../../../../hooks/useNotification';
 
 interface NewChatModalProps {
   isOpen: boolean;
@@ -21,6 +22,7 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
 }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { showToast } = useNotification();
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -49,6 +51,13 @@ export const NewChatModal: React.FC<NewChatModalProps> = ({
           inboxReturnTo ? { state: { inboxReturnTo } } : undefined
         );
       }
+    },
+    onError: (err: any) => {
+      showToast({
+        title: 'Cannot Start Chat',
+        message: err?.message || 'Unable to start this conversation.',
+        variant: 'error',
+      });
     },
     onSettled: () => {
       setSelectedUserId(null);

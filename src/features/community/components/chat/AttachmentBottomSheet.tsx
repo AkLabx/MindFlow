@@ -23,7 +23,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'document',
       label: 'Document / PDF',
-      icon: <FileText size={24} className="text-white" />,
+      icon: <FileText size={26} className="text-white" />,
       bg: 'bg-indigo-600 shadow-indigo-500/25',
       action: () => {
         onClose();
@@ -33,7 +33,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'camera',
       label: 'Camera',
-      icon: <Camera size={24} className="text-white" />,
+      icon: <Camera size={26} className="text-white" />,
       bg: 'bg-rose-500 shadow-rose-500/25',
       action: () => {
         onClose();
@@ -47,7 +47,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'gallery',
       label: 'Gallery Photos',
-      icon: <ImageIcon size={24} className="text-white" />,
+      icon: <ImageIcon size={26} className="text-white" />,
       bg: 'bg-purple-600 shadow-purple-500/25',
       action: () => {
         onClose();
@@ -57,7 +57,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'audio',
       label: 'Audio File',
-      icon: <Headphones size={24} className="text-white" />,
+      icon: <Headphones size={26} className="text-white" />,
       bg: 'bg-amber-500 shadow-amber-500/25',
       action: () => {
         onClose();
@@ -67,7 +67,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'study-card',
       label: 'Quiz Question',
-      icon: <Sparkles size={24} className="text-white" />,
+      icon: <Sparkles size={26} className="text-white" />,
       bg: 'bg-emerald-600 shadow-emerald-500/25',
       action: () => {
         onClose();
@@ -77,7 +77,7 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
     {
       id: 'study-note',
       label: 'Study Flashcard',
-      icon: <BookOpen size={24} className="text-white" />,
+      icon: <BookOpen size={26} className="text-white" />,
       bg: 'bg-sky-500 shadow-sky-500/25',
       action: () => {
         onClose();
@@ -117,14 +117,15 @@ export const AttachmentBottomSheet: React.FC<AttachmentBottomSheetProps> = ({
             type="button"
             data-testid={`attachment-item-${item.id}`}
             onClick={item.action}
-            className="min-h-[44px] min-w-[44px] flex flex-col items-center gap-1.5 py-1 group active:scale-95 transition-transform cursor-pointer"
+            className="min-h-[44px] min-w-[44px] flex flex-col items-center gap-2 py-1 group active:scale-95 transition-transform cursor-pointer"
           >
             <div
-              className={`w-13 h-13 rounded-2xl ${item.bg} flex items-center justify-center shadow-md group-hover:scale-105 transition-transform`}
+              data-testid={`attachment-tile-box-${item.id}`}
+              className={`w-14 h-14 rounded-2xl ${item.bg} flex items-center justify-center shadow-md group-hover:scale-105 transition-transform shrink-0`}
             >
               {item.icon}
             </div>
-            <span className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 text-center">
+            <span className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 text-center leading-tight">
               {item.label}
             </span>
           </button>

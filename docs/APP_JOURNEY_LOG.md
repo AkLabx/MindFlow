@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.2] - 29 November 2026, 09:52 PM IST
+
+**Executive Summary:** Released Gen 2 Bridge `v1.0.385.8.2.2` (`Step 5L`) resolving all 9 audited WhatsApp-parity chatroom bugs, tightening live Supabase chat & `chat_media` RLS via additive migration `20261129210000`, and shipping 30 UI/UX, performance, and security enhancements (`SECURITY DEFINER` receipt/delete/inbox RPCs, 3-panel `MediaLightbox`, `/u/:username` header & dark-mode overhaul, `batch_id` photo albums, `Delete for Me` vs `Everyone`, `w-14` attachment icons, categorized `>=44px` `ChatEmojiPicker`, Option A composer alignment, and Hold-to-Record / Slide-to-Cancel / Lock direct voice notes).
+
+### ✨ Features Added
+- **3-Panel `MediaLightbox` & `/u/:username` Profile Overhaul:** Upgraded `MediaLightbox.tsx` to a synchronized `-100% / 0% / +100%` horizontal track with `±1` neighbor prefetch so swiping left smoothly brings the next photo in from the right; added `/u/` to `MainLayout.isHeaderHiddenRoute` and upgraded `UserProfile.tsx` with `<DedicatedPageHeader>`, deterministic `returnTo` back navigation (zero `navigate(-1)`), dark mode, `>=44x44px` controls, and shared chat media inspection.
+- **Grouped Photo Albums & `Delete for Me` / `Delete for Everyone`:** Added `batch_id` (+ `<=15s` burst fallback) rendering `2x1` / `1+2` / `2x2 (+N)` WhatsApp photo collages opening `MediaLightbox` at the tapped index (`concurrency 2` WebP upload + `yieldToMain()`); added `public.chat_message_hidden`, `delete_chat_message_for_me`, and `delete_chat_message_for_everyone` (content/media scrub + storage cleanup) with `<NativeDialog role="alertdialog">` selection on both own and received messages.
+- **Full Emoji Drawer, Option A Pin Alignment & Direct Hold-to-Record Voice:** Built categorized `ChatEmojiPicker.tsx` (`Recent | Smileys | Gestures | Hearts | Study | Symbols` + search + `localStorage` recents + outside `pointerdown`/`Escape`/focus close + `>=44x44px` touch targets); implemented Option A composer alignment + per-room drafts; shipped window-scoped Hold-to-Record / Slide-to-Cancel / Lock voice recording (`Date.now()` duration, dynamic `mimeType`, `requestData()` flush, live `AnalyserNode` waveform bars); plus cursor pagination, quote thumbnails & highlight pulse, `"N Unread Messages"` dividers, sticky date pills, double-tap `❤️` reactions, and haptic cues.
+
+### 🐛 Bug Fixes & Security Hardening
+- **Unread Count & Chat/Storage RLS (`20261129210000`):** Fixed peer-blocked `read_at` updates via `mark_chat_room_read`, `mark_chat_messages_delivered`, delta `get_chat_inbox_summary`, and block-aware `create_or_get_direct_chat_room` `SECURITY DEFINER SET search_path = public, pg_temp` RPCs; locked down broad `TO public` policies across `chat_*` tables; enforced `chat_media` folder-ownership RLS (`auth.uid()`) + `25 MB`/MIME validation; throttled typing broadcasts to `2.5s`; pruned IDB cache at `200` msgs/room; and sanitized chat links strictly to `https?://`.
+- Fixed Tailwind v3 invalid `w-13 h-13` / `w-4.5 h-4.5` classes to `w-14 h-14` (`AttachmentBottomSheet.tsx`) and `w-5 h-5` (`VoiceNotePlayer.tsx`).
+
+### 🔒 Verification Summary
+- Verified `tsc --noEmit` (`0` errors), post-edit `vitest` (`4/4` `src/features/community/` files, `28/28` tests), `vite build` (`5,518` modules, `218` PWA entries / `7448.31 KiB`), full pre-tweak Vitest (`57/57` files, `417/417` tests) & Playwright (`2/2`), `supabase_mcp.get_advisors` (`0` `ERROR`s), and live Desktop (`1280x800`) + Mobile (`390x844`) Chrome DevTools MCP (`0px` overflow, `0` `<44px` targets, `0` console errors).
+- **Impacted Scope:** `supabase/migrations/20261129210000_*`, `src/config/dbTables.ts`, `src/layouts/MainLayout.tsx`, `src/hooks/useHardwareBackButton.ts`, `src/features/community/`.
+
+---
+
 ## [v1.0.385.8.2.1] - 29 November 2026, 08:01 PM IST
 
 **Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.2.1` (`Step 5K`) delivering direct `#/messages` inbox entry with live unread badges on `ProfilePage` & `SidePanel` (preserving `returnTo` round-trip back navigation), multi-photo upload (`<=10` Gallery photos + Camera capture) with a pre-send caption composer and `URL.revokeObjectURL` cleanup, a WhatsApp-grade swipe/zoom `MediaLightbox` + `<NativeDialog>` Android Hardware Back lock across all chat overlays, and 8 audited chatroom/inbox fixes (`useNotificationStore` copy toast, `VoiceNotePlayer` audio stability, `ChatInputBar` submit guard, real `unread_count` + receipt ticks + `@username` search, smart non-yanking scroll with badged `↓` FAB, consecutive bubble grouping, safe URL linkification, and safe-area / `>=44x44px` controls).

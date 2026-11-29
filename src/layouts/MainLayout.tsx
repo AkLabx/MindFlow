@@ -93,7 +93,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     location.pathname.startsWith('/tools/answer-key-calculator') ||
     location.pathname.startsWith('/mcqs/test-series') ||
     location.pathname.startsWith('/quiz/library') ||
-    location.pathname.startsWith('/purchased');
+    location.pathname.startsWith('/purchased') ||
+    location.pathname.startsWith('/u/');
 
   // Auto toggle based on pathname if user lands directly on a social route
   useEffect(() => {

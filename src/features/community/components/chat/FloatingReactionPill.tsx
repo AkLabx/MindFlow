@@ -1,6 +1,7 @@
 import React from 'react';
 import { Reply, Copy, Trash2 } from 'lucide-react';
 import { NativeDialog } from '../../../../components/ui/NativeDialog';
+import { triggerHaptic } from '../../../../lib/haptics';
 
 interface FloatingReactionPillProps {
   isOpen: boolean;
@@ -23,7 +24,7 @@ export const FloatingReactionPill: React.FC<FloatingReactionPillProps> = ({
   onReply,
   onCopy,
   onDelete,
-  canDelete = false,
+  canDelete = true,
   currentReaction,
 }) => {
   return (
@@ -45,6 +46,7 @@ export const FloatingReactionPill: React.FC<FloatingReactionPillProps> = ({
               key={emoji}
               type="button"
               onClick={() => {
+                triggerHaptic('light');
                 onReact(emoji);
                 onClose();
               }}
@@ -90,9 +92,10 @@ export const FloatingReactionPill: React.FC<FloatingReactionPillProps> = ({
         {canDelete && onDelete && (
           <button
             type="button"
+            data-testid="floating-reaction-delete-btn"
             onClick={() => {
-              onDelete();
               onClose();
+              onDelete();
             }}
             className="min-h-[44px] px-3 flex items-center gap-1.5 text-xs font-semibold rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 active:scale-95 transition-all cursor-pointer"
           >

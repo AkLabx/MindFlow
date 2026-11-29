@@ -51,6 +51,15 @@ export const DB_TABLES = {
     PROFILES: 'profiles',
     PUBLIC_PROFILES: 'public_profiles',
   },
+  /** Community & Direct Chat */
+  CHAT: {
+    ROOMS: 'chat_rooms',
+    PARTICIPANTS: 'chat_participants',
+    MESSAGES: 'chat_room_messages',
+    REACTIONS: 'chat_message_reactions',
+    LIKES: 'chat_message_likes',
+    HIDDEN: 'chat_message_hidden',
+  },
 } as const;
 
 export const DB_RPCS = {
@@ -73,4 +82,10 @@ export const DB_RPCS = {
   GET_QUESTION_TAXONOMY_TREE: 'get_question_taxonomy_tree',
   CHECK_USERNAME_AVAILABLE: 'check_username_available',
   RESOLVE_LOGIN_IDENTIFIER: 'resolve_login_identifier',
+  MARK_CHAT_ROOM_READ: 'mark_chat_room_read',
+  MARK_CHAT_MESSAGES_DELIVERED: 'mark_chat_messages_delivered',
+  GET_CHAT_INBOX_SUMMARY: 'get_chat_inbox_summary',
+  DELETE_CHAT_MESSAGE_FOR_ME: 'delete_chat_message_for_me',
+  DELETE_CHAT_MESSAGE_FOR_EVERYONE: 'delete_chat_message_for_everyone',
+  CREATE_OR_GET_DIRECT_CHAT_ROOM: 'create_or_get_direct_chat_room',
 } as const;

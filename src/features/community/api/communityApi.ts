@@ -1,5 +1,5 @@
 import { supabase } from '../../../lib/supabase';
-import { DB_TABLES } from '../../../config/dbTables';
+import { DB_RPCS, DB_TABLES } from '../../../config/dbTables';
 
 export type PublicProfileSummary = {
   id: string;
@@ -445,16 +445,44 @@ export const fetchUserPosts = async (profileId: string, limit = 20): Promise<Pos
 
 export const getOrCreateChatRoom = async (user1Id: string, user2Id: string): Promise<string | null> => {
     try {
+        if (!user1Id || !user2Id || user1Id === user2Id) return null;
+
+        // Block-aware atomic lookup/creation via SECURITY DEFINER RPC
+        const { data: rpcRoomId, error: rpcError } = await supabase.rpc(
+            DB_RPCS.CREATE_OR_GET_DIRECT_CHAT_ROOM,
+            { p_peer_id: user2Id }
+        );
+
+        if (!rpcError && typeof rpcRoomId === 'string' && rpcRoomId.length > 0) {
+            return rpcRoomId;
+        }
+
+        if (rpcError) {
+            const msg = String(rpcError.message || '').toLowerCase();
+            if (msg.includes('blocked')) {
+                throw new Error('Cannot start conversation with a blocked user.');
+            }
+            // Fallback to client query only if RPC is absent (e.g. test mock / unmigrated env)
+            if (rpcError.code !== 'PGRST202' && !msg.includes('function')) {
+                throw rpcError;
+            }
+        }
+
+        // Fallback: Check mutual block status before looking up or creating room
+        const block = await checkBlockStatus(user1Id, user2Id);
+        if (block.hasBlocked || block.isBlockedBy) {
+            throw new Error('Cannot start conversation with a blocked user.');
+        }
+
         // Find existing direct chat room
-        const { data: rooms1 } = await supabase.from('chat_participants').select('room_id').eq('user_id', user1Id);
-        const { data: rooms2 } = await supabase.from('chat_participants').select('room_id').eq('user_id', user2Id);
+        const { data: rooms1 } = await supabase.from(DB_TABLES.CHAT.PARTICIPANTS).select('room_id').eq('user_id', user1Id);
+        const { data: rooms2 } = await supabase.from(DB_TABLES.CHAT.PARTICIPANTS).select('room_id').eq('user_id', user2Id);
 
         if (rooms1 && rooms2) {
             const r1Ids = new Set(rooms1.map((r: any) => r.room_id));
             const commonRoom = rooms2.find((r: any) => r1Ids.has(r.room_id));
             if (commonRoom) {
-                // verify it's a direct room
-                const { data: roomDetails } = await supabase.from('chat_rooms').select('type').eq('id', commonRoom.room_id).maybeSingle();
+                const { data: roomDetails } = await supabase.from(DB_TABLES.CHAT.ROOMS).select('type').eq('id', commonRoom.room_id).maybeSingle();
                 if (roomDetails && roomDetails.type === 'direct') {
                     return commonRoom.room_id;
                 }
@@ -462,11 +490,11 @@ export const getOrCreateChatRoom = async (user1Id: string, user2Id: string): Pro
         }
 
         // Create new room
-        const { data: newRoom, error: roomError } = await supabase.from('chat_rooms').insert({ type: 'direct' }).select('id').single();
+        const { data: newRoom, error: roomError } = await supabase.from(DB_TABLES.CHAT.ROOMS).insert({ type: 'direct' }).select('id').single();
         if (roomError || !newRoom) throw roomError;
 
         // Add participants
-        await supabase.from('chat_participants').insert([
+        await supabase.from(DB_TABLES.CHAT.PARTICIPANTS).insert([
             { room_id: newRoom.id, user_id: user1Id },
             { room_id: newRoom.id, user_id: user2Id }
         ]);
@@ -474,7 +502,7 @@ export const getOrCreateChatRoom = async (user1Id: string, user2Id: string): Pro
         return newRoom.id;
     } catch (err) {
         console.error('[Supabase Error - getOrCreateChatRoom]:', err);
-        return null;
+        throw err;
     }
 };
 

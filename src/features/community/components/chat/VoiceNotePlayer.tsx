@@ -114,7 +114,6 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  // 24 simulated audio waveform bars
   const bars = [
     30, 45, 80, 60, 40, 75, 90, 65, 50, 85, 100, 70, 55, 90, 65, 45, 80, 50, 40, 70, 85, 60, 40,
     30,
@@ -124,7 +123,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
 
   return (
     <div className="flex items-center gap-2 py-1 min-w-[220px] max-w-[280px] select-none">
-      {/* Sender Avatar with Microphone badge */}
+      {/* Sender Avatar with Microphone badge (w-5 h-5 valid Tailwind v3) */}
       <div className="relative w-10 h-10 rounded-full shrink-0">
         <PresenceAvatar
           userId={senderId}
@@ -133,7 +132,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           className="w-full h-full rounded-full object-cover"
         />
         <div
-          className={`absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full ${
+          data-testid="voice-note-mic-badge"
+          className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full ${
             isMine ? 'bg-indigo-700 text-white' : 'bg-indigo-600 text-white'
           } flex items-center justify-center border-2 border-white dark:border-slate-900 shadow-xs`}
         >
@@ -180,7 +180,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
               <div
                 key={idx}
                 style={{ height: `${barHeight}%` }}
-                className={`w-[3px] rounded-full transition-colors ${
+                className={`w-[3px] rounded-full transition-colors duration-150 ${
                   isFilled
                     ? isMine
                       ? 'bg-white'

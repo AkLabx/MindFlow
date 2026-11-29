@@ -175,6 +175,8 @@ export const ChatRooms: React.FC = () => {
           const title = room.type === 'direct' ? otherParticipant?.full_name || 'User' : 'Group Chat';
           const avatar = getCanonicalAvatarUrl(otherParticipant, null);
           const isSentByMe = room.last_message_sender_id === user?.id;
+          const draft = chatCacheService.getChatDraft?.(room.id);
+          const draftText = draft?.text?.trim();
 
           return (
             <button
@@ -220,14 +222,23 @@ export const ChatRooms: React.FC = () => {
 
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-[13.5px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
-                    {isSentByMe && (
-                      <ChatReceiptTicks
-                        status={room.last_message_status || 'sent'}
-                        inOutgoingBubble={false}
-                        className="shrink-0"
-                      />
+                    {draftText ? (
+                      <span className="truncate" data-testid={`chat-room-draft-${room.id}`}>
+                        <span className="text-rose-500 dark:text-rose-400 font-semibold">Draft: </span>
+                        <span className="text-slate-600 dark:text-slate-300">{draftText}</span>
+                      </span>
+                    ) : (
+                      <>
+                        {isSentByMe && (
+                          <ChatReceiptTicks
+                            status={room.last_message_status || 'sent'}
+                            inOutgoingBubble={false}
+                            className="shrink-0"
+                          />
+                        )}
+                        <span className="truncate">{room.last_message || 'Tap to open chat'}</span>
+                      </>
                     )}
-                    <span className="truncate">{room.last_message || 'Tap to open chat'}</span>
                   </div>
 
                   {room.unread_count && room.unread_count > 0 ? (

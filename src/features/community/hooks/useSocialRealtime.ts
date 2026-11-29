@@ -1,29 +1,35 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../auth/context/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
+
+const TYPING_THROTTLE_MS = 2500;
 
 export function useSocialRealtime(roomId?: string) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const lastTypingTrueSentAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (!user || !roomId) return;
 
-    let typingTimeout: any = null;
+    let typingTimeout: ReturnType<typeof setTimeout> | null = null;
+    lastTypingTrueSentAtRef.current = 0;
 
     // Room-specific broadcast channel for ephemeral events (typing, receipts)
     const roomChannel = supabase.channel(`room_events:${roomId}`);
+    channelRef.current = roomChannel;
 
     roomChannel
       .on('broadcast', { event: 'typing' }, (payload: any) => {
         if (payload?.payload?.user_id !== user.id) {
-          setIsOtherUserTyping(Boolean(payload?.payload?.isTyping));
+          const isTyping = Boolean(payload?.payload?.isTyping);
+          setIsOtherUserTyping(isTyping);
 
-          // Auto-clear typing after 4 seconds of silence
-          if (payload?.payload?.isTyping) {
-            clearTimeout(typingTimeout);
+          if (typingTimeout) clearTimeout(typingTimeout);
+          if (isTyping) {
             typingTimeout = setTimeout(() => {
               setIsOtherUserTyping(false);
             }, 4000);
@@ -47,7 +53,8 @@ export function useSocialRealtime(roomId?: string) {
       .subscribe();
 
     return () => {
-      clearTimeout(typingTimeout);
+      if (typingTimeout) clearTimeout(typingTimeout);
+      channelRef.current = null;
       supabase.removeChannel(roomChannel);
     };
   }, [user, roomId, queryClient]);
@@ -55,7 +62,17 @@ export function useSocialRealtime(roomId?: string) {
   const sendTypingStatus = useCallback(
     async (isTyping: boolean) => {
       if (!user || !roomId) return;
-      const channel = supabase.channel(`room_events:${roomId}`);
+      const now = Date.now();
+      if (isTyping) {
+        if (now - lastTypingTrueSentAtRef.current < TYPING_THROTTLE_MS) {
+          return;
+        }
+        lastTypingTrueSentAtRef.current = now;
+      } else {
+        lastTypingTrueSentAtRef.current = 0;
+      }
+
+      const channel = channelRef.current || supabase.channel(`room_events:${roomId}`);
       await channel.send({
         type: 'broadcast',
         event: 'typing',
@@ -68,7 +85,7 @@ export function useSocialRealtime(roomId?: string) {
   const broadcastReceipt = useCallback(
     async (status: 'delivered' | 'read', messageIds: string[]) => {
       if (!user || !roomId || messageIds.length === 0) return;
-      const channel = supabase.channel(`room_events:${roomId}`);
+      const channel = channelRef.current || supabase.channel(`room_events:${roomId}`);
       await channel.send({
         type: 'broadcast',
         event: 'receipt',
