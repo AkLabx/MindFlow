@@ -4,7 +4,7 @@ import { useDebugStore } from '../stores/useDebugStore';
 import { PresenceAvatar } from '../components/ui/PresenceAvatar';
 import { getCanonicalAvatarUrl } from '../utils/avatar';
 import { getUserDisplayName } from '../utils/user';
-import { getVisibleAccountEmail } from '../features/auth/utils/usernameUtils';
+import { getVisibleAccountEmail, hasVerifiedRealEmail } from '../features/auth/utils/usernameUtils';
 import {
   X,
   User,
@@ -21,10 +21,11 @@ import {
   ShoppingBag,
   ChevronRight,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth/context/AuthContext';
 import { NativeDialog } from '../components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
+import { cn } from '../utils/cn';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -36,6 +37,22 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
   const { user, profile, signOut } = useAuth();
   const isNative = Capacitor.isNativePlatform();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isUnverifiedEmail = Boolean(user) && !hasVerifiedRealEmail(user, profile);
+
+  const isMenuItemActive = (path: string): boolean => {
+    if (!path.startsWith('/')) return false;
+    const currentPath = location.pathname;
+    if (path === '/dashboard') {
+      return currentPath === '/dashboard' || currentPath === '/';
+    }
+    if (path === '/community') {
+      return currentPath.startsWith('/community') || currentPath.startsWith('/messages');
+    }
+    return currentPath === path || currentPath.startsWith(`${path}/`);
+  };
+  const isProfileActive =
+    location.pathname === '/profile' || location.pathname.startsWith('/settings');
 
   useEffect(() => {
     if (isOpen) {
@@ -157,7 +174,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
       {/* Inner Glassmorphism Layer */}
       <div className="absolute inset-0 bg-gradient-to-br from-indigo-50/40 to-white/85 dark:from-slate-800/40 dark:to-slate-900/90 backdrop-blur-3xl -z-10" />
 
-      <div className="flex flex-col h-full w-full relative pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
+      <div className="flex flex-col h-full w-full relative pt-[env(safe-area-inset-top,0px)] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
         {/* --- Compact Top Header (~72px): Profile Row + Inline Close --- */}
         <div
           data-testid="sidepanel-header"
@@ -167,21 +184,45 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
             <button
               type="button"
               data-testid="sidepanel-profile-btn"
+              aria-current={isProfileActive ? 'page' : undefined}
               onClick={() => handleNavigation('/profile', 'profile')}
-              className="flex-1 min-w-0 min-h-[48px] px-2 py-1.5 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.98] transition-all cursor-pointer"
+              className={cn(
+                'flex-1 min-w-0 min-h-[48px] px-2 py-1.5 rounded-xl flex items-center gap-2.5 text-left active:scale-[0.98] transition-all cursor-pointer',
+                isProfileActive
+                  ? 'bg-indigo-50/90 dark:bg-indigo-950/50 ring-1 ring-indigo-300/80 dark:ring-indigo-700/80'
+                  : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
+              )}
             >
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-100 to-indigo-50 dark:from-indigo-900/50 dark:to-indigo-800/30 p-0.5 shadow-xs border border-white dark:border-slate-700 shrink-0">
+              <div className="relative w-10 h-10 rounded-full bg-gradient-to-br from-indigo-100 to-indigo-50 dark:from-indigo-900/50 dark:to-indigo-800/30 p-0.5 shadow-xs border border-white dark:border-slate-700 shrink-0">
                 <PresenceAvatar
                   userId={user.id}
                   avatarUrl={getCanonicalAvatarUrl(profile, user)}
                   altText="User Avatar"
                   className="w-full h-full"
                 />
+                {isUnverifiedEmail && (
+                  <span
+                    data-testid="sidepanel-unverified-dot"
+                    title="Email verification pending"
+                    className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-900"
+                    aria-hidden="true"
+                  />
+                )}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-slate-900 dark:text-white truncate leading-tight">
-                  {getUserDisplayName(profile, user, 'MindFlow User')}
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-white truncate leading-tight">
+                    {getUserDisplayName(profile, user, 'MindFlow User')}
+                  </p>
+                  {isUnverifiedEmail && (
+                    <span
+                      data-testid="sidepanel-unverified-badge"
+                      className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 shrink-0"
+                    >
+                      Verify
+                    </span>
+                  )}
+                </div>
                 <p
                   data-testid="sidepanel-user-handle"
                   className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 truncate mt-0.5"
@@ -228,21 +269,37 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
           data-testid="sidepanel-nav-list"
           className="flex-1 overflow-y-auto py-3 px-3 space-y-2 custom-scrollbar"
         >
-          {menuItems.map((item) => (
-            <button
-              type="button"
-              key={item.label}
-              onClick={() => handleNavigation(item.path, item.tab)}
-              className="w-full min-h-[48px] flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 active:scale-[0.98] transition-all text-left group border border-slate-200/80 dark:border-slate-800 shadow-2xs cursor-pointer"
-            >
-              <div className={`p-2 rounded-xl transition-all shrink-0 ${item.bgClasses}`}>
-                <item.icon className={`w-4 h-4 transition-colors ${item.colorClasses}`} aria-hidden="true" />
-              </div>
-              <span className={`text-sm font-bold transition-colors truncate ${item.colorClasses}`}>
-                {item.label}
-              </span>
-            </button>
-          ))}
+          {menuItems.map((item) => {
+            const active = isMenuItemActive(item.path);
+            return (
+              <button
+                type="button"
+                key={item.label}
+                aria-current={active ? 'page' : undefined}
+                data-active={active ? 'true' : 'false'}
+                onClick={() => handleNavigation(item.path, item.tab)}
+                className={cn(
+                  'w-full min-h-[48px] flex items-center gap-3.5 px-3.5 py-2.5 rounded-2xl active:scale-[0.98] transition-all text-left group border shadow-2xs cursor-pointer',
+                  active
+                    ? 'bg-indigo-50/90 dark:bg-indigo-950/50 border-indigo-300/90 dark:border-indigo-700/80 ring-1 ring-indigo-500/20'
+                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/60 border-slate-200/80 dark:border-slate-800'
+                )}
+              >
+                <div className={`p-2 rounded-xl transition-all shrink-0 ${item.bgClasses}`}>
+                  <item.icon className={`w-4 h-4 transition-colors ${item.colorClasses}`} aria-hidden="true" />
+                </div>
+                <span className={`flex-1 text-sm font-bold transition-colors truncate ${item.colorClasses}`}>
+                  {item.label}
+                </span>
+                {active && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
 
           {/* Show Google Play badge ONLY in browser mode, inside scrollable area so fixed chrome stays compact */}
           {!isNative && (

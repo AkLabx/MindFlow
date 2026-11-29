@@ -33,6 +33,8 @@ const mockSignUp = vi.fn();
 const mockResend = vi.fn();
 const mockResetPasswordForEmail = vi.fn();
 const mockUpdateUser = vi.fn();
+const mockLinkIdentity = vi.fn();
+const mockFunctionsInvoke = vi.fn();
 const mockGetSession = vi.fn().mockResolvedValue({ data: { session: null }, error: null });
 const mockRefreshUser = vi.fn().mockResolvedValue(undefined);
 const mockRefreshProfile = vi.fn().mockResolvedValue(undefined);
@@ -90,9 +92,13 @@ vi.mock('../../../lib/supabase', () => ({
       resend: (...args: any[]) => mockResend(...args),
       resetPasswordForEmail: (...args: any[]) => mockResetPasswordForEmail(...args),
       updateUser: (...args: any[]) => mockUpdateUser(...args),
+      linkIdentity: (...args: any[]) => mockLinkIdentity(...args),
       getSession: (...args: any[]) => mockGetSession(...args),
       signInWithOAuth: vi.fn(),
       signInWithIdToken: vi.fn(),
+    },
+    functions: {
+      invoke: (...args: any[]) => mockFunctionsInvoke(...args),
     },
     rpc: (...args: any[]) => mockRpc(...args),
     from: vi.fn(() => ({
@@ -1238,5 +1244,200 @@ describe('AuthPage linear UX & auth flows', () => {
         })
       );
     });
+  });
+
+  it('supports Username + Password signup via register-username-account Edge Function and auto-signs in', async () => {
+    mockFunctionsInvoke.mockResolvedValueOnce({
+      data: {
+        ok: true,
+        user_id: 'u-uname-only-1',
+        username: 'rohan_bpsc',
+        auth_email: 'u-uname-only-1@noemail.mindflow.internal',
+      },
+      error: null,
+    });
+    mockSignInWithPassword.mockResolvedValueOnce({
+      data: { user: { id: 'u-uname-only-1' }, session: { access_token: 'tok-1' } },
+      error: null,
+    });
+
+    renderAuthPage('signup');
+
+    fireEvent.click(screen.getByTestId('signup-skip-email-toggle'));
+    expect(screen.queryByLabelText(/Email Address/i)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/Full Name/i), { target: { value: 'Rohan Kumar' } });
+    fireEvent.change(screen.getByLabelText(/^Username$/i), { target: { value: 'rohan_bpsc' } });
+    fireEvent.change(screen.getByLabelText(/Choose Password/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.change(screen.getByLabelText(/^Confirm Password$/i), { target: { value: 'StrongPass1!' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    const submitBtn = screen
+      .getAllByRole('button', { name: /^Create Account$/i })
+      .find((btn) => btn.getAttribute('type') === 'submit');
+    fireEvent.click(submitBtn!);
+
+    await waitFor(() => {
+      expect(mockFunctionsInvoke).toHaveBeenCalledWith(
+        'register-username-account',
+        expect.objectContaining({
+          body: expect.objectContaining({
+            full_name: 'Rohan Kumar',
+            username: 'rohan_bpsc',
+            password: 'StrongPass1!',
+          }),
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(mockSignInWithPassword).toHaveBeenCalledWith({
+        email: 'u-uname-only-1@noemail.mindflow.internal',
+        password: 'StrongPass1!',
+      });
+    });
+  });
+
+  it('surfaces Continue with Google and Login with Email OTP fallbacks after failed Password Sign-In', async () => {
+    mockSignInWithPassword.mockResolvedValueOnce({
+      data: { user: null, session: null },
+      error: { message: 'Invalid login credentials' },
+    });
+
+    renderAuthPage('signin');
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), {
+      target: { value: 'googleuser@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Continue$/i }));
+
+    fireEvent.click(await screen.findByTestId('choose-login-password'));
+    fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'WrongPass1!' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    expect(await screen.findByTestId('signin-password-fallback-actions')).toBeTruthy();
+    expect(screen.getByTestId('signin-password-google-fallback')).toBeTruthy();
+    expect(screen.getByTestId('signin-password-otp-fallback')).toBeTruthy();
+  });
+
+  it('ProfilePage Copy @username button copies handle to clipboard and shows toast', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    mockAuthState = {
+      ...mockAuthState,
+      user: {
+        id: 'u-copy-1',
+        email: 'copy@example.com',
+        user_metadata: { full_name: 'Ananya Roy', username: 'ananya_topper' },
+        identities: [{ provider: 'email' }],
+      },
+      profile: {
+        id: 'u-copy-1',
+        full_name: 'Ananya Roy',
+        username: 'ananya_topper',
+        email: 'copy@example.com',
+        student_id: 'MIND-100042',
+      },
+    };
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/profile']}>
+          <ProfilePage onNavigateToSettings={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    const copyBtn = await screen.findByTestId('copy-username-btn');
+    fireEvent.click(copyBtn);
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('@ananya_topper');
+    });
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: 'success',
+        title: 'Username Copied',
+      })
+    );
+  });
+
+  it('SettingsPage exposes inline Retry on username availability failure and 1-tap Link Google Account + dual badges', async () => {
+    mockRpc.mockRejectedValueOnce(new Error('Network down'));
+    mockRpc.mockRejectedValueOnce(new Error('Network down'));
+    mockRpc.mockResolvedValueOnce({ data: { available: true }, error: null });
+    mockLinkIdentity.mockResolvedValueOnce({ data: { url: 'https://accounts.google.com' }, error: null });
+
+    mockAuthState = {
+      ...mockAuthState,
+      user: {
+        id: 'u-set-1',
+        email: 'verified@example.com',
+        user_metadata: { full_name: 'Vikram Das', username: 'vikram_old' },
+        identities: [{ provider: 'email' }],
+      },
+      profile: {
+        id: 'u-set-1',
+        full_name: 'Vikram Das',
+        username: 'vikram_old',
+        email: 'verified@example.com',
+      },
+    };
+
+    const queryClient = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage onBack={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    // 1. Trigger inline username Retry button
+    fireEvent.click(await screen.findByTestId('settings-username-edit'));
+    const usernameInput = await screen.findByTestId('settings-username-input');
+    fireEvent.change(usernameInput, { target: { value: 'vikram_new' } });
+
+    const retryBtn = await screen.findByTestId('settings-username-retry', {}, { timeout: 2500 });
+    expect(retryBtn).toBeTruthy();
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/is available/i)).toBeTruthy();
+    });
+
+    // 2. Verify 1-tap Link Google Account button calls supabase.auth.linkIdentity
+    const linkGoogleBtn = screen.getByTestId('settings-link-google-btn');
+    fireEvent.click(linkGoogleBtn);
+    await waitFor(() => {
+      expect(mockLinkIdentity).toHaveBeenCalledWith({
+        provider: 'google',
+        options: expect.objectContaining({
+          redirectTo: expect.stringContaining('#/'),
+        }),
+      });
+    });
+
+    // 3. When both Google & Password identities exist, both badges render and Link button hides
+    mockAuthState = {
+      ...mockAuthState,
+      user: {
+        ...mockAuthState.user,
+        identities: [{ provider: 'email' }, { provider: 'google' }],
+      },
+    };
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/settings']}>
+          <SettingsPage onBack={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    expect(screen.getByTestId('settings-badge-google-connected')).toBeTruthy();
+    expect(screen.getByTestId('settings-badge-password-enabled')).toBeTruthy();
+    expect(screen.queryByTestId('settings-link-google-btn')).toBeNull();
   });
 });

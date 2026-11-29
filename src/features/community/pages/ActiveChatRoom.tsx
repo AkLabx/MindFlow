@@ -32,11 +32,13 @@ import { checkBlockStatus, blockUser, unblockUser } from '../api/communityApi';
 import { submitReport } from '../api/reportsApi';
 import { useNotification } from '../../../hooks/useNotification';
 import { getCanonicalAvatarUrl } from '../../../utils/avatar';
+import { VerifyIdentityModal, useVerificationGate } from '../../auth/components/VerifyIdentityModal';
 
 export const ActiveChatRoom: React.FC = () => {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const verificationGate = useVerificationGate(user, profile);
   const queryClient = useQueryClient();
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const { showToast } = useNotification();
@@ -281,73 +283,88 @@ export const ActiveChatRoom: React.FC = () => {
     metadata?: { name?: string; size?: number }
   ) => {
     if (!user) return;
-    try {
-      setIsUploading(true);
-      const ext = type === 'image' ? 'webp' : undefined;
-      const publicUrl = await uploadChatMedia(fileOrBlob, user.id, ext);
+    verificationGate.requireVerified(async () => {
+      try {
+        setIsUploading(true);
+        const ext = type === 'image' ? 'webp' : undefined;
+        const publicUrl = await uploadChatMedia(fileOrBlob, user.id, ext);
 
-      sendMutation.mutate({
-        room_id: room.id,
-        sender_id: user.id,
-        text_content: type === 'image' ? '' : metadata?.name || 'Sent an attachment',
-        media_url: publicUrl,
-        media_type: type,
-        file_name: metadata?.name || (fileOrBlob instanceof File ? fileOrBlob.name : null),
-        file_size: metadata?.size || (fileOrBlob instanceof File ? fileOrBlob.size : null),
-        reply_to_id: replyingTo?.id,
-      });
-    } catch (err) {
-      console.error('Failed to upload media:', err);
-      showToast({ title: 'Error', message: 'Failed to upload media.', variant: 'error' });
-    } finally {
-      setIsUploading(false);
-    }
+        sendMutation.mutate({
+          room_id: room.id,
+          sender_id: user.id,
+          text_content: type === 'image' ? '' : metadata?.name || 'Sent an attachment',
+          media_url: publicUrl,
+          media_type: type,
+          file_name: metadata?.name || (fileOrBlob instanceof File ? fileOrBlob.name : null),
+          file_size: metadata?.size || (fileOrBlob instanceof File ? fileOrBlob.size : null),
+          reply_to_id: replyingTo?.id,
+        });
+      } catch (err) {
+        console.error('Failed to upload media:', err);
+        showToast({ title: 'Error', message: 'Failed to upload media.', variant: 'error' });
+      } finally {
+        setIsUploading(false);
+      }
+    }, {
+      title: 'Verify Email to Chat',
+      reason: 'Link and verify a real email address with a 6-digit code before sending chat messages or attachments.',
+    });
   };
 
   // Voice Note Upload Handler
   const handleSendVoice = async (audioBlob: Blob, durationSecs: number) => {
     if (!user) return;
-    try {
-      setIsUploading(true);
-      const publicUrl = await uploadChatMedia(audioBlob, user.id, 'webm');
+    verificationGate.requireVerified(async () => {
+      try {
+        setIsUploading(true);
+        const publicUrl = await uploadChatMedia(audioBlob, user.id, 'webm');
 
-      sendMutation.mutate({
-        room_id: room.id,
-        sender_id: user.id,
-        text_content: '',
-        media_url: publicUrl,
-        media_type: 'voice',
-        voice_duration: durationSecs,
-        reply_to_id: replyingTo?.id,
-      });
-    } catch (err) {
-      console.error('Failed to upload voice note:', err);
-      showToast({ title: 'Error', message: 'Failed to send voice note.', variant: 'error' });
-    } finally {
-      setIsUploading(false);
-    }
+        sendMutation.mutate({
+          room_id: room.id,
+          sender_id: user.id,
+          text_content: '',
+          media_url: publicUrl,
+          media_type: 'voice',
+          voice_duration: durationSecs,
+          reply_to_id: replyingTo?.id,
+        });
+      } catch (err) {
+        console.error('Failed to upload voice note:', err);
+        showToast({ title: 'Error', message: 'Failed to send voice note.', variant: 'error' });
+      } finally {
+        setIsUploading(false);
+      }
+    }, {
+      title: 'Verify Email to Chat',
+      reason: 'Link and verify a real email address with a 6-digit code before sending voice messages.',
+    });
   };
 
   // Reactions Handler
   const handleToggleReaction = async (messageId: string, emoji: string) => {
     if (!user) return;
-    try {
-      const res = await toggleMessageReaction(messageId, user.id, emoji);
-      queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
-        if (!old) return old;
-        return old.map((m) => {
-          if (m.id !== messageId) return m;
-          const currentReactions = m.reactions || [];
-          const filtered = currentReactions.filter((r) => r.user_id !== user.id);
-          if (res.added) {
-            filtered.push({ emoji: res.emoji, user_id: user.id });
-          }
-          return { ...m, reactions: filtered };
+    verificationGate.requireVerified(async () => {
+      try {
+        const res = await toggleMessageReaction(messageId, user.id, emoji);
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
+          if (!old) return old;
+          return old.map((m) => {
+            if (m.id !== messageId) return m;
+            const currentReactions = m.reactions || [];
+            const filtered = currentReactions.filter((r) => r.user_id !== user.id);
+            if (res.added) {
+              filtered.push({ emoji: res.emoji, user_id: user.id });
+            }
+            return { ...m, reactions: filtered };
+          });
         });
-      });
-    } catch (err) {
-      console.error('Failed to update reaction:', err);
-    }
+      } catch (err) {
+        console.error('Failed to update reaction:', err);
+      }
+    }, {
+      title: 'Verify Email to React',
+      reason: 'Link and verify a real email address with a 6-digit code before reacting to chat messages.',
+    });
   };
 
   // Message Deletion Handler
@@ -543,14 +560,22 @@ export const ActiveChatRoom: React.FC = () => {
 
       {/* MindFlow Dual-Capsule Input Bar */}
       <ChatInputBar
-        onSend={(text) =>
-          sendMutation.mutate({
-            room_id: room.id,
-            sender_id: user!.id,
-            text_content: text,
-            reply_to_id: replyingTo?.id,
-          })
-        }
+        onSend={(text) => {
+          if (!user) return;
+          verificationGate.requireVerified(
+            () =>
+              sendMutation.mutate({
+                room_id: room.id,
+                sender_id: user.id,
+                text_content: text,
+                reply_to_id: replyingTo?.id,
+              }),
+            {
+              title: 'Verify Email to Chat',
+              reason: 'Link and verify a real email address with a 6-digit code before sending chat messages.',
+            }
+          );
+        }}
         onSendVoice={handleSendVoice}
         onUploadMedia={handleUploadMedia}
         onTyping={(isTyping) => sendTypingStatus(isTyping)}
@@ -594,6 +619,14 @@ export const ActiveChatRoom: React.FC = () => {
         onClose={() => setIsBlockPromptOpen(false)}
         onBlock={() => blockMutation.mutate()}
         targetName={otherParticipant?.full_name || 'User'}
+      />
+
+      <VerifyIdentityModal
+        isOpen={verificationGate.isModalOpen}
+        onClose={verificationGate.closeModal}
+        title={verificationGate.modalTitle}
+        reason={verificationGate.modalReason}
+        onVerified={verificationGate.handleVerified}
       />
     </div>
   );

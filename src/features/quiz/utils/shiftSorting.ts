@@ -47,7 +47,7 @@ const BARE_YEAR_REGEX = /\b(19\d{2}|20\d{2})\b/;
 
 const EDITION_REGEX = /\b(\d+)(?:st|nd|rd|th)\b/i;
 
-const SHIFT_REGEX = /\bShift\s*[-:#]?\s*(\d+)\b/i;
+const SHIFT_REGEX = /\bShift\s*[-#:]?\s*(\d+)\b/i;
 
 const TIME_REGEX = /\b(\d{1,2}):(\d{2})\s*(AM|PM)\b/i;
 

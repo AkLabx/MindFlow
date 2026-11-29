@@ -79,6 +79,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/notifications',
     '/profile',
     '/settings',
+    '/settings/delete-account',
     '/quiz/config',
     '/vocab/synonyms/config',
     '/vocab/idioms/config',
@@ -104,6 +105,24 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   }, [location.pathname]);
 
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  const handleBottomTabPress = (tab: TabID) => {
+    if (tab === activeTab) {
+      const windowScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+      const mainScrollTop = mainRef.current?.scrollTop ?? 0;
+      if (windowScrollY > 16 || mainScrollTop > 16) {
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        if (mainRef.current && typeof mainRef.current.scrollTo === 'function') {
+          mainRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+    }
+    onTabChange(tab);
+  };
 
   // Golden Ring Animation Setup
   const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0, height: 48, top: 8, borderRadius: 16, opacity: 0 });
@@ -195,7 +214,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
   const handleProfileClick = () => {
     if (user) {
-      onTabChange('profile');
+      handleBottomTabPress('profile');
     }
   };
 
@@ -229,7 +248,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
   return (
     <div className={cn(
-        "flex flex-col transition-colors duration-700 relative bg-gradient-to-br from-indigo-50 via-purple-50 to-white dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 animate-flow",
+        "flex flex-col overscroll-none transition-colors duration-700 relative bg-gradient-to-br from-indigo-50 via-purple-50 to-white dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 animate-flow",
         isAIFullScreen ? "h-[100dvh] w-screen overflow-hidden fixed inset-0" : isReelsFullScreen ? "h-[calc(100dvh-3.5rem-env(safe-area-inset-bottom))] w-screen overflow-hidden fixed top-0 left-0" : isMessagingFullScreen ? "h-[100dvh] md:min-h-screen" : "min-h-screen"
     )}>
       
@@ -314,9 +333,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
       {/* --- Main Scrollable Content --- */}
       <main
+        ref={mainRef}
         data-testid="main-layout-content"
         className={cn(
-        "flex-1 w-full relative z-0",
+        "flex-1 w-full relative z-0 overscroll-none",
         (isAIFullScreen || isReelsFullScreen)
             ? "max-w-none p-0 overflow-hidden h-full"
             : isMessagingFullScreen
@@ -339,7 +359,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
       <nav className={cn(
         "main-layout-nav",
-        "fixed bottom-0 left-0 w-full z-[10000] transition-colors duration-300 pb-[env(safe-area-inset-bottom)] pt-2 group overflow-visible",
+        "fixed bottom-0 left-0 w-full z-[10000] transition-colors duration-300 pb-[max(0.25rem,env(safe-area-inset-bottom,0px))] pt-2 group overflow-visible",
         isReviewMode || isAIFullScreen || isMessagingFullScreen || hideGlobalFooter ? 'hidden' : 'block'
       )}>
         {/* Glow Background Layer */}
@@ -393,7 +413,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Feed" hideTextOnMobile
                 icon={<LayoutDashboard className="w-6 h-6" />}
                 isActive={(activeTab as any) === 'community'} 
-                onClick={() => onTabChange('community')}
+                onClick={() => handleBottomTabPress('community')}
                 buttonRef={communityRef}
               />
               
@@ -402,7 +422,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Search" hideTextOnMobile
                 icon={<Search className="w-6 h-6" />}
                 isActive={(activeTab as any) === 'search'}
-                onClick={() => onTabChange('search')}
+                onClick={() => handleBottomTabPress('search')}
                 buttonRef={searchRef}
               />
               
@@ -411,7 +431,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Reels" hideTextOnMobile
                 icon={<Play className="w-6 h-6" />}
                 isActive={(activeTab as any) === 'reels'}
-                onClick={() => onTabChange('reels')}
+                onClick={() => handleBottomTabPress('reels')}
                 buttonRef={reelsRef}
               />
 
@@ -420,7 +440,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Messages" hideTextOnMobile
                 icon={<MessageSquare className="w-6 h-6" />}
                 isActive={(activeTab as any) === 'messages'}
-                onClick={() => onTabChange('messages')}
+                onClick={() => handleBottomTabPress('messages')}
                 buttonRef={messagesRef}
               />
 
@@ -429,7 +449,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Learn" hideTextOnMobile
                 icon={<ArrowLeft className="w-6 h-6" />}
                 isActive={false}
-                onClick={() => onTabChange('home')}
+                onClick={() => handleBottomTabPress('home')}
                 buttonRef={homeRef}
               />
             </>
@@ -440,7 +460,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Dashboard"
                 icon={<LayoutDashboard className="w-6 h-6" />}
                 isActive={activeTab === 'home'} 
-                onClick={() => onTabChange('home')}
+                onClick={() => handleBottomTabPress('home')}
                 buttonRef={homeRef}
               />
               
@@ -449,7 +469,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="Mock Tests"
                 icon={<ClipboardCheck className="w-6 h-6" />}
                 isActive={activeTab === 'mock-tests'}
-                onClick={() => onTabChange('mock-tests')}
+                onClick={() => handleBottomTabPress('mock-tests')}
                 buttonRef={mockTestsRef}
               />
               
@@ -458,7 +478,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 ref={aiRef}
                 onClick={() => {
                   triggerHaptic('light');
-                  onTabChange('ai');
+                  handleBottomTabPress('ai');
                 }}
                 role="tab" aria-selected={activeTab === 'ai'} aria-label="AI Assistant" className="relative -top-5 min-w-[44px] min-h-[44px] group z-30 select-none active:scale-95 touch-manipulation transition-transform"
               >
@@ -487,7 +507,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 label="My Purchase"
                 icon={<ShoppingBag className="w-6 h-6" />}
                 isActive={activeTab === 'purchased'}
-                onClick={() => onTabChange('purchased')}
+                onClick={() => handleBottomTabPress('purchased')}
                 buttonRef={purchasedRef}
               />
 

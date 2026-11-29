@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Mail, ShieldCheck, X } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { BrandSpinner } from '@/components/brand';
 import { triggerHaptic } from '@/lib/haptics';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 import { useAuth } from '../context/AuthContext';
+import { hasVerifiedRealEmail } from '../utils/usernameUtils';
 import { EmailOtpInput } from './EmailOtpInput';
 import {
   getIdentityVerificationAdapter,
@@ -276,4 +277,68 @@ export const VerifyIdentityModal: React.FC<VerifyIdentityModalProps> = ({
       )}
     </NativeDialog>
   );
+};
+
+export interface VerificationGateOptions {
+  title?: string;
+  reason?: string;
+}
+
+/**
+ * Reusable progressive-verification gate hook for write actions (Community posts/comments,
+ * Chat messages/reactions, Paid Checkout). Read/browse stays 0ms instant; unverified
+ * basic_username accounts are prompted with VerifyIdentityModal (email_otp) before mutating.
+ */
+export const useVerificationGate = (
+  user: { email?: string | null; user_metadata?: Record<string, any> | null } | null | undefined,
+  profile?: { email?: string | null } | null
+) => {
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalTitle, setModalTitle] = useState('Verify Your Email');
+  const [modalReason, setModalReason] = useState(
+    'Verify a real email address with a 6-digit code to unlock posting, commenting, and chat messaging.'
+  );
+  const [justVerified, setJustVerified] = useState(false);
+  const pendingActionRef = useRef<(() => void | Promise<void>) | null>(null);
+
+  const isVerified = justVerified || hasVerifiedRealEmail(user as any, profile);
+
+  const requireVerified = useCallback(
+    (action: () => void | Promise<void>, options?: VerificationGateOptions): boolean => {
+      if (isVerified) {
+        void action();
+        return true;
+      }
+      pendingActionRef.current = action;
+      if (options?.title) setModalTitle(options.title);
+      if (options?.reason) setModalReason(options.reason);
+      setIsModalOpen(true);
+      return false;
+    },
+    [isVerified]
+  );
+
+  const closeModal = useCallback(() => {
+    pendingActionRef.current = null;
+    setIsModalOpen(false);
+  }, []);
+
+  const handleVerified = useCallback(async () => {
+    setJustVerified(true);
+    const pending = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (pending) {
+      await pending();
+    }
+  }, []);
+
+  return {
+    isVerified,
+    isModalOpen,
+    modalTitle,
+    modalReason,
+    requireVerified,
+    closeModal,
+    handleVerified,
+  };
 };

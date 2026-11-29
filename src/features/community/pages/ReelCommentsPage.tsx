@@ -14,9 +14,11 @@ import { CommentThread } from '../components/CommentThread';
 import { ErrorState } from '../../../components/ui/ErrorState';
 
 import { KeyboardAwareBottomBar } from "../../../components/ui/KeyboardAwareBottomBar";
+import { VerifyIdentityModal, useVerificationGate } from "../../auth/components/VerifyIdentityModal";
 export const ReelCommentsPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const verificationGate = useVerificationGate(user, profile);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { showToast } = useNotificationStore();
@@ -101,7 +103,11 @@ export const ReelCommentsPage: React.FC = () => {
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!commentText.trim() || !user) return;
-    submitCommentMutation.mutate(commentText);
+    const textToSubmit = commentText;
+    verificationGate.requireVerified(() => submitCommentMutation.mutate(textToSubmit), {
+      title: 'Verify Email to Comment',
+      reason: 'Link and verify a real email address with a 6-digit code before posting comments or replies.',
+    });
   };
 
   if (reelLoading) {
@@ -233,6 +239,13 @@ export const ReelCommentsPage: React.FC = () => {
           )}
         </form>
       </KeyboardAwareBottomBar>
+      <VerifyIdentityModal
+        isOpen={verificationGate.isModalOpen}
+        onClose={verificationGate.closeModal}
+        title={verificationGate.modalTitle}
+        reason={verificationGate.modalReason}
+        onVerified={verificationGate.handleVerified}
+      />
     </div>
   );
 };
