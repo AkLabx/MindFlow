@@ -5,7 +5,7 @@
 ---
 
 ## 1. Verified Baseline Snapshot
-- **Latest Completed Release:** **`v1.0.385.8.2`** *(Gen 2 Bridge Step `5J`, branch `feat/v1.0.385.8.2-verification-gates-apk-polish`)*
+- **Latest Completed Release:** **`v1.0.385.8.2`** *(Gen 2 Bridge Step `5J`, `PR #1150` merged on `main`)*
   - `package.json`: `1.0.385.8.2` | `android/app/build.gradle`: `versionCode 22`, `versionName "1.22"`
 - **Verification Proof:**
   - `npx.cmd tsc --noEmit`: **0 errors**
@@ -30,18 +30,18 @@
 - Keep `validatePasswordPolicy()`, `formatAuthError()`, `AUTH_EMAIL_TIMEOUT_MS = 30000`, zero-tab `AuthPage`, `<EmailOtpInput />` (`shouldCreateUser: false`), `>=44x44px` `type="button"` `active:scale-95`, `<KeyboardAwareBottomBar fullWidth>`, `<NativeDialog>`, zero `navigate(-1)`, 5-color `QuizConfig`, Admin-only God-Mode, Cloudinary covers (`DEC-0036`–`0041`).
 - Keep `3–24` `[a-z0-9_.]` `UNIQUE (lower(username))`, enumeration-safe `resolve_login_identifier()`, read-only `ProfilePage` + Dark-Mode `SettingsPage`, owner/admin `profiles` `SELECT` RLS, trigger-synced `public_profiles`, `<GoogleUsernameClaimDialog />`, `checkUsernameAvailability()` 1-shot retry, `>=44px` outside-`<label>` legal links (`DEC-0042`, `DEC-0043`).
 - Keep `isSyntheticPlaceholderEmail()`, `getVisibleAccountEmail()`, `sync_user_profile` `NEW.email` sync, modular `identityVerificationService` + `VerifyIdentityModal`, compact `SidePanel`, `Capacitor.isNativePlatform()` `fixed top-0` header (`DEC-0044`).
-- **New (`DEC-0045`):** Keep Community/Chat reads instant while gating writes via `useVerificationGate` + `<VerifyIdentityModal />`; preserve 1-tap `Link Google Account` (`supabase.auth.linkIdentity`) in `SettingsPage` with dual `Google Connected` + `Password Enabled` badges; keep `<UnverifiedAccountBanner />` session-dismissible on `DashboardPage` & `ProfilePage`; scrub `@noemail.mindflow.internal` in `DeleteAccountPage` JSON exports & reject it in `PublicDeletionRequest`; keep `html`/`body` `overscroll-behavior: none`, active-tab scroll-to-top, Android gesture-bar `max(..., env(safe-area-inset-bottom))` clearance, `SidePanel` active-route + pending-verification badge, and `[-#:]` regex hygiene.
+- Keep Community/Chat writes gated via `useVerificationGate` + `<VerifyIdentityModal />` (reads instant), 1-tap `Link Google Account` (`SettingsPage`), `<UnverifiedAccountBanner />`, scrubbed exports (`DeleteAccountPage`/`PublicDeletionRequest`), `overscroll-behavior: none`, active-tab scroll-to-top, `SidePanel` active-route/badge, and `[-#:]` regex hygiene (`DEC-0045`).
 
 ---
 
-## 4. Next Target Brief: `v1.0.385.8.3` (APK Polish & E2E Stability Bridge) OR `v1.0.386` (Gen 2 Step 6)
-- **Option A (`v1.0.385.8.3` Bridge — Native APK & Auth/UX Polish):**
-  1. **Android Capacitor Sync & Native StatusBar/NavigationBar Edge-to-Edge Polish:** Audit `SupportPage` & remaining legacy headers (`PostPage`, `ReelCommentsPage`, `MyReportsPage`) for `<DedicatedPageHeader />` + zero `navigate(-1)` (`OLD-001`) + dark mode parity.
-  2. **Email Change & Unlink/Security Guardrails in `SettingsPage`:** Allow verified users to inspect linked providers clearly, handle OAuth link return feedback toast via URL/bootstrap state, and ensure `SettingsPage` reflects newly linked Google identity without reload.
-  3. **Playwright E2E Cold-Start Resilience:** Harden `e2e/mock-tests-smoke.spec.ts` initial route hydration wait & add a focused E2E spec covering `AuthPage` / `ProfilePage` / `SidePanel` active-route & verification gates.
-- **Option B (`v1.0.386` Gen 2 Step 6):**
-  1. Harden 3-tier SWR & `MindFlowDB` entitlement/receipt hydration (`user_course_entitlements` + `mock_series_bundle_items`) with strict locked-payload isolation.
-  2. Reconnect & visibility reconciliation (`syncService.ts`, `mockTestsApi.ts`) without wiping `mock_active_attempt_*`.
+## 4. Next Target Brief: `v1.0.385.8.2.1` (Urgent Chatroom & Media UX Bridge; `v1.0.385.8.3` Saved for Later)
+- **Active Target (`v1.0.385.8.2.1` — Step `5K`):**
+  1. **Direct Inbox (`#/messages`) on `ProfilePage` & `SidePanel`:** Add a `Messages` `StyleAListRow` (with unread count pill) + optional header quick-icon in `ProfilePage.tsx` navigating to `ROUTES.MESSAGES` (`state: { returnTo: ROUTES.PROFILE.ROOT }`), plus `Messages` shortcut in `SidePanel.tsx`; honor `returnTo` in `ChatRooms.tsx` back button & `resolveHardwareBackTarget('/messages')` (`useHardwareBackButton.ts`).
+  2. **Multi-Photo Selection & Pre-Send Caption Composer (`ChatInputBar.tsx`, `AttachmentBottomSheet.tsx`):** Enable `multiple` (up to 10 photos) on Gallery picker + separate `capture="environment"` Camera input, build a pre-send multi-photo preview/caption sheet with WebP compression, upload progress, and `URL.revokeObjectURL` cleanup.
+  3. **WhatsApp-Grade `MediaLightbox` + Hardware-Back Overlay Lock (`MediaLightbox.tsx`, `ActiveChatRoom.tsx`, `useHardwareBackButton.ts`):** Pass room image gallery + active index to `MediaLightbox`; support left/right swipe & arrows across room media, pinch/double-tap/button zoom & drag-pan, swipe-down to close at `1x`, caption display, and wrap `MediaLightbox` + `AttachmentBottomSheet` + `NewChatModal` + `FloatingReactionPill` in `<NativeDialog>` / `role="dialog"` so Android HW back closes **only** the opened media/sheet without kicking out to `/messages`.
+  4. **Chatroom Audit Fixes & WhatsApp Parity:** Replace unmounted `react-hot-toast` in `ChatMessageItem.tsx` with `useNotificationStore`; remove `totalDuration` from `VoiceNotePlayer.tsx` `useEffect` deps; fix `ChatInputBar` `(!hasText || isUploading)` submit guard; compute real `unread_count` + `last_message_status` + `@username` search in `chatApi.ts`/`ChatRooms.tsx`; skip auto-scroll on incoming messages when scrolled up (badge `↓` FAB instead); group consecutive same-sender bubbles; safely linkify URLs; add `safe-area-inset-top/bottom` & `>=44x44px` controls across `ChatRooms`, `ChatTopBar`, `ChatInputBar`.
+- **Saved for Later (`v1.0.385.8.3` — Step `5L`, after `v1.0.385.8.2.1`):**
+  - Legacy header/dark-mode/`navigate(-1)` migration (`SupportPage`, `PostPage`, `ReelCommentsPage`, `MyReportsPage`), post-OAuth `Link Google Account` confirmation toast, and `e2e/mock-tests-smoke.spec.ts` Windows hydration stability, followed by `v1.0.386` (Gen 2 Step 6).
 
 ## 5. Mandatory Phase 4 Closeout Checklist (Next Session)
 1. Bump `package.json` & `android/app/build.gradle` (`versionCode` +1, `versionName`).
@@ -50,7 +50,7 @@
 
 ---
 
-## 6. Copy-Paste Starter Prompt for Next Session (`v1.0.385.8.3` — adjustable after discussion)
+## 6. Copy-Paste Starter Prompt for Next Session (`v1.0.385.8.2.1`)
 
 ```text
 Start a new MindFlow session under AGENTS.md, GEMINI.md, and .agents/skills/version-ritual/SKILL.md.
@@ -59,9 +59,13 @@ Read in strict Cold-Start order ONLY:
 2. docs/DECISIONS_MASTER.md
 3. docs/blueprint/v2.0_blueprint.md
 
-Execute Bridge Release v1.0.385.8.3 (Gen 2 Step 5K, ahead of v1.0.386) on branch feat/v1.0.385.8.3-apk-headers-link-ux-e2e (0 new deps; pause & confirm with user per CB#1/CB#3/CB#5 before >10 files, SQL/Edge Fn, or auth edits):
-(1) Remaining Legacy Header & Dark-Mode Audit: migrate SupportPage, PostPage, ReelCommentsPage, and MyReportsPage to DedicatedPageHeader + logical back (eliminating raw navigate(-1) per DEC-0002) with full Dark Mode & >=44px touch parity;
-(2) Google Account Linking Return-State & Security UX: surface a clear post-OAuth "Google Account Linked" confirmation toast when returning from supabase.auth.linkIdentity() and refresh user identities cleanly without manual reload;
-(3) Playwright E2E Stability & Auth/Profile Smoke Coverage: harden e2e/mock-tests-smoke.spec.ts cold Vite startup hydration so 2/2 existing specs pass reliably on Windows, and add a fast E2E check for SidePanel active-route highlighting and unverified soft-banner dismissal.
-Run System-2 Pre-Flight; verify with tsc --noEmit, full vitest (--pool=forks --maxWorkers=1), vite build, playwright (--workers=1), supabase_mcp.get_advisors, and Desktop/Mobile Chrome DevTools MCP, then complete all 7 Phase 4 closeout steps (keeping CURRENT_HANDOVER.md < 10 KB per DEC-0044), merge PR & sync main, and discuss the v1.0.386 starter prompt.
+Note: Keep v1.0.385.8.3 saved in blueprint/handover for later; execute Bridge Release v1.0.385.8.2.1 (WhatsApp-Parity Chatroom & Media UX) on branch feat/v1.0.385.8.2.1-chatroom-media-ux-inbox (0 new deps, 0 SQL/Edge Fn edits; pause & confirm per CB#1/CB#5 before >10 files or navigation/back edits):
+
+(1) Direct Inbox Entry on Profile & SidePanel: add a Messages row (with live unread count badge) on ProfilePage (and SidePanel shortcut) navigating directly to #/messages with state.returnTo, and update ChatRooms back arrow + resolveHardwareBackTarget('/messages') so Back returns to /profile when opened from Profile;
+(2) Multi-Photo Upload & Pre-Send Caption Composer: add multiple image selection (Gallery up to 10 photos) + separate Camera capture in ChatInputBar & AttachmentBottomSheet, build a pre-send multi-photo preview/caption sheet with WebP compression, progress, and ObjectURL cleanup;
+(3) WhatsApp-Grade MediaLightbox (Swipe + Zoom/Pan + HW Back Fix): pass room image gallery + active index from ActiveChatRoom to MediaLightbox; support left/right swipe & arrows across chat media, pinch-to-zoom / double-tap zoom / drag pan / +- controls, swipe-down to close at 1x, image caption display, and wrap MediaLightbox (plus AttachmentBottomSheet, NewChatModal, FloatingReactionPill) in NativeDialog / dismissTopmostOverlay so Android HW Back ONLY closes the overlay/media and keeps user inside ActiveChatRoom;
+(4) Chatroom & Inbox Audit Bug Fixes + WhatsApp Parity Polish: replace unmounted react-hot-toast in ChatMessageItem with useNotificationStore, fix VoiceNotePlayer useEffect totalDuration recreation loop, fix ChatInputBar (!hasText || isUploading) submit guard, add unread_count + real last_message_status + @username search in chatApi/ChatRooms, prevent incoming-message force-scroll when scrolled up (badge Scroll-to-Bottom FAB instead), group consecutive same-sender bubbles, linkify URLs safely, and add env(safe-area-inset-top/bottom) + >=44x44px touch targets across ChatRooms, ChatTopBar, and ChatInputBar;
+(5) Comprehensive Vitest Coverage: add tests for MediaLightbox swipe/zoom/HW-back dismissal, multi-photo selection & preview upload, ProfilePage Messages shortcut & returnTo back routing, VoiceNotePlayer stability, and ChatRooms unread/@username search.
+
+Run System-2 Pre-Flight; verify with tsc --noEmit, full vitest (--pool=forks --maxWorkers=1), vite build, playwright (--workers=1), supabase_mcp.get_advisors, and Desktop/Mobile Chrome DevTools MCP, then complete all 7 Phase 4 closeout steps (keeping CURRENT_HANDOVER.md < 10 KB per DEC-0044), merge PR & sync main, and output the v1.0.385.8.3 starter prompt.
 ```
