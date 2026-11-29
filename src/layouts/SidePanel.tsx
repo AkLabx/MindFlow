@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { useDebugStore } from '../stores/useDebugStore';
 import { PresenceAvatar } from '../components/ui/PresenceAvatar';
@@ -20,12 +20,16 @@ import {
   LogOut,
   ShoppingBag,
   ChevronRight,
+  MessageSquare,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth/context/AuthContext';
 import { NativeDialog } from '../components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '../utils/cn';
+import { ROUTES } from '../config/routes';
+import { chatCacheService } from '../features/community/services/chatCacheService';
+import { getTotalUnreadCount } from '../features/community/api/chatApi';
 
 interface SidePanelProps {
   isOpen: boolean;
@@ -39,6 +43,7 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
   const navigate = useNavigate();
   const location = useLocation();
   const isUnverifiedEmail = Boolean(user) && !hasVerifiedRealEmail(user, profile);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
 
   const isMenuItemActive = (path: string): boolean => {
     if (!path.startsWith('/')) return false;
@@ -46,8 +51,11 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
     if (path === '/dashboard') {
       return currentPath === '/dashboard' || currentPath === '/';
     }
-    if (path === '/community') {
-      return currentPath.startsWith('/community') || currentPath.startsWith('/messages');
+    if (path === ROUTES.COMMUNITY) {
+      return currentPath.startsWith(ROUTES.COMMUNITY);
+    }
+    if (path === ROUTES.MESSAGES) {
+      return currentPath.startsWith(ROUTES.MESSAGES);
     }
     return currentPath === path || currentPath.startsWith(`${path}/`);
   };
@@ -55,9 +63,20 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
     location.pathname === '/profile' || location.pathname.startsWith('/settings');
 
   useEffect(() => {
-    if (isOpen) {
-      useDebugStore.getState().logEvent('SidePanel rendered', { profileExists: !!profile });
-    }
+    if (!isOpen || !user) return;
+    useDebugStore.getState().logEvent('SidePanel rendered', { profileExists: !!profile });
+    let active = true;
+    chatCacheService
+      .getCachedRooms()
+      .then((cached) => {
+        if (active) {
+          setUnreadMessagesCount(getTotalUnreadCount(cached));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [isOpen, user, profile]);
 
   const handleNavigation = (path: string, tab?: string) => {
@@ -72,7 +91,15 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
       window.open('https://aklabx.github.io/MindFlow', '_self');
     } else {
       if (tab) onTabChange(tab);
-      navigate(path);
+      if (
+        path === ROUTES.MESSAGES &&
+        location.pathname &&
+        !location.pathname.startsWith(ROUTES.MESSAGES)
+      ) {
+        navigate(path, { state: { returnTo: location.pathname } });
+      } else {
+        navigate(path);
+      }
     }
   };
 
@@ -138,6 +165,15 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
       tab: 'purchased',
       colorClasses: 'text-emerald-600 dark:text-emerald-400',
       bgClasses: 'bg-emerald-50 dark:bg-emerald-900/25 group-hover:bg-emerald-100 dark:group-hover:bg-emerald-900/40',
+    },
+    {
+      icon: MessageSquare,
+      label: 'Messages',
+      path: ROUTES.MESSAGES,
+      tab: 'messages',
+      badgeCount: unreadMessagesCount,
+      colorClasses: 'text-indigo-600 dark:text-indigo-400',
+      bgClasses: 'bg-indigo-50 dark:bg-indigo-900/25 group-hover:bg-indigo-100 dark:group-hover:bg-indigo-900/40',
     },
     {
       icon: Users,
@@ -291,6 +327,17 @@ export const SidePanel: React.FC<SidePanelProps> = ({ isOpen, onClose, onTabChan
                 <span className={`flex-1 text-sm font-bold transition-colors truncate ${item.colorClasses}`}>
                   {item.label}
                 </span>
+                {typeof (item as { badgeCount?: number }).badgeCount === 'number' &&
+                  (item as { badgeCount?: number }).badgeCount! > 0 && (
+                    <span
+                      data-testid="sidepanel-messages-badge"
+                      className="min-w-[20px] h-5 px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center tabular-nums shrink-0"
+                    >
+                      {(item as { badgeCount: number }).badgeCount > 99
+                        ? '99+'
+                        : (item as { badgeCount: number }).badgeCount}
+                    </span>
+                  )}
                 {active && (
                   <span
                     className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0"

@@ -64,6 +64,9 @@ describe('resolveHardwareBackTarget (Phase 9 Hierarchical Back Navigation)', () 
   it('preserves Community, Reels, and Messaging parent hierarchy', () => {
     expect(resolveHardwareBackTarget('/messages/room-42')).toBe('/messages');
     expect(resolveHardwareBackTarget('/messages')).toBe('/dashboard');
+    expect(resolveHardwareBackTarget('/messages', { returnTo: '/profile' })).toBe('/profile');
+    expect(resolveHardwareBackTarget('/messages', { from: '/community' })).toBe('/community');
+    expect(resolveHardwareBackTarget('/messages', { returnTo: '//evil.com' })).toBe('/dashboard');
     expect(resolveHardwareBackTarget('/community/reels/abc/comments')).toBe('/community/reels');
     expect(resolveHardwareBackTarget('/community/reels')).toBe('/dashboard');
     expect(resolveHardwareBackTarget('/community/post/99')).toBe('/community');

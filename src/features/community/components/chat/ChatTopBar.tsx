@@ -47,21 +47,26 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
   };
 
   return (
-    <div className="flex items-center gap-2 px-3 py-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 sticky top-0 z-20 shadow-[0_1px_3px_rgba(0,0,0,0.04)] select-none">
-      {/* Back button + Avatar clickable group */}
-      <div className="flex items-center gap-1.5 rounded-full p-1 -ml-1 hover:bg-slate-100 dark:hover:bg-slate-800/80 active:scale-95 transition-all cursor-pointer">
-        <button
-          onClick={onBack}
-          aria-label="Go back to chats"
-          className="p-1 text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-        >
-          <ArrowLeft size={22} strokeWidth={2.2} />
-        </button>
+    <div className="flex items-center gap-1.5 px-2.5 pt-[max(0.625rem,env(safe-area-inset-top,0px))] pb-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 sticky top-0 z-20 shadow-[0_1px_3px_rgba(0,0,0,0.04)] select-none">
+      {/* Back button (44x44px) */}
+      <button
+        type="button"
+        data-testid="chat-top-bar-back"
+        onClick={onBack}
+        aria-label="Go back to chats"
+        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all shrink-0 cursor-pointer"
+      >
+        <ArrowLeft size={22} strokeWidth={2.2} />
+      </button>
 
-        <div
-          onClick={onViewProfile}
-          className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200/60 dark:border-slate-700 shadow-xs"
-        >
+      {/* Avatar + Name + Realtime Status (>=44px semantic button) */}
+      <button
+        type="button"
+        onClick={onViewProfile}
+        disabled={!onViewProfile}
+        className="flex-1 min-w-0 min-h-[44px] px-1.5 py-1 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.99] transition-all cursor-pointer"
+      >
+        <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200/60 dark:border-slate-700 shadow-xs">
           <PresenceAvatar
             userId={participant?.user_id || ''}
             avatarUrl={avatarUrl}
@@ -69,36 +74,35 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
             className="w-full h-full object-cover"
           />
         </div>
-      </div>
 
-      {/* Name and Realtime Status */}
-      <div
-        onClick={onViewProfile}
-        className="flex-1 min-w-0 px-1 cursor-pointer flex flex-col justify-center"
-      >
-        <div className="font-bold text-[15.5px] text-slate-900 dark:text-slate-100 truncate leading-tight tracking-tight">
-          {title}
+        <div className="flex-1 min-w-0 flex flex-col justify-center">
+          <div className="font-bold text-[15.5px] text-slate-900 dark:text-slate-100 truncate leading-tight tracking-tight">
+            {title}
+          </div>
+          <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
+            {isTyping ? (
+              <span className="text-indigo-600 dark:text-indigo-400 font-semibold animate-pulse">
+                typing...
+              </span>
+            ) : isOnline ? (
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                online
+              </span>
+            ) : (
+              <span>{formatLastSeen(participant?.last_seen)}</span>
+            )}
+          </div>
         </div>
-        <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate leading-tight mt-0.5">
-          {isTyping ? (
-            <span className="text-indigo-600 dark:text-indigo-400 font-semibold animate-pulse">typing...</span>
-          ) : isOnline ? (
-            <span className="text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              online
-            </span>
-          ) : (
-            <span>{formatLastSeen(participant?.last_seen)}</span>
-          )}
-        </div>
-      </div>
+      </button>
 
-      {/* Header Actions */}
+      {/* Header Actions (44x44px) */}
       <div className="flex items-center gap-0.5 shrink-0">
         <Menu as="div" className="relative">
           <Menu.Button
+            type="button"
             aria-label="More conversation options"
-            className="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all cursor-pointer"
           >
             <MoreVertical size={20} strokeWidth={2} />
           </Menu.Button>
@@ -117,8 +121,9 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
                 <Menu.Item>
                   {({ active }) => (
                     <button
+                      type="button"
                       onClick={onViewProfile}
-                      className={`w-full text-left px-4 py-2.5 text-sm font-medium transition-colors ${
+                      className={`w-full min-h-[44px] text-left px-4 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
                         active
                           ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
                           : 'text-slate-700 dark:text-slate-200'
@@ -133,8 +138,9 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
               <Menu.Item>
                 {({ active }) => (
                   <button
+                    type="button"
                     onClick={onToggleBlock}
-                    className={`w-full text-left px-4 py-2.5 text-sm font-medium flex items-center gap-2 transition-colors ${
+                    className={`w-full min-h-[44px] text-left px-4 py-2.5 text-sm font-medium flex items-center gap-2 transition-colors cursor-pointer ${
                       isBlockedByMe
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-rose-600 dark:text-rose-400'
@@ -156,8 +162,9 @@ export const ChatTopBar: React.FC<ChatTopBarProps> = ({
               <Menu.Item>
                 {({ active }) => (
                   <button
+                    type="button"
                     onClick={onOpenReport}
-                    className={`w-full text-left px-4 py-2.5 text-sm font-medium flex items-center gap-2 text-rose-600 dark:text-rose-400 transition-colors ${
+                    className={`w-full min-h-[44px] text-left px-4 py-2.5 text-sm font-medium flex items-center gap-2 text-rose-600 dark:text-rose-400 transition-colors cursor-pointer ${
                       active ? 'bg-rose-50 dark:bg-rose-950/30' : ''
                     }`}
                   >

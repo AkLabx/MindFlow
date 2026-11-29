@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react'
 import { Capacitor } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   LogOut,
   Settings2,
@@ -23,6 +24,7 @@ import {
   Crown,
   Sparkles,
   UserCheck,
+  MessageSquare,
 } from 'lucide-react';
 import { useDebugStore } from '../../../stores/useDebugStore';
 import { PresenceAvatar } from '../../../components/ui/PresenceAvatar';
@@ -52,6 +54,8 @@ import {
 import { useQuestionMetadata } from '@/features/quiz/hooks/useQuestionMetadata';
 import { triggerHaptic } from '@/lib/haptics';
 import { ROUTES } from '@/config/routes';
+import { fetchUserRooms, getTotalUnreadCount } from '@/features/community/api/chatApi';
+import { chatCacheService } from '@/features/community/services/chatCacheService';
 
 interface ProfilePageProps {
   onSignOut?: () => void;
@@ -286,6 +290,38 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
 
   const { stats: userStats, loading: statsLoading } = useProfileStats();
 
+  const [cachedUnreadMessages, setCachedUnreadMessages] = useState(0);
+  useEffect(() => {
+    if (!user?.id) {
+      setCachedUnreadMessages(0);
+      return;
+    }
+    let active = true;
+    chatCacheService
+      .getCachedRooms()
+      .then((cached) => {
+        if (active && cached.length > 0) {
+          setCachedUnreadMessages(getTotalUnreadCount(cached));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const { data: chatRooms } = useQuery({
+    queryKey: ['chat-rooms', user?.id],
+    queryFn: () => fetchUserRooms(user!.id),
+    enabled: Boolean(user?.id),
+    staleTime: 1000 * 30,
+  });
+
+  const unreadMessagesCount = useMemo(
+    () => (chatRooms ? getTotalUnreadCount(chatRooms) : cachedUnreadMessages),
+    [chatRooms, cachedUnreadMessages]
+  );
+
   const attemptedStudentIdSyncRef = useRef<string | null>(null);
   const refreshProfileRef = useRef(refreshProfile);
   refreshProfileRef.current = refreshProfile;
@@ -364,19 +400,45 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
           backLabel="Back to Dashboard"
           maxWidthClass="max-w-2xl"
           rightActions={
-            <button
-              type="button"
-              data-testid="profile-header-edit-btn"
-              onClick={() => {
-                triggerHaptic('light');
-                onNavigateToSettings();
-              }}
-              aria-label="Edit Profile"
-              className="min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all touch-manipulation cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Edit</span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="profile-header-messages-btn"
+                onClick={() => {
+                  triggerHaptic('light');
+                  navigate(ROUTES.MESSAGES, { state: { returnTo: ROUTES.PROFILE.ROOT } });
+                }}
+                aria-label={
+                  unreadMessagesCount > 0
+                    ? `Open Messages (${unreadMessagesCount} unread)`
+                    : 'Open Messages'
+                }
+                className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all touch-manipulation cursor-pointer"
+              >
+                <MessageSquare className="w-5 h-5" aria-hidden="true" />
+                {unreadMessagesCount > 0 && (
+                  <span
+                    data-testid="profile-header-messages-badge"
+                    className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center ring-2 ring-white dark:ring-slate-900 tabular-nums"
+                  >
+                    {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="profile-header-edit-btn"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onNavigateToSettings();
+                }}
+                aria-label="Edit Profile"
+                className="min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all touch-manipulation cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+            </div>
           }
         />
 
@@ -633,6 +695,26 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
               STUDY &amp; ACTIVITY
             </h3>
             <div className="bg-white dark:bg-slate-900 border-y border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80">
+              <StyleAListRow
+                testId="profile-messages-row"
+                icon={<MessageSquare className="w-4 h-4" />}
+                iconBgClass="bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400"
+                label="Messages"
+                subtitle="Direct chats & study discussions"
+                trailing={
+                  unreadMessagesCount > 0 ? (
+                    <span
+                      data-testid="profile-messages-unread-badge"
+                      className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-indigo-600 text-white text-[11px] font-extrabold inline-flex items-center justify-center tabular-nums"
+                    >
+                      {unreadMessagesCount > 99 ? '99+' : unreadMessagesCount}
+                    </span>
+                  ) : undefined
+                }
+                onClick={() =>
+                  navigate(ROUTES.MESSAGES, { state: { returnTo: ROUTES.PROFILE.ROOT } })
+                }
+              />
               <StyleAListRow
                 testId="profile-target-exam-row"
                 icon={<Target className="w-4 h-4" />}

@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.1] - 29 November 2026, 08:01 PM IST
+
+**Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.2.1` (`Step 5K`) delivering direct `#/messages` inbox entry with live unread badges on `ProfilePage` & `SidePanel` (preserving `returnTo` round-trip back navigation), multi-photo upload (`<=10` Gallery photos + Camera capture) with a pre-send caption composer and `URL.revokeObjectURL` cleanup, a WhatsApp-grade swipe/zoom `MediaLightbox` + `<NativeDialog>` Android Hardware Back lock across all chat overlays, and 8 audited chatroom/inbox fixes (`useNotificationStore` copy toast, `VoiceNotePlayer` audio stability, `ChatInputBar` submit guard, real `unread_count` + receipt ticks + `@username` search, smart non-yanking scroll with badged `↓` FAB, consecutive bubble grouping, safe URL linkification, and safe-area / `>=44x44px` controls).
+
+### ✨ Features Added
+- **Direct Inbox (`#/messages`) Entry & `returnTo` Back Navigation:** Added `Messages` `StyleAListRow` and `44x44px` header `Messages` icon button (with live unread count badges) in `ProfilePage.tsx`, added a `Messages` shortcut (with cached unread badge) in `SidePanel.tsx`, and preserved validated `returnTo` / `inboxReturnTo` across `#/profile` $\leftrightarrow$ `#/messages` $\leftrightarrow$ `#/messages/:roomId` in `ChatRooms.tsx`, `ActiveChatRoom.tsx`, `NewChatModal.tsx`, and `useHardwareBackButton.ts`.
+- **Multi-Photo Upload & Pre-Send Caption Composer:** Added `multiple` (up to `10` photos) Gallery selection + dedicated `capture="environment"` Camera input in `ChatInputBar.tsx` & `AttachmentBottomSheet.tsx`, built `MultiPhotoComposerSheet.tsx` (`<NativeDialog variant="fullscreen">`) with thumbnail strip, add/remove controls, per-photo captions, WebP compression, upload progress, and `URL.revokeObjectURL()` ref cleanup.
+- **WhatsApp-Grade `MediaLightbox` & Top-Layer Overlay Lock:** Upgraded `MediaLightbox.tsx` with room gallery left/right swipe & prev/next arrows, `"X of Y"` counter, bottom thumbnail strip, double-tap/pinch/button zoom (`1x`–`4x`) + drag pan, swipe-down close at `1x`, caption display, and mime-aware download; wrapped `MediaLightbox`, `AttachmentBottomSheet`, `NewChatModal`, and `FloatingReactionPill` in `<NativeDialog>` so Android HW Back closes only the active overlay.
+
+### 🐛 Bug Fixes & UX Polish
+- Replaced unmounted `react-hot-toast` in `ChatMessageItem.tsx` with `useNotificationStore`, added consecutive bubble grouping + safe `https://` URL linkification, and removed `totalDuration` from `VoiceNotePlayer.tsx` `useEffect` deps.
+- Fixed inverted `ChatInputBar` `(!hasText || isUploading)` submit guard, computed real `unread_count` + `last_message_status` + `📷 Caption` snippets in `chatApi.ts`, added `@username` search + semantic `<button type="button">` rows in `ChatRooms.tsx`, prevented forced bottom scroll when scrolled up in `ActiveChatRoom.tsx` (badging the `↓` FAB), and enforced `env(safe-area-inset-top/bottom)` + `>=44x44px` controls across chat screens.
+
+### 🔒 Security & Verification
+- **Zero-DDL Release (`0` SQL/Edge Function changes, `0` new deps):** Verified `tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`55/55` files, `402/402` tests), `vite build` (`5,515` modules, `217` PWA entries), `playwright test --workers=1` (`2/2` passed), `supabase_mcp.get_advisors` (`0` errors), and Desktop/Mobile Chrome DevTools MCP (`0px` overflow, `0` `<44px` targets, `0` console errors).
+- **Impacted Scope:** `src/features/auth/components/ProfilePage.tsx`, `src/layouts/SidePanel.tsx`, `src/hooks/useHardwareBackButton.ts`, `src/features/community/`.
+
+---
+
 ## [v1.0.385.8.2] - 29 November 2026, 11:50 AM IST
 
 **Executive Summary:** Shipped Gen 2 Bridge Release `v1.0.385.8.2` (`Step 5J`) adding progressive Email OTP verification gates across Community & Chat write actions, 1-tap `Link Google Account` inside `SettingsPage` Security Settings, a session-dismissible unverified-account soft banner on `DashboardPage` & `ProfilePage`, synthetic-email privacy scrubbing in `DeleteAccountPage` & `PublicDeletionRequest`, native Android APK overscroll prevention + active-tab scroll-to-top + gesture-bar clearance, `SidePanel` active-route highlighting & pending-verification badge, Vite CSS minifier warning elimination, and expanded Auth/Profile Vitest coverage (`392/392` passing).

@@ -1,5 +1,5 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../../auth/context/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,9 +23,10 @@ import { useSocialRealtime } from '../hooks/useSocialRealtime';
 import { usePresenceStore } from '../../../stores/usePresenceStore';
 import { ChatTopBar } from '../components/chat/ChatTopBar';
 import { ChatWallpaper } from '../components/chat/ChatWallpaper';
-import { ChatInputBar } from '../components/chat/ChatInputBar';
+import { ChatInputBar, BatchMediaUploadItem } from '../components/chat/ChatInputBar';
 import { ChatMessageItem } from './ChatMessageItem';
-import { MediaLightbox } from '../components/chat/MediaLightbox';
+import { MediaLightbox, MediaLightboxItem } from '../components/chat/MediaLightbox';
+import { formatMessageTime } from '../utils/chatTheme';
 import { ReportModal } from '../components/reports/ReportModal';
 import { BlockUserPromptModal } from '../components/reports/BlockUserPromptModal';
 import { checkBlockStatus, blockUser, unblockUser } from '../api/communityApi';
@@ -37,24 +38,31 @@ import { VerifyIdentityModal, useVerificationGate } from '../../auth/components/
 export const ActiveChatRoom: React.FC = () => {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, profile } = useAuth();
   const verificationGate = useVerificationGate(user, profile);
   const queryClient = useQueryClient();
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const { showToast } = useNotification();
 
+  const inboxReturnCandidate = (location.state as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
+  const inboxReturnTo =
+    typeof inboxReturnCandidate === 'string' &&
+    inboxReturnCandidate.startsWith('/') &&
+    !inboxReturnCandidate.startsWith('//')
+      ? inboxReturnCandidate
+      : null;
+
   // Modals & Media State
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isBlockPromptOpen, setIsBlockPromptOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
-  const [lightboxMedia, setLightboxMedia] = useState<{
-    url: string;
-    senderName?: string;
-    timestamp?: string;
-  } | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [pendingUnreadCount, setPendingUnreadCount] = useState(0);
+  const isAtBottomRef = useRef(true);
 
   // Dynamic visual viewport accommodation for mobile software keyboard
   useEffect(() => {
@@ -150,6 +158,14 @@ export const ActiveChatRoom: React.FC = () => {
         if (!old) return old;
         return old.map((m) => (ids.includes(m.id) ? { ...m, status: 'read' } : m));
       });
+
+      // Clear room unread count immediately in Inbox & Profile query/IDB caches
+      queryClient.setQueryData<ChatRoom[]>(['chat-rooms', user.id], (oldRooms) => {
+        if (!oldRooms) return oldRooms;
+        const updated = oldRooms.map((r) => (r.id === room.id ? { ...r, unread_count: 0 } : r));
+        chatCacheService.saveCachedRooms(updated).catch(() => {});
+        return updated;
+      });
     }
   }, [messages, user, room.id, broadcastReceipt, queryClient]);
 
@@ -189,14 +205,18 @@ export const ActiveChatRoom: React.FC = () => {
               // Save to IndexedDB
               chatCacheService.upsertCachedMessage(incoming);
 
-              // Scroll to bottom
-              setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({
-                  index: 'LAST',
-                  align: 'end',
-                  behavior: 'smooth',
-                });
-              }, 100);
+              // Only auto-scroll when user is already at the bottom; otherwise badge the Scroll-to-Bottom FAB
+              if (isAtBottomRef.current) {
+                setTimeout(() => {
+                  virtuosoRef.current?.scrollToIndex({
+                    index: 'LAST',
+                    align: 'end',
+                    behavior: 'smooth',
+                  });
+                }, 100);
+              } else {
+                setPendingUnreadCount((prev) => prev + 1);
+              }
             }
           } else if (payload.eventType === 'UPDATE') {
             const updatedMsg = payload.new as ChatMessage;
@@ -276,11 +296,11 @@ export const ActiveChatRoom: React.FC = () => {
     },
   });
 
-  // Media Upload Handlers with Filename & Size Metadata
+  // Media Upload Handlers with Filename, Size & Optional Caption Metadata
   const handleUploadMedia = async (
     fileOrBlob: File | Blob,
     type: 'image' | 'file',
-    metadata?: { name?: string; size?: number }
+    metadata?: { name?: string; size?: number; caption?: string }
   ) => {
     if (!user) return;
     verificationGate.requireVerified(async () => {
@@ -289,10 +309,11 @@ export const ActiveChatRoom: React.FC = () => {
         const ext = type === 'image' ? 'webp' : undefined;
         const publicUrl = await uploadChatMedia(fileOrBlob, user.id, ext);
 
-        sendMutation.mutate({
+        await sendMutation.mutateAsync({
           room_id: room.id,
           sender_id: user.id,
-          text_content: type === 'image' ? '' : metadata?.name || 'Sent an attachment',
+          text_content:
+            type === 'image' ? metadata?.caption || '' : metadata?.name || 'Sent an attachment',
           media_url: publicUrl,
           media_type: type,
           file_name: metadata?.name || (fileOrBlob instanceof File ? fileOrBlob.name : null),
@@ -309,6 +330,60 @@ export const ActiveChatRoom: React.FC = () => {
       title: 'Verify Email to Chat',
       reason: 'Link and verify a real email address with a 6-digit code before sending chat messages or attachments.',
     });
+  };
+
+  // Multi-Photo Batch Upload with Single Verification Gate & Progress Callback
+  const handleUploadMediaBatch = async (
+    items: BatchMediaUploadItem[],
+    onProgress?: (completed: number, total: number) => void
+  ): Promise<boolean> => {
+    if (!user || items.length === 0) return false;
+
+    let didStartVerified = false;
+    await new Promise<void>((resolve) => {
+      didStartVerified = verificationGate.requireVerified(
+        async () => {
+          try {
+            setIsUploading(true);
+            for (let i = 0; i < items.length; i += 1) {
+              const item = items[i];
+              const publicUrl = await uploadChatMedia(item.file, user.id, 'webp');
+              await sendMutation.mutateAsync({
+                room_id: room.id,
+                sender_id: user.id,
+                text_content: item.caption || '',
+                media_url: publicUrl,
+                media_type: 'image',
+                file_name: item.name || (item.file instanceof File ? item.file.name : null),
+                file_size: item.size || (item.file instanceof File ? item.file.size : null),
+                reply_to_id: i === 0 ? replyingTo?.id : undefined,
+              });
+              onProgress?.(i + 1, items.length);
+            }
+          } catch (err) {
+            console.error('Failed to upload photo batch:', err);
+            showToast({
+              title: 'Upload Error',
+              message: 'One or more photos failed to upload.',
+              variant: 'error',
+            });
+          } finally {
+            setIsUploading(false);
+            resolve();
+          }
+        },
+        {
+          title: 'Verify Email to Chat',
+          reason:
+            'Link and verify a real email address with a 6-digit code before sending photos in chat.',
+        }
+      );
+      if (!didStartVerified) {
+        resolve();
+      }
+    });
+
+    return didStartVerified;
   };
 
   // Voice Note Upload Handler
@@ -457,6 +532,30 @@ export const ActiveChatRoom: React.FC = () => {
     [messages]
   );
 
+  const roomImages = useMemo<MediaLightboxItem[]>(() => {
+    if (!messages) return [];
+    return messages
+      .filter((m) => !m.deleted_at && m.media_type === 'image' && Boolean(m.media_url))
+      .map((m) => ({
+        id: m.id,
+        url: m.media_url!,
+        senderName: m.sender_id === user?.id ? 'You' : otherParticipant?.full_name || 'User',
+        timestamp: formatMessageTime(m.created_at),
+        caption: m.text_content || null,
+        fileName: m.file_name || null,
+      }));
+  }, [messages, user?.id, otherParticipant?.full_name]);
+
+  const handleOpenMedia = useCallback(
+    (url: string, _senderName?: string, _timestamp?: string, messageId?: string) => {
+      const idx = roomImages.findIndex((item) =>
+        messageId ? item.id === messageId : item.url === url
+      );
+      setLightboxIndex(idx >= 0 ? idx : 0);
+    },
+    [roomImages]
+  );
+
   return (
     <div
       style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
@@ -467,7 +566,12 @@ export const ActiveChatRoom: React.FC = () => {
 
       {/* MindFlow Elevated Glass Top Bar */}
       <ChatTopBar
-        onBack={() => navigate('/messages')}
+        onBack={() =>
+          navigate(
+            '/messages',
+            inboxReturnTo ? { state: { returnTo: inboxReturnTo } } : undefined
+          )
+        }
         participant={otherParticipant}
         isOnline={isOnline}
         isTyping={isOtherUserTyping}
@@ -495,10 +599,16 @@ export const ActiveChatRoom: React.FC = () => {
           <Virtuoso
             ref={virtuosoRef}
             style={{ height: '100%' }}
-            followOutput="smooth"
+            followOutput={(isAtBottom) => (isAtBottom ? 'smooth' : false)}
             data={messages || []}
             initialTopMostItemIndex={Math.max(0, (messages?.length || 1) - 1)}
-            atBottomStateChange={(atBottom) => setShowScrollToBottom(!atBottom)}
+            atBottomStateChange={(atBottom) => {
+              isAtBottomRef.current = atBottom;
+              setShowScrollToBottom(!atBottom);
+              if (atBottom) {
+                setPendingUnreadCount(0);
+              }
+            }}
             itemContent={(index, msg) => {
               const prevMsg = index > 0 ? messages?.[index - 1] : null;
               let showTimeSeparator = false;
@@ -517,6 +627,19 @@ export const ActiveChatRoom: React.FC = () => {
                 }
               }
 
+              const isGroupedWithPrev = Boolean(
+                prevMsg &&
+                  !showTimeSeparator &&
+                  !prevMsg.deleted_at &&
+                  !msg.deleted_at &&
+                  prevMsg.sender_id === msg.sender_id &&
+                  msg.created_at &&
+                  prevMsg.created_at &&
+                  Math.abs(
+                    new Date(msg.created_at).getTime() - new Date(prevMsg.created_at).getTime()
+                  ) <= 120_000
+              );
+
               const isMine = msg.sender_id === user?.id;
 
               return (
@@ -525,12 +648,12 @@ export const ActiveChatRoom: React.FC = () => {
                   msg={msg}
                   isMine={isMine}
                   showTimeSeparator={showTimeSeparator}
+                  isGroupedWithPrev={isGroupedWithPrev}
+                  showTail={!isGroupedWithPrev}
                   otherParticipantAvatar={getCanonicalAvatarUrl(otherParticipant, null)}
                   otherParticipantName={otherParticipant?.full_name || 'User'}
                   onReply={(targetMsg) => setReplyingTo(targetMsg)}
-                  onOpenMedia={(url, name, time) =>
-                    setLightboxMedia({ url, senderName: name, timestamp: time })
-                  }
+                  onOpenMedia={handleOpenMedia}
                   onReact={handleToggleReaction}
                   onDelete={handleDeleteMessage}
                   onScrollToMessage={handleScrollToMessage}
@@ -541,19 +664,36 @@ export const ActiveChatRoom: React.FC = () => {
         )}
       </div>
 
-      {/* Floating Scroll to Bottom Button */}
+      {/* Floating Scroll to Bottom Button (with Live Unread Pill) */}
       <AnimatePresence>
         {showScrollToBottom && (
           <motion.button
+            type="button"
+            data-testid="chat-scroll-to-bottom-btn"
             initial={{ opacity: 0, scale: 0.8, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.8, y: 10 }}
-            onClick={() => scrollToBottom('smooth')}
-            className="absolute right-4 bottom-20 z-30 w-10 h-10 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/90 dark:border-slate-800 shadow-xl active:scale-90 transition-all flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800"
-            aria-label="Scroll to latest messages"
+            onClick={() => {
+              setPendingUnreadCount(0);
+              scrollToBottom('smooth');
+            }}
+            className="absolute right-4 bottom-24 z-30 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/90 dark:border-slate-800 shadow-xl active:scale-90 transition-all flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label={
+              pendingUnreadCount > 0
+                ? `Scroll to ${pendingUnreadCount} new messages`
+                : 'Scroll to latest messages'
+            }
             title="Scroll to latest messages"
           >
             <ArrowDown size={19} strokeWidth={2.4} />
+            {pendingUnreadCount > 0 && (
+              <span
+                data-testid="chat-scroll-unread-badge"
+                className="absolute -top-2 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm tabular-nums"
+              >
+                {pendingUnreadCount > 99 ? '99+' : pendingUnreadCount}
+              </span>
+            )}
           </motion.button>
         )}
       </AnimatePresence>
@@ -578,6 +718,7 @@ export const ActiveChatRoom: React.FC = () => {
         }}
         onSendVoice={handleSendVoice}
         onUploadMedia={handleUploadMedia}
+        onUploadMediaBatch={handleUploadMediaBatch}
         onTyping={(isTyping) => sendTypingStatus(isTyping)}
         isUploading={isUploading}
         replyingTo={
@@ -596,13 +737,12 @@ export const ActiveChatRoom: React.FC = () => {
         onUnblock={() => unblockMutation.mutate()}
       />
 
-      {/* Full-Screen Zoomable Media Lightbox */}
+      {/* Full-Screen Zoomable Gallery Media Lightbox */}
       <MediaLightbox
-        isOpen={Boolean(lightboxMedia)}
-        onClose={() => setLightboxMedia(null)}
-        mediaUrl={lightboxMedia?.url || null}
-        senderName={lightboxMedia?.senderName}
-        timestamp={lightboxMedia?.timestamp}
+        isOpen={lightboxIndex !== null && roomImages.length > 0}
+        onClose={() => setLightboxIndex(null)}
+        items={roomImages}
+        initialIndex={lightboxIndex ?? 0}
       />
 
       {/* Modals */}
