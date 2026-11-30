@@ -19,10 +19,19 @@ self.addEventListener('push', (event) => {
   }
 
   const title = data.title || 'MindFlow';
+  const scopeUrl = new URL(self.registration?.scope || '/', self.location.origin);
+  const resolvedIcon = data.icon
+    ? new URL(String(data.icon).replace(/^\/+/, ''), scopeUrl).href
+    : new URL('mindflow-logo-192x192.png', scopeUrl).href;
+  const resolvedBadge = data.badge
+    ? new URL(String(data.badge).replace(/^\/+/, ''), scopeUrl).href
+    : new URL('mindflow-icon.svg', scopeUrl).href;
+
   const options = {
     body: data.body || 'New activity in MindFlow',
-    icon: data.icon || 'mindflow-logo-120x120.png',
-    badge: data.badge || 'mindflow-icon.svg',
+    icon: resolvedIcon,
+    badge: resolvedBadge,
+    vibrate: [120, 60, 120],
     tag: data.tag || 'mindflow-general',
     renotify: Boolean(data.tag),
     data: data.data || { route: data.url || '/messages' },
@@ -49,7 +58,7 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if ('focus' in client) {
           await client.focus();
-          client.postMessage({ type: 'MINDFLOW_NAVIGATE', route: rawRoute });
+          client.postMessage({ type: 'MINDFLOW_NAVIGATE', url: rawRoute, route: rawRoute });
           return;
         }
       }

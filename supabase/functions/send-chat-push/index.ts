@@ -124,17 +124,22 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!token) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401,
+      });
+    }
 
-    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
     const {
       data: { user: caller },
       error: authErr,
-    } = await supabaseUser.auth.getUser();
+    } = await supabaseAdmin.auth.getUser(token);
 
     if (authErr || !caller) {
       return new Response(JSON.stringify({ error: "Invalid session" }), {
@@ -151,8 +156,6 @@ Deno.serve(async (req: Request) => {
         status: 400,
       });
     }
-
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
     // Atomic single-dispatch claim scoped strictly to caller's own message
     const { data: claimedMsg } = await supabaseAdmin
@@ -293,11 +296,15 @@ Deno.serve(async (req: Request) => {
                       },
                       android: {
                         priority: "HIGH",
+                        ttl: "2419200s",
                         collapse_key: `chat-${claimedMsg.room_id}`,
                         notification: {
                           channel_id: "mindflow_chat_messages",
                           tag: `chat-${claimedMsg.room_id}`,
                           sound: "default",
+                          default_sound: true,
+                          default_vibrate_timings: true,
+                          notification_priority: "PRIORITY_MAX",
                         },
                       },
                     },
@@ -306,9 +313,13 @@ Deno.serve(async (req: Request) => {
 
                 if (res.ok) {
                   fcmSent += 1;
-                } else if (res.status === 404 || res.status === 400) {
+                } else {
                   const errText = await res.text().catch(() => "");
-                  if (errText.includes("UNREGISTERED") || errText.includes("INVALID_ARGUMENT")) {
+                  console.warn("[send-chat-push] FCM send warning:", res.status, errText);
+                  if (
+                    (res.status === 404 || res.status === 400) &&
+                    (errText.includes("UNREGISTERED") || errText.includes("INVALID_ARGUMENT"))
+                  ) {
                     await supabaseAdmin
                       .from("device_push_tokens")
                       .update({ revoked_at: new Date().toISOString() })
@@ -342,7 +353,7 @@ Deno.serve(async (req: Request) => {
             const payload = JSON.stringify({
               title,
               body: msgBody,
-              icon: "mindflow-logo-120x120.png",
+              icon: "mindflow-logo-192x192.png",
               badge: "mindflow-icon.svg",
               tag: `chat-${claimedMsg.room_id}`,
               data: {
@@ -358,6 +369,11 @@ Deno.serve(async (req: Request) => {
               );
               webSent += 1;
             } catch (pushErr: any) {
+              console.warn(
+                "[send-chat-push] Web Push send warning:",
+                pushErr?.statusCode,
+                pushErr?.message
+              );
               if (pushErr?.statusCode === 404 || pushErr?.statusCode === 410) {
                 await supabaseAdmin.from("push_subscriptions").delete().eq("id", sub.id);
               }
@@ -367,10 +383,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    return new Response(JSON.stringify({ sent: fcmSent + webSent, fcmSent, webSent }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 200,
-    });
+    return new Response(
+      JSON.stringify({
+        sent: fcmSent + webSent,
+        fcmSent,
+        webSent,
+        fcmConfigured: Boolean(saRaw),
+        webConfigured: Boolean(vapidPublicKey && vapidPrivateKey),
+      }),
+      {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 200,
+      }
+    );
   } catch (error: any) {
     console.error("[send-chat-push] Internal Error:", error);
     return new Response(JSON.stringify({ error: error?.message || "Internal error" }), {

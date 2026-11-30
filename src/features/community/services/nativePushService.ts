@@ -18,7 +18,22 @@ export const DEFAULT_CHAT_PRIVACY: ChatPrivacySettings = {
 };
 
 const ACTIVE_PUSH_TOKEN_KEY = 'mindflow_active_native_push_token';
+const ACTIVE_PUSH_USER_KEY = 'mindflow_active_native_push_user';
 let nativeListenersRegistered = false;
+let currentPushUserId: string | null = null;
+
+async function syncDevicePushTokenToServer(userId: string, tokenValue: string): Promise<void> {
+  if (!userId || !tokenValue) return;
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(ACTIVE_PUSH_TOKEN_KEY, tokenValue);
+    localStorage.setItem(ACTIVE_PUSH_USER_KEY, userId);
+  }
+  await supabase.rpc(DB_RPCS.REGISTER_DEVICE_PUSH_TOKEN, {
+    p_platform: Capacitor.getPlatform() === 'ios' ? 'ios' : 'android',
+    p_token: tokenValue,
+    p_device_label: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 64) : 'android',
+  });
+}
 
 function navigateToChatRoute(rawRoute?: string) {
   if (typeof window === 'undefined' || !rawRoute) return;
@@ -27,8 +42,21 @@ function navigateToChatRoute(rawRoute?: string) {
   window.location.hash = `#${cleanRoute}`;
 }
 
+export async function getNativePushPermissionState(): Promise<'granted' | 'prompt' | 'denied' | 'unsupported'> {
+  if (!Capacitor.isNativePlatform()) return 'unsupported';
+  try {
+    const status = await PushNotifications.checkPermissions();
+    if (status.receive === 'granted') return 'granted';
+    if (status.receive === 'denied') return 'denied';
+    return 'prompt';
+  } catch {
+    return 'prompt';
+  }
+}
+
 export async function registerNativeChatPush(userId: string): Promise<boolean> {
   if (!userId || !Capacitor.isNativePlatform()) return false;
+  currentPushUserId = userId;
 
   try {
     try {
@@ -46,7 +74,7 @@ export async function registerNativeChatPush(userId: string): Promise<boolean> {
     }
 
     let permStatus = await PushNotifications.checkPermissions();
-    if (permStatus.receive === 'prompt') {
+    if (permStatus.receive === 'prompt' || permStatus.receive === 'prompt-with-rationale') {
       permStatus = await PushNotifications.requestPermissions();
     }
     if (permStatus.receive !== 'granted') {
@@ -57,16 +85,10 @@ export async function registerNativeChatPush(userId: string): Promise<boolean> {
       nativeListenersRegistered = true;
 
       await PushNotifications.addListener('registration', async (token) => {
-        if (!token?.value) return;
+        const targetUid = currentPushUserId;
+        if (!token?.value || !targetUid) return;
         try {
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(ACTIVE_PUSH_TOKEN_KEY, token.value);
-          }
-          await supabase.rpc(DB_RPCS.REGISTER_DEVICE_PUSH_TOKEN, {
-            p_platform: Capacitor.getPlatform() === 'ios' ? 'ios' : 'android',
-            p_token: token.value,
-            p_device_label: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 64) : 'android',
-          });
+          await syncDevicePushTokenToServer(targetUid, token.value);
         } catch (err) {
           console.warn('[NativePush] Failed registering device token:', err);
         }
@@ -88,6 +110,15 @@ export async function registerNativeChatPush(userId: string): Promise<boolean> {
       });
     }
 
+    // Re-sync cached token if this userId has not synced it yet
+    if (typeof localStorage !== 'undefined') {
+      const cachedToken = localStorage.getItem(ACTIVE_PUSH_TOKEN_KEY);
+      const cachedUid = localStorage.getItem(ACTIVE_PUSH_USER_KEY);
+      if (cachedToken && cachedUid !== userId) {
+        await syncDevicePushTokenToServer(userId, cachedToken).catch(() => {});
+      }
+    }
+
     await PushNotifications.register();
     return true;
   } catch (err) {
@@ -103,7 +134,9 @@ export async function revokeNativeChatPushToken(): Promise<void> {
     if (token) {
       await supabase.rpc(DB_RPCS.REVOKE_DEVICE_PUSH_TOKEN, { p_token: token });
       localStorage.removeItem(ACTIVE_PUSH_TOKEN_KEY);
+      localStorage.removeItem(ACTIVE_PUSH_USER_KEY);
     }
+    currentPushUserId = null;
   } catch {
     // Best-effort cleanup on sign out
   }

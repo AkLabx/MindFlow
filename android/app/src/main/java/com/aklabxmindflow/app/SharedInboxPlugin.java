@@ -92,6 +92,12 @@ public class SharedInboxPlugin extends Plugin {
         }
 
         String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (sharedText == null) {
+            CharSequence subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
+            if (subject != null) {
+                sharedText = subject.toString();
+            }
+        }
         if (sharedText == null && intent.getClipData() != null && intent.getClipData().getItemCount() > 0) {
             CharSequence seq = intent.getClipData().getItemAt(0).getText();
             if (seq != null) {

@@ -15,6 +15,7 @@ import {
   Plus,
   Users,
   Pin,
+  Bell,
   BellOff,
   Archive,
   ArchiveRestore,
@@ -23,6 +24,9 @@ import {
   Star,
   Shield,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { usePushNotifications } from '../../notifications/hooks/usePushNotifications';
+import { getNativePushPermissionState } from '../services/nativePushService';
 import { Menu, Transition } from '@headlessui/react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ChatListSkeleton } from '../components/ChatListSkeleton';
@@ -39,7 +43,13 @@ import { useNotification } from '../../../hooks/useNotification';
 type InboxFilterTab = 'all' | 'unread' | 'media' | 'archived';
 
 const hasChatApiExport = (name: string): boolean => Object.keys(chatApi).includes(name);
-const useSafeInboxRealtimeSync: (userId?: string) => void =
+type InboxRealtimeHookResult =
+  | { typingByRoom?: Record<string, 'typing' | 'recording'> }
+  | void;
+const useSafeInboxRealtimeSync: (
+  userId?: string,
+  roomIds?: string[]
+) => InboxRealtimeHookResult =
   Object.keys(socialRealtime).includes('useInboxRealtimeSync') &&
   typeof socialRealtime.useInboxRealtimeSync === 'function'
     ? socialRealtime.useInboxRealtimeSync
@@ -71,6 +81,67 @@ export const ChatRooms: React.FC = () => {
   const [isStarredOpen, setIsStarredOpen] = useState(false);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [pendingOutboxRoomIds, setPendingOutboxRoomIds] = useState<Set<string>>(() => new Set());
+  const { isSupported: isPushSupported, isSubscribed: isWebPushSubscribed, subscribe: subscribeWebPush } =
+    usePushNotifications();
+  const [showPushOptInBanner, setShowPushOptInBanner] = useState(false);
+  const [isEnablingPush, setIsEnablingPush] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const dismissedKey = 'mindflow_chat_push_banner_dismissed';
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(dismissedKey) === '1') {
+        return;
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      getNativePushPermissionState()
+        .then((state) => {
+          if (active && state === 'prompt') {
+            setShowPushOptInBanner(true);
+          }
+        })
+        .catch(() => {});
+    } else if (
+      isPushSupported &&
+      !isWebPushSubscribed &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'default'
+    ) {
+      setShowPushOptInBanner(true);
+    } else {
+      setShowPushOptInBanner(false);
+    }
+    return () => {
+      active = false;
+    };
+  }, [isPushSupported, isWebPushSubscribed]);
+
+  const handleEnablePushFromInbox = async () => {
+    setIsEnablingPush(true);
+    try {
+      const ok = await subscribeWebPush();
+      if (ok) {
+        setShowPushOptInBanner(false);
+        showToast({
+          title: 'Notifications Enabled',
+          message: 'You will receive alerts when new messages arrive.',
+          variant: 'success',
+        });
+      } else {
+        showToast({
+          title: 'Notifications Blocked',
+          message: 'Allow notifications in your browser or phone settings to receive message alerts.',
+          variant: 'info',
+        });
+      }
+    } finally {
+      setIsEnablingPush(false);
+    }
+  };
 
   const returnToPath = resolveSafeReturnPath(location.state);
   const backLabel =
@@ -95,11 +166,22 @@ export const ChatRooms: React.FC = () => {
     queryKey: ['chat-rooms', user?.id],
     queryFn: () => chatApi.fetchUserRooms(user!.id),
     enabled: !!user,
-    staleTime: 1000 * 30,
+    staleTime: 1000 * 10,
+    refetchOnWindowFocus: true,
+    refetchOnMount: 'always',
   });
 
-  // Realtime inbox invalidation on incoming participant messages
-  useSafeInboxRealtimeSync(user?.id);
+  const roomIds = useMemo(
+    () => (rooms || []).map((r) => r.id).filter(Boolean),
+    [rooms]
+  );
+
+  // Realtime inbox patching, participant changes & live typing/recording status
+  const inboxRealtimeState = useSafeInboxRealtimeSync(user?.id, roomIds);
+  const typingByRoom =
+    inboxRealtimeState && typeof inboxRealtimeState === 'object'
+      ? inboxRealtimeState.typingByRoom || {}
+      : {};
 
   // Inspect offline outbox queue so rooms with pending queued messages display a visual indicator
   useEffect(() => {
@@ -387,6 +469,53 @@ export const ChatRooms: React.FC = () => {
 
         {/* Conversations List */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60 bg-white dark:bg-slate-900 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
+          {showPushOptInBanner && (
+            <div
+              data-testid="chat-push-optin-banner"
+              className="px-3.5 py-2.5 bg-indigo-50/95 dark:bg-indigo-950/60 border-b border-indigo-200/70 dark:border-indigo-900/60 flex items-center justify-between gap-2.5"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                  <Bell size={17} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Turn on message notifications
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    Get instant alerts even when MindFlow is closed
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="chat-push-enable-btn"
+                  disabled={isEnablingPush}
+                  onClick={handleEnablePushFromInbox}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {isEnablingPush ? 'Enabling...' : 'Enable'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-push-dismiss-btn"
+                  onClick={() => {
+                    setShowPushOptInBanner(false);
+                    try {
+                      sessionStorage.setItem('mindflow_chat_push_banner_dismissed', '1');
+                    } catch {
+                      // Ignore
+                    }
+                  }}
+                  aria-label="Dismiss notification prompt"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-slate-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 active:scale-95 transition-all cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+          )}
           {filteredRooms?.map((room) => {
             const otherParticipant = room.participants?.find((p) => p.user_id !== user?.id);
             const title = room.type === 'direct' ? otherParticipant?.full_name || 'User' : 'Group Chat';
@@ -399,6 +528,7 @@ export const ChatRooms: React.FC = () => {
             const archived = Boolean(room.archived_at);
             const hasPendingOutbox = pendingOutboxRoomIds.has(room.id);
             const unreadBadgeCount = room.unread_count || 0;
+            const typingActivity = typingByRoom[room.id];
 
             return (
               <div
@@ -463,30 +593,41 @@ export const ChatRooms: React.FC = () => {
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-[13.5px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
-                        {hasPendingOutbox && (
-                          <span className="text-amber-600 dark:text-amber-400 font-semibold text-xs shrink-0">
-                            Queued ·{' '}
-                          </span>
-                        )}
-                        {draftText ? (
-                          <span className="truncate" data-testid={`chat-room-draft-${room.id}`}>
-                            <span className="text-rose-500 dark:text-rose-400 font-semibold">
-                              Draft:{' '}
-                            </span>
-                            <span className="text-slate-600 dark:text-slate-300">{draftText}</span>
+                        {typingActivity ? (
+                          <span
+                            data-testid={`chat-room-typing-${room.id}`}
+                            className="text-emerald-600 dark:text-emerald-400 font-semibold italic animate-pulse truncate"
+                          >
+                            {typingActivity === 'recording' ? 'recording audio...' : 'typing...'}
                           </span>
                         ) : (
                           <>
-                            {isSentByMe && (
-                              <ChatReceiptTicks
-                                status={room.last_message_status || 'sent'}
-                                inOutgoingBubble={false}
-                                className="shrink-0"
-                              />
+                            {hasPendingOutbox && (
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold text-xs shrink-0">
+                                Queued ·{' '}
+                              </span>
                             )}
-                            <span className="truncate">
-                              {room.last_message || 'Tap to open chat'}
-                            </span>
+                            {draftText ? (
+                              <span className="truncate" data-testid={`chat-room-draft-${room.id}`}>
+                                <span className="text-rose-500 dark:text-rose-400 font-semibold">
+                                  Draft:{' '}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">{draftText}</span>
+                              </span>
+                            ) : (
+                              <>
+                                {isSentByMe && (
+                                  <ChatReceiptTicks
+                                    status={room.last_message_status || 'sent'}
+                                    inOutgoingBubble={false}
+                                    className="shrink-0"
+                                  />
+                                )}
+                                <span className="truncate">
+                                  {room.last_message || 'Tap to open chat'}
+                                </span>
+                              </>
+                            )}
                           </>
                         )}
                       </div>

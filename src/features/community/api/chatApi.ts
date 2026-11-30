@@ -259,7 +259,7 @@ export type ChatMessage = {
   status?: 'sending' | 'sent' | 'delivered' | 'read' | 'error';
 };
 
-function buildRoomSnippet(latestMsg?: {
+export function buildRoomSnippet(latestMsg?: {
   deleted_at?: string | null;
   media_type?: string | null;
   text_content?: string | null;
@@ -294,9 +294,14 @@ function resolveReceiptStatus(latestMsg?: {
 
 export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
   try {
-    // 1. Primary path: Delta O(rooms) RPC (replaces unbounded chat_room_messages scans)
+    // 1. Primary path: Parallel O(rooms) RPCs (replaces sequential roundtrips & unbounded scans)
     if (typeof (supabase as any).rpc === 'function') {
-      const { data: rpcRows, error: rpcErr } = await supabase.rpc(DB_RPCS.GET_CHAT_INBOX_SUMMARY);
+      const [summaryRes, extRes] = await Promise.all([
+        supabase.rpc(DB_RPCS.GET_CHAT_INBOX_SUMMARY),
+        Promise.resolve(supabase.rpc(DB_RPCS.GET_CHAT_INBOX_EXTENDED)).catch(() => null),
+      ]);
+      const rpcRows = summaryRes?.data;
+      const rpcErr = summaryRes?.error;
       const isValidSummaryShape =
         !rpcErr &&
         Array.isArray(rpcRows) &&
@@ -317,15 +322,10 @@ export const fetchUserRooms = async (userId: string): Promise<ChatRoom[]> => {
 
         const profileMap = await fetchChatParticipantProfileMap(Array.from(participantIds));
         const extMap = new Map<string, any>();
-        try {
-          const extRes = await supabase.rpc(DB_RPCS.GET_CHAT_INBOX_EXTENDED);
-          if (!extRes?.error && Array.isArray(extRes?.data)) {
-            for (const ext of extRes.data) {
-              if (ext?.room_id) extMap.set(ext.room_id, ext);
-            }
+        if (!extRes?.error && Array.isArray(extRes?.data)) {
+          for (const ext of extRes.data) {
+            if (ext?.room_id) extMap.set(ext.room_id, ext);
           }
-        } catch {
-          // Safe fallback when mock/older client omits extended RPC
         }
 
         const assembledRooms: ChatRoom[] = rpcRows.map((row: any) => {
@@ -773,6 +773,13 @@ export const sendMessage = async (message: Partial<ChatMessage>): Promise<ChatMe
     media_url: canonicalUrl,
     media_type: message.media_type,
   };
+
+  if (
+    typeof message.id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.id)
+  ) {
+    insertPayload.id = message.id;
+  }
 
   if (message.batch_id) {
     insertPayload.batch_id = message.batch_id;

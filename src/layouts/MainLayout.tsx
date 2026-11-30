@@ -19,7 +19,10 @@ import {
   consumePendingExternalShare,
   usePendingShareStore,
 } from '@/features/community/services/shareBridgeService';
-import { registerNativeChatPush } from '@/features/community/services/nativePushService';
+import {
+  registerNativeChatPush,
+} from '@/features/community/services/nativePushService';
+import { syncExistingWebPushIfGranted } from '@/features/notifications/hooks/usePushNotifications';
 import { ClaymorphismSwitch } from '../features/quiz/components/ui/ClaymorphismSwitch';
 import { NotificationBell } from '../features/notifications/components/NotificationBell';
 import { SidePanel } from './SidePanel';
@@ -83,6 +86,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     void consumePendingExternalShare();
     const detachShare = attachNativeShareListener();
     void registerNativeChatPush(user.id);
+    void syncExistingWebPushIfGranted(user.id);
 
     const handlePushNavigate = (ev: Event) => {
       const detail = (ev as CustomEvent<{ route?: string }>).detail;
@@ -94,8 +98,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     const handleSwMessage = (ev: MessageEvent) => {
       const data = ev.data;
       if (!data || typeof data !== 'object') return;
-      if (data.type === 'MINDFLOW_NAVIGATE' && typeof data.url === 'string') {
-        const cleaned = data.url.replace(/^#/, '');
+      const navTarget =
+        typeof data.url === 'string'
+          ? data.url
+          : typeof data.route === 'string'
+          ? data.route
+          : null;
+      if (data.type === 'MINDFLOW_NAVIGATE' && navTarget) {
+        const cleaned = navTarget.replace(/^#/, '');
         navigate(cleaned.startsWith('/') ? cleaned : `/${cleaned}`);
       } else if (data.type === 'MINDFLOW_CONSUME_SHARE') {
         void consumePendingExternalShare();

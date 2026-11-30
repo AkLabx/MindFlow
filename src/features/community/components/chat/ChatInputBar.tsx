@@ -678,7 +678,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     onUploadMedia(file, 'file', { name: file.name, size: file.size });
   };
 
-  // --- Live AnalyserNode Waveform Meter ---
+  // --- Live AnalyserNode Rolling Speech Waveform Meter ---
   const startWaveformMeter = (stream: MediaStream) => {
     try {
       const AudioCtx =
@@ -687,29 +687,38 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       if (!AudioCtx) return;
 
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().catch(() => {});
+      }
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
+      analyser.fftSize = 256;
       source.connect(analyser);
       audioContextRef.current = ctx;
 
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      const timeDomainData = new Uint8Array(analyser.fftSize);
+      const peakHistory = Array.from({ length: WAVEFORM_BAR_COUNT }, () => 22);
       let lastUpdate = 0;
 
       const tick = (now: number) => {
         if (!isRecordingRef.current) return;
-        if (now - lastUpdate >= 75) {
+        if (now - lastUpdate >= 90) {
           lastUpdate = now;
-          analyser.getByteFrequencyData(data);
-          const step = Math.max(1, Math.floor(data.length / WAVEFORM_BAR_COUNT));
-          const nextLevels: number[] = [];
-          for (let i = 0; i < WAVEFORM_BAR_COUNT; i += 1) {
-            const sample = data[(i * step) % data.length] || 0;
-            const pct = Math.max(18, Math.min(100, Math.round((sample / 255) * 100)));
-            nextLevels.push(pct);
+          if (typeof analyser.getByteTimeDomainData === 'function') {
+            analyser.getByteTimeDomainData(timeDomainData);
+            let sumSquares = 0;
+            for (let i = 0; i < timeDomainData.length; i += 1) {
+              const centered = (timeDomainData[i] - 128) / 128;
+              sumSquares += centered * centered;
+            }
+            const rms = Math.sqrt(sumSquares / Math.max(1, timeDomainData.length));
+            const scaledPct = Math.max(18, Math.min(100, Math.round(18 + rms * 340)));
+            peakHistory.shift();
+            peakHistory.push(scaledPct);
           }
-          waveformLevelsRef.current = nextLevels;
-          setWaveformLevels(nextLevels);
+          const snapshot = [...peakHistory];
+          waveformLevelsRef.current = snapshot;
+          setWaveformLevels(snapshot);
         }
         analyserRafRef.current = requestAnimationFrame(tick);
       };
@@ -742,7 +751,18 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         return;
       }
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
 
       if (pointerCancelledDuringStartRef.current) {
         stream.getTracks().forEach((t) => t.stop());
@@ -845,6 +865,15 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       }
 
       const audioBlob = new Blob(chunks, { type: finalMime });
+      if (audioBlob.size <= 0) {
+        onTyping(false, 'recording');
+        showToast({
+          title: 'Voice Note Empty',
+          message: 'No audio captured. Please check microphone access and hold while speaking.',
+          variant: 'error',
+        });
+        return;
+      }
       const quantizedPeaks = waveformLevelsRef.current.map((lvl) =>
         Math.max(1, Math.min(15, Math.round((lvl / 100) * 15)))
       );
@@ -961,9 +990,11 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
       return;
     }
     const audio = previewAudioRef.current || new Audio(previewAudioUrl);
+    audio.muted = false;
+    audio.volume = 1;
     previewAudioRef.current = audio;
     audio.onended = () => setIsPreviewPlaying(false);
-    audio.play().catch(() => {});
+    audio.play().catch(() => setIsPreviewPlaying(false));
     setIsPreviewPlaying(true);
   };
 

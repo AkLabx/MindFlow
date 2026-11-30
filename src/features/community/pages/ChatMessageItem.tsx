@@ -701,6 +701,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
                 {!isAlbum && msg.media_url && msg.media_type === 'voice' && (
                   <VoiceNotePlayer
                     audioUrl={msg.media_url}
+                    rawAudioUrl={msg.raw_media_url || undefined}
                     duration={msg.voice_duration}
                     peaks={msg.waveform_peaks}
                     senderAvatar={isMine ? user?.user_metadata?.avatar_url : otherParticipantAvatar}

@@ -5,6 +5,9 @@ const config: CapacitorConfig = {
   appName: 'MindFlow',
   webDir: 'dist',
   plugins: {
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
     GoogleAuth: {
       scopes: ["profile", "email"],
       serverClientId: "876926327353-ekmc4g8581clrcshiukudjmkhtr41jr5.apps.googleusercontent.com",

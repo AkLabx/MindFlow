@@ -114,6 +114,10 @@ export const ActiveChatRoom: React.FC = () => {
   const markedReadKeyRef = useRef<string>('');
   const didInitialUnreadScrollRef = useRef<string | null>(null);
   const consumedLocationScrollRef = useRef<string | null>(null);
+  const previewAudioUrlsRef = useRef<Set<string>>(new Set());
+  const broadcastReceiptRef = useRef<(status: 'delivered' | 'read', ids: string[]) => void>(() => {});
+  const chatPrivacyRef = useRef(chatPrivacy);
+  chatPrivacyRef.current = chatPrivacy;
 
   const pendingShare = usePendingShareStore((s) => s.pendingShare);
   const clearPendingShare = usePendingShareStore((s) => s.clearPendingShare);
@@ -144,6 +148,14 @@ export const ActiveChatRoom: React.FC = () => {
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
       }
+      previewAudioUrlsRef.current.forEach((url) => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore
+        }
+      });
+      previewAudioUrlsRef.current.clear();
     };
   }, []);
 
@@ -213,10 +225,119 @@ export const ActiveChatRoom: React.FC = () => {
 
   const otherParticipant = room.participants?.find((p) => p.user_id !== user?.id);
 
-  // Realtime Events (Typing, Audio Recording, Receipts)
-  const { isOtherUserTyping, peerActivity, sendTypingStatus, broadcastReceipt } = useSocialRealtime(
-    room.id
+  const signAndPatchMessageMedia = useCallback(
+    (targetMsg: ChatMessage) => {
+      const rawUrl = targetMsg.raw_media_url || targetMsg.media_url;
+      if (
+        !rawUrl ||
+        rawUrl.startsWith('blob:') ||
+        rawUrl.includes('?token=') ||
+        !hasChatApiExport('resolveChatMediaUrls') ||
+        typeof chatApi.resolveChatMediaUrls !== 'function'
+      ) {
+        return;
+      }
+
+      chatApi
+        .resolveChatMediaUrls([rawUrl])
+        .then((signedMap) => {
+          const signed = signedMap.get(rawUrl);
+          if (!signed || signed === rawUrl) return;
+          queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (curr) =>
+            curr
+              ? curr.map((m) =>
+                  m.id === targetMsg.id && !m.media_url?.startsWith('blob:')
+                    ? { ...m, raw_media_url: rawUrl, media_url: signed }
+                    : m
+                )
+              : curr
+          );
+          if (
+            hasChatCacheExport('upsertCachedMessage') &&
+            typeof chatCacheService.upsertCachedMessage === 'function'
+          ) {
+            chatCacheService.upsertCachedMessage({
+              ...targetMsg,
+              raw_media_url: rawUrl,
+              media_url: signed,
+            });
+          }
+        })
+        .catch(() => {});
+    },
+    [room.id, queryClient]
   );
+
+  const handleIncomingInstantMessage = useCallback(
+    (incomingRaw: Partial<ChatMessage> & { id: string; room_id: string; sender_id: string; created_at: string }) => {
+      if (!user || incomingRaw.room_id !== room.id || incomingRaw.sender_id === user.id) {
+        return;
+      }
+      const isVisibleNow =
+        typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      const incoming: ChatMessage = {
+        text_content: '',
+        ...incomingRaw,
+        status: isVisibleNow ? 'read' : 'delivered',
+      };
+
+      let wasInserted = false;
+      queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
+        if (!old) {
+          wasInserted = true;
+          return [incoming];
+        }
+        if (old.some((m) => m.id === incoming.id)) return old;
+        wasInserted = true;
+        return [...old, incoming];
+      });
+
+      signAndPatchMessageMedia(incoming);
+
+      if (wasInserted) {
+        if (isVisibleNow) {
+          const hideRead = chatPrivacyRef.current?.read_receipts === false;
+          broadcastReceiptRef.current(hideRead ? 'delivered' : 'read', [incoming.id]);
+          chatApi.markMessagesAsRead(room.id, [incoming.id]);
+        } else {
+          broadcastReceiptRef.current('delivered', [incoming.id]);
+          if (hasChatApiExport('markRoomMessagesDelivered')) {
+            chatApi.markRoomMessagesDelivered?.(room.id);
+          }
+        }
+
+        if (
+          hasChatCacheExport('upsertCachedMessage') &&
+          typeof chatCacheService.upsertCachedMessage === 'function'
+        ) {
+          chatCacheService.upsertCachedMessage(incoming);
+        }
+
+        if (isAtBottomRef.current) {
+          setTimeout(() => {
+            virtuosoRef.current?.scrollToIndex({
+              index: 'LAST',
+              align: 'end',
+              behavior: 'smooth',
+            });
+          }, 60);
+        } else {
+          setPendingUnreadCount((prev) => prev + 1);
+        }
+      }
+    },
+    [room.id, user, queryClient, signAndPatchMessageMedia]
+  );
+
+  // Realtime Events (Typing, Audio Recording, Receipts & Instant Broadcast Delivery)
+  const {
+    isOtherUserTyping,
+    peerActivity,
+    sendTypingStatus,
+    broadcastReceipt,
+    sendMessageBroadcast,
+  } = useSocialRealtime(room.id, { onBroadcastMessage: handleIncomingInstantMessage });
+  broadcastReceiptRef.current = broadcastReceipt;
 
   // Presence Store
   const isOnline = usePresenceStore((state) =>
@@ -477,51 +598,85 @@ export const ActiveChatRoom: React.FC = () => {
                 typeof document === 'undefined' || document.visibilityState !== 'hidden';
               const incoming: ChatMessage = {
                 ...newMsg,
+                raw_media_url: newMsg.media_url || null,
                 status: isVisibleNow ? 'read' : 'delivered',
               };
 
+              let alreadyHadId = false;
               queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
                 if (!old) return [incoming];
-                if (old.some((m) => m.id === newMsg.id)) return old;
+                const existingIdx = old.findIndex((m) => m.id === newMsg.id);
+                if (existingIdx !== -1) {
+                  alreadyHadId = true;
+                  const existing = old[existingIdx];
+                  const next = [...old];
+                  next[existingIdx] = {
+                    ...existing,
+                    ...incoming,
+                    // Never clobber an already-signed URL or local blob URL with a raw storage path
+                    media_url:
+                      existing.media_url &&
+                      (existing.media_url.includes('?token=') || existing.media_url.startsWith('blob:'))
+                        ? existing.media_url
+                        : incoming.media_url,
+                  };
+                  return next;
+                }
                 return [...old, incoming];
               });
 
-              if (isVisibleNow) {
-                const hideRead = chatPrivacy?.read_receipts === false;
-                broadcastReceipt(hideRead ? 'delivered' : 'read', [newMsg.id]);
-                chatApi.markMessagesAsRead(room.id, [newMsg.id]);
-              } else {
-                broadcastReceipt('delivered', [newMsg.id]);
-                if (hasChatApiExport('markRoomMessagesDelivered')) {
-                  chatApi.markRoomMessagesDelivered?.(room.id);
+              signAndPatchMessageMedia(incoming);
+
+              if (!alreadyHadId) {
+                if (isVisibleNow) {
+                  const hideRead = chatPrivacyRef.current?.read_receipts === false;
+                  broadcastReceipt(hideRead ? 'delivered' : 'read', [newMsg.id]);
+                  chatApi.markMessagesAsRead(room.id, [newMsg.id]);
+                } else {
+                  broadcastReceipt('delivered', [newMsg.id]);
+                  if (hasChatApiExport('markRoomMessagesDelivered')) {
+                    chatApi.markRoomMessagesDelivered?.(room.id);
+                  }
                 }
-              }
 
-              if (
-                hasChatCacheExport('upsertCachedMessage') &&
-                typeof chatCacheService.upsertCachedMessage === 'function'
-              ) {
-                chatCacheService.upsertCachedMessage(incoming);
-              }
+                if (
+                  hasChatCacheExport('upsertCachedMessage') &&
+                  typeof chatCacheService.upsertCachedMessage === 'function'
+                ) {
+                  chatCacheService.upsertCachedMessage(incoming);
+                }
 
-              if (isAtBottomRef.current) {
-                setTimeout(() => {
-                  virtuosoRef.current?.scrollToIndex({
-                    index: 'LAST',
-                    align: 'end',
-                    behavior: 'smooth',
-                  });
-                }, 100);
-              } else {
-                setPendingUnreadCount((prev) => prev + 1);
+                if (isAtBottomRef.current) {
+                  setTimeout(() => {
+                    virtuosoRef.current?.scrollToIndex({
+                      index: 'LAST',
+                      align: 'end',
+                      behavior: 'smooth',
+                    });
+                  }, 100);
+                } else {
+                  setPendingUnreadCount((prev) => prev + 1);
+                }
               }
             }
           } else if (payload.eventType === 'UPDATE') {
             const updatedMsg = payload.new as ChatMessage;
             queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
               if (!old) return old;
-              return old.map((m) => (m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m));
+              return old.map((m) => {
+                if (m.id !== updatedMsg.id) return m;
+                const keepSignedMedia =
+                  m.media_url &&
+                  !updatedMsg.deleted_at &&
+                  (m.media_url.includes('?token=') || m.media_url.startsWith('blob:'));
+                return {
+                  ...m,
+                  ...updatedMsg,
+                  media_url: keepSignedMedia ? m.media_url : updatedMsg.media_url,
+                };
+              });
             });
+            signAndPatchMessageMedia(updatedMsg);
             if (
               hasChatCacheExport('upsertCachedMessage') &&
               typeof chatCacheService.upsertCachedMessage === 'function'
@@ -538,27 +693,56 @@ export const ActiveChatRoom: React.FC = () => {
     };
   }, [room.id, queryClient, user, broadcastReceipt]);
 
-  // Send Message Mutation with Optimistic UI, Offline Outbox Queue & Retry
+  // Send Message Mutation with 0ms Optimistic UI, Instant Broadcast (<80ms), Offline Outbox Queue & Retry
   const sendMutation = useMutation({
     mutationFn: async (msg: Partial<ChatMessage>) => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         throw Object.assign(new Error('Offline — queued in outbox'), { isOfflineQueue: true });
       }
+      if (user?.id && msg.id) {
+        const canonicalMedia =
+          hasChatApiExport('canonicalizeChatMediaUrl') &&
+          typeof chatApi.canonicalizeChatMediaUrl === 'function'
+            ? chatApi.canonicalizeChatMediaUrl(msg.raw_media_url || msg.media_url)
+            : msg.raw_media_url || msg.media_url || null;
+        void sendMessageBroadcast?.({
+          id: msg.id,
+          room_id: room.id,
+          sender_id: user.id,
+          text_content: msg.text_content || '',
+          media_url: canonicalMedia,
+          raw_media_url: canonicalMedia,
+          media_type: msg.media_type ?? null,
+          batch_id: msg.batch_id ?? null,
+          voice_duration: msg.voice_duration ?? null,
+          waveform_peaks: msg.waveform_peaks ?? null,
+          blur_preview: msg.blur_preview ?? null,
+          file_name: msg.file_name ?? null,
+          file_size: msg.file_size ?? null,
+          reply_to_id: msg.reply_to_id ?? null,
+          created_at: msg.created_at || new Date().toISOString(),
+        });
+      }
       return chatApi.sendMessage(msg);
     },
-    onMutate: async (newMsg) => {
-      await queryClient.cancelQueries({ queryKey: ['chat-messages', room.id] });
+    onMutate: (newMsg) => {
+      void queryClient.cancelQueries({ queryKey: ['chat-messages', room.id] });
       const previousMessages = queryClient.getQueryData<ChatMessage[]>(['chat-messages', room.id]);
 
       const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const optimisticMsg: ChatMessage = {
-        id: isOfflineNow
+      const optimisticId =
+        newMsg.id ||
+        (isOfflineNow
           ? `outbox-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-          : `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          : generateUuidFallback());
+      const nowIso = newMsg.created_at || new Date().toISOString();
+      const optimisticMsg: ChatMessage = {
+        id: optimisticId,
         room_id: room.id,
         sender_id: user!.id,
         text_content: newMsg.text_content || '',
         media_url: newMsg.media_url,
+        raw_media_url: newMsg.raw_media_url || newMsg.media_url || null,
         media_type: newMsg.media_type,
         batch_id: newMsg.batch_id,
         voice_duration: newMsg.voice_duration,
@@ -578,12 +762,14 @@ export const ActiveChatRoom: React.FC = () => {
               media_url: replyingTo.media_url,
             }
           : null,
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
         status: 'sending',
       };
 
       queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
-        return old ? [...old, optimisticMsg] : [optimisticMsg];
+        if (!old) return [optimisticMsg];
+        if (old.some((m) => m.id === optimisticId)) return old;
+        return [...old, optimisticMsg];
       });
 
       setReplyingTo(null);
@@ -591,16 +777,32 @@ export const ActiveChatRoom: React.FC = () => {
 
       setTimeout(() => {
         virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'smooth' });
-      }, 50);
+      }, 30);
 
-      return { previousMessages, tempId: optimisticMsg.id };
+      return { previousMessages, tempId: optimisticId };
     },
     onSuccess: (realMsg, _variables, context) => {
       queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
         if (!old) return [realMsg];
-        return old.map((m) =>
-          m.id === context?.tempId ? { ...realMsg, reply_to: m.reply_to, status: 'sent' } : m
+        const targetIdx = old.findIndex(
+          (m) => m.id === context?.tempId || m.id === realMsg.id
         );
+        if (targetIdx === -1) return [...old, { ...realMsg, status: 'sent' }];
+        const next = [...old];
+        const prev = next[targetIdx];
+        next[targetIdx] = {
+          ...realMsg,
+          reply_to: prev.reply_to || realMsg.reply_to,
+          // Preserve working local blob preview if signed URL wasn't created yet
+          media_url:
+            realMsg.media_url && realMsg.media_url.includes('?token=')
+              ? realMsg.media_url
+              : prev.media_url?.startsWith('blob:')
+              ? prev.media_url
+              : realMsg.media_url,
+          status: prev.status === 'read' || prev.status === 'delivered' ? prev.status : 'sent',
+        };
+        return next;
       });
       queryClient.invalidateQueries({ queryKey: ['chat-rooms', user?.id] });
     },
@@ -720,6 +922,7 @@ export const ActiveChatRoom: React.FC = () => {
           const publicUrl = await chatApi.uploadChatMedia(fileOrBlob, user.id, ext);
 
           await sendMutation.mutateAsync({
+            id: generateUuidFallback(),
             room_id: room.id,
             sender_id: user.id,
             text_content:
@@ -730,6 +933,7 @@ export const ActiveChatRoom: React.FC = () => {
             file_name: metadata?.name || (fileOrBlob instanceof File ? fileOrBlob.name : null),
             file_size: metadata?.size || (fileOrBlob instanceof File ? fileOrBlob.size : null),
             reply_to_id: replyingTo?.id,
+            created_at: new Date().toISOString(),
           });
         } catch (err: any) {
           console.error('Failed to upload media:', err);
@@ -787,6 +991,7 @@ export const ActiveChatRoom: React.FC = () => {
             for (let i = 0; i < items.length; i += 1) {
               const item = items[i];
               await sendMutation.mutateAsync({
+                id: generateUuidFallback(),
                 room_id: room.id,
                 sender_id: user.id,
                 text_content: item.caption || '',
@@ -797,6 +1002,7 @@ export const ActiveChatRoom: React.FC = () => {
                 file_name: item.name || (item.file instanceof File ? item.file.name : null),
                 file_size: item.size || (item.file instanceof File ? item.file.size : null),
                 reply_to_id: i === 0 ? replyingTo?.id : undefined,
+                created_at: new Date().toISOString(),
               });
               await yieldToMain();
             }
@@ -826,7 +1032,7 @@ export const ActiveChatRoom: React.FC = () => {
     return didStartVerified;
   };
 
-  // Voice Note Upload Handler (dynamic extension from negotiated MIME + quantized peaks)
+  // Voice Note Upload Handler (0ms optimistic local blob bubble + dynamic MIME upload + Instant Broadcast)
   const handleSendVoice = async (
     audioBlob: Blob,
     durationSecs: number,
@@ -834,29 +1040,154 @@ export const ActiveChatRoom: React.FC = () => {
     waveformPeaks?: number[]
   ) => {
     if (!user) return;
+    if (!audioBlob || audioBlob.size <= 0) {
+      showToast({
+        title: 'Voice Note Empty',
+        message: 'Could not capture audio. Please hold the mic button and speak.',
+        variant: 'error',
+      });
+      return;
+    }
+
     verificationGate.requireVerified(
       async () => {
+        const voiceMsgId = generateUuidFallback();
+        const nowIso = new Date().toISOString();
+        let localBlobUrl: string | undefined;
+        try {
+          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            localBlobUrl = URL.createObjectURL(audioBlob);
+            previewAudioUrlsRef.current.add(localBlobUrl);
+          }
+        } catch {
+          localBlobUrl = undefined;
+        }
+
+        const safeDuration = Math.max(1, durationSecs);
+        const optimisticVoiceMsg: ChatMessage = {
+          id: voiceMsgId,
+          room_id: room.id,
+          sender_id: user.id,
+          text_content: '',
+          media_url: localBlobUrl,
+          media_type: 'voice',
+          voice_duration: safeDuration,
+          waveform_peaks: waveformPeaks ?? null,
+          file_size: audioBlob.size,
+          reply_to_id: replyingTo?.id,
+          reply_to: replyingTo
+            ? {
+                id: replyingTo.id,
+                sender_id: replyingTo.sender_id,
+                sender_name:
+                  replyingTo.sender_id === user.id ? 'You' : otherParticipant?.full_name || 'User',
+                text_content: replyingTo.text_content,
+                media_type: replyingTo.media_type,
+                media_url: replyingTo.media_url,
+              }
+            : null,
+          created_at: nowIso,
+          status: 'sending',
+        };
+
+        queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+          old ? [...old, optimisticVoiceMsg] : [optimisticVoiceMsg]
+        );
+        setReplyingTo(null);
+        setUnreadBannerState({ firstMessageId: null, count: 0 });
+        setTimeout(() => {
+          virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'smooth' });
+        }, 30);
+
         try {
           setIsUploading(true);
           const publicUrl = await chatApi.uploadChatMedia(audioBlob, user.id, fileExt);
 
-          sendMutation.mutate({
+          const sent = await chatApi.sendMessage({
+            id: voiceMsgId,
             room_id: room.id,
             sender_id: user.id,
             text_content: '',
             media_url: publicUrl,
             media_type: 'voice',
-            voice_duration: Math.max(1, durationSecs),
+            voice_duration: safeDuration,
             waveform_peaks: waveformPeaks ?? null,
-            reply_to_id: replyingTo?.id,
+            file_size: audioBlob.size,
+            reply_to_id: optimisticVoiceMsg.reply_to_id,
+            created_at: nowIso,
           });
+
+          void sendMessageBroadcast?.({
+            id: sent.id || voiceMsgId,
+            room_id: room.id,
+            sender_id: user.id,
+            text_content: '',
+            media_url: publicUrl,
+            raw_media_url: publicUrl,
+            media_type: 'voice',
+            voice_duration: safeDuration,
+            waveform_peaks: waveformPeaks ?? null,
+            file_size: audioBlob.size,
+            reply_to_id: optimisticVoiceMsg.reply_to_id ?? null,
+            created_at: sent.created_at || nowIso,
+          });
+
+          queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) => {
+            if (!old) return [{ ...sent, status: 'sent' }];
+            return old.map((m) =>
+              m.id === voiceMsgId
+                ? {
+                    ...sent,
+                    reply_to: m.reply_to || sent.reply_to,
+                    media_url:
+                      sent.media_url && sent.media_url.includes('?token=')
+                        ? sent.media_url
+                        : localBlobUrl || sent.media_url,
+                    status: m.status === 'read' || m.status === 'delivered' ? m.status : 'sent',
+                  }
+                : m
+            );
+          });
+          queryClient.invalidateQueries({ queryKey: ['chat-rooms', user.id] });
         } catch (err: any) {
           console.error('Failed to upload voice note:', err);
-          showToast({
-            title: 'Error',
-            message: err?.message || 'Failed to send voice note.',
-            variant: 'error',
-          });
+          const isNetworkOrOffline =
+            (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+            /network|fetch|timeout|offline/i.test(err?.message || '');
+          if (
+            isNetworkOrOffline &&
+            hasChatCacheExport('enqueueOutboxMessage') &&
+            typeof chatCacheService.enqueueOutboxMessage === 'function'
+          ) {
+            await chatCacheService
+              .enqueueOutboxMessage({
+                local_id: voiceMsgId,
+                room_id: room.id,
+                sender_id: user.id,
+                text_content: '',
+                media_type: 'voice',
+                media_blob: audioBlob,
+                voice_duration: safeDuration,
+                waveform_peaks: waveformPeaks ?? null,
+                file_size: audioBlob.size,
+                reply_to_id: optimisticVoiceMsg.reply_to_id,
+                created_at: nowIso,
+                retry_count: 0,
+              })
+              .catch(() => {});
+            queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+              old ? old.map((m) => (m.id === voiceMsgId ? { ...m, status: 'error' } : m)) : old
+            );
+          } else {
+            queryClient.setQueryData<ChatMessage[]>(['chat-messages', room.id], (old) =>
+              old ? old.filter((m) => m.id !== voiceMsgId) : old
+            );
+            showToast({
+              title: 'Error',
+              message: err?.message || 'Failed to send voice note.',
+              variant: 'error',
+            });
+          }
         } finally {
           setIsUploading(false);
         }
@@ -1722,10 +2053,12 @@ export const ActiveChatRoom: React.FC = () => {
             verificationGate.requireVerified(
               () =>
                 sendMutation.mutate({
+                  id: generateUuidFallback(),
                   room_id: room.id,
                   sender_id: user.id,
                   text_content: text,
                   reply_to_id: replyingTo?.id,
+                  created_at: new Date().toISOString(),
                 }),
               {
                 title: 'Verify Email to Chat',
