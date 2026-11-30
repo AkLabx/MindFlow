@@ -1,6 +1,11 @@
 import React, { useState, useRef, useEffect, useCallback, useId } from 'react';
-import { Play, Pause, Mic } from 'lucide-react';
+import { Play, Pause, Mic, AlertCircle } from 'lucide-react';
 import { PresenceAvatar } from '../../../../components/ui/PresenceAvatar';
+import * as chatApi from '../../api/chatApi';
+
+const hasResolveExport = (): boolean =>
+  Object.keys(chatApi).includes('resolveChatMediaUrls') &&
+  typeof chatApi.resolveChatMediaUrls === 'function';
 
 const VOICE_PLAY_EVENT = 'mindflow:voice-play';
 const DEFAULT_WAVEFORM_BARS = [
@@ -23,6 +28,7 @@ function normalizeWaveformPeaks(peaks?: number[] | null): number[] {
 
 interface VoiceNotePlayerProps {
   audioUrl: string;
+  rawAudioUrl?: string | null;
   duration?: number | null;
   peaks?: number[] | null;
   senderAvatar?: string | null;
@@ -33,6 +39,7 @@ interface VoiceNotePlayerProps {
 
 export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   audioUrl,
+  rawAudioUrl = null,
   duration = 0,
   peaks = null,
   senderAvatar,
@@ -46,14 +53,28 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     () => typeof IntersectionObserver === 'undefined'
   );
   const [isPlaying, setIsPlaying] = useState(false);
+  const [hasAudioError, setHasAudioError] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDuration, setTotalDuration] = useState(duration || 0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlLoadedRef = useRef<string | null>(null);
+  const fetchedBlobUrlRef = useRef<string | null>(null);
+  const didTryBlobRecoveryRef = useRef(false);
   const isSeekingRef = useRef(false);
   const totalDurationRef = useRef<number>(duration || 0);
   totalDurationRef.current = totalDuration;
+
+  const revokeFetchedBlob = useCallback(() => {
+    if (fetchedBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(fetchedBlobUrlRef.current);
+      } catch {
+        // Ignore
+      }
+      fetchedBlobUrlRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (duration && duration > 0) {
@@ -83,6 +104,63 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     return () => observer.disconnect();
   }, []);
 
+  const resolvePlayableRemoteUrl = useCallback(async (): Promise<string> => {
+    const candidate = rawAudioUrl || audioUrl;
+    if (
+      candidate &&
+      !candidate.startsWith('blob:') &&
+      !candidate.startsWith('data:') &&
+      (!candidate.includes('?token=') || Boolean(rawAudioUrl)) &&
+      hasResolveExport()
+    ) {
+      try {
+        const signedMap = await chatApi.resolveChatMediaUrls([candidate]);
+        const fresh = signedMap.get(candidate);
+        if (fresh) return fresh;
+      } catch {
+        // Fall through to original audioUrl
+      }
+    }
+    return audioUrl;
+  }, [audioUrl, rawAudioUrl]);
+
+  const recoverViaBlobAndPlay = useCallback(
+    async (audio: HTMLAudioElement, shouldPlay: boolean) => {
+      if (didTryBlobRecoveryRef.current) return false;
+      didTryBlobRecoveryRef.current = true;
+      try {
+        const targetUrl = await resolvePlayableRemoteUrl();
+        if (!targetUrl || targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) {
+          return false;
+        }
+        if (typeof fetch !== 'function' || typeof URL?.createObjectURL !== 'function') {
+          return false;
+        }
+        const res = await fetch(targetUrl);
+        if (!res.ok) return false;
+        const rawBlob = await res.blob();
+        if (!rawBlob || rawBlob.size === 0) return false;
+        revokeFetchedBlob();
+        const blobUrl = URL.createObjectURL(rawBlob);
+        fetchedBlobUrlRef.current = blobUrl;
+        audio.src = blobUrl;
+        audio.muted = false;
+        audio.volume = 1;
+        audio.load?.();
+        setHasAudioError(false);
+        if (shouldPlay) {
+          audio.playbackRate = playbackRate;
+          await Promise.resolve(audio.play());
+          setIsPlaying(true);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [playbackRate, resolvePlayableRemoteUrl, revokeFetchedBlob]
+  );
+
   const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
     if (!audioUrl) return null;
     if (audioRef.current && audioUrlLoadedRef.current === audioUrl) {
@@ -92,17 +170,22 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       audioRef.current.pause();
       audioRef.current = null;
     }
+    didTryBlobRecoveryRef.current = false;
+    setHasAudioError(false);
 
-    const audio = new Audio(audioUrl);
+    const initialSrc = fetchedBlobUrlRef.current || audioUrl;
+    const audio = new Audio(initialSrc);
     try {
       audio.preload = 'metadata';
+      audio.muted = false;
+      audio.volume = 1;
     } catch {
-      // Ignore read-only preload in partial test mocks
+      // Ignore read-only properties in partial test mocks
     }
     audioRef.current = audio;
     audioUrlLoadedRef.current = audioUrl;
 
-    audio.onloadedmetadata = () => {
+    const syncDurationFromEl = () => {
       if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
         const rounded = Math.round(audio.duration);
         totalDurationRef.current = rounded;
@@ -114,20 +197,15 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       }
     };
 
+    audio.onloadedmetadata = syncDurationFromEl;
+    audio.ondurationchange = syncDurationFromEl;
+
     audio.ontimeupdate = () => {
       if (!isSeekingRef.current) {
         setCurrentTime(audio.currentTime);
       }
       if (!isFinite(totalDurationRef.current) || totalDurationRef.current <= 0) {
-        if (audio.duration && isFinite(audio.duration)) {
-          const rounded = Math.round(audio.duration);
-          totalDurationRef.current = rounded;
-          setTotalDuration(rounded);
-        } else if (duration && duration > 0) {
-          const rounded = Math.round(duration);
-          totalDurationRef.current = rounded;
-          setTotalDuration(rounded);
-        }
+        syncDurationFromEl();
       }
     };
 
@@ -136,8 +214,17 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       setCurrentTime(0);
     };
 
+    audio.onerror = () => {
+      void recoverViaBlobAndPlay(audio, false).then((ok) => {
+        if (!ok) {
+          setIsPlaying(false);
+          setHasAudioError(true);
+        }
+      });
+    };
+
     return audio;
-  }, [audioUrl, duration]);
+  }, [audioUrl, duration, recoverViaBlobAndPlay]);
 
   // Preload metadata once bubble approaches viewport; teardown on unmount or URL rotation
   useEffect(() => {
@@ -153,9 +240,10 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
         audioRef.current = null;
       }
       audioUrlLoadedRef.current = null;
+      revokeFetchedBlob();
       setIsPlaying(false);
     };
-  }, [audioUrl]);
+  }, [audioUrl, revokeFetchedBlob]);
 
   // Single-active-player coordination across all mounted voice bubbles
   useEffect(() => {
@@ -171,19 +259,45 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     return () => window.removeEventListener(VOICE_PLAY_EVENT, handleOtherPlay);
   }, [playerId]);
 
-  const togglePlay = () => {
+  const togglePlay = async () => {
     const audio = ensureAudioElement();
     if (!audio) return;
     if (isPlaying) {
       audio.pause();
       setIsPlaying(false);
-    } else {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(VOICE_PLAY_EVENT, { detail: { id: playerId } }));
-      }
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(VOICE_PLAY_EVENT, { detail: { id: playerId } }));
+    }
+
+    setHasAudioError(false);
+    try {
+      audio.muted = false;
+      audio.volume = 1;
       audio.playbackRate = playbackRate;
-      audio.play().catch(console.error);
+    } catch {
+      // Ignore read-only properties in partial test mocks
+    }
+
+    try {
+      if (audioUrl.includes('/object/public/chat_media/') && !fetchedBlobUrlRef.current) {
+        const freshUrl = await resolvePlayableRemoteUrl();
+        if (freshUrl && freshUrl !== audio.src) {
+          audio.src = freshUrl;
+          audio.load?.();
+        }
+      }
+      await Promise.resolve(audio.play());
       setIsPlaying(true);
+    } catch (err) {
+      const recovered = await recoverViaBlobAndPlay(audio, true);
+      if (!recovered) {
+        console.error('Voice playback failed:', err);
+        setIsPlaying(false);
+        setHasAudioError(true);
+      }
     }
   };
 
@@ -339,8 +453,16 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
             isMine ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'
           }`}
         >
-          <span className="tabular-nums">
-            {isPlaying ? formatSecs(currentTime) : formatSecs(totalDuration)}
+          <span className="tabular-nums flex items-center gap-1">
+            {hasAudioError ? (
+              <span className="text-rose-200 dark:text-rose-400 inline-flex items-center gap-0.5 font-semibold">
+                <AlertCircle size={11} /> Tap to retry
+              </span>
+            ) : isPlaying ? (
+              formatSecs(currentTime)
+            ) : (
+              formatSecs(totalDuration)
+            )}
           </span>
           <button
             type="button"

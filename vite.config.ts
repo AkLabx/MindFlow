@@ -73,10 +73,28 @@ export default defineConfig(({ mode }) => {
             display_override: ['standalone', 'fullscreen', 'minimal-ui'],
             icons: [
               {
+                src: 'mindflow-logo-192x192.png',
+                sizes: '192x192',
+                type: 'image/png',
+                purpose: 'any'
+              },
+              {
+                src: 'mindflow-logo-512x512.png',
+                sizes: '512x512',
+                type: 'image/png',
+                purpose: 'any'
+              },
+              {
+                src: 'mindflow-logo-512x512.png',
+                sizes: '512x512',
+                type: 'image/png',
+                purpose: 'maskable'
+              },
+              {
                 src: 'mindflow-icon.svg',
                 sizes: 'any',
                 type: 'image/svg+xml',
-                purpose: 'any maskable'
+                purpose: 'any'
               }
             ],
             share_target: {
@@ -90,7 +108,16 @@ export default defineConfig(({ mode }) => {
                 files: [
                   {
                     name: 'media',
-                    accept: ['image/*', 'application/pdf', 'audio/*', 'text/plain'],
+                    accept: [
+                      'image/*',
+                      'video/*',
+                      'audio/*',
+                      'application/pdf',
+                      'application/msword',
+                      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                      'text/plain',
+                      '*/*'
+                    ],
                   },
                 ],
               },

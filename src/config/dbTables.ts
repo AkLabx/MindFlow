@@ -93,6 +93,7 @@ export const DB_RPCS = {
   CREATE_OR_GET_DIRECT_CHAT_ROOM: 'create_or_get_direct_chat_room',
   REGISTER_DEVICE_PUSH_TOKEN: 'register_device_push_token',
   REVOKE_DEVICE_PUSH_TOKEN: 'revoke_device_push_token',
+  UPSERT_WEB_PUSH_SUBSCRIPTION: 'upsert_web_push_subscription',
   EDIT_CHAT_MESSAGE: 'edit_chat_message',
   FORWARD_CHAT_MESSAGES: 'forward_chat_messages',
   UPDATE_CHAT_PARTICIPANT_PREFS: 'update_chat_participant_prefs',

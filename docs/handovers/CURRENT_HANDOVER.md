@@ -5,28 +5,27 @@
 ---
 
 ## 1. Verified Baseline Snapshot
-- **Latest Completed Release:** **`v1.0.385.8.2.3`** *(Gen 2 Step `5L-B`, `PR #1156` on `main`)*
-  - `package.json`: `1.0.385.8.2.3` | `android/app/build.gradle`: `versionCode 25`, `versionName "1.25"`
+- **Latest Completed Release:** **`v1.0.385.8.2.4`** *(Gen 2 Step `5L-C`, branch `feat/v1.0.385.8.2.4-chat-realtime-voice-push-share`)*
+  - `package.json`: `1.0.385.8.2.4` | `android/app/build.gradle`: `versionCode 26`, `versionName "1.26"`
 - **Verification Proof (post-final-edit):**
-  - `npx.cmd tsc --noEmit`: **0 errors** | `npx.cmd vite build`: **5,529 modules, 218 PWA entries (`7551.39 KiB`), `share_target` + `sw-custom.js` verified**
-  - `npx.cmd cap sync android`: **10 Capacitor plugins synced incl. `@capacitor/push-notifications@8.0.0`**
-  - Full `npx.cmd vitest run --pool=forks --maxWorkers=1`: **59/59 files, 429/429 tests passed (`566.83s`)** (incl. `v1_0_385_8_2_3_servicesAndApi` `6/6` + `v1_0_385_8_2_3_pushSharePrivacyPowerUx` `6/6`)
-  - `npx.cmd playwright test --workers=1`: **2/2 passed (`1.2m`)** | `supabase_mcp.get_advisors`: **0 errors / trigger execute warnings cleared**
-  - Chrome DevTools MCP (`1280x800` & `390x844` on port `3000`): `#/messages` -> `#/` (`0px` overflow, `0` `<44px` controls, `0` runtime errors)
-- **Live Cloud Artifacts:**
-  - Migrations live (`0` pending SQL): `20261126220000`, `20261129000000`, `20261129100000`, `v1_0_385_8_1_*`, `20261129210000`, `20261130000000` (4 parts), `20261130000001`. Edge Fns live: `register-username-account`, `send-chat-push`.
+  - `npx.cmd tsc --noEmit`: **0 errors** | `npx.cmd vite build`: **5,529 modules, 220 PWA entries (`7568.01 KiB`), `manifest.webmanifest` (`192x192`+`512x512` split PNG + 8 `share_target` MIMEs), `media-src 'self' https: blob: data:;` verified**
+  - `npx.cmd vitest run src/features/community src/features/auth/services/__tests__/v1_0_385_8_2_verificationGatesAndApkPolish.test.tsx --pool=forks --maxWorkers=1`: **8/8 files, 52/52 tests passed** (`0` failed, `0` skipped — incl. `v1_0_385_8_2_4_realtimeVoicePushShareFixes.test.tsx` `7/7`)
+  - `npx.cmd cap sync android` + `.\gradlew.bat :app:assembleDebug` + `apkanalyzer.bat`: **10 Capacitor plugins synced, `app-debug.apk` (`15,985,029` bytes) built cleanly (`BUILD SUCCESSFUL`), `versionCode="26"`, `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`, `@drawable/ic_stat_notification`, and all 12 `SEND`/`SEND_MULTIPLE` filters verified inside compiled APK**
+  - Chrome DevTools MCP (`http://127.0.0.1:3000/MindFlow/`): `0` console errors, `0` CSP violations on HTTPS audio, active `sw.js`, `0px` horizontal overflow (`375x812` mobile)
+- **Live Cloud Artifacts (`sjcfagpjstbfxuiwhlps`):**
+  - Migrations live (`0` pending SQL): up through `20261130120000_fix_chat_push_trigger_and_realtime.sql` (`chat_participants` realtime, `push_enabled = true` RPC defaults, `pg_net` header forwarding, `get_advisors` `0` errors). Edge Fns live: `register-username-account`, `send-chat-push` (`v2`, `verify_jwt: false`, `401` on invalid/missing JWT verified live).
 
 ## 2. Workstation & Runtime Rules
 - **Multi-Slot Ports:** Slot 1 (`main` owner) = `:3000` | Slot 2 (`worker-1`) = `:3001` | Slot 3 (`worker-2`) = `:3002`.
-- **Windows Shell:** Always use `npx.cmd` / `npm.cmd` in PowerShell (`;`, not `&&`), `--pool=forks --maxWorkers=1` for Vitest, `--workers=1` for Playwright.
+- **Windows Shell:** Always use `npx.cmd` / `npm.cmd` in PowerShell (`;`, not `&&`), `--pool=forks --maxWorkers=1` for Vitest, `--workers=1` for Playwright. For local Gradle builds on low-RAM hosts, pass `"-Dkotlin.compiler.execution.strategy=in-process" --max-workers=1`.
 - **Handover Size Rule (`DEC-0044`):** Keep `CURRENT_HANDOVER.md` **strictly `< 10 KB`** (`< 10,240 bytes`).
 
-## 3. Critical Do-Not-Break Invariants (`DECISIONS_MASTER.md` `DEC-0001`–`0048`)
+## 3. Critical Do-Not-Break Invariants (`DECISIONS_MASTER.md` `DEC-0001`–`0049`)
 - Preserve `<HashRouter>`, OAuth hash parsing (`useAppBootstrap.ts`, `extractAuthHashParams`), `0ms` IndexedDB, `DB_TABLES`/`DB_RPCS`, real auth only (`DEC-0001`–`0006`, `0018`).
 - Keep 13-subject `question_taxonomy`, 5-key `<QuizExplanation />`, `DedicatedPageHeader` + `isHeaderHiddenRoute`, 5-tab footer (`My Purchase`), `#/exam/:testId` `resolveMockTestAccess`, `overflow-x-clip`+`fixed bottom-0` CBT footers, `<TestLeaderboardCard />` only in `Leaderboard`, `1:1` `SwipeableTabViewport`, `MIND-`/`ORD-`, `MAX_QUIZ_QUESTIONS = 300`, `__cbt_meta` stripped (`DEC-0029`–`0035`).
 - Keep `validatePasswordPolicy()`, `formatAuthError()`, `AUTH_EMAIL_TIMEOUT_MS = 30000`, zero-tab `AuthPage`, `<EmailOtpInput />` (`shouldCreateUser: false`), `>=44x44px` `type="button"` `active:scale-95`, `<KeyboardAwareBottomBar fullWidth>`, `<NativeDialog>`, zero `navigate(-1)`, 5-color `QuizConfig`, Admin-only God-Mode, Cloudinary covers (`DEC-0036`–`0041`).
 - Keep `3–24` `[a-z0-9_.]` `UNIQUE (lower(username))`, enumeration-safe `resolve_login_identifier()`, read-only `ProfilePage` + Dark-Mode `SettingsPage`, owner/admin `profiles` `SELECT` RLS, trigger-synced `public_profiles`, `<GoogleUsernameClaimDialog />`, `useVerificationGate`, 1-tap `Link Google Account`, `[-#:]` regex hygiene (`DEC-0042`–`0045`).
-- Keep chat overlays in `<NativeDialog>`, `3-panel` `MediaLightbox` + `3-dot` Share, `batch_id` albums, `ChatDeleteDialog`, `ChatEmojiPicker` tap-away, Option A composer, window-scoped Hold-to-Record + quantized `waveform_peaks`, `IntersectionObserver` lazy `VoiceNotePlayer` (`mindflow:voice-play`), `hidden="until-found"`/`beforematch` long messages, private `chat_media` + `canonicalizeChatMediaUrl` + SW `/__mf_chat_media__/` cache, lazy `getSharedInboxPlugin()`, non-`QueryClient` `ShareToChatSheet`, `MAX_FORWARD_ROOMS = 5`, reciprocal `read_receipts`, offline `chat_outbox` + delta sync, SHA-256 `ChatLockOverlay`, and FCM/VAPID `send-chat-push` (`DEC-0046`–`0048`).
+- Keep chat overlays in `<NativeDialog>`, `3-panel` `MediaLightbox` + `3-dot` Share, `batch_id` albums, `ChatDeleteDialog`, `ChatEmojiPicker` tap-away, Option A composer, window-scoped Hold-to-Record + RMS waveform meter, `IntersectionObserver` lazy `VoiceNotePlayer` (`muted=false`, awaited `.play()`, `Blob` fallback), `hidden="until-found"`/`beforematch` long messages, private `chat_media` + `canonicalizeChatMediaUrl` + SW `/__mf_chat_media__/` cache, lazy `getSharedInboxPlugin()`, non-`QueryClient` `ShareToChatSheet`, `MAX_FORWARD_ROOMS = 5`, reciprocal `read_receipts`, offline `chat_outbox` + delta sync, SHA-256 `ChatLockOverlay`, `useInboxRealtimeSync(userId, roomIds)` + UUIDv4 Broadcast dedupe + `signAndPatchMessageMedia()`, `media-src 'self' https: blob: data:;`, `RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS` + `*/*` Android share filters, `192`/`512` split PNG PWA icons, and FCM/VAPID `send-chat-push` (`supabaseAdmin.auth.getUser(token)`) (`DEC-0046`–`0049`).
 
 ---
 

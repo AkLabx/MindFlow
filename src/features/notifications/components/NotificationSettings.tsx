@@ -6,7 +6,7 @@ import { Bell, Volume2, Calendar, FileText, Megaphone, MessageCircle } from 'luc
 
 export const NotificationSettings: React.FC = () => {
   const { preferences, isLoading, updatePreferences } = useNotificationPreferences();
-  const { isSupported, isSubscribed, subscribe, unsubscribe } = usePushNotifications();
+  const { isSupported, isSubscribed, error: pushError, subscribe, unsubscribe } = usePushNotifications();
 
   if (isLoading) {
     return (
@@ -61,28 +61,39 @@ export const NotificationSettings: React.FC = () => {
 
       <div className="space-y-4">
         {isSupported && (
-          <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700 flex items-center justify-between">
-            <div>
-              <h4 className="font-medium text-gray-900 dark:text-white">Push Notifications</h4>
-              <p className="text-sm text-gray-500 dark:text-gray-400">Receive alerts even when the app is closed</p>
-            </div>
-            <Switch
-              checked={preferences.push_enabled}
-              onChange={handlePushToggle}
-              className={cn(
-                preferences.push_enabled ? 'bg-indigo-600' : 'bg-gray-200 dark:bg-gray-700',
-                'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 dark:focus:ring-offset-gray-900'
-              )}
-            >
-              <span className="sr-only">Use push notifications</span>
-              <span
-                aria-hidden="true"
+          <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h4 className="font-medium text-gray-900 dark:text-white">Push Notifications</h4>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {isSubscribed
+                    ? 'Active on this device — alerts work even when closed'
+                    : 'Enable alerts for new messages even when app is closed'}
+                </p>
+              </div>
+              <Switch
+                checked={Boolean(preferences.push_enabled && isSubscribed)}
+                onChange={handlePushToggle}
                 className={cn(
-                  preferences.push_enabled ? 'translate-x-5' : 'translate-x-0',
-                  'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out'
+                  preferences.push_enabled && isSubscribed ? 'bg-indigo-600' : 'bg-gray-200 dark:bg-gray-700',
+                  'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 dark:focus:ring-offset-gray-900'
                 )}
-              />
-            </Switch>
+              >
+                <span className="sr-only">Use push notifications</span>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    preferences.push_enabled && isSubscribed ? 'translate-x-5' : 'translate-x-0',
+                    'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out'
+                  )}
+                />
+              </Switch>
+            </div>
+            {pushError && (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                {pushError.message}
+              </p>
+            )}
           </div>
         )}
 

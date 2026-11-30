@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.4] - 30 November 2026, 09:53 AM IST
+
+**Executive Summary:** Resolved all 4 end-to-end communication blockers in MindFlow Chats (`Step 5L-C`): wired `0ms` live `#/messages` inbox syncing, `<80ms` UUIDv4 Broadcast delivery, and inbox `typing...` / `recording audio...` status; fixed CSP `media-src` (`https:`) + Android audio permissions + `VoiceNotePlayer` Blob fallback so voice notes record and play audibly everywhere; repaired `send-chat-push` (`401` fix) + atomic push opt-in across FCM APK & Web/PWA; and registered MindFlow reliably inside Android's system "Share To" chooser via split WebAPK PNG icons and expanded native `SEND`/`SEND_MULTIPLE` Intent filters.
+
+### 🐛 Bug Fixes
+- **Instant Live Inbox, Broadcast Messaging & Typing Indicators (`src/features/community/`):** Passed active `roomIds` from `ChatRooms.tsx` into `useInboxRealtimeSync(userId, roomIds)` backed by `chat_participants` in `supabase_realtime`, added 0ms inbox snippet/unread cache patching + inbox `typing...` / `recording audio...` badges, added immediate Broadcast `'new_message'` fanout with UUIDv4 deduplication and incoming media signing (`signAndPatchMessageMedia`), parallelized `fetchUserRooms` RPCs, and added 0ms optimistic voice bubbles.
+- **Audible Voice Notes & RMS Waveform Capture (`index.html`, `ChatInputBar.tsx`, `VoiceNotePlayer.tsx`, `AndroidManifest.xml`):** Added `https:` to CSP `media-src` so signed Supabase audio URLs load across Web, PWA, and Capacitor WebView; added Android `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `CAMERA`; resumed `AudioContext` for rolling time-domain RMS metering; and updated `VoiceNotePlayer` to await `.play()` with unmuted full volume, `fetch().blob()` ObjectURL recovery, and URL re-signing.
+- **Push Notifications Fixed for Android APK & Web/PWA (`supabase/`, `notifications/`, `nativePushService.ts`, `sw-custom.js`, `MainLayout.tsx`):** Fixed `send-chat-push` `401 Invalid session` via explicit `supabaseAdmin.auth.getUser(token)`, updated trigger + registration RPCs (`20261130120000`) to enable `push_enabled = true` + `chat_messages: true`, handled `'prompt-with-rationale'` & cross-user cached FCM re-sync, added `@drawable/ic_stat_notification` + `PushNotifications.presentationOptions`, added `#/messages` opt-in banner & auto-sync on granted Web Push, and harmonized SW click-navigation `{ url, route }`.
+- **Android "Share To" Chooser Registration (`vite.config.ts`, `public/mindflow-logo-192x192.png`, `AndroidManifest.xml`, `SharedInboxPlugin.java`):** Added split `192x192` & `512x512` `any`/`maskable` PNG icons for Chrome WebAPK `share_target` eligibility, broadened native `ACTION_SEND`/`ACTION_SEND_MULTIPLE` MIME filters (`image/*`, `video/*`, `audio/*`, `text/*`, `application/*`, `*/*`), and added `EXTRA_SUBJECT` fallback.
+
+---
+
 ## [v1.0.385.8.2.3] - 30 November 2026, 02:02 AM IST
 
 **Executive Summary:** Released Gen 2 Bridge `v1.0.385.8.2.3` (`Step 5L-B`), upgrading MindFlow Chats with native Android FCM & Web Push message notifications (including 3 lockscreen privacy modes), bi-directional Android `ACTION_SEND` / PWA `share_target` media receiving + `3-dot -> Share` outgoing sharing, private signed `chat_media` storage, offline outbox queue & delta sync, and 30 WhatsApp-parity Power UX, performance, and security enhancements.
