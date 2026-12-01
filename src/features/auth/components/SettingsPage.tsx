@@ -527,11 +527,37 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
   const isVerifiedRealEmail = hasVerifiedRealEmail(user, profile);
   const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
 
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('mindflow_google_link_result');
+      if (!raw) return;
+      sessionStorage.removeItem('mindflow_google_link_result');
+      const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
+      if (parsed?.ok) {
+        triggerHaptic('success');
+        showToast({
+          title: 'Google Account Connected',
+          message: 'You can now sign in with Google or your MindFlow credentials.',
+          variant: 'success',
+          duration: 4500,
+        });
+        showMessage('Google account linked successfully!');
+        void refreshUser().catch(() => {});
+        void refreshProfile().catch(() => {});
+      } else {
+        showMessage(parsed?.error || 'Could not complete Google account linking. Please try again.', true);
+      }
+    } catch {}
+  }, [refreshProfile, refreshUser, showToast]);
+
   const handleLinkGoogleAccount = async () => {
     if (isLinkingGoogle || hasGoogleIdentity) return;
     triggerHaptic('light');
     setIsLinkingGoogle(true);
     try {
+      try {
+        sessionStorage.setItem('mindflow_google_link_pending', 'true');
+      } catch {}
       const { error: linkError } = await supabase.auth.linkIdentity({
         provider: 'google',
         options: {
@@ -539,6 +565,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
         },
       });
       if (linkError) {
+        try {
+          sessionStorage.removeItem('mindflow_google_link_pending');
+        } catch {}
         const rawMsg = String(linkError.message || '').toLowerCase();
         if (rawMsg.includes('manual linking is disabled')) {
           showMessage(
@@ -559,6 +588,9 @@ const SettingsPage: React.FC<SettingsPageProps> = ({ onBack }) => {
         showMessage('Redirecting to Google to link your account...');
       }
     } catch (err: any) {
+      try {
+        sessionStorage.removeItem('mindflow_google_link_pending');
+      } catch {}
       showMessage(formatAuthError(err, 'signin').message, true);
     } finally {
       setIsLinkingGoogle(false);

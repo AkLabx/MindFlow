@@ -11,10 +11,13 @@
 
 # Capacitor Core Bridge & Plugin Reflection
 -keep class com.getcapacitor.** { *; }
+-keep class com.aklabxmindflow.app.** { *; }
 -keep public class * extends com.getcapacitor.Plugin
 -keep public class * extends com.getcapacitor.PluginCall
 -keepclassmembers class * {
     @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
 }
 -keepclassmembers class * extends com.getcapacitor.Plugin {
     <init>(...);

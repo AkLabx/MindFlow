@@ -8,6 +8,7 @@ import { useNotification } from '../../../stores/useNotificationStore';
 import { useJSONDownloader } from '../../../hooks/useJSONDownloader';
 import { ROUTES } from '@/config/routes';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
+import { IntentPolicy } from '@/lib/navigation/policies/IntentPolicy';
 
 const scrubSyntheticEmailsDeep = (value: unknown): unknown => {
     if (typeof value === 'string') {
@@ -95,9 +96,10 @@ export const DeleteAccountPage: React.FC = () => {
                 message: 'Your account has been scheduled for deletion. You will be logged out now.'
             });
 
-            // Log the user out
+            // Log the user out and return cleanly to root auth portal without stale redirect intent
+            IntentPolicy.clearIntent();
             await signOut();
-            navigate('/dashboard');
+            navigate('/', { replace: true });
 
         } catch (error: any) {
             console.error('Error scheduling account deletion:', error);

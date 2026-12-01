@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef, useId } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { GoogleAuth } from '@codetrix-studio/capacitor-google-auth';
 import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  classifyNativeGoogleAuthError,
+  consumePendingNativeGoogleIdToken,
+  getMindFlowGoogleAuthPlugin,
+  signInWithNativeGoogle,
+} from '../services/nativeGoogleAuthService';
 
 import { supabase } from '../../../lib/supabase';
 import { BrandLogo, BrandSpinner } from '@/components/brand';
@@ -408,11 +413,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     return () => clearTimeout(timer);
   }, [signInOtpCooldown]);
 
-  // Programmatic focus transitions across linear steps (MWG multi-page forms)
+  // Programmatic focus transitions across linear steps (MWG multi-page forms).
+  // On Android APK & coarse-pointer touch screens, skip auto-focus on Screen 1 ('signin-email')
+  // so the soft keyboard does not cover "Continue with Google" and "Create Account" on launch.
   useEffect(() => {
     const timer = setTimeout(() => {
       if (view === 'signin-email') {
-        emailInputRef.current?.focus();
+        const isCoarseMobileInput =
+          Capacitor.isNativePlatform() ||
+          Boolean(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches);
+        if (!isCoarseMobileInput) {
+          emailInputRef.current?.focus();
+        }
       } else if (view === 'signin-password') {
         passwordInputRef.current?.focus();
       } else if (view === 'signup') {
@@ -421,6 +433,61 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
     }, 80);
     return () => clearTimeout(timer);
   }, [view]);
+
+  // Recover seamlessly if Android recreated MainActivity while Google's SignInHubActivity sheet was open
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    let pluginListenerHandle: { remove: () => Promise<void> } | null = null;
+
+    const completePendingNativeToken = async (idToken: string | null | undefined) => {
+      const cleanToken = String(idToken || '').trim();
+      if (!cleanToken || cancelled) return;
+      setIsGoogleLoading(true);
+      setError(null);
+      try {
+        const { error: sError } = await supabase.auth.signInWithIdToken({
+          provider: 'google',
+          token: cleanToken,
+        });
+        if (sError) throw sError;
+        triggerHaptic('success');
+        telemetry.emit('auth_login_succeeded', { provider: 'google' });
+      } catch (err: any) {
+        if (!cancelled) {
+          setError(err?.message || 'Google sign-in was interrupted. Please tap Continue with Google to retry.');
+          triggerHaptic('error');
+        }
+      } finally {
+        if (!cancelled) {
+          setIsGoogleLoading(false);
+        }
+      }
+    };
+
+    void consumePendingNativeGoogleIdToken().then((pendingToken) => {
+      if (pendingToken) {
+        void completePendingNativeToken(pendingToken);
+      }
+    });
+
+    const plugin = getMindFlowGoogleAuthPlugin();
+    if (typeof plugin.addListener === 'function') {
+      plugin
+        .addListener('pendingGoogleSignInReady', (payload) => {
+          void completePendingNativeToken(payload?.idToken || payload?.authentication?.idToken);
+        })
+        .then((handle) => {
+          pluginListenerHandle = handle;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      void pluginListenerHandle?.remove().catch(() => {});
+    };
+  }, []);
 
   // Deterministic hierarchical back target (DEC-0002)
   const handleLogicalBack = () => {
@@ -1466,7 +1533,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
   };
 
   /**
-   * Google OAuth Handler with Graceful Cancellation
+   * Google OAuth Handler with Native OIDC idToken Bridge & Play Store Error Classification
    */
   const handleGoogleSignIn = async () => {
     setIsGoogleLoading(true);
@@ -1475,22 +1542,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
 
     if (Capacitor.isNativePlatform()) {
       try {
-        await GoogleAuth.initialize();
-        const googleUser = await GoogleAuth.signIn();
+        const { idToken } = await signInWithNativeGoogle();
         const { error: sError } = await supabase.auth.signInWithIdToken({
           provider: 'google',
-          token: googleUser.authentication.idToken,
+          token: idToken,
         });
 
         if (sError) throw sError;
         triggerHaptic('success');
         telemetry.emit('auth_login_succeeded', { provider: 'google' });
       } catch (err: any) {
-        const msg = String(err?.message || err || '');
-        if (err?.code === '12501' || msg.includes('12501') || msg.toLowerCase().includes('cancel')) {
-          console.log('[Auth] Google sign-in cancelled by user.');
+        const classified = classifyNativeGoogleAuthError(err);
+        if (classified.isCancelled) {
+          console.log('[Auth] Google sign-in cancelled by user (12501).');
         } else {
-          setError(err.message || 'Google sign-in was interrupted. Please retry.');
+          setError(classified.userMessage);
           triggerHaptic('error');
         }
       } finally {
@@ -2000,6 +2066,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
                                 </>
                               )}
                             </button>
+
+                            {!isUsernameSignIn && (
+                              <button
+                                type="button"
+                                data-testid="choose-login-google"
+                                onClick={() => {
+                                  triggerHaptic('light');
+                                  void handleGoogleSignIn();
+                                }}
+                                disabled={isSendingSignInOtp || isSendingRecovery || isGoogleLoading}
+                                className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
+                              >
+                                <span className="flex items-center gap-3">
+                                  <GoogleIcon />
+                                  <span>{isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}</span>
+                                </span>
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
 
                           {/* Subtle Hyperlink: Forgot Password */}

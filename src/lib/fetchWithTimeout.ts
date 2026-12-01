@@ -45,6 +45,21 @@ const AUTH_EMAIL_ENDPOINTS = [
     '/auth/v1/resend',
 ];
 
+export const sanitizeTelemetryUrl = (rawUrl: string): string => {
+    if (!rawUrl) return '';
+    try {
+        const parsed = new URL(rawUrl, 'https://localhost');
+        // Strip query parameters, hash fragments, and redact raw UUID path segments (DEC-0009 zero-PII rule)
+        const redactedPath = parsed.pathname.replace(
+            /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+            ':uuid'
+        );
+        return `${parsed.origin}${redactedPath}`;
+    } catch {
+        return rawUrl.split('?')[0].split('#')[0];
+    }
+};
+
 export const isAuthEmailEndpoint = (urlStr: string): boolean => {
     return AUTH_EMAIL_ENDPOINTS.some((endpoint) => urlStr.includes(endpoint));
 };
@@ -175,9 +190,10 @@ export const fetchWithTimeout = async (url: RequestInfo | URL, options?: Request
               console.warn(`[Fetch Interceptor] Caught stale session error but request is not safe to retry automatically: ${options?.method} ${urlStr}`);
               // Fall through to throw, letting the UI handle the failure friendly
           } else {
-              console.warn(`[Fetch Interceptor] Caught stale session error (${err.name}: ${err.message}). Triggering auto-recovery for ${urlStr}...`);
+              const safeTelemetryUrl = sanitizeTelemetryUrl(urlStr);
+              console.warn(`[Fetch Interceptor] Caught stale session error (${err.name}: ${err.message}). Triggering auto-recovery for ${safeTelemetryUrl}...`);
 
-              const recovered = await triggerAppRecovery(`Intercepted ${err.name} on ${urlStr}`);
+              const recovered = await triggerAppRecovery(`Intercepted ${err.name} on ${safeTelemetryUrl}`);
 
               if (recovered) {
                   // Exponential backoff for network stability: 1s, then 2s

@@ -14,8 +14,10 @@ import { useRecoveryStore } from '../../../stores/useRecoveryStore';
 import type { AppRole } from '../../../config/permissions';
 import { AuthPolicy } from '../../../lib/navigation/policies/AuthPolicy';
 import { GoogleUsernameClaimDialog } from '../components/GoogleUsernameClaimDialog';
+import { RestoreAccountModal } from '../components/RestoreAccountModal';
 import { shouldPromptGoogleUsernameClaim } from '../utils/usernameUtils';
 import { revokeNativeChatPushToken } from '../../community/services/nativePushService';
+import { signOutNativeGoogle } from '../services/nativeGoogleAuthService';
 
 
 /**
@@ -181,9 +183,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [isAuthTransitioning, setIsAuthTransitioning] = useState(false);
   const [sessionConflict, setSessionConflict] = useState(false);
   const [oauthUsernameDismissedForId, setOauthUsernameDismissedForId] = useState<string | null>(null);
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? `${window.location.pathname}${window.location.hash}` : ''
+  );
   const lastSyncedUserId = useRef<string | null>(null);
   const staleStudentIdHealAttemptedRef = useRef<Set<string>>(new Set());
+  const inFlightProfileSyncRef = useRef<Map<string, Promise<void>>>(new Map());
   const queryClient = useQueryClient();
+
+  const isBrandNewAuthUser = (candidate?: User | null): boolean => {
+    const createdAtMs = Date.parse(String(candidate?.created_at || ''));
+    return Number.isFinite(createdAtMs) && Date.now() - createdAtMs >= 0 && Date.now() - createdAtMs < 60_000;
+  };
 
   const applyCanonicalProfile = (data: AuthProfile) => {
     setProfile(data);
@@ -192,15 +203,54 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     writeCachedProfile(data);
   };
 
-  const hydrateCachedProfile = (targetUserId: string) => {
+  const hydrateCachedProfile = (targetUserId: string): boolean => {
     const cached = readCachedProfile(targetUserId);
     if (cached) {
       setProfile((prev) => (prev?.id === targetUserId ? prev : cached));
       setProfileStatus((prev) => prev ?? (cached.status ?? null));
       setDeleteRequestedAt((prev) => prev ?? (cached.delete_requested_at ?? null));
-      return;
+      return true;
     }
     setProfile((prev) => (prev && prev.id !== targetUserId ? null : prev));
+    return false;
+  };
+
+  const syncProfileAndRolesSingleFlight = (targetUserId: string): Promise<void> => {
+    const existing = inFlightProfileSyncRef.current.get(targetUserId);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        await Promise.all([
+          (async () => {
+            try {
+              const { data } = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', targetUserId)
+                .maybeSingle();
+              if (data) {
+                useDebugStore.getState().logEvent('Canonical profile fetched (initial)', {
+                  avatar_url: data.avatar_url,
+                  updated_at: data.updated_at,
+                });
+                applyCanonicalProfile(data);
+              }
+            } catch (e) {
+              console.error('Error fetching profile:', e);
+            }
+          })(),
+          refreshRoles(targetUserId).catch((e) => {
+            console.warn('[AuthContext] Error refreshing roles:', e);
+          }),
+        ]);
+      } finally {
+        inFlightProfileSyncRef.current.delete(targetUserId);
+      }
+    })();
+
+    inFlightProfileSyncRef.current.set(targetUserId, promise);
+    return promise;
   };
 
   // Auto-heal stale local profile caches carrying legacy `MF-` student IDs once online.
@@ -360,6 +410,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     useBookmarkStore.getState().resetStore();
     useSocialStore.getState().resetStore();
     useDeckSessionStore.getState().resetStore();
+
+    try {
+      const { useExamContextStore } = await import('../../../stores/useExamContextStore');
+      useExamContextStore.getState().resetExamContext?.();
+    } catch {
+      // Non-fatal in isolated test harnesses
+    }
   };
 
   const clearUserLocalStorage = () => {
@@ -376,6 +433,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       'mindflow_is_signup',
       'mindflow_last_auth_user_id',
       'mindflow_quiz_session_v1',
+      'mindflow_exam_context_v1',
       'idiom_swipe_queue',
       'ows_swipe_queue',
       'synonyms_swipe_queue',
@@ -393,14 +451,65 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('mindflow_last_sync_') || k.startsWith('mindflow_last_full_sync_') || k.startsWith('onboarding_status_'))) {
+        if (
+          k &&
+          (k.startsWith('mindflow_last_sync_') ||
+            k.startsWith('mindflow_last_full_sync_') ||
+            k.startsWith('onboarding_status_') ||
+            k.startsWith('mindflow_mock_attempt_timing_') ||
+            k.startsWith('mock_active_attempt_') ||
+            k.startsWith('mock_attempts_') ||
+            k.startsWith('mindflow_saved_mock_tests_') ||
+            k.startsWith('mindflow_exam_context'))
+        ) {
           localStorage.removeItem(k);
         }
       }
     } catch {}
+    try {
+      sessionStorage.removeItem('mindflow_onboarding_draft_v3');
+      sessionStorage.removeItem('mindflow_unverified_banner_dismissed_v1');
+    } catch {}
   };
 
   useEffect(() => {
+    const consumeGoogleLinkNotice = () => {
+      try {
+        const rawLinkResult = sessionStorage.getItem('mindflow_google_link_result');
+        if (!rawLinkResult) return;
+        sessionStorage.removeItem('mindflow_google_link_result');
+        const parsed = JSON.parse(rawLinkResult) as { ok?: boolean; error?: string };
+        if (parsed?.ok) {
+          useNotificationStore.getState().showToast({
+            title: 'Google Account Connected',
+            message: 'You can now sign in with Google or your MindFlow credentials.',
+            variant: 'success',
+            duration: 4500,
+          });
+          void refreshUser().catch(() => {});
+          void refreshProfile().catch(() => {});
+        } else {
+          useNotificationStore.getState().showToast({
+            title: 'Google Link Interrupted',
+            message: parsed?.error || 'Could not complete Google account linking. Please try again.',
+            variant: 'error',
+            duration: 5000,
+          });
+        }
+      } catch {}
+    };
+
+    const syncLocationKey = () => {
+      if (typeof window !== 'undefined') {
+        setCurrentPath(`${window.location.pathname}${window.location.hash}`);
+      }
+      consumeGoogleLinkNotice();
+    };
+
+    consumeGoogleLinkNotice();
+    window.addEventListener('hashchange', syncLocationKey);
+    window.addEventListener('popstate', syncLocationKey);
+
     // Show one-time confirmation toast when landing from an email verification link
     try {
       if (sessionStorage.getItem('mindflow_email_verified_notice') === 'true') {
@@ -423,27 +532,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           setSession(freshSession);
           setUser(freshSession.user);
           hydrateCachedProfile(freshSession.user.id);
-          try {
-            const { data: prof } = await supabase
-              .from('profiles')
-              .select('*')
-              .eq('id', freshSession.user.id)
-              .maybeSingle();
-            if (prof) applyCanonicalProfile(prof);
-          } catch {}
-          refreshRoles(freshSession.user.id).catch(() => {});
+          void syncProfileAndRolesSingleFlight(freshSession.user.id);
           if (lastSyncedUserId.current !== freshSession.user.id) {
             lastSyncedUserId.current = freshSession.user.id;
-            let isSignup = false;
+            let isSignup = isBrandNewAuthUser(freshSession.user);
             try {
-              isSignup = localStorage.getItem('mindflow_is_signup') === 'true';
+              isSignup = isSignup || localStorage.getItem('mindflow_is_signup') === 'true';
             } catch {}
             syncService.syncOnLogin(freshSession.user.id, isSignup).then(() => {
-              if (isSignup) {
-                try {
-                  localStorage.removeItem('mindflow_is_signup');
-                } catch {}
-              }
+              try {
+                localStorage.removeItem('mindflow_is_signup');
+              } catch {}
             });
           }
         }
@@ -498,30 +597,28 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         if (lastSyncedUserId.current !== session.user.id) {
           lastSyncedUserId.current = session.user.id;
-          let isSignup = false;
+          let isSignup = isBrandNewAuthUser(session.user);
           try {
-            isSignup = localStorage.getItem('mindflow_is_signup') === 'true';
+            isSignup = isSignup || localStorage.getItem('mindflow_is_signup') === 'true';
           } catch {}
           // Run sync on load if user is logged in
           syncService.syncOnLogin(session.user.id, isSignup).then(() => {
-            if (isSignup) {
-              try {
-                localStorage.removeItem('mindflow_is_signup');
-              } catch {}
-            }
+            try {
+              localStorage.removeItem('mindflow_is_signup');
+            } catch {}
           });
         }
-      }
-      if (session?.user) {
-        hydrateCachedProfile(session.user.id);
-        try {
-            const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
-            if (data) {
-                useDebugStore.getState().logEvent('Canonical profile fetched (initial)', { avatar_url: data.avatar_url, updated_at: data.updated_at });
-                applyCanonicalProfile(data);
-            }
-        } catch (e) { console.error('Error fetching profile:', e); }
-        await refreshRoles(session.user.id);
+
+        const hadCachedProfile = hydrateCachedProfile(session.user.id);
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (hadCachedProfile || isOffline) {
+          // DEC-0004: Immediate 0ms local render when SWR profile cache exists or device is offline
+          setLoading(false);
+          void syncProfileAndRolesSingleFlight(session.user.id);
+          return;
+        }
+
+        await syncProfileAndRolesSingleFlight(session.user.id);
       }
       setLoading(false);
     };
@@ -561,26 +658,22 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         setUser(finalUser);
         hydrateCachedProfile(finalUser.id);
         useDebugStore.getState().logEvent('Auth state change triggered', { event, metadataAvatar: finalUser?.user_metadata?.avatar_url });
-        try {
-            const { data } = await supabase.from('profiles').select('*').eq('id', finalUser.id).maybeSingle();
-            if (data) {
-                useDebugStore.getState().logEvent('Canonical profile fetched (initial)', { avatar_url: data.avatar_url, updated_at: data.updated_at });
-                applyCanonicalProfile(data);
-            }
-        } catch (e) { console.error('Error fetching profile on auth change:', e); }
-        refreshRoles(finalUser.id).catch(console.error);
+        void syncProfileAndRolesSingleFlight(finalUser.id);
 
-        // Check if this is a sign up event (either from explicit event or local flag)
-        const isSignup = (event as string) === 'SIGNED_UP' || localStorage.getItem('mindflow_is_signup') === 'true';
+        // Check if this is a sign up event (explicit event, local flag, or brand-new Google/@username account)
+        let isSignup = (event as string) === 'SIGNED_UP' || isBrandNewAuthUser(finalUser);
+        try {
+          isSignup = isSignup || localStorage.getItem('mindflow_is_signup') === 'true';
+        } catch {}
 
         // Run sync only on explicit sign-in or sign-up, not on token refreshes or user updates
         // We also check lastSyncedUserId to avoid redundant syncs on INITIAL_SESSION if already handled
         if (((event as string) === 'SIGNED_IN' || (event as string) === 'SIGNED_UP' || (event as string) === 'INITIAL_SESSION') && lastSyncedUserId.current !== finalUser.id) {
             lastSyncedUserId.current = finalUser.id;
             syncService.syncOnLogin(finalUser.id, isSignup).then(() => {
-                if (isSignup) {
+                try {
                     localStorage.removeItem('mindflow_is_signup');
-                }
+                } catch {}
             });
         }
       } else {
@@ -609,6 +702,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     return () => {
       subscription?.unsubscribe();
+      window.removeEventListener('hashchange', syncLocationKey);
+      window.removeEventListener('popstate', syncLocationKey);
       window.removeEventListener('storage', handleStorageChange);
       try {
         authBroadcastChannel?.close();
@@ -622,8 +717,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsAuthTransitioning(true);
 
     try {
-      // Revoke active device FCM / push token BEFORE clearing auth session
-      await revokeNativeChatPushToken().catch(() => {});
+      // Revoke active device FCM / push token and clear native Google Play Services account selection
+      await Promise.all([
+        revokeNativeChatPushToken().catch(() => {}),
+        signOutNativeGoogle().catch(() => {}),
+      ]);
 
       // 1. Immediately purge React Query Cache
       queryClient.clear();
@@ -703,6 +801,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   /** Forces an eviction without touching global DB state or other devices (Hijack scenario). */
   const forceEvict = async () => {
     localStorage.removeItem(SESSION_ID_KEY);
+    await signOutNativeGoogle().catch(() => {});
     await supabase.auth.signOut({ scope: 'local' });
     await clearClientCaches();
   };
@@ -779,12 +878,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const isContentCreator = AuthPolicy.hasRequiredRole(user, roles, 'content_creator');
   const hasRole = (required: AppRole | AppRole[]) => AuthPolicy.hasRequiredRole(user, roles, required);
 
-  const currentPath =
-    typeof window !== 'undefined' ? `${window.location.pathname}${window.location.hash}` : '';
   const showGoogleUsernameClaim =
     !loading &&
     !isAuthTransitioning &&
     !sessionConflict &&
+    profileStatus !== 'pending_deletion' &&
     !!user &&
     oauthUsernameDismissedForId !== user.id &&
     shouldPromptGoogleUsernameClaim(user, profile, currentPath);
@@ -814,14 +912,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       {children}
 
       {!sessionConflict && (
-        <GoogleUsernameClaimDialog
-          isOpen={showGoogleUsernameClaim}
-          user={user}
-          profile={profile}
-          onConfirmed={() => setOauthUsernameDismissedForId(user?.id ?? null)}
-          refreshUser={refreshUser}
-          refreshProfile={refreshProfile}
-        />
+        <>
+          <RestoreAccountModal />
+          <GoogleUsernameClaimDialog
+            isOpen={showGoogleUsernameClaim}
+            user={user}
+            profile={profile}
+            onConfirmed={() => setOauthUsernameDismissedForId(user?.id ?? null)}
+            refreshUser={refreshUser}
+            refreshProfile={refreshProfile}
+          />
+        </>
       )}
 
       <NativeDialog

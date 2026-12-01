@@ -127,4 +127,23 @@ const originalGetUser = supabase.auth.getUser.bind(supabase.auth);
 supabase.auth.getUser = async (...args) => {
     return withAuthTimeout('getUser', () => originalGetUser(...args));
 };
+
+// Protect native Google OIDC signInWithIdToken against GoTrue navigator.locks 'Lock broken'
+// collisions when Android WebView resumes immediately after closing the Google account sheet.
+if (typeof supabase.auth.signInWithIdToken === 'function') {
+    const originalSignInWithIdToken = supabase.auth.signInWithIdToken.bind(supabase.auth);
+    supabase.auth.signInWithIdToken = async (...args) => {
+        try {
+            return await originalSignInWithIdToken(...args);
+        } catch (err: any) {
+            const isLockBroken = err?.name === 'AbortError' && String(err?.message || '').includes('Lock broken');
+            if (isLockBroken && !getIsInternalRecoveryCall()) {
+                console.warn('[Auth Interceptor] Caught lock broken error in signInWithIdToken. Retrying once after 300ms...');
+                await new Promise((r) => setTimeout(r, 300));
+                return originalSignInWithIdToken(...args);
+            }
+            throw err;
+        }
+    };
+}
 // -------------------------------------------------------

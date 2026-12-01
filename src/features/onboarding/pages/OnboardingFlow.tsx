@@ -123,7 +123,7 @@ class OnboardingErrorBoundary extends React.Component<
 }
 
 export const OnboardingFlow: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isPreview = searchParams.get('preview') === '1';
@@ -428,8 +428,18 @@ export const OnboardingFlow: React.FC = () => {
   }, [onboardingConfig.crew, awakenedCrewIds]);
 
   const firstNameDisplay = useMemo(() => {
-    return fullName.trim() ? fullName.trim().split(/\s+/)[0] : 'Ritu';
-  }, [fullName]);
+    if (fullName.trim()) {
+      return fullName.trim().split(/\s+/)[0];
+    }
+    const profileFirst = String(profile?.full_name || user?.user_metadata?.full_name || '').trim();
+    if (profileFirst) {
+      return profileFirst.split(/\s+/)[0];
+    }
+    if (profile?.username) {
+      return `@${profile.username}`;
+    }
+    return 'Friend';
+  }, [fullName, profile?.full_name, profile?.username, user?.user_metadata?.full_name]);
 
   const stepPromptText = useMemo(() => {
     const rawTemplate = onboardingConfig.prompts[resolvedStepId] || '';
@@ -959,7 +969,7 @@ export const OnboardingFlow: React.FC = () => {
             <button
               type="button"
               onClick={handleNextStep}
-              className="w-full min-h-[34px] text-xs font-semibold text-[#68676e] dark:text-slate-400 hover:text-[#141416] dark:hover:text-white active:scale-95 transition-colors"
+              className="w-full min-h-[44px] inline-flex items-center justify-center text-xs font-semibold text-[#68676e] dark:text-slate-400 hover:text-[#141416] dark:hover:text-white active:scale-95 transition-colors"
             >
               I&apos;ll do this later
             </button>
@@ -969,7 +979,7 @@ export const OnboardingFlow: React.FC = () => {
             <button
               type="button"
               onClick={handleNextStep}
-              className="w-full min-h-[34px] text-xs font-semibold text-[#68676e] dark:text-slate-400 hover:text-[#141416] dark:hover:text-white active:scale-95 transition-colors"
+              className="w-full min-h-[44px] inline-flex items-center justify-center text-xs font-semibold text-[#68676e] dark:text-slate-400 hover:text-[#141416] dark:hover:text-white active:scale-95 transition-colors"
             >
               Not now
             </button>
