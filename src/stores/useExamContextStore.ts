@@ -14,6 +14,7 @@ export interface ExamContextState {
   unpinExam: (examId: string) => void;
   togglePinExam: (examId: string) => void;
   setPinnedExams: (examIds: string[]) => void;
+  resetExamContext: () => void;
 }
 
 export const useExamContextStore = create<ExamContextState>()(
@@ -80,6 +81,13 @@ export const useExamContextStore = create<ExamContextState>()(
           activeExamId: validIds.includes(get().activeExamId)
             ? get().activeExamId
             : validIds[0],
+        });
+      },
+
+      resetExamContext: () => {
+        set({
+          activeExamId: 'ssc_cgl',
+          pinnedExamIds: ['ssc_cgl', 'bpsc'],
         });
       },
     }),

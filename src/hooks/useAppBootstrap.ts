@@ -20,6 +20,161 @@ export interface BootstrapState {
   isReady: boolean;
 }
 
+let lastHandledNativeUrl: string | null = null;
+
+export const resetHandledNativeUrlForTests = () => {
+  lastHandledNativeUrl = null;
+};
+
+const extractNativeSchemePathAndParams = (rawUrl: string) => {
+  const supportedSchemes = ['mindflow://', 'com.aklabxmindflow.app://'];
+  const matchedScheme = supportedSchemes.find((scheme) => rawUrl.startsWith(scheme));
+  if (!matchedScheme) return null;
+
+  const remainder = rawUrl.slice(matchedScheme.length);
+  const hashIdx = remainder.indexOf('#');
+  const withoutHash = hashIdx >= 0 ? remainder.slice(0, hashIdx) : remainder;
+  const fragment = hashIdx >= 0 ? remainder.slice(hashIdx) : '';
+
+  const queryIdx = withoutHash.indexOf('?');
+  const rawPath = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+  const queryString = queryIdx >= 0 ? withoutHash.slice(queryIdx) : '';
+
+  return {
+    path: rawPath.replace(/^\/+/, ''),
+    searchParams: new URLSearchParams(queryString),
+    hashParams: extractAuthHashParams(fragment),
+    fragment,
+  };
+};
+
+export const handleNativeDeepLinkUrl = async (rawUrl?: string | null): Promise<boolean> => {
+  if (!rawUrl || rawUrl === lastHandledNativeUrl) return false;
+  const parsed = extractNativeSchemePathAndParams(rawUrl);
+  if (!parsed) return false;
+
+  lastHandledNativeUrl = rawUrl;
+
+  const sanitizedUrl = rawUrl
+    .replace(/access_token=[^&]+/g, 'access_token=[REDACTED]')
+    .replace(/refresh_token=[^&]+/g, 'refresh_token=[REDACTED]')
+    .replace(/code=[^&#]+/g, 'code=[REDACTED]')
+    .replace(/token_hash=[^&#]+/g, 'token_hash=[REDACTED]');
+  console.log('App opened with URL:', sanitizedUrl);
+
+  const { path, searchParams, hashParams } = parsed;
+  const redirectErrorDesc =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    searchParams.get('error') ||
+    hashParams.get('error');
+
+  let isGoogleLinkPending = false;
+  try {
+    isGoogleLinkPending = sessionStorage.getItem('mindflow_google_link_pending') === 'true';
+  } catch {}
+
+  if (redirectErrorDesc) {
+    try {
+      if (isGoogleLinkPending) {
+        sessionStorage.removeItem('mindflow_google_link_pending');
+        sessionStorage.setItem(
+          'mindflow_google_link_result',
+          JSON.stringify({ ok: false, error: redirectErrorDesc })
+        );
+      } else {
+        sessionStorage.setItem('mindflow_auth_redirect_error', redirectErrorDesc);
+      }
+    } catch {}
+    window.location.hash = isGoogleLinkPending ? '#/settings' : '#/';
+    return true;
+  }
+
+  const accessToken = hashParams.get('access_token');
+  const refreshToken = hashParams.get('refresh_token');
+  const pkceCode = searchParams.get('code') || hashParams.get('code');
+  const tokenHash = searchParams.get('token_hash') || hashParams.get('token_hash');
+  const linkType = hashParams.get('type') || searchParams.get('type') || '';
+  const isRecovery =
+    linkType === 'recovery' ||
+    rawUrl.includes('type=recovery') ||
+    path.includes('reset-password');
+  const isEmailVerification =
+    linkType === 'signup' || linkType === 'email' || linkType === 'magiclink';
+
+  if ((accessToken && refreshToken) || pkceCode || (tokenHash && linkType)) {
+    let sessionEstablished = false;
+    try {
+      sessionStorage.setItem('mindflow_auth_hydrating', 'true');
+    } catch {}
+
+    try {
+      if (accessToken && refreshToken) {
+        const { data: setData, error } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (error) console.error('[Bootstrap] Deep-link setSession error:', error);
+        else sessionEstablished = Boolean(setData?.session);
+      } else if (pkceCode && typeof (supabase.auth as any).exchangeCodeForSession === 'function') {
+        const { data: exData, error } = await (supabase.auth as any).exchangeCodeForSession(pkceCode);
+        if (error) console.error('[Bootstrap] Deep-link PKCE exchange error:', error);
+        else sessionEstablished = Boolean(exData?.session);
+      } else if (tokenHash && linkType && typeof (supabase.auth as any).verifyOtp === 'function') {
+        const { data: otpData, error } = await (supabase.auth as any).verifyOtp({
+          token_hash: tokenHash,
+          type: linkType,
+        });
+        if (error) console.error('[Bootstrap] Deep-link verifyOtp error:', error);
+        else sessionEstablished = Boolean(otpData?.session);
+      }
+    } catch (err) {
+      console.error('[Bootstrap] Deep-link auth hydration exception:', err);
+    } finally {
+      try {
+        sessionStorage.removeItem('mindflow_auth_hydrating');
+      } catch {}
+    }
+
+    if (sessionEstablished && isEmailVerification) {
+      try {
+        sessionStorage.setItem('mindflow_email_verified_notice', 'true');
+      } catch {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const channel = new BroadcastChannel('mindflow-auth-sync');
+          channel.postMessage({ type: 'AUTH_CONFIRMED' });
+          channel.close();
+        }
+      } catch {}
+    }
+
+    if (isGoogleLinkPending) {
+      try {
+        sessionStorage.removeItem('mindflow_google_link_pending');
+        sessionStorage.setItem(
+          'mindflow_google_link_result',
+          JSON.stringify({ ok: sessionEstablished })
+        );
+      } catch {}
+    }
+
+    window.location.hash = isRecovery
+      ? '#/reset-password'
+      : isGoogleLinkPending
+      ? '#/settings'
+      : '#/';
+    return true;
+  }
+
+  if (path) {
+    window.location.hash = '#/' + path;
+    return true;
+  }
+
+  return false;
+};
+
 export const useAppBootstrap = (): BootstrapState => {
   const [state, setState] = useState<BootstrapState>({
     stage: 'BOOTSTRAPPING',
@@ -28,39 +183,27 @@ export const useAppBootstrap = (): BootstrapState => {
   });
 
   useEffect(() => {
-    // Listen for native Android deep links
+    // Listen for warm native Android deep links (OAuth, Email Verification, Password Reset, Share)
     const appUrlListener = CapacitorApp.addListener('appUrlOpen', data => {
-        const sanitizedUrl = data.url
-            ? data.url.replace(/access_token=[^&]+/g, 'access_token=[REDACTED]').replace(/refresh_token=[^&]+/g, 'refresh_token=[REDACTED]')
-            : '';
-        console.log('App opened with URL:', sanitizedUrl);
-        if (data.url && data.url.includes('mindflow://')) {
-            const path = data.url.split('mindflow://')[1];
-            if (data.url.includes('access_token=') && data.url.includes('#')) {
-                const fragment = data.url.slice(data.url.indexOf('#'));
-                const deepParams = extractAuthHashParams(fragment);
-                const accessToken = deepParams.get('access_token');
-                const refreshToken = deepParams.get('refresh_token');
-                const isRecovery = deepParams.get('type') === 'recovery' || data.url.includes('reset-password');
-                if (accessToken && refreshToken) {
-                    supabase.auth.setSession({
-                        access_token: accessToken,
-                        refresh_token: refreshToken,
-                    }).catch((err) => console.error('[Bootstrap] Deep-link setSession error:', err));
-                }
-                window.location.hash = isRecovery ? '#/reset-password' : '#/';
-                return;
-            }
-            if (path) {
-                window.location.hash = '#/' + path.replace(/^\/+/, '');
-            }
-        }
+        void handleNativeDeepLinkUrl(data?.url);
     });
     let isMounted = true;
 
     const bootstrap = async () => {
       try {
         if (!isMounted) return;
+
+        // Inspect cold-start native launch URL (e.g., tapping Gmail verification/recovery link while app was closed)
+        if (typeof (CapacitorApp as any).getLaunchUrl === 'function') {
+          try {
+            const launchUrlData = await CapacitorApp.getLaunchUrl();
+            if (launchUrlData?.url) {
+              await handleNativeDeepLinkUrl(launchUrlData.url);
+            }
+          } catch {
+            // Safe ignore on web or when no launch URL is present
+          }
+        }
 
         // --- INSTRUMENTATION FOR OAUTH DEBUGGING (SENSITIVE TOKENS REDACTED) ---
         const isSensitiveHash = window.location.hash && window.location.hash.includes('access_token=');
@@ -82,11 +225,28 @@ export const useAppBootstrap = (): BootstrapState => {
           searchParams.get('error') ||
           hashParams.get('error');
 
+        let isGoogleLinkPendingWeb = false;
+        try {
+          isGoogleLinkPendingWeb = sessionStorage.getItem('mindflow_google_link_pending') === 'true';
+        } catch {}
+
         if (redirectErrorDesc) {
           try {
-            sessionStorage.setItem('mindflow_auth_redirect_error', redirectErrorDesc);
+            if (isGoogleLinkPendingWeb) {
+              sessionStorage.removeItem('mindflow_google_link_pending');
+              sessionStorage.setItem(
+                'mindflow_google_link_result',
+                JSON.stringify({ ok: false, error: redirectErrorDesc })
+              );
+            } else {
+              sessionStorage.setItem('mindflow_auth_redirect_error', redirectErrorDesc);
+            }
           } catch {}
-          window.history.replaceState(null, '', window.location.pathname + '#/');
+          window.history.replaceState(
+            null,
+            '',
+            window.location.pathname + (isGoogleLinkPendingWeb ? '#/settings' : '#/')
+          );
         } else if ((currentHash && currentHash.includes('access_token=')) || pkceCode || tokenHash) {
           try {
             sessionStorage.setItem('mindflow_auth_hydrating', 'true');
@@ -101,7 +261,11 @@ export const useAppBootstrap = (): BootstrapState => {
 
           // Immediately sanitize address bar to protect against live streaming / shoulder-surfing leaks
           sessionStorage.setItem('mindflow_booted', 'true');
-          const sanitizedTargetHash = isRecovery ? '#/reset-password' : '#/';
+          const sanitizedTargetHash = isRecovery
+            ? '#/reset-password'
+            : isGoogleLinkPendingWeb
+            ? '#/settings'
+            : '#/';
           window.history.replaceState(null, '', window.location.pathname + sanitizedTargetHash);
           console.log('[Bootstrap] Sanitized URL address bar immediately prior to session initialization.');
 
@@ -152,6 +316,16 @@ export const useAppBootstrap = (): BootstrapState => {
                 channel.postMessage({ type: 'AUTH_CONFIRMED' });
                 channel.close();
               }
+            } catch {}
+          }
+
+          if (isGoogleLinkPendingWeb) {
+            try {
+              sessionStorage.removeItem('mindflow_google_link_pending');
+              sessionStorage.setItem(
+                'mindflow_google_link_result',
+                JSON.stringify({ ok: sessionEstablished })
+              );
             } catch {}
           }
 

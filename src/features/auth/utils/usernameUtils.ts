@@ -555,7 +555,7 @@ export const shouldPromptGoogleUsernameClaim = (
   pathname = ''
 ): boolean => {
   if (!user?.id || !profile?.username) return false;
-  if (pathname.includes('/reset-password')) return false;
+  if (pathname.includes('/reset-password') || pathname.includes('/onboarding')) return false;
 
   const provider = String(user.app_metadata?.provider || '').toLowerCase();
   const hasGoogleIdentity =

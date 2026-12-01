@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.5] - 02 December 2026, 01:15 AM IST
+
+**Executive Summary:** Fixed the Play Store production first-install Google Sign-In loop (`10+` repeated confirmation sheets until app restart) via a first-party Android `MindFlowGoogleAuthPlugin` OIDC `idToken` flow with `90s` low-RAM activity-recreation recovery and `forceCodeForRefreshToken: false`, alongside `11` auth/onboarding security, privacy, lifecycle, performance, and UX fixes across native Android, Supabase RPC/RLS grants, and the React auth pipeline.
+
+### 🐛 Bug Fixes & 🔒 Security & Architecture
+- **Native Play Store Google Auth & Recreation Recovery (`android/`, `capacitor.config.ts`, `nativeGoogleAuthService.ts`, `AuthPage.tsx`):** Added first-party `MindFlowGoogleAuthPlugin.java` requesting OIDC `idToken` + `email` + `profile` without `requestServerAuthCode` or `AccountManager.getAuthToken`, persisted pending results (`90s` `MODE_PRIVATE` `SharedPreferences`) with `silentSignIn()` recovery across `MainActivity` recreation, added Play Store `!isTaskRoot()` launcher guard, classified Play Services error codes (`12501`/`12502`/`7`/`10`/`12500`), preserved R8 `@ActivityCallback` keep rules, and signed out native Play Services session on logout/eviction.
+- **Bootstrap Deep Links, GoTrue Lock Retry & Zero-PII Telemetry (`useAppBootstrap.ts`, `supabase.ts`, `fetchWithTimeout.ts`):** Added cold-launch `CapacitorApp.getLaunchUrl()` handling, PKCE `?code=` exchange, `com.aklabxmindflow.app://` support, and post-`linkIdentity` `#/settings` notice routing; wrapped `signInWithIdToken` with 1-shot `300ms` GoTrue lock-broken retry; and sanitized UUID/query strings via `sanitizeTelemetryUrl()`.
+- **Auth Lifecycle, Storage Isolation & Onboarding UX (`AuthContext.tsx`, `AuthPage.tsx`, `SettingsPage.tsx`, `RestoreAccountModal.tsx`, `DeleteAccountPage.tsx`, `OnboardingFlow.tsx`, `usernameUtils.ts`, `useExamContextStore.ts`):** Mounted reload-free `<RestoreAccountModal />` in `AuthProvider`, routed `DeleteAccountPage` logout cleanly to `'/'`, surfaced Google Link toast confirmation in `SettingsPage`, unblocked `0ms` SWR profile hydration, excluded `/onboarding` from `<GoogleUsernameClaimDialog />`, purged mock/exam/onboarding caches on sign-out/switch, skipped Screen-1 mobile keyboard auto-focus, exposed Google login on email `signin-choose`, replaced `'Ritu'` fallback with `'Friend'`, and expanded onboarding skip targets to `>=44px`.
+- **Supabase RPC & Policy Hardening (`supabase/migrations/20261202003000_*.sql`):** Revoked `anon`/`PUBLIC` execute across internal worker/telemetry `SECURITY DEFINER` RPCs and scoped redundant policies on `user_active_sessions` and `analytics_events` to `service_role`.
+
+---
+
 ## [v1.0.385.8.2.4] - 30 November 2026, 09:53 AM IST
 
 **Executive Summary:** Resolved all 4 end-to-end communication blockers in MindFlow Chats (`Step 5L-C`): wired `0ms` live `#/messages` inbox syncing, `<80ms` UUIDv4 Broadcast delivery, and inbox `typing...` / `recording audio...` status; fixed CSP `media-src` (`https:`) + Android audio permissions + `VoiceNotePlayer` Blob fallback so voice notes record and play audibly everywhere; repaired `send-chat-push` (`401` fix) + atomic push opt-in across FCM APK & Web/PWA; and registered MindFlow reliably inside Android's system "Share To" chooser via split WebAPK PNG icons and expanded native `SEND`/`SEND_MULTIPLE` Intent filters.

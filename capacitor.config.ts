@@ -11,7 +11,7 @@ const config: CapacitorConfig = {
     GoogleAuth: {
       scopes: ["profile", "email"],
       serverClientId: "876926327353-ekmc4g8581clrcshiukudjmkhtr41jr5.apps.googleusercontent.com",
-      forceCodeForRefreshToken: true
+      forceCodeForRefreshToken: false
     },
     SplashScreen: {
       launchShowDuration: 0,
