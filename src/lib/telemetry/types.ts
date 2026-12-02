@@ -25,6 +25,7 @@ export interface TelemetryPayloads {
   quiz_session_started: { examId?: string; mode: string; count: number };
   question_reported: { questionNumber: number; reason: string; deduplicated: boolean };
   solution_reattempt_toggled: { enabled: boolean; testId: string | null };
+  solution_filters_applied: { statuses: string[]; onlyOvertime: boolean; testId: string | null };
   session_recovery: { success: boolean; duration_ms: number; reason: string; error?: string; error_code?: string; error_class?: string };
 }
 

@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.7] - 02 December 2026, 03:15 PM IST
+
+**Executive Summary:** Overhauled the Dedicated Mock Solution Page ([`PreparedMockSolutionPage`](../src/features/mock-tests/pages/PreparedMockSolutionPage.tsx)) into a 100% edge-to-edge Android-native learning surface with real 1:1 finger-tracking horizontal swipe navigation, minimal Dark Slate top chrome, compact Q# strip with synced bottom pointer triangle + pinned `Filters` bottom sheet (including `Saved` & Overtime toggles), slide-over expandable/foldable `QuestionMapDrawer`, de-duplicated meta row with color-coded `+marks -neg`, Option-A Reattempt Mode (`View Solution` + concise 2-line caption), inline streaming `"Still confused? Ask MindFlow AI"` card, and student-safe `QuizExplanation` (`showAdminUpload={false}`).
+
+### ✨ Features Added
+- **Edge-to-Edge Solution Shell & 1:1 Gesture Swipe (`PreparedMockSolutionPage.tsx`):** Removed outer card margins (`w-full flex-1`) and replaced instant touch swaps with a GPU-accelerated 3-panel `translate3d` swipe track (`260ms` snap + `0.28x` edge rubber-band), minimal Dark Slate header (`<-`, title, `E अ` language cycle, `≡` drawer menu), compact scrollable Q# rail (`hide-scrollbar mf-h-rail`) with synced bottom pointer caret (`active-pill-pointer`), and question-level Bookmark & `!` Report actions.
+- **Modular Overlays & Inline AI Doubt Resolver (`SolutionFiltersSheet.tsx`, `QuestionMapDrawer.tsx`, `SolutionAskAiCard.tsx`):** Added bottom-sheet `Filters` modal (`Incorrect`, `Unattempted`, `Correct`, `Saved` checkboxes + `Show Only Overtime Questions` switch), slide-over collapsible section `QuestionMapDrawer` (live progress bar + Bookmark/Green/Red/Gray counts), and inline `"Still confused? Ask MindFlow AI"` card with 4 prompt chips and custom doubt streaming via `RUNTIME_CONFIG.CHAT_AI_URL`.
+- **De-Duplicated Meta Row & Option-A Reattempt Mode:** Replaced redundant status/subject pills with a Green/Red/Gray numbered circle badge, smiley timer, divider, and color-coded `+marks -neg` pair; kept Q# strip/circle colors in Reattempt Mode while keeping options unhighlighted and solutions hidden behind `View Solution` + concise 2-line caption.
+
+### 🐛 Bug Fixes & Security
+- **Student Explanation Image Gate (`QuizExplanation.tsx`):** Added `showAdminUpload?: boolean` (default `true`, passed as `false` in `PreparedMockSolutionPage`) so Admin users reviewing mock solutions no longer see `"Admin: Attach Explanation Diagram"` upload controls.
+- **Telemetry & Mock Isolation (`telemetry/types.ts`):** Added typed `solution_filters_applied` telemetry payload and lazily resolved `RUNTIME_CONFIG` in `SolutionAskAiCard` for resilient test execution.
+
+**Impacted Scope:** `src/features/mock-tests/pages/PreparedMockSolutionPage.tsx`, `src/features/mock-tests/components/{SolutionFiltersSheet,QuestionMapDrawer,SolutionAskAiCard}.tsx`, `src/features/quiz/components/QuizExplanation.tsx`, `src/lib/telemetry/types.ts`, and `src/features/mock-tests/__tests__/`.
+
+---
+
 ## [v1.0.385.8.2.6] - 02 December 2026, 12:00 PM IST
 
 **Executive Summary:** Rebuilt the Mock Test Series post-attempt experience into a scannable compact `Solutions` card list (`All`, `Incorrect`, `Overtime`, `Unattempted`, `Saved`, `Correct`) paired with a dedicated edge-to-edge swipeable `PreparedMockSolutionPage` (scrollable Green/Red/Gray question-number bar, peer accuracy & green-happy/red-sad overtime pace badges, temporary non-persisted **Reattempt Mode**, `!` question issue reporting + Admin `Question Issues` queue, solution helpfulness voting, and `Ask MindFlow AI`), while exposing `MindFlow Quiz (App Native)` as an optional unselected-by-default CBT interface across all mock test series.
