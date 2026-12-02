@@ -29,6 +29,8 @@ export const DB_TABLES = {
     EXAM_CATALOG: 'exam_catalog',
     EXAM_CYCLES: 'exam_cycles',
     TAXONOMY: 'question_taxonomy',
+    SOLUTION_FEEDBACK: 'question_solution_feedback',
+    QUESTION_REPORTS: 'question_reports',
   },
   /** Exam Blueprints */
   BLUEPRINT: {
@@ -68,6 +70,8 @@ export const DB_RPCS = {
   MOCK_LEADERBOARD: 'get_test_leaderboard',
   GET_TEST_LEADERBOARD: 'get_test_leaderboard',
   GET_MOCK_TEST_LEADERBOARD: 'get_mock_test_leaderboard',
+  GET_MOCK_TEST_QUESTION_STATS: 'get_mock_test_question_stats',
+  SUBMIT_QUESTION_REPORT: 'submit_question_report',
   CREATE_QUIZ_SESSION: 'create_quiz_session',
   SUBMIT_QUIZ_SESSION: 'submit_quiz_session',
   CLONE_SHARED_QUIZ: 'clone_shared_quiz',

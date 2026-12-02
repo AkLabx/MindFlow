@@ -77,6 +77,15 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     if (examRunnerMatch) {
         return resolveSafeReturnPath(locationState) ?? ROUTES.TEST_SERIES.TEST(examRunnerMatch[1]);
     }
+    const testSolutionMatch = normalized.match(
+        /^\/mcqs\/test-series\/test\/([^/]+)\/result\/([^/]+)\/solution$/
+    );
+    if (testSolutionMatch) {
+        return (
+            resolveSafeReturnPath(locationState) ??
+            ROUTES.TEST_SERIES.RESULT(testSolutionMatch[1], testSolutionMatch[2])
+        );
+    }
     const testResultMatch = normalized.match(/^\/mcqs\/test-series\/test\/([^/]+)\/result\/([^/]+)$/);
     if (testResultMatch) {
         return resolveSafeReturnPath(locationState) ?? ROUTES.TEST_SERIES.TEST(testResultMatch[1]);

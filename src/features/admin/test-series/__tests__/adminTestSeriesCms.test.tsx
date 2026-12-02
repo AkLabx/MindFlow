@@ -900,6 +900,8 @@ describe('Admin Mock Tests CMS Controls (v1.0.369)', () => {
                 EXAM_CATALOG: 'exam_catalog',
                 EXAM_CYCLES: 'exam_cycles',
                 TAXONOMY: 'question_taxonomy',
+                SOLUTION_FEEDBACK: 'question_solution_feedback',
+                QUESTION_REPORTS: 'question_reports',
             });
             expect(DB_TABLES.BLUEPRINT).toEqual({
                 BLUEPRINTS: 'user_exam_blueprints',
@@ -913,6 +915,8 @@ describe('Admin Mock Tests CMS Controls (v1.0.369)', () => {
                 OFFICIAL_KEYS: 'official_answer_keys',
             });
             expect(DB_RPCS.MOCK_LEADERBOARD).toBe('get_test_leaderboard');
+            expect(DB_RPCS.GET_MOCK_TEST_QUESTION_STATS).toBe('get_mock_test_question_stats');
+            expect(DB_RPCS.SUBMIT_QUESTION_REPORT).toBe('submit_question_report');
         });
     });
 

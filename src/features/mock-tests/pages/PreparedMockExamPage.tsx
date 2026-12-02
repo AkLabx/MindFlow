@@ -39,6 +39,7 @@ import { EmptyState } from '../components/EmptyState';
 import { HeroSkeleton } from '../components/Skeletons';
 import { BpscDefaultExamShell } from '../components/cbt/BpscDefaultExamShell';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
+import { MindFlowQuizExamShell } from '../components/cbt/MindFlowQuizExamShell';
 import { TcsIonExamShell } from '../components/cbt/TcsIonExamShell';
 import {
     buildCbtSections,
@@ -1051,6 +1052,10 @@ export const PreparedMockExamPage: React.FC = () => {
         onConfirmPauseAndExit: handleConfirmPauseAndExit,
         onConfirmSubmit: handleConfirmSubmit,
     };
+
+    if (cbtSkin === 'mindflow_quiz') {
+        return <MindFlowQuizExamShell {...skinProps} />;
+    }
 
     if (cbtSkin === 'ssc_cgl_tcs_ion') {
         return <TcsIonExamShell {...skinProps} />;

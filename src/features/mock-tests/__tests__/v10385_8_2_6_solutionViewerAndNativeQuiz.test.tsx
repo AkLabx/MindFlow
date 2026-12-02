@@ -1,0 +1,849 @@
+/**
+ * @vitest-environment jsdom
+ */
+import React from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
+import { ROUTES } from '@/config/routes';
+import { resolveHardwareBackTarget } from '@/hooks/useHardwareBackButton';
+import {
+    SSC_CGL_CBT_SKIN_STORAGE_KEY,
+    getAvailableCbtSkinOptions,
+    resolveDefaultExamCbtSkin,
+    resolveExamCbtSkin,
+} from '../components/cbt/types';
+import { MindFlowQuizExamShell } from '../components/cbt/MindFlowQuizExamShell';
+import { TestDetailPage } from '../pages/TestDetailPage';
+import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
+import { PreparedMockSolutionPage } from '../pages/PreparedMockSolutionPage';
+import { AdminReportsQueue } from '@/features/admin/components/AdminReportsQueue';
+import {
+    QUESTION_REPORT_REASONS,
+    cachePreparedMockAttemptDetail,
+    classifyQuestionPace,
+    clearPreparedMockTestsCache,
+    fetchMockTestQuestionStats,
+    isQuestionOvertime,
+    submitPreparedMockAttempt,
+} from '../api/mockTestsApi';
+import type { Question } from '@/types/models';
+
+const {
+    fromMock,
+    rpcMock,
+    functionsInvokeMock,
+    getCacheEntryMock,
+    setCacheEntryMock,
+    mockUser,
+    mockProfile,
+    showToastMock,
+} = vi.hoisted(() => ({
+    fromMock: vi.fn(),
+    rpcMock: vi.fn(),
+    functionsInvokeMock: vi.fn(),
+    getCacheEntryMock: vi.fn(),
+    setCacheEntryMock: vi.fn(),
+    mockUser: { id: '00000000-0000-4000-8000-000000000111', email: 'student@mindflow.app' },
+    mockProfile: {
+        id: '00000000-0000-4000-8000-000000000111',
+        role: 'admin',
+        student_id: 'MIND-826001',
+        full_name: 'Student Tester',
+    },
+    showToastMock: vi.fn(),
+}));
+
+vi.mock('@/lib/supabase', () => ({
+    supabase: {
+        from: fromMock,
+        rpc: rpcMock,
+        functions: {
+            invoke: functionsInvokeMock,
+        },
+        auth: {
+            getSession: vi.fn().mockResolvedValue({
+                data: { session: { user: mockUser } },
+                error: null,
+            }),
+        },
+    },
+}));
+
+vi.mock('@/lib/db', () => ({
+    db: {
+        getCacheEntry: getCacheEntryMock,
+        setCacheEntry: setCacheEntryMock,
+        deleteCacheEntriesByPrefix: vi.fn().mockResolvedValue(undefined),
+        clearActiveSession: vi.fn().mockResolvedValue(undefined),
+        saveActiveSession: vi.fn().mockResolvedValue(undefined),
+        getAllBookmarks: vi.fn().mockResolvedValue([]),
+        saveBookmark: vi.fn().mockResolvedValue(undefined),
+        removeBookmark: vi.fn().mockResolvedValue(undefined),
+    },
+}));
+
+vi.mock('@/features/auth', () => ({
+    useAuth: () => ({
+        user: mockUser,
+        profile: mockProfile,
+        roles: ['admin'],
+        isAdmin: true,
+        loading: false,
+    }),
+}));
+
+vi.mock('@/features/auth/context/AuthContext', () => ({
+    useAuth: () => ({
+        user: mockUser,
+        profile: mockProfile,
+        roles: ['admin'],
+        isAdmin: true,
+        loading: false,
+    }),
+}));
+
+vi.mock('@/lib/haptics', () => ({
+    triggerHaptic: vi.fn(),
+}));
+
+vi.mock('@/hooks/useNotification', () => ({
+    useNotification: () => ({
+        showToast: showToastMock,
+    }),
+}));
+
+vi.mock('@/features/community/api/reportsApi', () => ({
+    fetchAllReports: vi.fn().mockResolvedValue([]),
+    updateReportStatus: vi.fn().mockResolvedValue(undefined),
+    deleteContentByAdmin: vi.fn().mockResolvedValue(undefined),
+    restoreContentByAdmin: vi.fn().mockResolvedValue(undefined),
+}));
+
+const LocationDisplay: React.FC = () => {
+    const loc = useLocation();
+    return (
+        <div data-testid="location-display">
+            {loc.pathname}::{JSON.stringify(loc.state ?? null)}
+        </div>
+    );
+};
+
+const TEST_UUID = '11111111-1111-4111-8111-111111111111';
+const ATTEMPT_UUID = '22222222-2222-4222-8222-222222222222';
+const Q1_UUID = '33333333-3333-4333-8333-333333333301';
+const Q2_UUID = '33333333-3333-4333-8333-333333333302';
+const Q3_UUID = '33333333-3333-4333-8333-333333333303';
+const SERIES_UUID = '44444444-4444-4444-8444-444444444444';
+
+const buildQuestions = (): Question[] => [
+    {
+        id: Q1_UUID,
+        subject: 'Computer',
+        question: 'Which unit processes instructions inside the CPU?',
+        question_hi: 'सीपीयू के भीतर निर्देशों को कौन सी इकाई संसाधित करती है?',
+        options: ['Control Unit & ALU', 'Hard Disk', 'Monitor', 'Plotter'],
+        options_hi: ['कंट्रोल यूनिट और एएलयू', 'हार्ड डिस्क', 'मॉनिटर', 'प्लॉटर'],
+        correct: 'Control Unit & ALU',
+        explanation: { summary: 'ALU and Control Unit form the CPU core.' },
+        tags: [],
+        sourceInfo: { examName: 'SSC CGL', examYear: 2025 },
+        classification: { subject: 'Computer', topic: 'Hardware' },
+        properties: { difficulty: 'Easy', questionType: 'MCQ' },
+    },
+    {
+        id: Q2_UUID,
+        subject: 'Computer',
+        question: 'Troubleshooting is a systematic trial-and-error workflow.',
+        options: ['True', 'False', 'Never', 'Undefined'],
+        correct: 'True',
+        explanation: { summary: 'Troubleshooting isolates root cause step by step.' },
+        tags: [],
+        sourceInfo: { examName: 'SSC CGL', examYear: 2025 },
+        classification: { subject: 'Computer', topic: 'Basics' },
+        properties: { difficulty: 'Medium', questionType: 'MCQ' },
+    },
+    {
+        id: Q3_UUID,
+        subject: 'Reasoning',
+        question: 'Shortcut to insert a note in an Excel cell?',
+        options: ['Shift + F2', 'Ctrl + N', 'Alt + F4', 'F1'],
+        correct: 'Shift + F2',
+        explanation: { summary: 'Shift + F2 inserts or edits a cell note.' },
+        tags: [],
+        sourceInfo: { examName: 'SSC CGL', examYear: 2025 },
+        classification: { subject: 'Reasoning', topic: 'Shortcuts' },
+        properties: { difficulty: 'Easy', questionType: 'MCQ' },
+    },
+];
+
+describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports & MindFlow Native Quiz UI', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        clearPreparedMockTestsCache();
+        getCacheEntryMock.mockResolvedValue(null);
+        setCacheEntryMock.mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        cleanup();
+    });
+
+    it('exposes MindFlow Quiz across all mock series as an unselected-by-default option and renders MindFlowQuizExamShell cleanly', () => {
+        const bpscTest = {
+            id: 'bpsc-1',
+            name: 'BPSC 71st Prelims GS Full Test',
+            mock_series: { id: 's-1', name: 'BPSC Series', mock_categories: { name: 'BPSC' } },
+        };
+        const sscTest = {
+            id: 'ssc-1',
+            name: 'SSC CGL Tier-1 Mock 1',
+            mock_series: { id: 's-2', name: 'SSC CGL 2025', mock_categories: { name: 'SSC CGL' } },
+        };
+
+        expect(resolveDefaultExamCbtSkin(bpscTest)).toBe('bpsc_default');
+        expect(resolveDefaultExamCbtSkin(sscTest)).toBe('ssc_cgl_tcs_ion');
+
+        expect(getAvailableCbtSkinOptions(bpscTest).map((o) => o.id)).toEqual([
+            'bpsc_default',
+            'mindflow_quiz',
+        ]);
+        expect(getAvailableCbtSkinOptions(sscTest).map((o) => o.id)).toEqual([
+            'ssc_cgl_eduquity',
+            'ssc_cgl_tcs_ion',
+            'mindflow_quiz',
+        ]);
+        expect(resolveExamCbtSkin({ test: bpscTest, requestedSkin: 'mindflow_quiz' })).toBe(
+            'mindflow_quiz'
+        );
+
+        const qs = buildQuestions();
+        const selectOptionMock = vi.fn();
+        const nextMock = vi.fn();
+
+        render(
+            <MindFlowQuizExamShell
+                test={{ id: TEST_UUID, name: 'BPSC Native Test', total_marks: 150, negative_marks: 0.33 }}
+                questions={qs}
+                attemptState={{
+                    attemptId: ATTEMPT_UUID,
+                    testId: TEST_UUID,
+                    userId: mockUser.id,
+                    status: 'in_progress',
+                    answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                    markedForReview: [],
+                    visitedQuestionIds: [Q1_UUID],
+                    currentIndex: 0,
+                    totalDurationSeconds: 1800,
+                    remainingSeconds: 1800,
+                    elapsedSeconds: 120,
+                    timeSpentByQuestion: {},
+                    startedAt: '2026-12-01T10:00:00Z',
+                    updatedAt: '2026-12-01T10:02:00Z',
+                    remotePersisted: true,
+                }}
+                currentIndex={0}
+                activeQuestion={qs[0]}
+                selectedAnswer="Control Unit & ALU"
+                isCurrentMarked={false}
+                activePaletteStatus="answered"
+                paletteCounts={{
+                    answered: 1,
+                    notAnswered: 0,
+                    markedForReview: 0,
+                    answeredAndMarked: 0,
+                    notVisited: 2,
+                }}
+                filteredPaletteItems={[]}
+                paletteFilter="all"
+                setPaletteFilter={vi.fn()}
+                sections={[
+                    {
+                        id: 'sec-0',
+                        name: 'Computer',
+                        startIndex: 0,
+                        indices: [0, 1],
+                        totalCount: 2,
+                        answeredCount: 1,
+                        markedCount: 0,
+                        answeredAndMarkedCount: 0,
+                        notAnsweredCount: 0,
+                        notVisitedCount: 1,
+                    },
+                ]}
+                languageMode="bilingual"
+                onCycleLanguage={vi.fn()}
+                setLanguageMode={vi.fn()}
+                hasHindiContent={true}
+                zoomScale={1}
+                setZoomScale={vi.fn()}
+                studentName="Student Tester"
+                studentId="MIND-826001"
+                isOfflineMode={false}
+                isSubmitting={false}
+                isPaletteDrawerOpen={false}
+                setIsPaletteDrawerOpen={vi.fn()}
+                isExitDialogOpen={false}
+                setIsExitDialogOpen={vi.fn()}
+                isSubmitDialogOpen={false}
+                setIsSubmitDialogOpen={vi.fn()}
+                formatCountdown={() => '30:00'}
+                onSelectOption={selectOptionMock}
+                onToggleMarkForReview={vi.fn()}
+                onClearResponse={vi.fn()}
+                onSaveAndNext={nextMock}
+                onPrevious={vi.fn()}
+                onJumpToIndex={vi.fn()}
+                onConfirmPauseAndExit={vi.fn()}
+                onConfirmSubmit={vi.fn()}
+            />
+        );
+
+        const shell = screen.getByTestId('cbt-skin-mindflow-quiz');
+        expect(shell.className).toContain('overflow-x-clip');
+        const radioOptions = within(shell).getAllByRole('radio');
+        fireEvent.click(radioOptions[1]);
+        expect(selectOptionMock).toHaveBeenCalledWith('Hard Disk');
+        fireEvent.click(screen.getByTestId('cbt-save-next-btn'));
+        expect(nextMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets BPSC TestDetailPage optionally pick MindFlow Quiz without overwriting default storage preference', async () => {
+        const bpscTestRow = {
+            id: TEST_UUID,
+            series_id: SERIES_UUID,
+            name: 'BPSC Optional Interface Mock',
+            duration_minutes: 60,
+            total_marks: 100,
+            negative_marks: 0.25,
+            question_ids: [Q1_UUID, Q2_UUID],
+            is_published: true,
+            is_free_demo: true,
+            mock_series: {
+                id: SERIES_UUID,
+                name: 'BPSC Series',
+                is_published: true,
+                is_premium: false,
+                mock_categories: { id: 'cat-1', name: 'BPSC', is_active: true },
+            },
+        };
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({ data: bpscTestRow, error: null }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        order: vi.fn().mockResolvedValue({ data: [], error: null }),
+                    }),
+                };
+            }
+            return {
+                select: vi.fn().mockReturnThis(),
+                eq: vi.fn().mockReturnThis(),
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+                order: vi.fn().mockResolvedValue({ data: [], error: null }),
+            };
+        });
+
+        render(
+            <MemoryRouter initialEntries={[`/mcqs/test-series/test/${TEST_UUID}`]}>
+                <Routes>
+                    <Route path="/mcqs/test-series/test/:testId" element={<TestDetailPage />} />
+                    <Route path="/exam/:testId" element={<LocationDisplay />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        const changeBtn = await screen.findByTestId('change-cbt-pattern-btn');
+        expect(changeBtn.textContent).toContain('Standard CBT');
+        expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
+
+        fireEvent.click(changeBtn);
+        expect(await screen.findByTestId('ssc-cgl-cbt-skin-dialog')).toBeTruthy();
+
+        const standardOpt = screen.getByTestId('cbt-skin-option-bpsc_default');
+        const mindflowOpt = screen.getByTestId('cbt-skin-option-mindflow_quiz');
+        expect(standardOpt.getAttribute('aria-checked')).toBe('true');
+        expect(mindflowOpt.getAttribute('aria-checked')).toBe('false');
+
+        fireEvent.click(mindflowOpt);
+        expect(mindflowOpt.getAttribute('aria-checked')).toBe('true');
+        expect(localStorage.getItem(SSC_CGL_CBT_SKIN_STORAGE_KEY)).toBeNull();
+
+        fireEvent.click(screen.getByTestId('confirm-cbt-pattern-btn'));
+
+        // Step 1 -> Step 2 -> Select Language + Declaration -> Begin Exam
+        fireEvent.click(screen.getByTestId('onboarding-next-btn'));
+        await waitFor(() => {
+            expect(screen.getByTestId('onboarding-declaration-checkbox')).toBeTruthy();
+        });
+        fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
+        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
+        fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('location-display').textContent).toContain(
+                '"cbtSkin":"mindflow_quiz"'
+            );
+        });
+    });
+
+    it('computes peer question stats, overtime pace helpers, and submits clean question_times', async () => {
+        expect(isQuestionOvertime(35, 20)).toBe(true);
+        expect(isQuestionOvertime(12, 20)).toBe(false);
+        expect(isQuestionOvertime(null, 20)).toBe(false);
+
+        expect(
+            classifyQuestionPace({
+                selectedAnswer: 'A',
+                correctAnswer: 'A',
+                userSeconds: 10,
+                avgSeconds: 20,
+            })
+        ).toBe('fast_correct');
+        expect(
+            classifyQuestionPace({
+                selectedAnswer: 'B',
+                correctAnswer: 'A',
+                userSeconds: 30,
+                avgSeconds: 20,
+            })
+        ).toBe('slow_wrong');
+
+        rpcMock.mockResolvedValueOnce({
+            data: [
+                {
+                    question_id: Q1_UUID,
+                    total_participants: 40,
+                    answered_count: 35,
+                    correct_count: 28,
+                    correct_percentage: 70,
+                    avg_time_seconds: 15,
+                },
+            ],
+            error: null,
+        });
+
+        const stats = await fetchMockTestQuestionStats(TEST_UUID);
+        expect(rpcMock).toHaveBeenCalledWith(DB_RPCS.GET_MOCK_TEST_QUESTION_STATS, {
+            p_test_id: TEST_UUID,
+        });
+        expect(stats[Q1_UUID]?.correct_percentage).toBe(70);
+        expect(stats[Q1_UUID]?.avg_time_seconds).toBe(15);
+
+        const updatePayloadCalls: any[] = [];
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    update: (payload: any) => {
+                        updatePayloadCalls.push(payload);
+                        return {
+                            eq: () => ({
+                                eq: vi.fn().mockResolvedValue({ error: null }),
+                            }),
+                        };
+                    },
+                };
+            }
+            return {
+                upsert: vi.fn().mockResolvedValue({ error: null }),
+            };
+        });
+
+        await submitPreparedMockAttempt({
+            state: {
+                attemptId: ATTEMPT_UUID,
+                testId: TEST_UUID,
+                userId: mockUser.id,
+                status: 'in_progress',
+                answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                markedForReview: [],
+                visitedQuestionIds: [Q1_UUID],
+                currentIndex: 0,
+                totalDurationSeconds: 1800,
+                remainingSeconds: 1700,
+                elapsedSeconds: 100,
+                timeSpentByQuestion: { [Q1_UUID]: 18 },
+                startedAt: '2026-12-01T10:00:00Z',
+                updatedAt: '2026-12-01T10:01:40Z',
+                remotePersisted: true,
+            },
+            test: { total_marks: 30, negative_marks: 0, passing_marks: 10 },
+            questions: buildQuestions(),
+        });
+
+        expect(updatePayloadCalls[0]?.question_times).toEqual({ [Q1_UUID]: 18 });
+        expect(updatePayloadCalls[0]?.answers).not.toHaveProperty('__cbt_meta');
+    });
+
+    it('renders compact Solutions list in Result Hub and full edge-to-edge PreparedMockSolutionPage with swipe, Q# bar, Reattempt Mode, Report Dialog, Helpful Vote & HW Back', async () => {
+        const qs = buildQuestions();
+        const attemptAnswers = {
+            [Q1_UUID]: 'Control Unit & ALU', // Correct, 10s vs avg 15s (fast -> happy green)
+            [Q2_UUID]: 'False', // Incorrect, 35s vs avg 20s (overtime -> sad red)
+            // Q3_UUID unattempted
+        };
+        const attemptTiming = {
+            [Q1_UUID]: 10,
+            [Q2_UUID]: 35,
+            [Q3_UUID]: 0,
+        };
+
+        cachePreparedMockAttemptDetail({
+            id: ATTEMPT_UUID,
+            test_id: TEST_UUID,
+            user_id: mockUser.id,
+            start_time: '2026-12-01T10:00:00Z',
+            end_time: '2026-12-01T10:05:00Z',
+            time_taken_seconds: 300,
+            score: 0.75,
+            accuracy: 50,
+            status: 'completed',
+            answers: attemptAnswers,
+            time_spent_by_question: attemptTiming,
+        });
+
+        const testRow = {
+            id: TEST_UUID,
+            name: 'Computer Full Solution Test',
+            series_name: 'TEST',
+            duration_minutes: 20,
+            total_marks: 3,
+            negative_marks: 0.25,
+            passing_marks: 1,
+            question_ids: [Q1_UUID, Q2_UUID, Q3_UUID],
+            is_published: true,
+        };
+
+        const feedbackUpsertMock = vi.fn().mockResolvedValue({ error: null });
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({ data: testRow, error: null }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({
+                            data: {
+                                id: ATTEMPT_UUID,
+                                test_id: TEST_UUID,
+                                user_id: mockUser.id,
+                                score: 0.75,
+                                accuracy: 50,
+                                time_taken_seconds: 300,
+                                status: 'completed',
+                                answers: attemptAnswers,
+                                question_times: attemptTiming,
+                                created_at: '2026-12-01T10:00:00Z',
+                            },
+                            error: null,
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.BANK.QUESTIONS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        in: vi.fn().mockReturnValue({
+                            is: vi.fn().mockResolvedValue({ data: qs, error: null }),
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.BANK.SOLUTION_FEEDBACK) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnValue({
+                            in: vi.fn().mockResolvedValue({ data: [], error: null }),
+                        }),
+                    }),
+                    upsert: feedbackUpsertMock,
+                };
+            }
+            return {
+                select: vi.fn().mockReturnThis(),
+                eq: vi.fn().mockReturnThis(),
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+            };
+        });
+
+        rpcMock.mockImplementation(async (fnName: string, args: any) => {
+            if (fnName === DB_RPCS.GET_MOCK_TEST_QUESTION_STATS) {
+                return {
+                    data: [
+                        {
+                            question_id: Q1_UUID,
+                            total_participants: 50,
+                            answered_count: 45,
+                            correct_count: 35,
+                            correct_percentage: 70,
+                            avg_time_seconds: 15,
+                        },
+                        {
+                            question_id: Q2_UUID,
+                            total_participants: 50,
+                            answered_count: 40,
+                            correct_count: 25,
+                            correct_percentage: 50,
+                            avg_time_seconds: 20,
+                        },
+                        {
+                            question_id: Q3_UUID,
+                            total_participants: 50,
+                            answered_count: 20,
+                            correct_count: 8,
+                            correct_percentage: 16,
+                            avg_time_seconds: 25,
+                        },
+                    ],
+                    error: null,
+                };
+            }
+            if (fnName === DB_RPCS.SUBMIT_QUESTION_REPORT) {
+                return {
+                    data: { id: 'rep-826', deduplicated: false, status: 'pending' },
+                    error: null,
+                };
+            }
+            return { data: null, error: null };
+        });
+
+        // 1. Hardware Back Target check for Solution Route -> Result Hub
+        expect(
+            resolveHardwareBackTarget(
+                ROUTES.TEST_SERIES.SOLUTION(TEST_UUID, ATTEMPT_UUID),
+                null
+            )
+        ).toBe(ROUTES.TEST_SERIES.RESULT(TEST_UUID, ATTEMPT_UUID));
+
+        // 2. Render Result Hub -> switch to Solutions tab
+        render(
+            <MemoryRouter
+                initialEntries={[ROUTES.TEST_SERIES.RESULT(TEST_UUID, ATTEMPT_UUID)]}
+            >
+                <Routes>
+                    <Route
+                        path={ROUTES.TEST_SERIES.RESULT(':testId', ':attemptId')}
+                        element={<PreparedMockResultPage />}
+                    />
+                    <Route
+                        path={ROUTES.TEST_SERIES.SOLUTION(':testId', ':attemptId')}
+                        element={<PreparedMockSolutionPage />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Computer Full Solution Test')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getByRole('tab', { name: 'Solutions' }));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('solutions-compact-list')).toBeTruthy();
+            expect(screen.getByText(/70% got it right/i)).toBeTruthy();
+        });
+
+        // Verify compact cards show smiley pace & Overtime filter pill works
+        expect(screen.getByRole('button', { name: /Overtime \(1\)/i })).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Overtime \(1\)/i }));
+        expect(screen.getByText('1 Question')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /All \(3\)/i }));
+
+        // Tap Card #1 View solution -> opens Dedicated Solution Page
+        fireEvent.click(screen.getByTestId('view-solution-card-btn-1'));
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dedicated-solution-page')).toBeTruthy();
+        });
+
+        // Check top scrollable Q# bar colors (Q1 green, Q2 red, Q3 gray)
+        const pill1 = screen.getByTestId('solution-num-pill-1');
+        const pill2 = screen.getByTestId('solution-num-pill-2');
+        const pill3 = screen.getByTestId('solution-num-pill-3');
+        expect(pill1.className).toContain('bg-emerald-500');
+        expect(pill2.className).toContain('bg-rose-500');
+        expect(pill3.className).toContain('bg-slate-200');
+
+        // Check peer stats bar on Q1 (happy smiley face)
+        const peerBar = screen.getByTestId('solution-peer-stats-bar');
+        expect(peerBar.textContent).toContain('70% got it right');
+        expect(peerBar.querySelector('[data-pace-status="fast"]')).toBeTruthy();
+
+        // Swipe Left to navigate Q1 -> Q2 (overtime -> sad red smiley face)
+        const swipeViewport = screen.getByTestId('solution-swipe-viewport');
+        fireEvent.touchStart(swipeViewport, {
+            touches: [{ clientX: 280, clientY: 200 }],
+        });
+        fireEvent.touchMove(swipeViewport, {
+            touches: [{ clientX: 170, clientY: 205 }],
+        });
+        fireEvent.touchEnd(swipeViewport, {
+            changedTouches: [{ clientX: 170, clientY: 205 }],
+        });
+
+        await waitFor(() => {
+            expect(screen.getByText(/Question 2/i)).toBeTruthy();
+            expect(
+                screen.getByTestId('solution-peer-stats-bar').querySelector('[data-pace-status="slow"]')
+            ).toBeTruthy();
+            expect(screen.getByTestId('solution-peer-stats-bar').textContent).toContain('Overtime');
+        });
+
+        // Toggle Reattempt Mode ON: hides actual attempt, neutralizes Q# strip, hides explanation
+        const reattemptSwitch = screen.getByTestId('reattempt-mode-switch');
+        expect(reattemptSwitch.getAttribute('aria-checked')).toBe('false');
+        const lsCountBeforeReattempt = localStorage.length;
+
+        fireEvent.click(reattemptSwitch);
+        expect(reattemptSwitch.getAttribute('aria-checked')).toBe('true');
+        expect(screen.getByTestId('reattempt-active-pill')).toBeTruthy();
+        expect(screen.queryByTestId('solution-explanation-section')).toBeNull();
+        expect(screen.getByTestId('solution-num-pill-2').className).not.toContain('bg-rose-500');
+
+        // Pick temporary option on Q2 (correct 'True') -> unlocks explanation immediately without DB writes
+        fireEvent.click(screen.getByTestId('reattempt-option-0'));
+        await waitFor(() => {
+            expect(screen.getByTestId('solution-explanation-section')).toBeTruthy();
+            expect(screen.getByTestId('solution-num-pill-2').className).toContain('bg-emerald-500');
+        });
+        expect(localStorage.length).toBe(lsCountBeforeReattempt);
+
+        // Turn Reattempt Mode OFF -> immediately restores real historical attempt (Incorrect red)
+        fireEvent.click(reattemptSwitch);
+        expect(reattemptSwitch.getAttribute('aria-checked')).toBe('false');
+        expect(screen.getByTestId('solution-num-pill-2').className).toContain('bg-rose-500');
+        expect(screen.getByTestId('solution-explanation-section')).toBeTruthy();
+
+        // Rate solution helpful ("Was this solution helpful?") -> persists via Supabase table upsert
+        fireEvent.click(screen.getByTestId('solution-helpful-yes-btn'));
+        await waitFor(() => {
+            expect(feedbackUpsertMock).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    user_id: mockUser.id,
+                    question_id: Q2_UUID,
+                    is_helpful: true,
+                }),
+                { onConflict: 'user_id,question_id' }
+            );
+        });
+
+        // Open Report Question dialog via AlertTriangle button & submit prefilled issue + note
+        fireEvent.click(screen.getByTestId('solution-report-btn'));
+        const reportDialog = await screen.findByTestId('question-report-dialog');
+        expect(reportDialog).toBeTruthy();
+        for (const reason of QUESTION_REPORT_REASONS) {
+            expect(within(reportDialog).getByText(reason)).toBeTruthy();
+        }
+        fireEvent.click(within(reportDialog).getByText('Wrong Translation'));
+        fireEvent.change(screen.getByTestId('question-report-note-input'), {
+            target: { value: 'Hindi translation is unclear.' },
+        });
+        fireEvent.click(screen.getByTestId('submit-question-report-btn'));
+
+        await waitFor(() => {
+            expect(rpcMock).toHaveBeenCalledWith(DB_RPCS.SUBMIT_QUESTION_REPORT, {
+                p_question_id: Q2_UUID,
+                p_reason: 'Wrong Translation',
+                p_custom_note: 'Hindi translation is unclear.',
+                p_test_id: TEST_UUID,
+                p_attempt_id: ATTEMPT_UUID,
+                p_question_number: 2,
+            });
+        });
+    });
+
+    it('supports Question Issues moderation queue inside AdminReportsQueue', async () => {
+        const updateStatusMock = vi.fn().mockResolvedValue({ error: null });
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.BANK.QUESTION_REPORTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        order: vi.fn().mockReturnValue({
+                            limit: vi.fn().mockResolvedValue({
+                                data: [
+                                    {
+                                        id: 'qr-1',
+                                        question_id: Q1_UUID,
+                                        reporter_id: mockUser.id,
+                                        test_id: TEST_UUID,
+                                        attempt_id: ATTEMPT_UUID,
+                                        question_number: 1,
+                                        reason: 'No Solution',
+                                        custom_note: 'Needs derivation',
+                                        question_snippet: 'Which unit processes instructions?',
+                                        subject: 'Computer',
+                                        status: 'pending',
+                                        admin_conclusion: null,
+                                        created_at: '2026-12-01T12:00:00Z',
+                                        updated_at: '2026-12-01T12:00:00Z',
+                                    },
+                                ],
+                                error: null,
+                            }),
+                        }),
+                    }),
+                    update: (payload: any) => ({
+                        eq: (col: string, val: string) => {
+                            updateStatusMock(payload, col, val);
+                            return Promise.resolve({ error: null });
+                        },
+                    }),
+                };
+            }
+            return {
+                select: vi.fn().mockReturnThis(),
+                order: vi.fn().mockResolvedValue({ data: [], error: null }),
+            };
+        });
+
+        const qc = new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+        });
+
+        render(
+            <QueryClientProvider client={qc}>
+                <MemoryRouter>
+                    <AdminReportsQueue />
+                </MemoryRouter>
+            </QueryClientProvider>
+        );
+
+        const qIssuesTab = await screen.findByTestId('queue-scope-questions');
+        fireEvent.click(qIssuesTab);
+
+        expect(await screen.findByText('No Solution')).toBeTruthy();
+        expect(screen.getByText('Which unit processes instructions?')).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        fireEvent.click(screen.getByRole('button', { name: 'resolved' }));
+        fireEvent.click(screen.getByTestId('save-question-report-action-btn'));
+
+        await waitFor(() => {
+            expect(updateStatusMock).toHaveBeenCalledWith(
+                expect.objectContaining({ status: 'resolved' }),
+                'id',
+                'qr-1'
+            );
+        });
+    });
+});

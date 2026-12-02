@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.6] - 02 December 2026, 12:00 PM IST
+
+**Executive Summary:** Rebuilt the Mock Test Series post-attempt experience into a scannable compact `Solutions` card list (`All`, `Incorrect`, `Overtime`, `Unattempted`, `Saved`, `Correct`) paired with a dedicated edge-to-edge swipeable `PreparedMockSolutionPage` (scrollable Green/Red/Gray question-number bar, peer accuracy & green-happy/red-sad overtime pace badges, temporary non-persisted **Reattempt Mode**, `!` question issue reporting + Admin `Question Issues` queue, solution helpfulness voting, and `Ask MindFlow AI`), while exposing `MindFlow Quiz (App Native)` as an optional unselected-by-default CBT interface across all mock test series.
+
+### ✨ Features Added
+- **Dedicated Edge-to-Edge Solution Viewer (`PreparedMockSolutionPage.tsx`, `QuestionReportDialog.tsx`, `PaceSmileyBadge.tsx`, `AppRoutes.tsx`, `useHardwareBackButton.ts`):** Added `/mcqs/test-series/test/:testId/result/:attemptId/solution` with 2D axis-locked mobile swipe navigation, an auto-centered scrollable Green/Red/Gray numbered strip (`1..N`), 6 filter pills (including `Overtime`), peer `% got it right` + User Time vs Peer Average `<PaceSmileyBadge />`, tap-to-zoom diagram lightbox `<NativeDialog>`, spoiler-free temporary **Reattempt Mode** switch (`<KeyboardAwareBottomBar fullWidth>`, zero DB/storage writes, option elimination, instant full restoration on toggle OFF), 10-category `!` `Report Question Issue` bottom sheet, `"Was this solution helpful?"` rating buttons, and `Ask MindFlow AI`.
+- **Compact `Solutions` Tab & Pace Insights (`PreparedMockResultPage.tsx`, `AiExplanationButton.tsx`):** Converted Result Hub `Solutions` into compact `content-visibility: auto` question cards (`Q#` status circle, smiley stopwatch pace, `MM:SS | XX% got it right`, 1-tap Bookmark, 2-line preview, `View solution >`, compact `Ask MindFlow AI` pill) while adding a 4-bucket `Speed vs Accuracy Insights` matrix and section `Review >` links on `Analysis`.
+- **Universal `MindFlow Quiz (App Native)` Optional CBT Skin (`cbt/types.ts`, `MindFlowQuizExamShell.tsx`, `TestDetailPage.tsx`, `PreparedMockExamPage.tsx`, `examOnboardingRegistry.ts`):** Added `MindFlowQuizExamShell` and exposed the CBT interface chooser across all mock series (keeping official `Standard CBT` / `TCS iON` / `Eduquity` skins selected by default).
+- **Admin Moderation & Supabase Peer Analytics (`AdminReportsQueue.tsx`, `mockTestsApi.ts`, `supabase/migrations/20261202094500_*.sql`):** Added `mock_test_attempts.question_times`, `question_solution_feedback`, `question_reports`, authenticated-only `get_mock_test_question_stats` & rate-limited `submit_question_report` RPCs, and the `Question Issues` moderation tab in `AdminReportsQueue`.
+
+---
+
 ## [v1.0.385.8.2.5] - 02 December 2026, 01:15 AM IST
 
 **Executive Summary:** Fixed the Play Store production first-install Google Sign-In loop (`10+` repeated confirmation sheets until app restart) via a first-party Android `MindFlowGoogleAuthPlugin` OIDC `idToken` flow with `90s` low-RAM activity-recreation recovery and `forceCodeForRefreshToken: false`, alongside `11` auth/onboarding security, privacy, lifecycle, performance, and UX fixes across native Android, Supabase RPC/RLS grants, and the React auth pipeline.

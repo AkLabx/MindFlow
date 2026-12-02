@@ -142,6 +142,8 @@ export const ROUTES = {
     TEST: (testId: string | number) => `/mcqs/test-series/test/${testId}`,
     RESULT: (testId: string | number, attemptId: string | number) =>
       `/mcqs/test-series/test/${testId}/result/${attemptId}`,
+    SOLUTION: (testId: string | number, attemptId: string | number) =>
+      `/mcqs/test-series/test/${testId}/result/${attemptId}/solution`,
     EXAM_RUNNER: (testId: string | number) => `/exam/${testId}`,
   },
 

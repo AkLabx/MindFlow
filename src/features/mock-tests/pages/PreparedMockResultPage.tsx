@@ -6,14 +6,13 @@ import {
     Bookmark,
     BookOpen,
     CheckCircle2,
-    ChevronLeft,
     ChevronRight,
     Clock,
+    Gauge,
     Grid,
     HelpCircle,
     MinusCircle,
     RotateCcw,
-    Sparkles,
     Target,
     Trophy,
     X,
@@ -28,33 +27,58 @@ import { db } from '@/lib/db';
 import { supabase } from '@/lib/supabase';
 import { syncService } from '@/lib/syncService';
 import { triggerHaptic } from '@/lib/haptics';
-import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
-import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
+import { AiExplanationButton } from '@/features/quiz/components/AiExplanationButton';
 import { NativeDialog } from '@/components/ui/NativeDialog';
-import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
 import { SwipeableTabViewport, type SwipeableTabItem } from '@/components/ui/SwipeableTabViewport';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
 import { EmptyState } from '../components/EmptyState';
+import { PaceSmileyBadge } from '../components/PaceSmileyBadge';
 import { TestLeaderboardCard } from '../components/TestLeaderboardCard';
 import {
+    MockQuestionPeerStat,
     PreparedMockCompletedAttemptDetail,
     PreparedMockSubjectBreakdown,
+    classifyQuestionPace,
     computePreparedMockScore,
     computePreparedMockSubjectBreakdown,
+    fetchMockTestQuestionStats,
     fetchPreparedMockAttemptById,
     fetchPreparedMockTestQuestions,
     fetchTestDetails,
+    getCachedMockTestQuestionStatsSnapshot,
     getCachedPreparedMockAttemptByIdSnapshot,
     getCachedPreparedTestQuestionsSnapshot,
     getCachedTestDetailsSnapshot,
+    isQuestionOvertime,
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
 } from '../api/mockTestsApi';
 import type { Question } from '@/types/models';
 
 type ResultTabId = 'analysis' | 'solutions' | 'leaderboard';
-type LanguageMode = 'bilingual' | 'english' | 'hindi';
-type QuestionFilterMode = 'all' | 'incorrect' | 'unanswered' | 'saved' | 'correct';
+type QuestionFilterMode = 'all' | 'incorrect' | 'overtime' | 'unanswered' | 'saved' | 'correct';
+
+const formatCompactClock = (seconds: number | null | undefined): string => {
+    if (seconds == null || !Number.isFinite(Number(seconds)) || Number(seconds) < 0) {
+        return '--:--';
+    }
+    const whole = Math.round(Number(seconds));
+    const hrs = Math.floor(whole / 3600);
+    const mins = Math.floor((whole % 3600) / 60);
+    const secs = whole % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    if (hrs > 0) return `${hrs}:${pad(mins)}:${pad(secs)}`;
+    return `${pad(mins)}:${pad(secs)}`;
+};
+
+const toCompactQuestionPreview = (rawText?: string | null): string => {
+    if (!rawText) return '';
+    return String(rawText)
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[*_`#>]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+};
 
 const RESULT_TABS: SwipeableTabItem[] = [
     { id: 'analysis', label: 'Analysis' },
@@ -173,17 +197,33 @@ export const PreparedMockResultPage: React.FC = () => {
         return !test || !attempt || questions.length === 0;
     });
     const [loadError, setLoadError] = useState<string | null>(null);
+    const [peerStatsByQId, setPeerStatsByQId] = useState<Record<string, MockQuestionPeerStat>>(
+        () => (testId ? getCachedMockTestQuestionStatsSnapshot(testId) ?? {} : {})
+    );
+
+    const requestedInitialTab = (location.state as { initialTab?: ResultTabId } | null)?.initialTab;
 
     // Interactive View States
-    const [viewMode, setViewMode] = useState<ResultTabId>('analysis');
-    const [languageMode, setLanguageMode] = useState<LanguageMode>('bilingual');
+    const [viewMode, setViewMode] = useState<ResultTabId>(() =>
+        requestedInitialTab === 'solutions' || requestedInitialTab === 'leaderboard'
+            ? requestedInitialTab
+            : 'analysis'
+    );
     const [filterMode, setFilterMode] = useState<QuestionFilterMode>('all');
-    const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
     const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+
+    useEffect(() => {
+        if (
+            requestedInitialTab === 'analysis' ||
+            requestedInitialTab === 'solutions' ||
+            requestedInitialTab === 'leaderboard'
+        ) {
+            setViewMode(requestedInitialTab);
+        }
+    }, [requestedInitialTab]);
 
     const isMountedRef = useRef<boolean>(true);
     const seqRef = useRef<number>(0);
-    const solutionsContainerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -276,6 +316,15 @@ export const PreparedMockResultPage: React.FC = () => {
         if (isMountedRef.current && seqRef.current === seq) {
             setLoading(false);
         }
+
+        // Background peer stats hydration (correct % + avg time per question)
+        fetchMockTestQuestionStats(testId)
+            .then((stats) => {
+                if (isMountedRef.current && seqRef.current === seq && Object.keys(stats).length > 0) {
+                    setPeerStatsByQId(stats);
+                }
+            })
+            .catch(() => {});
     }, [attemptId, testId, userId]);
 
     useEffect(() => {
@@ -370,44 +419,87 @@ export const PreparedMockResultPage: React.FC = () => {
         [isQuestionSaved, showToast, toggleBookmark, userId]
     );
 
-    // Solution Review Filtering
+    const userTimes = useMemo(
+        () => attempt?.time_spent_by_question ?? {},
+        [attempt?.time_spent_by_question]
+    );
+
+    const openDedicatedSolution = useCallback(
+        (questionId?: string, overrideFilter?: QuestionFilterMode) => {
+            if (!testId || !attemptId) return;
+            triggerHaptic('light');
+            const locState = location.state as { returnTo?: unknown; from?: unknown } | null;
+            const preservedResultReturnTo =
+                typeof (locState?.returnTo ?? locState?.from) === 'string'
+                    ? String(locState?.returnTo ?? locState?.from)
+                    : undefined;
+            navigate(ROUTES.TEST_SERIES.SOLUTION(testId, attemptId), {
+                state: {
+                    initialQuestionId: questionId ?? questions[0]?.id,
+                    initialFilter: overrideFilter ?? filterMode,
+                    returnTo: ROUTES.TEST_SERIES.RESULT(testId, attemptId),
+                    ...(preservedResultReturnTo
+                        ? { resultReturnTo: preservedResultReturnTo }
+                        : {}),
+                },
+            });
+        },
+        [attemptId, filterMode, location.state, navigate, questions, testId]
+    );
+
+    const globalIndexById = useMemo(() => {
+        const map = new Map<string, number>();
+        questions.forEach((q, idx) => map.set(q.id, idx));
+        return map;
+    }, [questions]);
+
+    // Solution Review Filtering (with Overtime derived from per-question time vs peer avg)
     const filteredQuestions = useMemo(() => {
         if (filterMode === 'all') return questions;
         return questions.filter((q) => {
             if (filterMode === 'saved') return isQuestionSaved(q);
+            if (filterMode === 'overtime') {
+                return isQuestionOvertime(userTimes[q.id], peerStatsByQId[q.id]?.avg_time_seconds);
+            }
             const ans = userAnswers[q.id];
             const hasAnswered = ans && String(ans).trim() !== '';
-            const isCorrect = hasAnswered && String(ans).trim() === String(q.correct ?? '').trim();
+            const isCorrect =
+                hasAnswered &&
+                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
 
             if (filterMode === 'correct') return isCorrect;
             if (filterMode === 'incorrect') return hasAnswered && !isCorrect;
             if (filterMode === 'unanswered') return !hasAnswered;
             return true;
         });
-    }, [filterMode, isQuestionSaved, questions, userAnswers]);
+    }, [filterMode, isQuestionSaved, peerStatsByQId, questions, userAnswers, userTimes]);
 
-    // Keep active question index within filtered bounds
-    useEffect(() => {
-        if (currentQuestionIndex >= filteredQuestions.length) {
-            setCurrentQuestionIndex(Math.max(0, filteredQuestions.length - 1));
+    const paceSummary = useMemo(() => {
+        let fastCorrect = 0;
+        let slowCorrect = 0;
+        let fastWrong = 0;
+        let slowWrong = 0;
+        let unattempted = 0;
+        for (const q of questions) {
+            const cat = classifyQuestionPace({
+                selectedAnswer: userAnswers[q.id],
+                correctAnswer: q.correct,
+                userSeconds: userTimes[q.id],
+                avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+            });
+            if (cat === 'fast_correct') fastCorrect += 1;
+            else if (cat === 'slow_correct') slowCorrect += 1;
+            else if (cat === 'fast_wrong') fastWrong += 1;
+            else if (cat === 'slow_wrong') slowWrong += 1;
+            else unattempted += 1;
         }
-    }, [currentQuestionIndex, filteredQuestions.length]);
-
-    const activeQuestion: Question | undefined = filteredQuestions[currentQuestionIndex];
-
-    // Tag horizontally scrollable KaTeX display formulas so SwipeableTabViewport yields to math pan
-    useEffect(() => {
-        if (viewMode !== 'solutions' || !solutionsContainerRef.current) return;
-        const nodes = solutionsContainerRef.current.querySelectorAll('.katex-display');
-        nodes.forEach((node) => {
-            node.setAttribute('data-h-rail', 'true');
-            node.classList.add('touch-pan-x');
-        });
-    }, [viewMode, activeQuestion?.id, languageMode]);
+        return { fastCorrect, slowCorrect, fastWrong, slowWrong, unattempted };
+    }, [peerStatsByQId, questions, userAnswers, userTimes]);
 
     const filterCounts = useMemo(() => {
         let correct = 0;
         let incorrect = 0;
+        let overtime = 0;
         let unanswered = 0;
         let saved = 0;
         for (const q of questions) {
@@ -415,14 +507,26 @@ export const PreparedMockResultPage: React.FC = () => {
             const ans = userAnswers[q.id];
             if (!ans || String(ans).trim() === '') {
                 unanswered += 1;
-            } else if (String(ans).trim() === String(q.correct ?? '').trim()) {
+            } else if (
+                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
+            ) {
                 correct += 1;
             } else {
                 incorrect += 1;
             }
+            if (isQuestionOvertime(userTimes[q.id], peerStatsByQId[q.id]?.avg_time_seconds)) {
+                overtime += 1;
+            }
         }
-        return { all: questions.length, correct, incorrect, unanswered, saved };
-    }, [isQuestionSaved, questions, userAnswers]);
+        return {
+            all: questions.length,
+            correct,
+            incorrect,
+            overtime,
+            unanswered,
+            saved,
+        };
+    }, [isQuestionSaved, peerStatsByQId, questions, userAnswers, userTimes]);
 
     const handleSelectTab = (tabId: ResultTabId, btnEl?: HTMLButtonElement) => {
         triggerHaptic('light');
@@ -801,10 +905,116 @@ export const PreparedMockResultPage: React.FC = () => {
                                     <span className="text-slate-500 font-medium">
                                         ○ {sb.unansweredCount}
                                     </span>
+                                    {(() => {
+                                        const firstInSubject = questions.find(
+                                            (q) =>
+                                                String(
+                                                    q.subject ||
+                                                        q.classification?.subject ||
+                                                        'General Studies'
+                                                ).trim() === sb.subject
+                                        );
+                                        if (!firstInSubject) return null;
+                                        return (
+                                            <button
+                                                type="button"
+                                                onClick={() => openDedicatedSolution(firstInSubject.id, 'all')}
+                                                className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center gap-0.5 active:scale-95 cursor-pointer"
+                                            >
+                                                <span>Review</span>
+                                                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                            </button>
+                                        );
+                                    })()}
                                 </div>
                             </div>
                         </div>
                     ))}
+                </div>
+            </div>
+
+            {/* Speed vs Accuracy Pace Insights */}
+            <div
+                data-testid="analysis-pace-matrix"
+                className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3"
+            >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                        <Gauge className="w-5 h-5 text-sky-500" aria-hidden="true" />
+                        <span>Speed vs Accuracy Insights</span>
+                    </h2>
+                    {filterCounts.overtime > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => openDedicatedSolution(undefined, 'overtime')}
+                            className="min-h-[36px] px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-extrabold inline-flex items-center gap-1 active:scale-95 cursor-pointer"
+                        >
+                            <span>Review {filterCounts.overtime} Overtime</span>
+                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setFilterMode('correct');
+                            setViewMode('solutions');
+                        }}
+                        className="min-h-[68px] p-3 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-left active:scale-95 transition-transform cursor-pointer"
+                    >
+                        <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                            Fast &amp; Accurate
+                        </div>
+                        <div className="text-xl font-black text-emerald-800 dark:text-emerald-200 mt-0.5 tabular-nums">
+                            {paceSummary.fastCorrect}
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setFilterMode('overtime');
+                            setViewMode('solutions');
+                        }}
+                        className="min-h-[68px] p-3 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-left active:scale-95 transition-transform cursor-pointer"
+                    >
+                        <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            Slow &amp; Correct
+                        </div>
+                        <div className="text-xl font-black text-amber-800 dark:text-amber-200 mt-0.5 tabular-nums">
+                            {paceSummary.slowCorrect}
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setFilterMode('incorrect');
+                            setViewMode('solutions');
+                        }}
+                        className="min-h-[68px] p-3 rounded-2xl border border-orange-200/80 dark:border-orange-800/60 bg-orange-50/70 dark:bg-orange-950/30 text-left active:scale-95 transition-transform cursor-pointer"
+                    >
+                        <div className="text-[11px] font-bold text-orange-700 dark:text-orange-300">
+                            Rushed &amp; Wrong
+                        </div>
+                        <div className="text-xl font-black text-orange-800 dark:text-orange-200 mt-0.5 tabular-nums">
+                            {paceSummary.fastWrong}
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setFilterMode('overtime');
+                            setViewMode('solutions');
+                        }}
+                        className="min-h-[68px] p-3 rounded-2xl border border-rose-200/80 dark:border-rose-800/60 bg-rose-50/70 dark:bg-rose-950/30 text-left active:scale-95 transition-transform cursor-pointer"
+                    >
+                        <div className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                            Slow &amp; Wrong
+                        </div>
+                        <div className="text-xl font-black text-rose-800 dark:text-rose-200 mt-0.5 tabular-nums">
+                            {paceSummary.slowWrong}
+                        </div>
+                    </button>
                 </div>
             </div>
 
@@ -858,18 +1068,19 @@ export const PreparedMockResultPage: React.FC = () => {
     );
 
     const renderSolutionsTab = () => (
-        <div ref={solutionsContainerRef} className="space-y-4">
-            {/* Review Controls Header */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl p-3 sm:p-4 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                {/* Filter Chips */}
+        <div data-testid="solutions-compact-list" className="space-y-4">
+            {/* Horizontal Scrollable Filter Chips Row (All, Incorrect, Overtime, Unattempted, Saved, Correct) */}
+            <div className="flex items-center gap-2">
                 <div
                     data-h-rail="true"
-                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain max-w-full"
+                    data-testid="solutions-filter-chips"
+                    className="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain py-1"
                 >
                     {(
                         [
                             { id: 'all', label: `All (${filterCounts.all})` },
                             { id: 'incorrect', label: `Incorrect (${filterCounts.incorrect})` },
+                            { id: 'overtime', label: `Overtime (${filterCounts.overtime})` },
                             { id: 'unanswered', label: `Unattempted (${filterCounts.unanswered})` },
                             { id: 'saved', label: `Saved (${filterCounts.saved})` },
                             { id: 'correct', label: `Correct (${filterCounts.correct})` },
@@ -880,14 +1091,13 @@ export const PreparedMockResultPage: React.FC = () => {
                             type="button"
                             aria-pressed={filterMode === fc.id}
                             onClick={() => {
-                                triggerHaptic();
+                                triggerHaptic('light');
                                 setFilterMode(fc.id);
-                                setCurrentQuestionIndex(0);
                             }}
-                            className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                            className={`min-h-[44px] px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
                                 filterMode === fc.id
-                                    ? 'bg-indigo-600 text-white shadow-sm'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                    ? 'bg-sky-600 text-white shadow-sm'
+                                    : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-slate-700'
                             }`}
                         >
                             {fc.label}
@@ -895,271 +1105,190 @@ export const PreparedMockResultPage: React.FC = () => {
                     ))}
                 </div>
 
-                {/* Language Switcher & Quick Palette Button */}
-                <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-                        {(['bilingual', 'english', 'hindi'] as const).map((lang) => (
-                            <button
-                                key={lang}
-                                type="button"
-                                aria-pressed={languageMode === lang}
-                                onClick={() => {
-                                    triggerHaptic();
-                                    setLanguageMode(lang);
-                                }}
-                                className={`min-h-[44px] px-2.5 py-1 rounded-lg font-bold capitalize transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                    languageMode === lang
-                                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                                        : 'text-slate-600 dark:text-slate-400'
-                                }`}
-                            >
-                                {lang}
-                            </button>
-                        ))}
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            triggerHaptic();
-                            setIsPaletteOpen(true);
-                        }}
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors active:scale-95 touch-manipulation cursor-pointer"
-                        aria-label="Open Question Palette Grid"
-                        title="Open Question Palette"
-                    >
-                        <Grid className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                </div>
+                <button
+                    type="button"
+                    onClick={() => {
+                        triggerHaptic('light');
+                        setIsPaletteOpen(true);
+                    }}
+                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
+                    aria-label="Open Question Palette Grid"
+                    title="Jump to Question"
+                >
+                    <Grid className="w-4 h-4" aria-hidden="true" />
+                </button>
             </div>
 
-            {/* Active Question Card */}
-            {activeQuestion ? (
-                <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-7 border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
-                    {/* Question Metadata Bar */}
-                    {(() => {
-                        const selectedOption = userAnswers[activeQuestion.id];
-                        const isAnswered = Boolean(selectedOption && String(selectedOption).trim() !== '');
+            {/* Section Context Header */}
+            <div className="flex items-center justify-between gap-2 px-0.5">
+                <div>
+                    <div className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                        {test.series_name || 'TEST'}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        {filteredQuestions.length}{' '}
+                        {filteredQuestions.length === 1 ? 'Question' : 'Questions'}
+                    </div>
+                </div>
+                {filteredQuestions.length > 0 && (
+                    <button
+                        type="button"
+                        data-testid="open-full-solution-viewer-btn"
+                        onClick={() => openDedicatedSolution(filteredQuestions[0].id)}
+                        className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 text-xs font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation cursor-pointer"
+                    >
+                        <span>Full Solution Viewer</span>
+                        <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                )}
+            </div>
+
+            {/* Compact Question Cards */}
+            {filteredQuestions.length > 0 ? (
+                <div className="space-y-3">
+                    {filteredQuestions.map((q) => {
+                        const globalNumber = (globalIndexById.get(q.id) ?? 0) + 1;
+                        const selectedOption = userAnswers[q.id];
+                        const isAnswered = Boolean(
+                            selectedOption && String(selectedOption).trim() !== ''
+                        );
                         const isCorrect =
                             isAnswered &&
-                            String(selectedOption).trim() === String(activeQuestion.correct ?? '').trim();
-                        const globalQIndex = questions.findIndex((q) => q.id === activeQuestion.id);
-                        const isSaved = isQuestionSaved(activeQuestion);
-                        const qTimeSecs = attempt.time_spent_by_question?.[activeQuestion.id];
+                            String(selectedOption).trim().toLowerCase() ===
+                                String(q.correct ?? '').trim().toLowerCase();
+                        const isSaved = isQuestionSaved(q);
+                        const qTimeSecs = userTimes[q.id];
+                        const peerStat = peerStatsByQId[q.id];
+                        const overtime = isQuestionOvertime(qTimeSecs, peerStat?.avg_time_seconds);
+                        const hasValidTime =
+                            qTimeSecs !== null &&
+                            qTimeSecs !== undefined &&
+                            Number.isFinite(Number(qTimeSecs)) &&
+                            Number(qTimeSecs) > 0 &&
+                            isAnswered;
+                        const paceStatus: 'fast' | 'slow' | 'neutral' = hasValidTime
+                            ? overtime
+                                ? 'slow'
+                                : 'fast'
+                            : 'neutral';
+
+                        const qBadgeClass = isCorrect
+                            ? 'bg-emerald-500 text-white'
+                            : isAnswered
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-slate-400 dark:bg-slate-600 text-white';
+
+                        const stemPreview =
+                            toCompactQuestionPreview(q.question) ||
+                            toCompactQuestionPreview(q.question_hi) ||
+                            `Question #${globalNumber}`;
 
                         return (
-                            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-sm font-black text-slate-900 dark:text-white">
-                                        Question {globalQIndex >= 0 ? globalQIndex + 1 : currentQuestionIndex + 1}{' '}
-                                        <span className="text-xs font-normal text-slate-500">
-                                            ({currentQuestionIndex + 1} of {filteredQuestions.length} filtered)
+                            <article
+                                key={q.id}
+                                data-testid={`compact-solution-card-${globalNumber}`}
+                                onClick={() => openDedicatedSolution(q.id)}
+                                className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all cursor-pointer space-y-3"
+                                style={{
+                                    contentVisibility: 'auto',
+                                    containIntrinsicSize: '164px',
+                                }}
+                            >
+                                {/* Top Meta Row: Q# badge | smiley + MM:SS | XX% got it right | Bookmark */}
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap text-xs text-slate-500 dark:text-slate-400">
+                                        <span
+                                            className={`w-7 h-7 rounded-full text-xs font-black inline-flex items-center justify-center shrink-0 tabular-nums ${qBadgeClass}`}
+                                        >
+                                            {globalNumber}
                                         </span>
-                                    </span>
-                                    <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                                        {activeQuestion.subject || activeQuestion.classification?.subject || 'General'}
-                                    </span>
-                                    {typeof qTimeSecs === 'number' && Number.isFinite(qTimeSecs) && (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200/70 dark:border-sky-800/60">
-                                            <Clock className="w-3 h-3" aria-hidden="true" />
-                                            <span>{formatDuration(qTimeSecs)}</span>
+                                        <PaceSmileyBadge status={paceStatus} size={20} />
+                                        <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                                            {hasValidTime ? formatCompactClock(qTimeSecs) : '--:--'}
                                         </span>
-                                    )}
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                    {isCorrect ? (
-                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                            <span>Correct (+{marksPerQ.toFixed(2)})</span>
+                                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                                            |
                                         </span>
-                                    ) : isAnswered ? (
-                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                                            <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                            <span>Incorrect (-{negMarks.toFixed(2)})</span>
+                                        <span className="font-medium text-slate-600 dark:text-slate-400 truncate">
+                                            {peerStat
+                                                ? `${peerStat.correct_percentage}% got it right`
+                                                : 'Peer % collecting'}
                                         </span>
-                                    ) : (
-                                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                            <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                            <span>Unattempted (0)</span>
-                                        </span>
-                                    )}
+                                    </div>
 
                                     <button
                                         type="button"
-                                        data-testid="solution-bookmark-toggle"
+                                        data-testid={`solution-card-bookmark-${globalNumber}`}
                                         aria-pressed={isSaved}
-                                        aria-label={isSaved ? 'Remove from Saved Questions' : 'Save Question'}
-                                        onClick={() => handleToggleSaveQuestion(activeQuestion)}
-                                        className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                            isSaved
-                                                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 shadow-sm'
-                                                : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                        }`}
+                                        aria-label={
+                                            isSaved ? 'Remove from Saved Questions' : 'Save Question'
+                                        }
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleToggleSaveQuestion(q);
+                                        }}
+                                        className="min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation cursor-pointer shrink-0"
                                     >
                                         <Bookmark
-                                            className={`w-4 h-4 shrink-0 ${isSaved ? 'fill-amber-500 text-amber-500' : ''}`}
+                                            className={`w-4 h-4 ${
+                                                isSaved
+                                                    ? 'fill-amber-500 text-amber-500'
+                                                    : 'text-slate-400 dark:text-slate-500'
+                                            }`}
                                             aria-hidden="true"
                                         />
-                                        <span>{isSaved ? 'Saved' : 'Save'}</span>
                                     </button>
                                 </div>
-                            </div>
+
+                                {/* 2-Line Question Stem Preview */}
+                                <p className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug line-clamp-2">
+                                    {stemPreview}
+                                </p>
+
+                                {/* Bottom Actions Row: View solution > | Ask MindFlow AI */}
+                                <div className="flex items-center justify-between gap-3 pt-0.5">
+                                    <button
+                                        type="button"
+                                        data-testid={`view-solution-card-btn-${globalNumber}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openDedicatedSolution(q.id);
+                                        }}
+                                        className="min-h-[44px] -ml-1 px-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 text-xs font-extrabold inline-flex items-center gap-0.5 active:scale-95 touch-manipulation cursor-pointer"
+                                    >
+                                        <span>View solution</span>
+                                        <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                                    </button>
+
+                                    <AiExplanationButton
+                                        question={q}
+                                        selectedAnswer={userAnswers[q.id]}
+                                        triggerVariant="compact-pill"
+                                        triggerLabel="Ask MindFlow AI"
+                                    />
+                                </div>
+                            </article>
                         );
-                    })()}
-
-                    {/* Question Stem (Bilingual / English / Hindi with KaTeX) */}
-                    <div className="space-y-3">
-                        {(languageMode === 'bilingual' || languageMode === 'english') && (
-                            <div className="text-slate-900 dark:text-slate-100 font-medium text-base leading-relaxed selectable-text">
-                                <MarkdownRenderer content={activeQuestion.question} />
-                            </div>
-                        )}
-
-                        {(languageMode === 'bilingual' || languageMode === 'hindi') &&
-                            activeQuestion.question_hi && (
-                                <div className="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-800/30 text-slate-800 dark:text-slate-200 text-sm font-medium leading-relaxed">
-                                    <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
-                                        Hindi Translation
-                                    </div>
-                                    <div lang="hi">
-                                        <MarkdownRenderer content={activeQuestion.question_hi} />
-                                    </div>
-                                </div>
-                            )}
-
-                        {/* Question Image Diagram */}
-                        {activeQuestion.question_image_url && (
-                            <div className="my-3 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex justify-center p-2">
-                                <img
-                                    src={activeQuestion.question_image_url}
-                                    alt="Question Diagram"
-                                    className="max-h-72 object-contain rounded-xl"
-                                    loading="lazy"
-                                />
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Options List */}
-                    <div className="space-y-2.5">
-                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                            Options
-                        </div>
-                        {activeQuestion.options.map((opt, idx) => {
-                            const optLetter = String.fromCharCode(65 + idx);
-                            const isSelected = userAnswers[activeQuestion.id] === opt;
-                            const isCorrectOpt =
-                                String(opt).trim() === String(activeQuestion.correct ?? '').trim();
-                            const hindiOpt = activeQuestion.options_hi?.[idx];
-
-                            let optStyles =
-                                'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200';
-                            let badge: React.ReactNode = null;
-
-                            if (isCorrectOpt) {
-                                optStyles =
-                                    'border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-100';
-                                badge = (
-                                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-200 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200">
-                                        Correct Answer
-                                    </span>
-                                );
-                            } else if (isSelected && !isCorrectOpt) {
-                                optStyles =
-                                    'border-rose-300 dark:border-rose-700 bg-rose-50/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100';
-                                badge = (
-                                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-200 dark:bg-rose-900 text-rose-800 dark:text-rose-200">
-                                        Your Choice
-                                    </span>
-                                );
-                            }
-
-                            return (
-                                <div
-                                    key={idx}
-                                    className={`p-3.5 sm:p-4 rounded-2xl border transition-all flex items-start justify-between gap-3 ${optStyles}`}
-                                >
-                                    <div className="flex items-start gap-3 min-w-0 flex-1">
-                                        <span
-                                            className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
-                                                isCorrectOpt
-                                                    ? 'bg-emerald-600 text-white'
-                                                    : isSelected
-                                                      ? 'bg-rose-600 text-white'
-                                                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                                            }`}
-                                        >
-                                            {optLetter}
-                                        </span>
-                                        <div className="space-y-1 min-w-0 flex-1 text-sm font-medium leading-snug">
-                                            <div>{opt}</div>
-                                            {languageMode === 'bilingual' && hindiOpt && (
-                                                <div
-                                                    lang="hi"
-                                                    className="text-xs text-slate-600 dark:text-slate-400 font-normal"
-                                                >
-                                                    {hindiOpt}
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {badge && <div className="shrink-0">{badge}</div>}
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    {/* Comprehensive Explanation */}
-                    {(activeQuestion.explanation || (activeQuestion as any).explanation_hi) && (
-                        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-bold text-sm">
-                                <Sparkles className="w-4 h-4" aria-hidden="true" />
-                                <span>Detailed Solution &amp; Explanation</span>
-                            </div>
-
-                            {activeQuestion.explanation && (
-                                <QuizExplanation
-                                    explanation={activeQuestion.explanation}
-                                    languageMode={languageMode}
-                                    questionId={activeQuestion.id}
-                                    imageUrl={activeQuestion.explanation_image_url}
-                                />
-                            )}
-
-                            {/* Legacy standalone Hindi Explanation fallback if present */}
-                            {(languageMode === 'bilingual' || languageMode === 'hindi') &&
-                                (activeQuestion as any).explanation_hi && (
-                                    <div className="p-4 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/40 text-slate-800 dark:text-slate-200 text-sm leading-relaxed">
-                                        <strong className="block text-xs uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
-                                            Hindi Explanation
-                                        </strong>
-                                        <div lang="hi">
-                                            <MarkdownRenderer content={(activeQuestion as any).explanation_hi} />
-                                        </div>
-                                    </div>
-                                )}
-                        </div>
-                    )}
+                    })}
                 </div>
             ) : (
                 <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 text-center border border-slate-200 dark:border-slate-800 space-y-3">
                     <p className="text-slate-600 dark:text-slate-300 font-semibold text-sm">
                         {filterMode === 'saved'
                             ? 'No saved questions in this mock test yet. Tap Save on any question to revise it later.'
-                            : filterMode === 'unanswered'
-                              ? 'Great! You attempted every question in this mock test.'
-                              : filterMode === 'incorrect'
-                                ? 'Awesome! Zero incorrect answers in this mock test.'
-                                : `No questions match the current filter (${filterMode}).`}
+                            : filterMode === 'overtime'
+                              ? 'Great speed! Zero overtime questions detected in this attempt.'
+                              : filterMode === 'unanswered'
+                                ? 'Great! You attempted every question in this mock test.'
+                                : filterMode === 'incorrect'
+                                  ? 'Awesome! Zero incorrect answers in this mock test.'
+                                  : `No questions match the current filter (${filterMode}).`}
                     </p>
                     <button
                         type="button"
                         onClick={() => {
                             triggerHaptic();
                             setFilterMode('all');
-                            setCurrentQuestionIndex(0);
                         }}
                         className="min-h-[44px] inline-flex items-center justify-center px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold active:scale-95 touch-manipulation transition-all cursor-pointer"
                     >
@@ -1251,7 +1380,7 @@ export const PreparedMockResultPage: React.FC = () => {
             </header>
 
             {/* Main Content Area wrapped in SwipeableTabViewport */}
-            <main className="flex-1 max-w-4xl mx-auto w-full p-4 sm:p-6 pb-28 scroll-mb-28">
+            <main className="flex-1 max-w-4xl mx-auto w-full p-4 sm:p-6 pb-20 scroll-mb-20">
                 <SwipeableTabViewport
                     tabs={RESULT_TABS}
                     activeTabId={viewMode}
@@ -1267,58 +1396,7 @@ export const PreparedMockResultPage: React.FC = () => {
                 />
             </main>
 
-            {/* Sticky Bottom Navigation strictly for 1-by-1 Solution Review */}
-            {viewMode === 'solutions' && filteredQuestions.length > 0 && (
-                <KeyboardAwareBottomBar
-                    hasGlobalFooter={false}
-                    fullWidth
-                    className="z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
-                >
-                    <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-                        <button
-                            type="button"
-                            disabled={currentQuestionIndex === 0}
-                            onClick={() => {
-                                triggerHaptic();
-                                setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
-                            }}
-                            className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 touch-manipulation transition-all cursor-pointer"
-                        >
-                            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-                            <span>Previous</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                triggerHaptic();
-                                setIsPaletteOpen(true);
-                            }}
-                            aria-label="Open question palette"
-                            className="min-h-[44px] text-xs font-black text-slate-700 dark:text-slate-300 px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation transition-all cursor-pointer"
-                        >
-                            Q {currentQuestionIndex + 1} / {filteredQuestions.length}
-                        </button>
-
-                        <button
-                            type="button"
-                            disabled={currentQuestionIndex >= filteredQuestions.length - 1}
-                            onClick={() => {
-                                triggerHaptic();
-                                setCurrentQuestionIndex((prev) =>
-                                    Math.min(filteredQuestions.length - 1, prev + 1)
-                                );
-                            }}
-                            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 touch-manipulation transition-all shadow-sm cursor-pointer"
-                        >
-                            <span>Next</span>
-                            <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                    </div>
-                </KeyboardAwareBottomBar>
-            )}
-
-            {/* Quick-Jump Question Palette Dialog */}
+            {/* Quick-Jump Question Palette Dialog (Jumps directly into Dedicated Solution Page) */}
             <NativeDialog
                 isOpen={isPaletteOpen}
                 onClose={() => setIsPaletteOpen(false)}
@@ -1389,10 +1467,8 @@ export const PreparedMockResultPage: React.FC = () => {
                                     key={q.id}
                                     type="button"
                                     onClick={() => {
-                                        triggerHaptic();
-                                        setFilterMode('all');
-                                        setCurrentQuestionIndex(idx);
                                         setIsPaletteOpen(false);
+                                        openDedicatedSolution(q.id, 'all');
                                     }}
                                     className={`relative h-11 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold transition-all active:scale-95 touch-manipulation flex items-center justify-center cursor-pointer ${btnStyle}`}
                                 >

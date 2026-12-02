@@ -22,6 +22,7 @@ import {
 } from '../api/mockTestsApi';
 import { TestDetailPage } from '../pages/TestDetailPage';
 import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
+import { PreparedMockSolutionPage } from '../pages/PreparedMockSolutionPage';
 import type { Question } from '@/types/models';
 
 const {
@@ -482,7 +483,7 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
             },
         ];
 
-        vi.mocked(fetchPreparedMockTestQuestions).mockResolvedValueOnce(mockQuestionsRows as any);
+        vi.mocked(fetchPreparedMockTestQuestions).mockResolvedValue(mockQuestionsRows as any);
 
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
@@ -532,6 +533,10 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
                         element={<PreparedMockResultPage />}
                     />
                     <Route
+                        path="/mcqs/test-series/test/:testId/result/:attemptId/solution"
+                        element={<PreparedMockSolutionPage />}
+                    />
+                    <Route
                         path="/mcqs/test-series/series/:seriesId"
                         element={<LocationDisplay />}
                     />
@@ -560,7 +565,7 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
             expect(solutionsTab.getAttribute('aria-selected')).toBe('true');
         });
 
-        // Verify filter chips & language switcher have aria-pressed + min-h-[44px]
+        // Verify filter chips have aria-pressed + min-h-[44px] inside compact Solutions list
         const allFilterBtn = screen.getByRole('button', { name: /All \(2\)/i });
         const correctFilterBtn = screen.getByRole('button', { name: /Correct \(1\)/i });
         expect(allFilterBtn.getAttribute('aria-pressed')).toBe('true');
@@ -568,12 +573,17 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
         expect(allFilterBtn.className).toContain('min-h-[44px]');
         expect(correctFilterBtn.className).toContain('min-h-[44px]');
 
-        const bilingualBtn = screen.getByRole('button', { name: 'bilingual' });
-        const hindiBtn = screen.getByRole('button', { name: 'hindi' });
-        expect(bilingualBtn.getAttribute('aria-pressed')).toBe('true');
-        expect(hindiBtn.getAttribute('aria-pressed')).toBe('false');
-        expect(bilingualBtn.className).toContain('min-h-[44px]');
-        expect(hindiBtn.className).toContain('min-h-[44px]');
+        // Open Dedicated Solution Page from Question #1 card
+        const viewSolutionBtn = await screen.findByTestId('view-solution-card-btn-1');
+        expect(viewSolutionBtn.className).toContain('min-h-[44px]');
+        fireEvent.click(viewSolutionBtn);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('dedicated-solution-page')).toBeTruthy();
+        });
+
+        const langToggle = screen.getByTestId('solution-language-toggle');
+        expect(langToggle.className).toContain('min-h-[44px]');
 
         // Verify lang="hi" on Hindi stem, Hindi option line, and Hindi explanation
         const hindiBlocks = container.querySelectorAll('[lang="hi"]');
@@ -583,19 +593,27 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
         const hindiExplanation = screen.getByText('पटना बिहार की राजधानी है।');
         expect(hindiExplanation.closest('[lang="hi"]')).toBeTruthy();
 
-        // Open Quick-Jump Palette Dialog via bottom bar trigger
+        // Open Quick-Jump Palette Dialog via solution header button
         const paletteTrigger = screen.getByRole('button', { name: 'Open question palette' });
         expect(paletteTrigger.className).toContain('min-h-[44px]');
         fireEvent.click(paletteTrigger);
 
         const paletteTitle = await screen.findByText('Jump to Question');
         expect(paletteTitle.tagName).toBe('H2');
-        expect(paletteTitle.id).toBe('quick-jump-palette-title');
+        expect(paletteTitle.id).toBe('solution-palette-title');
 
         const closePaletteBtn = screen.getByRole('button', { name: 'Close question palette' });
         expect(closePaletteBtn.className).toContain('min-h-[44px]');
         expect(closePaletteBtn.className).toContain('min-w-[44px]');
         fireEvent.click(closePaletteBtn);
+
+        // Return from Dedicated Solution Page back to Result Hub Solutions tab
+        const backToSolutionsBtn = screen.getByRole('button', { name: 'Back to solutions list' });
+        fireEvent.click(backToSolutionsBtn);
+
+        await waitFor(() => {
+            expect(screen.getByTestId('solutions-compact-list')).toBeTruthy();
+        });
 
         // Verify Back button honors validated location.state.returnTo
         const backBtn = screen.getByRole('button', { name: 'Back to test details' });
@@ -752,22 +770,22 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
         expect(screen.getByRole('button', { name: /Unattempted \(1\)/i })).toBeTruthy();
         expect(screen.getByRole('button', { name: /Saved \(0\)/i })).toBeTruthy();
 
-        const bookmarkBtn = screen.getByTestId('solution-bookmark-toggle');
+        const bookmarkBtn = screen.getByTestId('solution-card-bookmark-1');
         expect(bookmarkBtn.className).toContain('min-h-[44px]');
         expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('false');
         fireEvent.click(bookmarkBtn);
 
         await waitFor(() => {
             expect(screen.getByRole('button', { name: /Saved \(1\)/i })).toBeTruthy();
-            expect(screen.getByTestId('solution-bookmark-toggle').getAttribute('aria-pressed')).toBe('true');
+            expect(screen.getByTestId('solution-card-bookmark-1').getAttribute('aria-pressed')).toBe('true');
         });
 
         // Filter strictly to Saved questions
         fireEvent.click(screen.getByRole('button', { name: /Saved \(1\)/i }));
-        expect(screen.getByText(/\(1 of 1 filtered\)/i)).toBeTruthy();
+        expect(screen.getByText(/1 Question\b/i)).toBeTruthy();
 
         // Untoggle inside Saved filter shows empty-state recovery button
-        fireEvent.click(screen.getByTestId('solution-bookmark-toggle'));
+        fireEvent.click(screen.getByTestId('solution-card-bookmark-1'));
         expect(await screen.findByRole('button', { name: /Show All Questions \(3\)/i })).toBeTruthy();
     });
 });
