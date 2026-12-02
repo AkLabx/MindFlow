@@ -57,6 +57,7 @@ const {
 }));
 
 vi.mock('@/lib/supabase', () => ({
+    SUPABASE_URL: 'https://sjcfagpjstbfxuiwhlps.supabase.co',
     supabase: {
         from: fromMock,
         rpc: rpcMock,
@@ -65,7 +66,7 @@ vi.mock('@/lib/supabase', () => ({
         },
         auth: {
             getSession: vi.fn().mockResolvedValue({
-                data: { session: { user: mockUser } },
+                data: { session: { user: mockUser, access_token: 'mock-access-token' } },
                 error: null,
             }),
         },
@@ -676,20 +677,45 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             expect(screen.getByTestId('dedicated-solution-page')).toBeTruthy();
         });
 
-        // Check top scrollable Q# bar colors (Q1 green, Q2 red, Q3 gray)
+        // Header strictly holds Back, Title, Language, Menu — NO Bookmark or Report inside <header>
+        const solPage = screen.getByTestId('dedicated-solution-page');
+        const headerEl = solPage.querySelector('header');
+        expect(headerEl).toBeTruthy();
+        expect(within(headerEl!).queryByTestId('solution-bookmark-toggle')).toBeNull();
+        expect(within(headerEl!).queryByTestId('solution-report-btn')).toBeNull();
+        expect(screen.queryByText(/Attach Explanation Diagram/i)).toBeNull();
+
+        // Check top scrollable Q# bar colors (Q1 green, Q2 red, Q3 gray) + synced active pointer arrow
         const pill1 = screen.getByTestId('solution-num-pill-1');
         const pill2 = screen.getByTestId('solution-num-pill-2');
         const pill3 = screen.getByTestId('solution-num-pill-3');
-        expect(pill1.className).toContain('bg-emerald-500');
-        expect(pill2.className).toContain('bg-rose-500');
-        expect(pill3.className).toContain('bg-slate-200');
+        expect(pill1.querySelector('span')?.className).toContain('bg-emerald-500');
+        expect(pill2.querySelector('span')?.className).toContain('bg-rose-500');
+        expect(pill3.querySelector('span')?.className).toContain('bg-slate-200');
+        expect(within(pill1).getByTestId('active-pill-pointer')).toBeTruthy();
 
-        // Check peer stats bar on Q1 (happy smiley face)
-        const peerBar = screen.getByTestId('solution-peer-stats-bar');
-        expect(peerBar.textContent).toContain('70% got it right');
-        expect(peerBar.querySelector('[data-pace-status="fast"]')).toBeTruthy();
+        // Check meta row: green circle '1', fast smiley, '+1.0 -0.25' marks, summary bar, and Question-level Report/Bookmark
+        const metaCircle = screen.getByTestId('question-meta-circle');
+        expect(metaCircle.textContent?.trim()).toBe('1');
+        expect(metaCircle.className).toContain('bg-emerald-500');
+        expect(screen.queryByText(/^Question 1$/i)).toBeNull();
+        expect(screen.getByTestId('solution-bookmark-toggle')).toBeTruthy();
+        expect(screen.getByTestId('solution-report-btn')).toBeTruthy();
 
-        // Swipe Left to navigate Q1 -> Q2 (overtime -> sad red smiley face)
+        const paceIndicator = screen.getByTestId('solution-pace-indicator');
+        expect(paceIndicator.querySelector('[data-pace-status="fast"]')).toBeTruthy();
+
+        const marksPair1 = screen.getByTestId('question-marks-pair');
+        expect(marksPair1.textContent).toContain('+1.0');
+        expect(marksPair1.textContent).toContain('-0.25');
+        expect(marksPair1.children[0].className).toContain('text-emerald-600');
+        expect(marksPair1.children[1].className).toContain('text-slate-400');
+
+        const summaryBar = screen.getByTestId('solution-summary-bar');
+        expect(summaryBar.textContent).toContain('Correct Answer Is:');
+        expect(summaryBar.textContent).toContain('70% got this right');
+
+        // Swipe Left to navigate Q1 -> Q2 (overtime -> sad red smiley, -0.25 red, pointer syncs to Q2)
         const swipeViewport = screen.getByTestId('solution-swipe-viewport');
         fireEvent.touchStart(swipeViewport, {
             touches: [{ clientX: 280, clientY: 200 }],
@@ -702,37 +728,114 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         });
 
         await waitFor(() => {
-            expect(screen.getByText(/Question 2/i)).toBeTruthy();
+            expect(screen.getByTestId('question-meta-circle').textContent?.trim()).toBe('2');
+            expect(within(screen.getByTestId('solution-num-pill-2')).getByTestId('active-pill-pointer')).toBeTruthy();
             expect(
-                screen.getByTestId('solution-peer-stats-bar').querySelector('[data-pace-status="slow"]')
+                screen.getByTestId('solution-pace-indicator').querySelector('[data-pace-status="slow"]')
             ).toBeTruthy();
-            expect(screen.getByTestId('solution-peer-stats-bar').textContent).toContain('Overtime');
+            const marksPair2 = screen.getByTestId('question-marks-pair');
+            expect(marksPair2.children[0].className).toContain('text-slate-400');
+            expect(marksPair2.children[1].className).toContain('text-rose-600');
         });
 
-        // Toggle Reattempt Mode ON: hides actual attempt, neutralizes Q# strip, hides explanation
+        // Test Filters Bottom Sheet (Incorrect, Unattempted, Correct, Saved checkboxes + Overtime switch)
+        fireEvent.click(screen.getByTestId('solution-filters-open-btn'));
+        const filtersSheet = await screen.findByTestId('solution-filters-sheet');
+        expect(filtersSheet).toBeTruthy();
+        fireEvent.click(screen.getByTestId('filter-checkbox-saved'));
+        fireEvent.click(screen.getByTestId('filter-checkbox-incorrect'));
+        fireEvent.click(screen.getByTestId('filter-apply-btn'));
+        await waitFor(() => {
+            expect(screen.getByTestId('filters-active-badge').textContent).toBe('2');
+            expect(screen.getByTestId('question-meta-circle').textContent?.trim()).toBe('2');
+        });
+        fireEvent.click(screen.getByTestId('solution-filters-open-btn'));
+        fireEvent.click(screen.getByTestId('filter-clear-all-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('filters-active-badge')).toBeNull();
+        });
+
+        // Test Slide-Over Question Map Drawer (SS 4 Expanded & SS 5 Folded Accordion)
+        fireEvent.click(screen.getByTestId('solution-palette-open-btn'));
+        const drawer = await screen.findByTestId('question-map-drawer');
+        expect(drawer).toBeTruthy();
+        expect(screen.getByTestId('drawer-section-counts-0').textContent).toContain('1');
+        const sectionToggle0 = screen.getByTestId('drawer-section-toggle-0');
+        expect(sectionToggle0.getAttribute('aria-expanded')).toBe('true');
+        fireEvent.click(sectionToggle0);
+        expect(sectionToggle0.getAttribute('aria-expanded')).toBe('false');
+        fireEvent.click(sectionToggle0);
+        expect(sectionToggle0.getAttribute('aria-expanded')).toBe('true');
+        fireEvent.click(screen.getByTestId('drawer-question-row-2'));
+        await waitFor(() => {
+            expect(screen.getByTestId('question-meta-circle').textContent?.trim()).toBe('2');
+        });
+
+        // Toggle Reattempt Mode ON (Option A: preserves strip/circle color, hides options highlight & explanation, zero top pill/banner)
         const reattemptSwitch = screen.getByTestId('reattempt-mode-switch');
         expect(reattemptSwitch.getAttribute('aria-checked')).toBe('false');
         const lsCountBeforeReattempt = localStorage.length;
 
         fireEvent.click(reattemptSwitch);
         expect(reattemptSwitch.getAttribute('aria-checked')).toBe('true');
-        expect(screen.getByTestId('reattempt-active-pill')).toBeTruthy();
+        expect(screen.queryByTestId('reattempt-active-pill')).toBeNull();
         expect(screen.queryByTestId('solution-explanation-section')).toBeNull();
-        expect(screen.getByTestId('solution-num-pill-2').className).not.toContain('bg-rose-500');
+        expect(screen.getByTestId('reattempt-view-solution-btn')).toBeTruthy();
+        expect(screen.getAllByText(/Re-attempt mode is ON\./i).length).toBeGreaterThan(0);
+        // Option A keeps strip pill 2 & circle 2 rose
+        expect(screen.getByTestId('solution-num-pill-2').querySelector('span')?.className).toContain('bg-rose-500');
+        expect(screen.getByTestId('question-meta-circle').className).toContain('bg-rose-500');
 
         // Pick temporary option on Q2 (correct 'True') -> unlocks explanation immediately without DB writes
         fireEvent.click(screen.getByTestId('reattempt-option-0'));
         await waitFor(() => {
             expect(screen.getByTestId('solution-explanation-section')).toBeTruthy();
-            expect(screen.getByTestId('solution-num-pill-2').className).toContain('bg-emerald-500');
         });
         expect(localStorage.length).toBe(lsCountBeforeReattempt);
 
-        // Turn Reattempt Mode OFF -> immediately restores real historical attempt (Incorrect red)
+        // Hide Solution / View Solution toggle works cleanly
+        fireEvent.click(screen.getByTestId('solution-visibility-toggle-btn'));
+        expect(screen.queryByTestId('solution-explanation-section')).toBeNull();
+        fireEvent.click(screen.getByTestId('solution-visibility-toggle-btn'));
+        expect(screen.getByTestId('solution-explanation-section')).toBeTruthy();
+
+        // Turn Reattempt Mode OFF -> immediately restores real historical attempt
         fireEvent.click(reattemptSwitch);
         expect(reattemptSwitch.getAttribute('aria-checked')).toBe('false');
-        expect(screen.getByTestId('solution-num-pill-2').className).toContain('bg-rose-500');
         expect(screen.getByTestId('solution-explanation-section')).toBeTruthy();
+
+        // Test inline Ask MindFlow AI Card live SSE streaming
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = vi.fn().mockResolvedValue({
+            ok: true,
+            body: {
+                getReader: () => {
+                    const encoder = new TextEncoder();
+                    let sent = false;
+                    return {
+                        read: async () => {
+                            if (sent) return { done: true, value: undefined };
+                            sent = true;
+                            return {
+                                done: false,
+                                value: encoder.encode(
+                                    'data: {"candidates":[{"content":{"parts":[{"text":"Step 1: Troubleshooting isolates faults systematically."}]}}]}\n\ndata: [DONE]\n\n'
+                                ),
+                            };
+                        },
+                    };
+                },
+            },
+        } as any);
+
+        try {
+            const askAiCard = screen.getByTestId('solution-ask-ai-card');
+            expect(askAiCard).toBeTruthy();
+            fireEvent.click(within(askAiCard).getByText('Shortcut trick'));
+            expect(await screen.findByText(/Troubleshooting isolates faults systematically\./i)).toBeTruthy();
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
 
         // Rate solution helpful ("Was this solution helpful?") -> persists via Supabase table upsert
         fireEvent.click(screen.getByTestId('solution-helpful-yes-btn'));

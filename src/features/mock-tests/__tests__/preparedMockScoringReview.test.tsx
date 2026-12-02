@@ -38,6 +38,7 @@ const {
 }));
 
 vi.mock('@/lib/supabase', () => ({
+    SUPABASE_URL: 'https://sjcfagpjstbfxuiwhlps.supabase.co',
     supabase: {
         from: fromMock,
         auth: {
@@ -593,19 +594,19 @@ describe('Prepared Mock Scoring, Negative Marking & Solution Review Pipeline (v1
         const hindiExplanation = screen.getByText('पटना बिहार की राजधानी है।');
         expect(hindiExplanation.closest('[lang="hi"]')).toBeTruthy();
 
-        // Open Quick-Jump Palette Dialog via solution header button
-        const paletteTrigger = screen.getByRole('button', { name: 'Open question palette' });
+        // Open Question Map Drawer via solution header menu button
+        const paletteTrigger = screen.getByTestId('solution-palette-open-btn');
         expect(paletteTrigger.className).toContain('min-h-[44px]');
         fireEvent.click(paletteTrigger);
 
-        const paletteTitle = await screen.findByText('Jump to Question');
-        expect(paletteTitle.tagName).toBe('H2');
-        expect(paletteTitle.id).toBe('solution-palette-title');
+        const drawerDialog = await screen.findByTestId('question-map-drawer');
+        expect(drawerDialog).toBeTruthy();
+        expect(screen.getByText('Question Map Navigation')).toBeTruthy();
 
-        const closePaletteBtn = screen.getByRole('button', { name: 'Close question palette' });
-        expect(closePaletteBtn.className).toContain('min-h-[44px]');
-        expect(closePaletteBtn.className).toContain('min-w-[44px]');
-        fireEvent.click(closePaletteBtn);
+        const closeDrawerBtn = screen.getByTestId('drawer-close-btn');
+        expect(closeDrawerBtn.className).toContain('min-h-[44px]');
+        expect(closeDrawerBtn.className).toContain('min-w-[44px]');
+        fireEvent.click(closeDrawerBtn);
 
         // Return from Dedicated Solution Page back to Result Hub Solutions tab
         const backToSolutionsBtn = screen.getByRole('button', { name: 'Back to solutions list' });

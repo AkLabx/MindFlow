@@ -19,6 +19,8 @@ import {
  * @param {string} [props.questionId] - The ID of the question.
  * @param {string} [props.imageUrl] - Initial explanation image URL.
  * @param {ExplanationLanguageMode} [props.languageMode] - Display language filter ('bilingual' | 'english' | 'hindi').
+ * @param {boolean} [props.showAdminUpload] - Whether to render admin diagram upload controls (default true).
+ * @param {(url: string) => void} [props.onImageClick] - Optional handler to zoom read-only explanation diagrams.
  * @returns {JSX.Element} The rendered explanation blocks.
  */
 export function QuizExplanation({
@@ -27,12 +29,16 @@ export function QuizExplanation({
     questionId,
     imageUrl,
     languageMode = 'bilingual',
+    showAdminUpload = true,
+    onImageClick,
 }: {
     explanation?: Explanation | string | null;
     zoomLevel?: number;
     questionId?: string;
     imageUrl?: string;
     languageMode?: ExplanationLanguageMode;
+    showAdminUpload?: boolean;
+    onImageClick?: (url: string) => void;
 }) {
     // --- Universal Explanation Adapter ---
     let parsedExplanation: Explanation = {};
@@ -133,13 +139,29 @@ export function QuizExplanation({
             )}
 
             {/* Explanation Image Diagram Controller & Lightbox */}
-            {questionId && (
+            {questionId && showAdminUpload ? (
                 <AdminQuestionImage
                     questionId={questionId}
                     kind="explanation"
                     initialImageUrl={imageUrl}
                 />
-            )}
+            ) : imageUrl ? (
+                <div className="my-3">
+                    <button
+                        type="button"
+                        onClick={() => onImageClick?.(imageUrl)}
+                        aria-label="View explanation diagram"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 overflow-hidden flex items-center justify-center cursor-zoom-in"
+                    >
+                        <img
+                            src={imageUrl}
+                            alt="Explanation diagram"
+                            className="max-h-72 object-contain rounded-lg"
+                            loading="lazy"
+                        />
+                    </button>
+                </div>
+            ) : null}
 
             {/* 1. Correct Answer Analysis - Green Theme */}
             {analysisCorrectContent && (
