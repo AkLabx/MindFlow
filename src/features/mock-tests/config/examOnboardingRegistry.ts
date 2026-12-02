@@ -61,6 +61,87 @@ export const resolveExamOnboardingConfig = (
       ? `Negative marking applies: -${negativeMarks} marks will be deducted for each wrong response.`
       : 'There is no negative marking for incorrect answers in this examination.';
 
+  if (skin === 'mindflow_quiz') {
+    return {
+      skin,
+      patternLabel: 'MindFlow Quiz (App Native)',
+      subtitle: 'Distraction-free MindFlow native quiz interface with progress bar, swipe navigation & clean option cards',
+      rules: [
+        `Total examination duration is ${durationMinutes} minutes covering ${questionCount} questions carrying ${totalMarks} total marks.`,
+        negativeRule,
+        'Tap any option card to record your response, or swipe left/right on mobile to step smoothly across questions.',
+        'Open the MindFlow Navigator drawer from the top-right menu button anytime to jump directly to any question or section.',
+        'Questions marked as Answered & Review are included in final evaluation unless you tap Clear before submitting.',
+        'Answers auto-save locally in 0ms and the paper auto-submits when the countdown timer reaches 00:00.',
+      ],
+      symbolLegend: [
+        {
+          id: 'answered',
+          label: 'Answered',
+          description: 'Option selected and saved for evaluation.',
+          colorClass: 'bg-emerald-500 text-white border-emerald-600',
+          shapeClass: 'rounded-xl',
+        },
+        {
+          id: 'not_answered',
+          label: 'Skipped / Not Answered',
+          description: 'Visited question without selecting an option.',
+          colorClass: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-700',
+          shapeClass: 'rounded-xl',
+        },
+        {
+          id: 'marked_for_review',
+          label: 'Marked for Review',
+          description: 'Flagged for revision before final submit.',
+          colorClass: 'bg-purple-600 text-white border-purple-700',
+          shapeClass: 'rounded-xl',
+        },
+        {
+          id: 'not_visited',
+          label: 'Not Visited',
+          description: 'Question has not been opened yet.',
+          colorClass: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+          shapeClass: 'rounded-xl',
+        },
+        {
+          id: 'answered_and_marked',
+          label: 'Answered & Review (Evaluated)',
+          description: 'Answer saved and flagged for review; counted in final score.',
+          colorClass: 'bg-indigo-600 text-white border-purple-400 ring-1 ring-purple-400',
+          shapeClass: 'rounded-xl relative',
+          badgeIcon: 'dot',
+        },
+      ],
+      actionButtons: [
+        {
+          id: 'save_and_next',
+          label: 'Save & Next',
+          description: 'Commits your selected option and advances to the next question.',
+          visualClass: 'bg-indigo-600 text-white border-indigo-700',
+        },
+        {
+          id: 'prev',
+          label: 'Prev',
+          description: 'Steps back to the previous question.',
+          visualClass: 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700',
+        },
+        {
+          id: 'review',
+          label: 'Review',
+          description: 'Flags or unflags the active question in the navigator.',
+          visualClass: 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-400',
+        },
+        {
+          id: 'clear',
+          label: 'Clear',
+          description: 'Clears your selected option so the question becomes unanswered.',
+          visualClass: 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 border-slate-200 dark:border-slate-700',
+        },
+      ],
+      declarationText: EXAM_INTEGRITY_DECLARATION,
+    };
+  }
+
   if (skin === 'ssc_cgl_eduquity') {
     return {
       skin,

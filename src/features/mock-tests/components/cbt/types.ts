@@ -4,8 +4,19 @@ import type {
     PreparedMockPaletteStatus,
 } from '../../api/mockTestsApi';
 
-export type CbtInterfaceSkin = 'bpsc_default' | 'ssc_cgl_tcs_ion' | 'ssc_cgl_eduquity';
+export type CbtInterfaceSkin =
+    | 'bpsc_default'
+    | 'ssc_cgl_tcs_ion'
+    | 'ssc_cgl_eduquity'
+    | 'mindflow_quiz';
 export type SscCglCbtSkin = 'ssc_cgl_tcs_ion' | 'ssc_cgl_eduquity';
+export interface CbtSkinOptionItem {
+    id: CbtInterfaceSkin;
+    title: string;
+    shortTitle: string;
+    desc: string;
+    badge?: string;
+}
 export type LanguageViewMode = 'bilingual' | 'en' | 'hi';
 export type PaletteFilterMode = 'all' | 'unanswered' | 'marked';
 
@@ -120,10 +131,59 @@ export const setPreferredSscCglSkin = (skin: SscCglCbtSkin): void => {
     }
 };
 
+export const resolveDefaultExamCbtSkin = (test: any): Exclude<CbtInterfaceSkin, 'mindflow_quiz'> => {
+    if (!isSscCglContext(test)) {
+        return 'bpsc_default';
+    }
+    return getPreferredSscCglSkin();
+};
+
+export const getAvailableCbtSkinOptions = (test: any): CbtSkinOptionItem[] => {
+    const mindFlowNativeOption: CbtSkinOptionItem = {
+        id: 'mindflow_quiz',
+        title: 'MindFlow Quiz (App Native)',
+        shortTitle: 'MindFlow Quiz',
+        desc: 'Clean MindFlow native custom-quiz interface with smooth progress bar, spacious option cards & distraction-free dark/light comfort',
+        badge: 'App Native',
+    };
+
+    if (isSscCglContext(test)) {
+        return [
+            {
+                id: 'ssc_cgl_eduquity',
+                title: 'New Pattern (Eduquity)',
+                shortTitle: 'New Pattern (Eduquity)',
+                desc: 'Left-docked navigator, live verified shield, Green/Red/Blue palette & A-/A+ zoom bar',
+            },
+            {
+                id: 'ssc_cgl_tcs_ion',
+                title: 'Old Pattern (TCS iON)',
+                shortTitle: 'Old Pattern (TCS iON)',
+                desc: 'Classic navy header, collapsible right 5-symbol palette & top section tabs',
+            },
+            mindFlowNativeOption,
+        ];
+    }
+
+    return [
+        {
+            id: 'bpsc_default',
+            title: 'Standard Exam CBT',
+            shortTitle: 'Standard CBT',
+            desc: 'Official exam-style bilingual CBT workspace with right-side 5-symbol Question Palette & crash-safe sync',
+            badge: 'Default',
+        },
+        mindFlowNativeOption,
+    ];
+};
+
 export const resolveExamCbtSkin = (params: {
     test: any;
     requestedSkin?: unknown;
 }): CbtInterfaceSkin => {
+    if (params.requestedSkin === 'mindflow_quiz') {
+        return 'mindflow_quiz';
+    }
     if (!isSscCglContext(params.test)) {
         return 'bpsc_default';
     }

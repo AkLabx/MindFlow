@@ -457,6 +457,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             k.startsWith('mindflow_last_full_sync_') ||
             k.startsWith('onboarding_status_') ||
             k.startsWith('mindflow_mock_attempt_timing_') ||
+            k.startsWith('mindflow_mock_attempt_detail_') ||
+            k.startsWith('mindflow_mock_question_stats_v1_') ||
+            k.startsWith('mindflow_mock_solution_feedback_v1_') ||
             k.startsWith('mock_active_attempt_') ||
             k.startsWith('mock_attempts_') ||
             k.startsWith('mindflow_saved_mock_tests_') ||
