@@ -42,7 +42,7 @@ export const ExamQuickAccessStrip: React.FC<ExamQuickAccessStripProps> = ({
 
   const [isManageModalOpen, setIsManageModalOpen] = useState(false);
 
-  // Read question metadata (eagerly hydrated from Dexie/IndexedDB)
+  // Read question metadata (eagerly hydrated from native IndexedDB / MindFlowDB)
   const { metadata } = useQuestionMetadata();
 
   // Compute live question counts per canonical exam

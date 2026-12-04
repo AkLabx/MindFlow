@@ -1,6 +1,6 @@
 # MindFlow Autonomous Agent Guidelines & Memory Engine (AGENTS.md)
 
-Welcome, Autonomous AI Agent! This file is the supreme engineering and operational standard for the MindFlow full-stack application (React 19, TypeScript, Vite, TailwindCSS, Capacitor Android, Supabase, Dexie IndexedDB).
+Welcome, Autonomous AI Agent! This file is the supreme engineering and operational standard for the MindFlow full-stack application (React 19, TypeScript, Vite, TailwindCSS, Capacitor Android, Supabase, native IndexedDB / MindFlowDB).
 
 You MUST read and strictly adhere to these directives before analyzing, executing, or concluding any task.
 
@@ -21,11 +21,11 @@ When conflicting instructions or ambiguous choices arise, strictly follow this o
 ### 0.2 System-2 Cognitive Pre-Flight (Mandatory Before Editing Code)
 Before writing or modifying any file, the agent must perform a System-2 mental pre-flight:
 1. **Lifecycle Simulation:** Trace the complete lifecycle of every modified component and state slice:
-   - Initial mount and offline hydration from IndexedDB (`Dexie`).
+   - Initial mount and offline hydration from native IndexedDB (`MindFlowDB`).
    - Backgrounding, tab-switching, and screen resize / orientation change.
    - Sudden network drop and subsequent reconnection synchronization.
    - Unmount and cleanup (timers, audio contexts, subscriptions, workers).
-2. **Identify 3 Runtime Failure Modes:** Formulate at least 3 concrete failure scenarios that could cause a regression (e.g., race conditions between Dexie and Supabase Realtime, visual viewport keyboard overlap on Android, audio duration NaN/Infinity on WebM blobs).
+2. **Identify 3 Runtime Failure Modes:** Formulate at least 3 concrete failure scenarios that could cause a regression (e.g., race conditions between IndexedDB (`MindFlowDB`) and Supabase Realtime, visual viewport keyboard overlap on Android, audio duration NaN/Infinity on WebM blobs).
 3. **Zero-Shortcut Enforcement:** Strictly ban cosmetic fake UI stubs, static dummy mocks, empty placeholders masquerading as features, or hardcoded timeouts simulating async work. Everything must be wired end-to-end to real state, real storage, or real APIs.
 
 ### 0.3 Constitution Compliance Checklist
@@ -67,7 +67,7 @@ Before executing planned changes, **STOP and ask the user for confirmation** if:
 - **No Guest Login:** Guest login functionality is strictly prohibited. All users must authenticate with a real account.
 - **Android Native Feel & Behavior Uplift (Non-Negotiable):** All ongoing and future application frontend development is bound by the non-negotiable term and condition that every screen, component, and interaction MUST strictly uplift and adhere to a native Android APK feel and behavior. The UI and UX must look, feel, transition, handle gestures, and respond like a top-tier native Android application (proper tactile touch feedback/ripple `active:scale-95`, zero web-like layout shifting or bounce, native Android navigation/back handling, Android-style bottom sheets/dialogs, Android WebView keyboard avoidance via `<KeyboardAwareBottomBar>` and dynamic visual viewport, and mobile-first ergonomics).
 - **Database Function Safety:** Database RPCs must use `SECURITY INVOKER` by default so they execute with caller permissions and respect RLS. Only use `SECURITY DEFINER` when elevated privileges are strictly necessary, always setting `SET search_path = public` with internal authorization checks.
-- **Offline-First Zero-Latency Hydration:** UI must render immediately in 0ms from IndexedDB (`Dexie`); network calls operate strictly as background synchronization channels. Mutations must be upsert-safe.
+- **Offline-First Zero-Latency Hydration:** UI must render immediately in 0ms from native IndexedDB (`MindFlowDB` in `src/lib/db.ts`); network calls operate strictly as background synchronization channels. Mutations must be upsert-safe.
 
 ### [HIGH] Mandatory Process & Verification Rules
 - **Read-Before-Write:** Inspect target files and verify call sites before editing. NEVER assume a file, function, component, or export exists without locating it first.
@@ -78,10 +78,9 @@ Before executing planned changes, **STOP and ask the user for confirmation** if:
   - **Medium:** Works conceptually, but edge cases or platform quirks remain unverified.
   - **Low:** Uncertain about behavior or dependencies. **Explain what remains uncertain to the user instead of guessing or fabricating a solution.**
 - **Pre-Commit Verification:**
-  - Run typecheck: `npx.cmd tsc --noEmit` (Must pass with 0 errors).
+  - Run typecheck: `npm run typecheck` / `npx.cmd tsc --noEmit` (Must pass with 0 errors).
   - Run build: `npx.cmd vite build` (or `npm run build`).
-  - Run tests (when applicable): `npx.cmd vitest --run --pool=forks`.
-  - *Note: Do NOT run `npm run test` or `npm run typecheck` as those scripts are not configured in `package.json`.*
+  - Run tests: `npm run test` / `npx.cmd vitest --run --pool=forks --maxWorkers=1`.
 - **Mandatory Version Bump & App Journey Logging Ritual:**
   - Every time a version bump is performed in `package.json` (or `android/app/build.gradle`), you MUST record an entry in `docs/APP_JOURNEY_LOG.md`.
   - Required format: `## [vX.Y.Z] - DD MMMM YYYY, HH:MM AM/PM IST` (Always use Indian Standard Time, UTC+5:30).

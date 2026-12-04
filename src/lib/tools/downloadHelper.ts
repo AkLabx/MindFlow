@@ -2,7 +2,11 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
-import toast from 'react-hot-toast';
+import { useNotificationStore } from '@/stores/useNotificationStore';
+
+const notifyToast = (variant: 'success' | 'error', title: string, message: string) => {
+  useNotificationStore.getState().showToast({ variant, title, message });
+};
 
 export async function saveFile({
   data,
@@ -56,7 +60,7 @@ export async function saveFile({
       return true;
     } catch (e) {
       console.error('Error saving file natively:', e);
-      toast.error('Failed to save file natively.');
+      notifyToast('error', 'Save Failed', 'Failed to save file natively.');
       return false;
     }
   } else {
@@ -83,7 +87,7 @@ export async function saveFile({
       return true;
     } catch (e) {
        console.error('Error saving file on web:', e);
-       toast.error('Failed to download file.');
+       notifyToast('error', 'Download Failed', 'Failed to download file.');
        return false;
     }
   }
@@ -97,11 +101,11 @@ export async function copyText(text: string) {
     } else {
       await navigator.clipboard.writeText(text);
     }
-    toast.success('Text copied to clipboard!');
+    notifyToast('success', 'Copied', 'Text copied to clipboard!');
     return true;
   } catch (e) {
     console.error('Copy failed:', e);
-    toast.error('Could not copy to clipboard.');
+    notifyToast('error', 'Copy Failed', 'Could not copy to clipboard.');
     return false;
   }
 }
