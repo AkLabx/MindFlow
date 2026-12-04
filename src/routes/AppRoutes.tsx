@@ -86,7 +86,6 @@ const ExamPreparedMockTestsPage = lazy(() => import('../features/mock-tests/page
 const TestSeriesPage = lazy(() => import('../features/mock-tests/pages/TestSeriesPage').then(m => ({ default: m.TestSeriesPage })));
 const TestsListPage = lazy(() => import('../features/mock-tests/pages/TestsListPage').then(m => ({ default: m.TestsListPage })));
 const TestDetailPage = lazy(() => import('../features/mock-tests/pages/TestDetailPage').then(m => ({ default: m.TestDetailPage })));
-const ExamPlaceholderPage = lazy(() => import('../features/mock-tests/pages/ExamPlaceholderPage').then(m => ({ default: m.ExamPlaceholderPage })));
 const PreparedMockExamPage = lazy(() => import('../features/mock-tests/pages/PreparedMockExamPage').then(m => ({ default: m.PreparedMockExamPage })));
 const PreparedMockResultPage = lazy(() => import('../features/mock-tests/pages/PreparedMockResultPage').then(m => ({ default: m.PreparedMockResultPage })));
 const PreparedMockSolutionPage = lazy(() => import('../features/mock-tests/pages/PreparedMockSolutionPage').then(m => ({ default: m.PreparedMockSolutionPage })));
@@ -293,7 +292,6 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <Route path={ROUTES.TEST_SERIES.TEST(':testId')} element={<Suspense fallback={<SynapticLoader />}><TestDetailPage /></Suspense>} />
                     <Route path={ROUTES.TEST_SERIES.RESULT(':testId', ':attemptId')} element={<Suspense fallback={<SynapticLoader />}><PreparedMockResultPage /></Suspense>} />
                     <Route path={ROUTES.TEST_SERIES.SOLUTION(':testId', ':attemptId')} element={<Suspense fallback={<SynapticLoader />}><PreparedMockSolutionPage /></Suspense>} />
-                    <Route path={ROUTES.TEST_SERIES.COMING_SOON} element={<Suspense fallback={<SynapticLoader />}><ExamPlaceholderPage /></Suspense>} />
                     <Route path={ROUTES.PURCHASED} element={<Suspense fallback={<SynapticLoader />}><PurchasedCoursesPage /></Suspense>} />
                     <Route path={ROUTES.PROFILE.SUPPORT} element={<Suspense fallback={<SynapticLoader />}><SupportPage onBack={() => navigate(ROUTES.PROFILE.ROOT)} /></Suspense>} />
                     <Route path={ROUTES.QUIZ.LIBRARY} element={<Suspense fallback={<SynapticLoader />}><QuizLibrary /></Suspense>} />

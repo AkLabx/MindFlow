@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.8] - 04 December 2026, 02:15 PM IST
+
+**Executive Summary:** Hardened release safety and codebase hygiene across CI, tooling notifications, routing, and storage docs by gating GitHub Pages and Android CI workflows on `tsc --noEmit` and Vitest (`--pool=forks --maxWorkers=1`), migrating silent `react-hot-toast` calls in [`downloadHelper.ts`](../src/lib/tools/downloadHelper.ts) to MindFlow's mounted `useNotificationStore` pipeline, removing the dead `ExamPlaceholderPage` route from [`AppRoutes.tsx`](../src/routes/AppRoutes.tsx), and aligning documentation/comments with raw `indexedDB` (`MindFlowDB`).
+
+### 🔒 Security & Architecture
+- **CI Test & Typecheck Gating (`package.json`, `.github/workflows/deploy.yml`, `.github/workflows/android-build.yml`, `vitest.config.ts`):** Added `"typecheck"` and `"test"` scripts in `package.json`, upgraded `deploy.yml` to Node 22, wired both deployment and Android APK/AAB CI workflows to run typecheck and unit tests before bundling, and raised single-worker Vitest `testTimeout` to `30000ms` to prevent borderline `QuizConfig` test timeouts.
+- **Dead Route & Storage Doc Sync (`AppRoutes.tsx`, `ExamQuickAccessStrip.tsx`, `AGENTS.md`):** Unmounted the legacy `ExamPlaceholderPage` route/chunk from `AppRoutes.tsx` (reducing PWA precache entries to `223` / `7678.22 KiB`) and updated stale `Dexie` / script references to native `indexedDB` (`MindFlowDB`).
+
+### 🐛 Bug Fixes
+- **Mounted Tools Notifications (`src/lib/tools/downloadHelper.ts`, `src/lib/tools/downloadHelper.test.ts`):** Replaced unmounted `react-hot-toast` calls in `saveFile` and `copyText` with `useNotificationStore.getState().showToast(...)` and verified with 5 unit tests.
+
+**Impacted Scope:** `package.json`, `android/app/build.gradle`, `.github/workflows/{deploy,android-build}.yml`, `vitest.config.ts`, `src/lib/tools/downloadHelper.{ts,test.ts}`, `src/routes/AppRoutes.tsx`, `src/features/dashboard/components/ExamQuickAccessStrip.tsx`, and `AGENTS.md`.
+
+---
+
 ## [v1.0.385.8.2.7] - 02 December 2026, 03:15 PM IST
 
 **Executive Summary:** Overhauled the Dedicated Mock Solution Page ([`PreparedMockSolutionPage`](../src/features/mock-tests/pages/PreparedMockSolutionPage.tsx)) into a 100% edge-to-edge Android-native learning surface with real 1:1 finger-tracking horizontal swipe navigation, minimal Dark Slate top chrome, compact Q# strip with synced bottom pointer triangle + pinned `Filters` bottom sheet (including `Saved` & Overtime toggles), slide-over expandable/foldable `QuestionMapDrawer`, de-duplicated meta row with color-coded `+marks -neg`, Option-A Reattempt Mode (`View Solution` + concise 2-line caption), inline streaming `"Still confused? Ask MindFlow AI"` card, and student-safe `QuizExplanation` (`showAdminUpload={false}`).
