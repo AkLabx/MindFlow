@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.11] - 05 December 2026, 03:26 PM IST
+
+**Executive Summary:** Codified MindFlow's Admin Mock Test Series cover-art generation workflow as a permanent workspace ritual ([`.agents/skills/mock-cover-ritual/SKILL.md`](../.agents/skills/mock-cover-ritual/SKILL.md)) and canonical `MF-COVER-16x9-V1` prompt registry ([`docs/prompts/mock_series_cover_template.md`](../docs/prompts/mock_series_cover_template.md)), expanded the Domain Color & Emblem Matrix to 7 domains with **Current Affairs, Monthly Issues & Policy**, registered tailored prompts for **Current Affairs 2026** and **Dec 2026 latest issue** (`slug: delimitation-bill-2026`), and verified `16:9` `< 2 MB` Cloudinary-ready assets end-to-end (`DEC-0056`).
+
+### ✨ Features Added
+- **Mock Cover Generation Ritual (`mock-cover-ritual`):** Added a 6-phase Antigravity skill covering Supabase/screenshot catalog discovery, 7-domain classification, safe-zone & copy-proofreading hygiene, prompt registration, parallel `16:9` artifact generation, and visual/`<= 2 MB` QA before `SeriesDrawer` Cloudinary upload (`mindflow/mock-series`).
+- **7-Domain `MF-COVER-16x9-V1` Prompt Registry (`docs/prompts/mock_series_cover_template.md`):** Documented verified `validateSeriesCoverFile()` / `optimizeSeriesCoverUrl()` constraints, `top-left`/`top-right` `18%` dark safe zones (`BUNDLE`/`Free`/`PRO` pill clearance), added **Domain 7 (`Current Affairs, Monthly Issues & Policy`)**, and registered copy-ready prompts for **Category `Current Affairs 2026`** and **Series `Dec 2026 latest issue`** (*132nd Amendment • Delimitation Bill*) alongside existing BPSC & SSC covers.
+
+**Impacted Scope:** `.agents/skills/mock-cover-ritual/SKILL.md`, `docs/prompts/mock_series_cover_template.md`, `package.json`, `package-lock.json`, `docs/DECISIONS_MASTER.md`, `docs/blueprint/v2.0_blueprint.md`, `docs/handovers/CURRENT_HANDOVER.md`, and `docs/versions/v1.0.385.8.2.11.md`.
+
+---
+
 ## [v1.0.385.8.2.10] - 05 December 2026, 02:35 PM IST
 
 **Executive Summary:** Decomposed the three largest client data and storage monoliths ([`mockTestsApi.ts`](../src/features/mock-tests/api/mockTestsApi.ts) `6,787` $\rightarrow$ `165` lines, [`adminTestSeriesApi.ts`](../src/features/admin/test-series/api/adminTestSeriesApi.ts) `2,036` $\rightarrow$ `65` lines, and [`db.ts`](../src/lib/db.ts) `1,392` $\rightarrow$ `41` lines) into circular-free DAG submodules while preserving 100% barrel compatibility and `MindFlowDB` v15 schemas (`DEC-0055`), and shipped configurable **Admin/Student Mock Test Attempt Modes** (`Mock Test Mode Only`, `Instant Answer Mode Only`, `Both Modes`) with locked per-question explanations and competitive leaderboard isolation (`versionCode 32` / `versionName "1.32"`).
