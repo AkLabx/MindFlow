@@ -1,0 +1,108 @@
+import React from 'react';
+import { CheckCircle2, Lock, XCircle } from 'lucide-react';
+import type { Question } from '@/types/models';
+import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
+import type { LanguageViewMode } from './types';
+
+const normalizeOptionValue = (value: string | undefined | null): string =>
+    String(value ?? '').trim();
+
+export interface InstantOptionVisualState {
+    isChecked: boolean;
+    isSelected: boolean;
+    isCorrectOption: boolean;
+    isSelectedCorrect: boolean;
+    isSelectedWrong: boolean;
+}
+
+/**
+ * Resolves per-option visual feedback state when Instant Answer Mode has locked the question.
+ */
+export const resolveInstantOptionVisualState = (params: {
+    isInstantAnswerMode?: boolean;
+    option: string;
+    selectedAnswer: string | undefined;
+    correctAnswer: string | undefined;
+}): InstantOptionVisualState => {
+    const selectedNorm = normalizeOptionValue(params.selectedAnswer);
+    const optionNorm = normalizeOptionValue(params.option);
+    const correctNorm = normalizeOptionValue(params.correctAnswer);
+    const isSelected = Boolean(selectedNorm) && selectedNorm === optionNorm;
+    const isChecked = Boolean(params.isInstantAnswerMode && selectedNorm);
+    const isCorrectOption = Boolean(correctNorm) && optionNorm === correctNorm;
+
+    return {
+        isChecked,
+        isSelected,
+        isCorrectOption,
+        isSelectedCorrect: isChecked && isSelected && isCorrectOption,
+        isSelectedWrong: isChecked && isSelected && !isCorrectOption,
+    };
+};
+
+/**
+ * Shared Instant Answer feedback panel + bilingual QuizExplanation rendered directly under options
+ * in Instant Answer Mode (`showAdminUpload={false}`, `DEC-0052`).
+ */
+export const InstantAnswerReveal: React.FC<{
+    question: Question;
+    selectedAnswer: string | undefined;
+    languageMode: LanguageViewMode;
+}> = ({ question, selectedAnswer, languageMode }) => {
+    const selectedNorm = normalizeOptionValue(selectedAnswer);
+    if (!selectedNorm) return null;
+
+    const correctNorm = normalizeOptionValue(question.correct);
+    const isCorrect = Boolean(correctNorm) && selectedNorm === correctNorm;
+    const explanationLangMode =
+        languageMode === 'en'
+            ? 'english'
+            : languageMode === 'hi'
+              ? 'hindi'
+              : 'bilingual';
+
+    return (
+        <section
+            aria-live="polite"
+            data-testid="instant-answer-reveal-panel"
+            className="mt-5 space-y-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-900/70 p-4"
+        >
+            <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 border ${
+                    isCorrect
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70 text-rose-900 dark:text-rose-200'
+                }`}
+            >
+                <div className="flex items-center gap-2">
+                    {isCorrect ? (
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                    ) : (
+                        <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="text-sm font-black">
+                        {isCorrect ? 'Correct Answer!' : 'Incorrect Answer'}
+                    </span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold opacity-85">
+                    <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Answer Locked
+                </span>
+            </div>
+
+            {!isCorrect && correctNorm && (
+                <p className="text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-300 px-1">
+                    Correct Option: <span className="underline decoration-emerald-500/50">{correctNorm}</span>
+                </p>
+            )}
+
+            <QuizExplanation
+                explanation={question.explanation}
+                questionId={question.id}
+                imageUrl={question.explanation_image_url}
+                languageMode={explanationLangMode}
+                showAdminUpload={false}
+            />
+        </section>
+    );
+};

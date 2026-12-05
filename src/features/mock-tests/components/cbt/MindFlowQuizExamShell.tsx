@@ -18,6 +18,7 @@ import {
     Sparkles,
     WifiOff,
     X,
+    XCircle,
     ZoomIn,
     ZoomOut,
 } from 'lucide-react';
@@ -27,6 +28,10 @@ import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/ques
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
+import {
+    InstantAnswerReveal,
+    resolveInstantOptionVisualState,
+} from './InstantAnswerReveal';
 
 const getMindFlowPaletteClasses = (
     status: PreparedMockPaletteStatus,
@@ -63,6 +68,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
+    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     filteredPaletteItems,
@@ -486,6 +492,14 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                            {isInstantAnswerMode && (
+                                <span
+                                    data-testid="cbt-instant-mode-badge"
+                                    className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-black text-[10px] uppercase tracking-wide"
+                                >
+                                    Instant Mode
+                                </span>
+                            )}
                             <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]">
                                 +{marksPerQuestion}
                             </span>
@@ -541,7 +555,13 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                         className="space-y-3"
                     >
                         {activeQuestion.options.map((option, idx) => {
-                            const isSelected = selectedAnswer === option;
+                            const visual = resolveInstantOptionVisualState({
+                                isInstantAnswerMode,
+                                option,
+                                selectedAnswer,
+                                correctAnswer: activeQuestion.correct,
+                            });
+                            const isSelected = visual.isSelected;
                             const optionHi = activeQuestion.options_hi?.[idx];
                             const showEnglishOption = languageMode !== 'hi' || !optionHi;
                             const showHindiOption =
@@ -549,21 +569,36 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 Boolean(optionHi) &&
                                 optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
 
+                            const cardToneClass = visual.isChecked
+                                ? visual.isCorrectOption
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 font-medium cursor-default'
+                                    : visual.isSelectedWrong
+                                      ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 ring-1 ring-rose-500 text-rose-950 dark:text-rose-100 font-medium cursor-default'
+                                      : 'bg-white/60 dark:bg-slate-800/30 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                                : isSelected
+                                  ? 'bg-indigo-50 dark:bg-indigo-900/25 border-indigo-600 ring-1 ring-indigo-600 text-indigo-900 dark:text-indigo-200 font-medium shadow-xs cursor-pointer'
+                                  : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer';
+
                             return (
                                 <button
                                     key={`${activeQuestion.id}-mf-opt-${idx}`}
                                     type="button"
                                     role="radio"
                                     aria-checked={isSelected}
-                                    onClick={() => onSelectOption(option)}
-                                    className={`w-full min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3.5 sm:gap-4 group active:scale-[0.98] touch-manipulation cursor-pointer ${
-                                        isSelected
-                                            ? 'bg-indigo-50 dark:bg-indigo-900/25 border-indigo-600 ring-1 ring-indigo-600 text-indigo-900 dark:text-indigo-200 font-medium shadow-xs'
-                                            : 'bg-white dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                                    }`}
+                                    disabled={visual.isChecked}
+                                    onClick={() => {
+                                        if (!visual.isChecked) {
+                                            onSelectOption(option);
+                                        }
+                                    }}
+                                    className={`w-full min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3.5 sm:gap-4 group active:scale-[0.98] touch-manipulation ${cardToneClass}`}
                                 >
                                     <div className="shrink-0">
-                                        {isSelected ? (
+                                        {visual.isChecked && visual.isCorrectOption ? (
+                                            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                        ) : visual.isChecked && visual.isSelectedWrong ? (
+                                            <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                                        ) : isSelected ? (
                                             <div className="w-5 h-5 rounded-full border-[5px] border-indigo-600 dark:border-indigo-400" />
                                         ) : (
                                             <div className="w-5 h-5 rounded-full border-2 border-slate-300 dark:border-slate-600 group-hover:border-indigo-400 transition-colors" />
@@ -595,6 +630,14 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                             );
                         })}
                     </div>
+
+                    {isInstantAnswerMode && selectedAnswer && (
+                        <InstantAnswerReveal
+                            question={activeQuestion}
+                            selectedAnswer={selectedAnswer}
+                            languageMode={languageMode}
+                        />
+                    )}
                 </article>
             </main>
 
@@ -634,7 +677,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                             </span>
                         </button>
 
-                        {selectedAnswer && (
+                        {selectedAnswer && !isInstantAnswerMode && (
                             <button
                                 type="button"
                                 onClick={onClearResponse}

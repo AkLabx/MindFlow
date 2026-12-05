@@ -55,6 +55,8 @@ export interface ExamRunnerSkinProps {
     activeQuestion: Question;
     selectedAnswer: string | undefined;
     isCurrentMarked: boolean;
+    isInstantAnswerMode?: boolean;
+    isAnswerChecked?: boolean;
     activePaletteStatus: PreparedMockPaletteStatus;
     paletteCounts: PaletteCountsSummary;
     filteredPaletteItems: PaletteFilterItem[];

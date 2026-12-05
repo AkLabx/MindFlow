@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.10] - 05 December 2026, 02:35 PM IST
+
+**Executive Summary:** Decomposed the three largest client data and storage monoliths ([`mockTestsApi.ts`](../src/features/mock-tests/api/mockTestsApi.ts) `6,787` $\rightarrow$ `165` lines, [`adminTestSeriesApi.ts`](../src/features/admin/test-series/api/adminTestSeriesApi.ts) `2,036` $\rightarrow$ `65` lines, and [`db.ts`](../src/lib/db.ts) `1,392` $\rightarrow$ `41` lines) into circular-free DAG submodules while preserving 100% barrel compatibility and `MindFlowDB` v15 schemas (`DEC-0055`), and shipped configurable **Admin/Student Mock Test Attempt Modes** (`Mock Test Mode Only`, `Instant Answer Mode Only`, `Both Modes`) with locked per-question explanations and competitive leaderboard isolation (`versionCode 32` / `versionName "1.32"`).
+
+### ⚡ Performance & Refactoring
+- **Data/API & IndexedDB Storage Modularization:** Split `mockTestsApi.ts` into 6 downward DAG submodules (`mockCacheAndSync`, `catalogAndBundles`, `entitlementsAndPayments`, `scoringAndAnalytics`, `examQuestionsAndAttempts`, `solutionsAndReports`), `adminTestSeriesApi.ts` into 4 CMS/analytics submodules (`cmsCacheAndConstants`, `cmsCategoriesAndSeriesApi`, `cmsTestsAndBundlesApi`, `adminMockAnalyticsApi`), and `src/lib/db.ts` into 4 storage modules (`indexedDbCore`, `quizAndHistoryStores`, `vocabAndChatStores`, `syncMetadataCache`) preserving all 15 `MindFlowDB` v15 object stores (`DEC-0004`, `DEC-0018`) and added [`dataStorageBarrels.test.ts`](../src/features/mock-tests/__tests__/dataStorageBarrels.test.ts).
+
+### ✨ Features Added
+- **Admin & Student Mock Test Attempt Mode (`Mock Mode` vs `Instant Answer Mode` vs `Both`):**
+  - Added `attempt_mode` controls in [`AdminTestBuilderPage.tsx`](../src/features/admin/test-series/pages/AdminTestBuilderPage.tsx) + `cloneTest` preservation + `MockTestListCard` badges, student mode chooser & active-attempt mode resume in [`TestDetailPage.tsx`](../src/features/mock-tests/pages/TestDetailPage.tsx), live option locking + disabled Clear Response + `<QuizExplanation showAdminUpload={false} />` reveal via shared [`InstantAnswerReveal.tsx`](../src/features/mock-tests/components/cbt/InstantAnswerReveal.tsx) across all 4 CBT shells (`MindFlowQuiz`, `BpscDefault`, `TcsIon`, `Eduquity`), and an informational leaderboard notice on [`PreparedMockResultPage.tsx`](../src/features/mock-tests/pages/PreparedMockResultPage.tsx) (`5/5` tests in [`v10385_8_2_10_attemptMode.test.tsx`](../src/features/mock-tests/__tests__/v10385_8_2_10_attemptMode.test.tsx)).
+
+### 🔒 Security & Architecture
+- **Additive Schema & Leaderboard Integrity (`20261205140000_v1_0_385_8_2_10_mock_attempt_mode.sql`):** Added `mock_tests.attempt_mode` (default `'mock_only'`), `mock_test_attempts.attempt_mode` (default `'mock'`), covering partial leaderboard index, Postgres mode-enforcement trigger `enforce_mock_test_attempt_mode()` (direct `EXECUTE` revoked from `PUBLIC, anon, authenticated`), and updated `get_test_leaderboard()` so only `'mock'` attempts compete for rank.
+
+**Impacted Scope:** `package.json`, `package-lock.json`, `android/app/build.gradle`, `supabase/migrations/`, `src/lib/{db.ts,db/*}`, `src/features/mock-tests/{api/*,components/*,components/cbt/*,pages/*,__tests__/*}`, and `src/features/admin/test-series/{api/*,pages/*}`.
+
+---
+
 ## [v1.0.385.8.2.9] - 05 December 2026, 10:35 AM IST
 
 **Executive Summary:** Pinned `com.google.android.gms:play-services-auth:18.1.0` in Android Gradle alongside `MindFlowGoogleAuthPlugin` (`DEC-0050`), centralized Supabase & Live Proxy configuration through [`src/config/environment.ts`](../src/config/environment.ts) and [`vite.config.ts`](../vite.config.ts) with safe GH Pages/APK production fallbacks, retired stale `src/config/api.ts` placeholders into `DB_TABLES`, removed unused `react-hot-toast`, and resolved `/quiz/library` horizontal swipe conflicts by replacing card `drag="x"` gestures with `useLongPress` + always-visible `>=44x44px` `Trash2` controls.

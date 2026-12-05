@@ -41,6 +41,7 @@ import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import {
     MOCK_CACHE_INVALIDATED_EVENT,
+    StudentAttemptMode,
     UserCourseEntitlementItem,
     UserTestAttemptItem,
     doesTextMatchCanonicalExam,
@@ -55,7 +56,9 @@ import {
     isMockSeriesPaid,
     isMockTestSaved,
     normalizeMockSeriesType,
+    normalizeMockTestAttemptMode,
     normalizeMockTestType,
+    normalizeStudentAttemptMode,
     readSavedMockTestsIndexedDB,
     readTestDetailsIndexedDBCache,
     readUserCourseEntitlementsIndexedDBCache,
@@ -243,6 +246,7 @@ export const TestDetailPage: React.FC = () => {
     const [instructionPreviewLang, setInstructionPreviewLang] =
         useState<LanguageViewMode>('bilingual');
     const [selectedTestLanguage, setSelectedTestLanguage] = useState<LanguageViewMode | ''>('');
+    const [selectedAttemptMode, setSelectedAttemptMode] = useState<StudentAttemptMode>('mock');
     const [declarationAccepted, setDeclarationAccepted] = useState<boolean>(false);
 
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
@@ -507,17 +511,28 @@ export const TestDetailPage: React.FC = () => {
         () => getAvailableCbtSkinOptions(test),
         [test]
     );
+    const testAttemptPolicy = useMemo(
+        () => normalizeMockTestAttemptMode(test?.attempt_mode),
+        [test?.attempt_mode]
+    );
 
     useEffect(() => {
         hasUserSelectedSkinRef.current = false;
         setPatternPromptDismissed(false);
+        setSelectedAttemptMode('mock');
     }, [testId]);
 
     useEffect(() => {
-        if (test && !hasUserSelectedSkinRef.current) {
+        if (!test) return;
+        if (!hasUserSelectedSkinRef.current) {
             setSelectedCbtSkin(resolveDefaultExamCbtSkin(test));
         }
-    }, [test]);
+        if (testAttemptPolicy === 'instant_only') {
+            setSelectedAttemptMode('instant');
+        } else if (testAttemptPolicy === 'mock_only') {
+            setSelectedAttemptMode('mock');
+        }
+    }, [test, testAttemptPolicy]);
 
     // Step 0: Auto-open SSC CGL Pattern modal once per visit when unlocked
     useEffect(() => {
@@ -703,6 +718,12 @@ export const TestDetailPage: React.FC = () => {
                 returnTo: location.pathname,
                 resumeAttemptId: attemptStats.inProgressAttempt.id,
                 cbtSkin: selectedCbtSkin,
+                attemptMode:
+                    testAttemptPolicy === 'instant_only'
+                        ? 'instant'
+                        : testAttemptPolicy === 'mock_only'
+                          ? 'mock'
+                          : normalizeStudentAttemptMode(attemptStats.inProgressAttempt.attempt_mode),
             },
         });
     };
@@ -715,12 +736,19 @@ export const TestDetailPage: React.FC = () => {
             return;
         }
         if (!selectedTestLanguage || !declarationAccepted) return;
+        const resolvedMode: StudentAttemptMode =
+            testAttemptPolicy === 'instant_only'
+                ? 'instant'
+                : testAttemptPolicy === 'mock_only'
+                  ? 'mock'
+                  : selectedAttemptMode;
         triggerHaptic('medium');
         navigate(`/exam/${test.id}`, {
             state: {
                 returnTo: location.pathname,
                 initialLanguage: selectedTestLanguage,
                 cbtSkin: selectedCbtSkin,
+                attemptMode: resolvedMode,
             },
         });
     };
@@ -887,7 +915,11 @@ export const TestDetailPage: React.FC = () => {
                                 <div className="min-w-0 space-y-0.5">
                                     <p className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-100">
                                         {attemptStats.inProgressAttempt
-                                            ? 'You have an active attempt in progress'
+                                            ? `You have an active attempt in progress${
+                                                  attemptStats.inProgressAttempt.attempt_mode === 'instant'
+                                                      ? ' (Instant Answer Mode)'
+                                                      : ''
+                                              }`
                                             : `Latest Score: ${attemptStats.latestCompleted?.score}/${totalMarks} (${attemptStats.latestCompleted?.accuracy}%)`}
                                     </p>
                                     <p className="text-xs font-medium text-indigo-800/80 dark:text-indigo-300/85">
@@ -1466,6 +1498,98 @@ export const TestDetailPage: React.FC = () => {
                                 </p>
                             </div>
                         </div>
+
+                        {/* Attempt Mode Selector / Instant Mode Banner */}
+                        {testAttemptPolicy === 'both' && (
+                            <section
+                                aria-labelledby="select-attempt-mode-heading"
+                                className="border-t border-slate-100 dark:border-slate-700/50 pt-5 space-y-3"
+                            >
+                                <div className="flex items-center gap-2">
+                                    <Target className="w-4 h-4 text-violet-500" aria-hidden="true" />
+                                    <h2
+                                        id="select-attempt-mode-heading"
+                                        className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
+                                    >
+                                        Choose Attempt Mode <span className="text-rose-500">*</span>
+                                    </h2>
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Practice with instant per-question answers &amp; explanations, or take a competitive timed exam.
+                                </p>
+                                <div
+                                    role="radiogroup"
+                                    aria-labelledby="select-attempt-mode-heading"
+                                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                >
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={selectedAttemptMode === 'mock'}
+                                        data-testid="student-attempt-mode-mock"
+                                        onClick={() => {
+                                            triggerHaptic('light');
+                                            setSelectedAttemptMode('mock');
+                                        }}
+                                        className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                            selectedAttemptMode === 'mock'
+                                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 text-indigo-950 dark:text-indigo-100 shadow-xs'
+                                                : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                                        }`}
+                                    >
+                                        <span className="block text-sm font-black">
+                                            Mock Test Mode
+                                        </span>
+                                        <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
+                                            Standard timed CBT exam · Score, solutions &amp; leaderboard rank after submission
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={selectedAttemptMode === 'instant'}
+                                        data-testid="student-attempt-mode-instant"
+                                        onClick={() => {
+                                            triggerHaptic('light');
+                                            setSelectedAttemptMode('instant');
+                                        }}
+                                        className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                            selectedAttemptMode === 'instant'
+                                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 shadow-xs'
+                                                : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                                        }`}
+                                    >
+                                        <span className="block text-sm font-black">
+                                            Instant Answer Mode
+                                        </span>
+                                        <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
+                                            Lock option &amp; see right/wrong + explanation immediately (excluded from leaderboard)
+                                        </span>
+                                    </button>
+                                </div>
+                            </section>
+                        )}
+
+                        {testAttemptPolicy === 'instant_only' && (
+                            <section
+                                data-testid="student-instant-only-banner"
+                                className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 p-3.5 flex items-start gap-3"
+                            >
+                                <CheckCircle2
+                                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                                    aria-hidden="true"
+                                />
+                                <div>
+                                    <p className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-100">
+                                        Instant Answer Mode Active
+                                    </p>
+                                    <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-200/85 mt-0.5 leading-snug">
+                                        Selecting an option immediately checks the answer, locks your response, and reveals the detailed bilingual explanation below. Instant attempts do not affect competitive test leaderboards.
+                                    </p>
+                                </div>
+                            </section>
+                        )}
 
                         {/* Select Test Language */}
                         <section

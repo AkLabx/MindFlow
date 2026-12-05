@@ -16,6 +16,7 @@ import { telemetry } from '@/lib/telemetry';
 import { cn } from '@/utils/cn';
 import {
     MockTestAccessResolution,
+    normalizeMockTestAttemptMode,
     normalizeMockTestType,
 } from '../api/mockTestsApi';
 import { extractShiftBadgeInfo, type ShiftSlot } from '../utils/shiftMetadata';
@@ -67,6 +68,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     const testId = String(test?.id ?? '');
     const testName = String(test?.name ?? 'Untitled Test');
     const isTestPyq = normalizeMockTestType(test?.test_type) === 'PYQ' || isSeriesPyq;
+    const testAttemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
     const questionCount =
         typeof test?.question_count === 'number'
             ? test.question_count
@@ -149,6 +151,24 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                             }`}
                         >
                             {isTestPyq ? 'PYQ Paper' : 'Expert Mock'}
+                        </span>
+                    )}
+
+                    {testAttemptMode === 'instant_only' && (
+                        <span
+                            data-testid={`mock-test-mode-badge-${testId}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
+                        >
+                            Instant Answer
+                        </span>
+                    )}
+
+                    {testAttemptMode === 'both' && (
+                        <span
+                            data-testid={`mock-test-mode-badge-${testId}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-violet-50 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60"
+                        >
+                            Mock + Instant
                         </span>
                     )}
 
