@@ -23,6 +23,10 @@ import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/ques
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
+import {
+    InstantAnswerReveal,
+    resolveInstantOptionVisualState,
+} from './InstantAnswerReveal';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -56,6 +60,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
+    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     filteredPaletteItems,
@@ -388,6 +393,17 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             </p>
                         )}
 
+                        {isInstantAnswerMode && (
+                            <div className="flex items-center">
+                                <span
+                                    data-testid="cbt-instant-mode-badge"
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
+                                >
+                                    Instant Answer Mode
+                                </span>
+                            </div>
+                        )}
+
                         <div className="space-y-4">
                             {(languageMode !== 'hi' || !activeQuestion.question_hi) && (
                                 <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
@@ -424,7 +440,13 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             className="space-y-3"
                         >
                             {activeQuestion.options.map((option, idx) => {
-                                const isSelected = selectedAnswer === option;
+                                const visual = resolveInstantOptionVisualState({
+                                    isInstantAnswerMode,
+                                    option,
+                                    selectedAnswer,
+                                    correctAnswer: activeQuestion.correct,
+                                });
+                                const isSelected = visual.isSelected;
                                 const optionHi = activeQuestion.options_hi?.[idx];
                                 const showEnglishOption = languageMode !== 'hi' || !optionHi;
                                 const showHindiOption =
@@ -433,26 +455,43 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
                                 const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
+                                const optionCardClass = visual.isChecked
+                                    ? visual.isCorrectOption
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 cursor-default'
+                                        : visual.isSelectedWrong
+                                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 ring-1 ring-rose-500 text-rose-950 dark:text-rose-100 cursor-default'
+                                          : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                                    : isSelected
+                                      ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
+                                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+
+                                const badgeClass = visual.isChecked
+                                    ? visual.isCorrectOption
+                                        ? 'bg-emerald-600 text-white'
+                                        : visual.isSelectedWrong
+                                          ? 'bg-rose-600 text-white'
+                                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                                    : isSelected
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+
                                 return (
                                     <button
                                         key={`${activeQuestion.id}-opt-${idx}`}
                                         type="button"
                                         role="radio"
                                         aria-checked={isSelected}
-                                        onClick={() => onSelectOption(option)}
-                                        className={`w-full min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation cursor-pointer ${
-                                            isSelected
-                                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100'
-                                                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100'
-                                        }`}
+                                        disabled={visual.isChecked}
+                                        onClick={() => {
+                                            if (!visual.isChecked) {
+                                                onSelectOption(option);
+                                            }
+                                        }}
+                                        className={`w-full min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
                                     >
                                         <span
                                             aria-hidden="true"
-                                            className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${
-                                                isSelected
-                                                    ? 'bg-indigo-600 text-white'
-                                                    : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300'
-                                            }`}
+                                            className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${badgeClass}`}
                                         >
                                             {letter}
                                         </span>
@@ -479,6 +518,14 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 );
                             })}
                         </div>
+
+                        {isInstantAnswerMode && selectedAnswer && (
+                            <InstantAnswerReveal
+                                question={activeQuestion}
+                                selectedAnswer={selectedAnswer}
+                                languageMode={languageMode}
+                            />
+                        )}
                     </article>
                 </main>
 
@@ -527,7 +574,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <button
                             type="button"
                             onClick={onClearResponse}
-                            disabled={!selectedAnswer}
+                            disabled={!selectedAnswer || Boolean(isInstantAnswerMode)}
                             aria-label="Clear selected response"
                             data-testid="cbt-clear-response-btn"
                             className="min-h-[44px] min-w-[44px] px-3 sm:px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 hover:border-rose-400 transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"

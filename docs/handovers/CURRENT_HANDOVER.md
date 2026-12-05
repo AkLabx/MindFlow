@@ -1,62 +1,57 @@
-# MindFlow Handover Baton (`CURRENT_HANDOVER.md`)
+# MindFlow Live Execution Handover (`CURRENT_HANDOVER.md`)
 
-> **First Read on Cold Start!** Strict `< 10 KB` (`DEC-0044`). Full roadmap: [`docs/blueprint/v2.0_blueprint.md`](../blueprint/v2.0_blueprint.md).
-
----
-
-## 1. Verified Baseline Snapshot
-- **Latest Completed Release:** **`v1.0.385.8.2.9`** *(Gen 2 Step `5N`, branch `feat/v1.0.385.8.2.9-auth-deps-config-ssot`)*
-  - `package.json`: `1.0.385.8.2.9` | `android/app/build.gradle`: `versionCode 31`, `versionName "1.31"`
-- **Verification Proof (post-final-edit):**
-  - `npm.cmd run typecheck` (`tsc --noEmit`): **0 errors** | `npx.cmd vite build`: **5,535 modules, 223 PWA entries (`7678.62 KiB`) in 1m 45s**
-  - `npm.cmd run test` (`vitest --run --pool=forks --maxWorkers=1`): **65/65 files, 461/461 tests passed in 438.34s** (incl. `4/4` in `src/config/__tests__/environmentAndConfig.test.ts` and `3/3` in `src/features/quiz/__tests__/quizLibraryLongPressDelete.test.tsx`)
-  - Android: `npx.cmd cap sync android` (`10` plugins in `4.46s`) + `gradlew.bat assembleDebug` (`BUILD SUCCESSFUL in 4m 11s`, `app-debug.apk` `15.29 MB`, `:app:dependencyInsight` confirmed `com.google.android.gms:play-services-auth:18.1.0` across `:app` and `:codetrix-studio-capacitor-google-auth`)
-  - Chrome DevTools MCP (`http://localhost:3000/`): verified isolated `#/` Desktop (`1280x800`) + Mobile (`390x844`, touch) (`0` console errors, `0px` overflow, `0` `<44px` controls, live `admin_mf` username lookup via `ENV.SUPABASE_URL`), and signed-in `#/dashboard` + `#/quiz/library` (`0` console errors, `0px` overflow, visible `44x44px` `Delete Quiz` buttons on touch, horizontal card swipe switching tabs cleanly, and `550ms` long-press opening `<ConfirmDialog>`)
-- **Live Cloud Artifacts (`sjcfagpjstbfxuiwhlps`):** Migration `20261202094500_v1_0_385_8_2_6_mock_question_stats_reports_feedback.sql` live (`0` advisor errors).
-
-## 2. Workstation & Runtime Rules
-- **Multi-Slot Ports:** Slot 1 (`main` owner) = `:3000` | Slot 2 (`worker-1`) = `:3001` | Slot 3 (`worker-2`) = `:3002`.
-- **Windows Shell:** Always use `npx.cmd` / `npm.cmd` in PowerShell (`;`, not `&&`), `--pool=forks --maxWorkers=1` for Vitest, `--workers=1` for Playwright. For Gradle builds on low-RAM hosts, pass `"-Dkotlin.compiler.execution.strategy=in-process" --max-workers=1`.
-- **Handover Size Rule (`DEC-0044`):** Keep `CURRENT_HANDOVER.md` **strictly `< 10 KB`** (`< 10,240 bytes`).
-
-## 3. Critical Do-Not-Break Invariants (`DECISIONS_MASTER.md` `DEC-0001`–`0054`)
-- Preserve `<HashRouter>`, OAuth hash parsing (`useAppBootstrap.ts`, `extractAuthHashParams`), `0ms` native IndexedDB (`MindFlowDB` v15 in `src/lib/db.ts`), `DB_TABLES`/`DB_RPCS`, real auth only (`DEC-0001`–`0006`, `0018`, `0053`, `0054`).
-- Keep 13-subject `question_taxonomy`, 5-key `<QuizExplanation />`, `DedicatedPageHeader` + `isHeaderHiddenRoute`, 5-tab footer (`My Purchase`), `#/exam/:testId` `resolveMockTestAccess`, `overflow-x-clip`+`fixed bottom-0` CBT footers, `<TestLeaderboardCard />` only in `Leaderboard`, `1:1` `SwipeableTabViewport`, `MIND-`/`ORD-`, `MAX_QUIZ_QUESTIONS = 300`, `__cbt_meta` stripped (`DEC-0029`–`0035`).
-- Keep `validatePasswordPolicy()`, `formatAuthError()`, `AUTH_EMAIL_TIMEOUT_MS = 30000`, zero-tab `AuthPage`, `<EmailOtpInput />` (`shouldCreateUser: false`), `>=44x44px` `type="button"` `active:scale-95`, `<KeyboardAwareBottomBar fullWidth>`, `<NativeDialog>`, zero `navigate(-1)`, 5-color `QuizConfig`, Admin-only God-Mode, Cloudinary covers (`DEC-0036`–`0041`).
-- Keep `public_profiles` security split, owner/admin `profiles` `SELECT`, `<GoogleUsernameClaimDialog />`, `MindFlowGoogleAuthPlugin` (`forceCodeForRefreshToken: false`), Chatroom `<NativeDialog>` overlays, private `chat_media`, `send-chat-push`, and revoked `anon` RPC grants (`DEC-0042`–`0050`).
-- Keep `PreparedMockSolutionPage` edge-to-edge (`showAdminUpload={false}` on `<QuizExplanation />`, Option-A Reattempt, `hide-scrollbar mf-h-rail`, lazy `RUNTIME_CONFIG`, `MindFlow Quiz` unselected by default), `downloadHelper.ts` on `useNotificationStore`, CI `typecheck`+`test` gates, pinned `play-services-auth:18.1.0`, `environment.ts` `ENV` SSOT (no `src/config/api.ts`, no `react-hot-toast`), and `useQuizCardLongPressDelete` (no `drag="x"`) (`DEC-0051`–`0054`).
+> **STRICT SIZE CAP:** Keep under **10 KB**! Overwrite this file on every Phase 4 closeout.
 
 ---
 
-## 4. Next Target Brief: `v1.0.385.8.2.10` (Step `5O` — Data/API & Storage Monolith Decomposition)
-- **Circuit Breaker Warning (`CB#1` & `CB#4`):** Splitting `mockTestsApi.ts` (`6,787` lines), `adminTestSeriesApi.ts` (`2,036` lines), and `src/lib/db.ts` (`1,392` lines) creates `>10` new submodule files (`CB#1`) and restructures shared module boundaries (`CB#4`). **Confirm explicitly with the user before creating submodule files or refactoring module exports.**
-- **Priority Scope (`v1.0.385.8.2.10` — Wave 3 of 4 Architectural Hardening Releases):**
-  1. **Decompose `src/features/mock-tests/api/mockTestsApi.ts` (`6,787` lines):** Extract focused domain modules under `src/features/mock-tests/api/` (catalog/bundles, entitlements/payments, exam questions/attempts, scoring/analytics, solutions/reports, cache/sync) while keeping `mockTestsApi.ts` as a 100% backwards-compatible barrel re-export so existing consumers and Vitest `vi.mock(...)` suites pass unchanged.
-  2. **Decompose `src/features/admin/test-series/api/adminTestSeriesApi.ts` (`2,036` lines):** Split CMS cache/constants, categories/series CRUD, tests/bundles CRUD, and admin mock analytics into focused modules under `src/features/admin/test-series/api/`, keeping `adminTestSeriesApi.ts` as a complete barrel re-export.
-  3. **Decompose `src/lib/db.ts` (`1,392` lines):** Modularize `MindFlowDB` v15 core connection/upgrades, quiz/history stores, vocab/chat stores, and `sync_metadata` cache helpers under `src/lib/db/` while preserving every `indexedDB` store name (`DEC-0004`, `DEC-0018`) and keeping `src/lib/db.ts` exporting `db` and all named helpers intact.
-  4. **Verification:** Add barrel/contract smoke checks if helpful, confirm zero circular chunk warnings in `npx.cmd vite build`, pass `npm.cmd run typecheck` + full `npm.cmd run test` (`65/65`+ green without rewriting existing test assertions), and run Desktop/Mobile Chrome DevTools MCP smoke checks (`0` console errors, `0px` overflow).
-- **Queued After `v1.0.385.8.2.10`:** `v1.0.385.8.2.11` (`Step 5P` UI Monolith Split & PWA Precache Diet) -> `v1.0.385.8.3` (`Step 5Q`, Solution Viewer/APK Audit) -> `v1.0.385.8.4` (`Step 5R`, Legacy Headers/Playwright) -> `v1.0.386` (`Step 6`).
-
-## 5. Mandatory Phase 4 Closeout Checklist (Next Session)
-1. Bump `package.json`, `package-lock.json` & `android/app/build.gradle` (`versionCode` +1, `versionName`).
-2. Create `docs/versions/vX.Y.Z.md`; update `docs/DECISIONS_MASTER.md`, `docs/APP_JOURNEY_LOG.md`, `docs/blueprint/v2.0_blueprint.md`, and overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`).
-3. Run zero-leak scan, commit, push, open & merge PR via `gh`, sync `main`, and output the `v1.0.385.8.2.11` starter prompt.
+## 1. Current Verified Baseline
+- **Last Shipped Version:** `v1.0.385.8.2.10` (05 Dec 2026) · Android: `versionCode 32`, `versionName "1.32"`
+- **Branch State:** `main` synced with PR for `feat/v1.0.385.8.2.10-data-storage-modularization`
+- **Green Checks:**
+  - `npx.cmd tsc --noEmit`: **0 errors**
+  - `npx.cmd vitest run --pool=forks --maxWorkers=1`: **67/67 files, 469/469 tests passed** (incl. `dataStorageBarrels.test.ts` `3/3` & `v10385_8_2_10_attemptMode.test.tsx` `5/5`)
+  - `npx.cmd vite build`: **5,550 modules, 227 PWA entries (`7700.14 KiB`)**
+  - `npx.cmd cap sync android`: Synced (`versionCode 32` / `"1.32"`)
+  - Supabase SQL (`sjcfagpjstbfxuiwhlps`): Migration `20261205140000_v1_0_385_8_2_10_mock_attempt_mode.sql` applied; `get_advisors` (`0` errors, trigger RPC `EXECUTE` revoked)
+  - Chrome DevTools MCP (`http://localhost:3000/`): Desktop (`1280x800`) + Mobile Touch (`390x844`) verified across `#/dashboard`, `#/mcqs/test-series`, `#/quiz/library`, `#/admin/test-series`, `#/admin/test-series/tests/new`, and live `TestDetailPage` (`0` console errors, `0px` horizontal overflow, `>=44px` targets).
+- **What `v1.0.385.8.2.10` Shipped (Step `5O`):**
+  1. **Data/API & Storage Monolith Decomposition (`DEC-0055`):** Split `mockTestsApi.ts` (`6,787` $\rightarrow$ `165` lines / 6 DAG submodules), `adminTestSeriesApi.ts` (`2,036` $\rightarrow$ `65` lines / 4 DAG submodules), and `src/lib/db.ts` (`1,392` $\rightarrow$ `41` lines / 4 modules preserving `MindFlowDB` v15 & lazy `getDb()` spies).
+  2. **Admin/Student Mock Test Attempt Mode (`Mock Mode` vs `Instant Answer Mode` vs `Both`):** Added `mock_tests.attempt_mode` (`'mock_only' | 'instant_only' | 'both'`), `mock_test_attempts.attempt_mode` (`'mock' | 'instant'`), `enforce_mock_test_attempt_mode()` trigger, `get_test_leaderboard()` mock-only filter, `AdminTestBuilderPage` Step 1 mode selector + `cloneTest` carry-over, `TestDetailPage` chooser/resume preservation, `PreparedMockExamPage` answer lock + disabled Clear, shared `<InstantAnswerReveal />` (`<QuizExplanation showAdminUpload={false} />`) across all 4 CBT shells, and `PreparedMockResultPage` Leaderboard notice.
 
 ---
 
-## 6. Copy-Paste Starter Prompt for Next Session (`v1.0.385.8.2.10`)
+## 2. Workstation & Slot Allocation
+| Slot | Directory | Branch | Dev Port |
+| :--- | :--- | :--- | :---: |
+| **Slot 1 (Anchor)** | `D:\MindFlow-main` | `main` | `3000` |
+| **Slot 2 (Worker 1)** | `worktrees/.../supabase_user_profiles_count` | `worker-1` | `3001` |
+| **Slot 3 (Worker 2)** | `worktrees/.../update_main_feature_branch` | `worker-2` | `3002` |
 
-```text
-Start a new MindFlow session under AGENTS.md, GEMINI.md, and .agents/skills/version-ritual/SKILL.md.
-Read in strict Cold-Start order ONLY:
-1. docs/handovers/CURRENT_HANDOVER.md
-2. docs/DECISIONS_MASTER.md
-3. docs/blueprint/v2.0_blueprint.md
+- Always branch from `main` / `origin/main`, use `& "C:\Program Files\GitHub CLI\gh.exe"`, run commands cleanly with PowerShell `;` (`Select-String`, never `rg`), and run `npm.cmd run test` with `--pool=forks --maxWorkers=1`.
 
-Plan & execute Gen 2 Bridge Release v1.0.385.8.2.10 (Step 5O — Data/API & Storage Monolith Decomposition) on branch feat/v1.0.385.8.2.10-data-storage-modularization ahead of Step 5P (v1.0.385.8.2.11):
-NOTE: Confirm CB#1 (>10 new submodule files) and CB#4 (shared API/DB barrel contract preservation) explicitly with the user before creating submodule files.
-(1) Decompose src/features/mock-tests/api/mockTestsApi.ts (6,787 lines) into cohesive domain submodules under src/features/mock-tests/api/ while keeping mockTestsApi.ts as a 100% backwards-compatible barrel re-export (zero breaking consumer or Vitest vi.mock changes);
-(2) Decompose src/features/admin/test-series/api/adminTestSeriesApi.ts (2,036 lines) into cohesive CMS/analytics submodules under src/features/admin/test-series/api/ while preserving adminTestSeriesApi.ts as a full barrel re-export;
-(3) Decompose src/lib/db.ts (1,392 lines) into focused submodules under src/lib/db/ while preserving MindFlowDB v15 schema/object store names (DEC-0004, DEC-0018) and all existing src/lib/db.ts exports;
-(4) Run npm run typecheck, full npm run test (zero test rewrites/regressions), vite build (zero circular-import regressions), and Desktop/Mobile Chrome DevTools MCP smoke check across #/dashboard, #/mcqs/test-series, #/quiz/library, and #/admin/test-series; complete all 7 Phase 4 closeout steps (<10 KB CURRENT_HANDOVER.md), merge PR & sync main, and output the v1.0.385.8.2.11 starter prompt.
-```
+---
+
+## 3. Execution Brief for Next Session: `v1.0.385.8.2.11` (Step `5P`)
+- **Target Version:** **`v1.0.385.8.2.11`** on branch `feat/v1.0.385.8.2.11-ui-monolith-precache-diet`
+- **Mission:** Decompose the 3 oversized UI page monoliths (`AuthPage.tsx`, `AdminTestBuilderPage.tsx`, `ActiveChatRoom.tsx`) into clean feature subcomponents and trim the `7700.14 KiB` Workbox PWA precache payload in `vite.config.ts`.
+- **Circuit Breakers to Confirm Upfront:**
+  - `CB#1`: Extracting `>10` cohesive UI subcomponent files across `src/features/{auth,admin/test-series,community}`.
+  - `CB#5`: Structural-only extraction inside `AuthPage.tsx` (zero auth/OAuth/OTP/DPDP behavior changes; preserve `DEC-0036`–`DEC-0039`, `DEC-0044`, `AuthPage.test.tsx`).
+  - Also confirm `android/app/build.gradle` `versionCode 33` / `versionName "1.33"` if running Android sync.
+- **Concrete Deliverables:**
+  1. **`src/features/auth/components/AuthPage.tsx` (`3,235` lines):** Extract step subviews & shared UI helpers into `src/features/auth/components/auth/` keeping `AuthPage.tsx` as clean orchestrator + `0` auth logic regressions (`AuthPage.test.tsx` green).
+  2. **`src/features/admin/test-series/pages/AdminTestBuilderPage.tsx` (`2,494` lines):** Extract Steps 1–4 (`BasicDetailsStep`, `TimingScheduleStep`, `QuestionSelectionStep`, `ReviewPublishStep`) and validation/form types into `src/features/admin/test-series/components/builder/`, preserving `?step=` URL sync, Attempt Mode (`DEC-0055`), and `adminQuestionsSync.test.tsx`.
+  3. **`src/features/community/pages/ActiveChatRoom.tsx` (`2,202` lines):** Extract subcomponents under `src/features/community/components/chat/` while preserving `<NativeDialog>` HW Back (`DEC-0046`), Hold-to-Record & Option A composer (`DEC-0047`), and private `chat_media`/push (`DEC-0048`, `DEC-0049`).
+  4. **`vite.config.ts` PWA Precache Diet:** Trim non-core heavy optional chunks (e.g., `vendor-export`, `three`, large secondary static bundles) from Workbox initial `globPatterns` / `globIgnores` while keeping core offline mock/quiz runtime routes cached (`DEC-0004`, `DEC-0026`), measurably reducing `7700.14 KiB`.
+- **Non-Negotiable Invariants:** `<HashRouter>`, OAuth hash interception, `MindFlowDB` v15 stores (`DEC-0004`), `showAdminUpload={false}` on student `<QuizExplanation />` (`DEC-0052`), `>=44x44px` `type="button"` `active:scale-95` controls, `DEC-0055` Attempt Mode + `get_test_leaderboard` mock-only filter, `<10 KB` `CURRENT_HANDOVER.md`.
+
+---
+
+## 4. Mandatory Phase 4 Closeout Checklist
+1. Create `docs/versions/v1.0.385.8.2.11.md` dossier.
+2. Add `DEC-0056` & `OLD-041` to `docs/DECISIONS_MASTER.md`.
+3. Prepend IST entry to `docs/APP_JOURNEY_LOG.md`.
+4. Mark Step `5P` `[x] DONE` in `docs/blueprint/v2.0_blueprint.md` and keep `Step 5Q` (`v1.0.385.8.3`) High-Def `NEXT`.
+5. Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`).
+6. Bump `package.json`, `package-lock.json`, and `android/app/build.gradle` (if approved), run `npm run typecheck`, full `npm run test`, `vite build`, Chrome DevTools MCP checks, and secret grep.
+7. Commit, push, create/merge PR via `gh`, sync local `main`, delete feature branch, and output the `v1.0.385.8.2.12` (`v1.0.385.8.3` / Step `5Q`) starter prompt.

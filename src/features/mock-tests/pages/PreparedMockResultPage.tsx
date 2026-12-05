@@ -1301,6 +1301,18 @@ export const PreparedMockResultPage: React.FC = () => {
 
     const renderLeaderboardTab = () => (
         <div className="space-y-4">
+            {attempt.attempt_mode === 'instant' && (
+                <div
+                    role="status"
+                    data-testid="instant-mode-leaderboard-notice"
+                    className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 px-4 py-3 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200"
+                >
+                    <p className="font-extrabold">Instant Answer Mode Attempt</p>
+                    <p className="mt-0.5 text-xs opacity-90">
+                        Your score and solutions are saved in your Review &amp; Continue Learning history. Competitive leaderboards rank only standard Timed Mock Test Mode attempts.
+                    </p>
+                </div>
+            )}
             <TestLeaderboardCard
                 tests={[test]}
                 fixedTestId={test.id}

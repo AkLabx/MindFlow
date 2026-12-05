@@ -24,6 +24,10 @@ import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/ques
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
+import {
+    InstantAnswerReveal,
+    resolveInstantOptionVisualState,
+} from './InstantAnswerReveal';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -57,6 +61,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
+    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     filteredPaletteItems,
@@ -411,9 +416,19 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     +{marksPerQuestion} / {negativeMarks > 0 ? `-${negativeMarks}` : '0'}
                                 </span>
                             </div>
-                            <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                                {getPaletteStatusBadgeLabel(activePaletteStatus)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {isInstantAnswerMode && (
+                                    <span
+                                        data-testid="cbt-instant-mode-badge"
+                                        className="text-[10px] font-black uppercase tracking-wide px-2 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                    >
+                                        Instant Mode
+                                    </span>
+                                )}
+                                <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                                    {getPaletteStatusBadgeLabel(activePaletteStatus)}
+                                </span>
+                            </div>
                         </div>
 
                         <div className="space-y-4">
@@ -447,7 +462,13 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                             className="space-y-3"
                         >
                             {activeQuestion.options.map((option, idx) => {
-                                const isSelected = selectedAnswer === option;
+                                const visual = resolveInstantOptionVisualState({
+                                    isInstantAnswerMode,
+                                    option,
+                                    selectedAnswer,
+                                    correctAnswer: activeQuestion.correct,
+                                });
+                                const isSelected = visual.isSelected;
                                 const optionHi = activeQuestion.options_hi?.[idx];
                                 const showEnglishOption = languageMode !== 'hi' || !optionHi;
                                 const showHindiOption =
@@ -456,26 +477,43 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
                                 const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
+                                const optionCardClass = visual.isChecked
+                                    ? visual.isCorrectOption
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
+                                        : visual.isSelectedWrong
+                                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
+                                          : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                                    : isSelected
+                                      ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-600 text-teal-950 dark:text-teal-100 cursor-pointer'
+                                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-teal-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+
+                                const badgeClass = visual.isChecked
+                                    ? visual.isCorrectOption
+                                        ? 'bg-emerald-600 text-white'
+                                        : visual.isSelectedWrong
+                                          ? 'bg-rose-600 text-white'
+                                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                                    : isSelected
+                                      ? 'bg-teal-600 text-white'
+                                      : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+
                                 return (
                                     <button
                                         key={`${activeQuestion.id}-opt-${idx}`}
                                         type="button"
                                         role="radio"
                                         aria-checked={isSelected}
-                                        onClick={() => onSelectOption(option)}
-                                        className={`w-full min-h-[54px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation cursor-pointer ${
-                                            isSelected
-                                                ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-600 text-teal-950 dark:text-teal-100'
-                                                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-teal-400 text-slate-800 dark:text-slate-100'
-                                        }`}
+                                        disabled={visual.isChecked}
+                                        onClick={() => {
+                                            if (!visual.isChecked) {
+                                                onSelectOption(option);
+                                            }
+                                        }}
+                                        className={`w-full min-h-[54px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
                                     >
                                         <span
                                             aria-hidden="true"
-                                            className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 ${
-                                                isSelected
-                                                    ? 'bg-teal-600 text-white'
-                                                    : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300'
-                                            }`}
+                                            className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 ${badgeClass}`}
                                         >
                                             {letter}
                                         </span>
@@ -495,6 +533,14 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 );
                             })}
                         </div>
+
+                        {isInstantAnswerMode && selectedAnswer && (
+                            <InstantAnswerReveal
+                                question={activeQuestion}
+                                selectedAnswer={selectedAnswer}
+                                languageMode={languageMode}
+                            />
+                        )}
                     </article>
                 </main>
             </div>
@@ -532,7 +578,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <button
                             type="button"
                             onClick={onClearResponse}
-                            disabled={!selectedAnswer}
+                            disabled={!selectedAnswer || Boolean(isInstantAnswerMode)}
                             data-testid="cbt-clear-response-btn"
                             className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40"
                         >

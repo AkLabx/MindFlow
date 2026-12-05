@@ -31,7 +31,11 @@ import {
     invalidateMockTestAnalyticsCache,
     TestMutationPayload,
 } from '../api/adminTestSeriesApi';
-import { invalidatePreparedMockQuestionCaches } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    invalidatePreparedMockQuestionCaches,
+    normalizeMockTestAttemptMode,
+    type MockTestAttemptMode,
+} from '@/features/mock-tests/api/mockTestsApi';
 import { QuestionBuilder } from '../../question-builder/components';
 import { ConfirmDialog, StatusBadge } from '../components';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
@@ -45,6 +49,7 @@ interface TestFormState {
     name: string;
     description: string;
     test_type: 'MOCK' | 'PYQ';
+    attempt_mode: MockTestAttemptMode;
     shift_slot: ShiftSlot | '';
     shift_timing: string;
     duration_minutes: string;
@@ -165,6 +170,7 @@ const buildFormState = (test: any | undefined, defaultSeriesId: string): TestFor
     name: test?.name ?? '',
     description: test?.description ?? '',
     test_type: test?.test_type === 'PYQ' ? 'PYQ' : 'MOCK',
+    attempt_mode: normalizeMockTestAttemptMode(test?.attempt_mode),
     shift_slot: normalizeShiftSlot(test?.shift_slot) ?? '',
     shift_timing: typeof test?.shift_timing === 'string' ? test.shift_timing : '',
     duration_minutes: String(test?.duration_minutes ?? 60),
@@ -739,6 +745,7 @@ export const AdminTestBuilderPage: React.FC = () => {
                 name: formData.name.trim(),
                 description: formData.description.trim(),
                 test_type: formData.test_type,
+                attempt_mode: formData.attempt_mode,
                 shift_slot: formData.shift_slot || null,
                 shift_timing: formData.shift_timing.trim() || null,
                 duration_minutes: Math.round(validation.parsed.durationMinutes),
@@ -1289,6 +1296,87 @@ export const AdminTestBuilderPage: React.FC = () => {
                                                         }`}
                                                     >
                                                         {opt.label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center gap-1 mb-1.5">
+                                            <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                                                Student Attempt Mode
+                                            </span>
+                                            <InfoHintPopover
+                                                title="Student Attempt Mode"
+                                                purpose="Controls whether candidates take a standard timed exam, practice in Instant Answer Learning Mode with live answer locking & explanations, or choose before starting."
+                                                studentVisibility="Instant Answer Mode attempts are tracked in Results & Continue Learning while competitive test leaderboards strictly rank Mock Test Mode attempts."
+                                                example="Select Both Modes to let learners choose between Timed Exam and Instant Answer practice."
+                                                align="start"
+                                            />
+                                        </div>
+                                        <div
+                                            role="radiogroup"
+                                            aria-label="Student Attempt Mode"
+                                            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                                        >
+                                            {(
+                                                [
+                                                    {
+                                                        value: 'mock_only',
+                                                        label: 'Mock Test Mode Only',
+                                                        hint: 'Standard timed CBT; score & solutions after submission',
+                                                        activeClasses:
+                                                            'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-600/20',
+                                                    },
+                                                    {
+                                                        value: 'instant_only',
+                                                        label: 'Instant Answer Mode Only',
+                                                        hint: 'Immediate answer check & explanation per question',
+                                                        activeClasses:
+                                                            'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
+                                                    },
+                                                    {
+                                                        value: 'both',
+                                                        label: 'Both Modes (Student Chooses)',
+                                                        hint: 'Student picks Mock or Instant before launching',
+                                                        activeClasses:
+                                                            'bg-violet-600 text-white border-violet-600 shadow-sm shadow-violet-600/20',
+                                                    },
+                                                ] as const
+                                            ).map(opt => {
+                                                const isSelected = formData.attempt_mode === opt.value;
+                                                return (
+                                                    <button
+                                                        key={opt.value}
+                                                        type="button"
+                                                        role="radio"
+                                                        aria-checked={isSelected}
+                                                        data-testid={`admin-attempt-mode-${opt.value}`}
+                                                        onClick={() =>
+                                                            setFormData(prev => ({
+                                                                ...prev,
+                                                                attempt_mode: opt.value,
+                                                            }))
+                                                        }
+                                                        className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left transition-all active:scale-95 touch-manipulation scroll-mb-28 flex flex-col justify-center ${
+                                                            isSelected
+                                                                ? opt.activeClasses
+                                                                : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                                                        }`}
+                                                    >
+                                                        <span className="text-xs font-bold leading-snug">
+                                                            {opt.label}
+                                                        </span>
+                                                        <span
+                                                            className={`text-[11px] leading-tight mt-0.5 ${
+                                                                isSelected
+                                                                    ? 'text-white/90'
+                                                                    : 'text-slate-500 dark:text-slate-400'
+                                                            }`}
+                                                        >
+                                                            {opt.hint}
+                                                        </span>
                                                     </button>
                                                 );
                                             })}
@@ -2061,6 +2149,16 @@ export const AdminTestBuilderPage: React.FC = () => {
                                         <dt className="text-slate-400">Source Type</dt>
                                         <dd className="font-semibold">
                                             {formData.test_type === 'PYQ' ? 'Previous Year Paper (PYQ)' : 'Expert Mock'}
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-slate-400">Attempt Mode</dt>
+                                        <dd className="font-semibold" data-testid="review-attempt-mode-label">
+                                            {formData.attempt_mode === 'instant_only'
+                                                ? 'Instant Answer Mode Only'
+                                                : formData.attempt_mode === 'both'
+                                                  ? 'Both Modes (Student Chooses)'
+                                                  : 'Mock Test Mode Only'}
                                         </dd>
                                     </div>
                                     <div>

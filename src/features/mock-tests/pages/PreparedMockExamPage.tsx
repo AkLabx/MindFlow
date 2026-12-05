@@ -88,9 +88,17 @@ export const PreparedMockExamPage: React.FC = () => {
     const { showToast } = useNotification();
     const userId = user?.id ?? null;
 
+    const routeStateObj = location.state as {
+        resumeAttemptId?: unknown;
+        attemptMode?: unknown;
+    } | null;
     const resumeAttemptId =
-        typeof (location.state as { resumeAttemptId?: unknown } | null)?.resumeAttemptId === 'string'
-            ? ((location.state as { resumeAttemptId: string }).resumeAttemptId ?? null)
+        typeof routeStateObj?.resumeAttemptId === 'string'
+            ? (routeStateObj.resumeAttemptId ?? null)
+            : null;
+    const requestedAttemptMode =
+        routeStateObj?.attemptMode === 'instant' || routeStateObj?.attemptMode === 'mock'
+            ? routeStateObj.attemptMode
             : null;
 
     const initialCachedTest = testId ? getCachedTestDetailsSnapshot(testId) : null;
@@ -443,6 +451,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 questions: resolvedQuestions,
                 userId: effectiveUserId,
                 resumeAttemptId,
+                preferredAttemptMode: requestedAttemptMode,
             });
             if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
             setAttemptState(initializedAttempt);
@@ -451,7 +460,7 @@ export const PreparedMockExamPage: React.FC = () => {
             setLoading(false);
             telemetry.emit('quiz_session_started', {
                 examId: resolvedTest.name,
-                mode: 'mock',
+                mode: initializedAttempt.attemptMode === 'instant' ? 'instant' : 'mock',
                 count: resolvedQuestions.length,
             });
             if (cachedAttempt || resumeAttemptId) {
@@ -689,19 +698,27 @@ export const PreparedMockExamPage: React.FC = () => {
         const current = attemptStateRef.current;
         const activeQ = current ? questions[current.currentIndex] : undefined;
         if (!current || !activeQ) return;
+        if (current.attemptMode === 'instant' && current.answers[activeQ.id]) {
+            return;
+        }
 
         triggerHaptic('light');
         commitAttemptMutation(
-            (prev) => ({
-                ...prev,
-                answers: {
-                    ...prev.answers,
-                    [activeQ.id]: option,
-                },
-                visitedQuestionIds: prev.visitedQuestionIds.includes(activeQ.id)
-                    ? prev.visitedQuestionIds
-                    : [...prev.visitedQuestionIds, activeQ.id],
-            }),
+            (prev) => {
+                if (prev.attemptMode === 'instant' && prev.answers[activeQ.id]) {
+                    return prev;
+                }
+                return {
+                    ...prev,
+                    answers: {
+                        ...prev.answers,
+                        [activeQ.id]: option,
+                    },
+                    visitedQuestionIds: prev.visitedQuestionIds.includes(activeQ.id)
+                        ? prev.visitedQuestionIds
+                        : [...prev.visitedQuestionIds, activeQ.id],
+                };
+            },
             { syncRemote: true }
         );
     };
@@ -710,6 +727,7 @@ export const PreparedMockExamPage: React.FC = () => {
         const current = attemptStateRef.current;
         const activeQ = current ? questions[current.currentIndex] : undefined;
         if (!current || !activeQ || !current.answers[activeQ.id]) return;
+        if (current.attemptMode === 'instant') return;
 
         triggerHaptic('light');
         commitAttemptMutation(
@@ -986,6 +1004,8 @@ export const PreparedMockExamPage: React.FC = () => {
     );
     const activeQuestion = questions[currentIndex];
     const selectedAnswer = attemptState.answers[activeQuestion.id];
+    const isInstantAnswerMode = attemptState.attemptMode === 'instant';
+    const isAnswerChecked = isInstantAnswerMode && Boolean(selectedAnswer);
     const isCurrentMarked = attemptState.markedForReview.includes(activeQuestion.id);
     const activePaletteStatus = resolveQuestionPaletteStatus(activeQuestion.id, attemptState);
     const isUrgentTime = attemptState.remainingSeconds <= 300;
@@ -1020,6 +1040,8 @@ export const PreparedMockExamPage: React.FC = () => {
         activeQuestion,
         selectedAnswer,
         isCurrentMarked,
+        isInstantAnswerMode,
+        isAnswerChecked,
         activePaletteStatus,
         paletteCounts,
         filteredPaletteItems,
