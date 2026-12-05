@@ -22,6 +22,30 @@ export default defineConfig(({ mode }) => {
     // Set base path: '/MindFlow/' for GitHub Pages production deploy, '/' for local development
     const base = process.env.VITE_BASE_URL || (isProduction ? '/MindFlow/' : '/');
 
+    // Normalize optional build-time environment overrides (supports both VITE_* and legacy CI secret names).
+    // Empty strings allow `src/config/environment.ts` to apply safe production fallbacks without `undefined` leaks.
+    const resolvedSupabaseUrl = (
+      env.VITE_SUPABASE_URL ||
+      env.SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      ''
+    ).trim();
+    const resolvedSupabaseAnonKey = (
+      env.VITE_SUPABASE_ANON_KEY ||
+      env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      ''
+    ).trim();
+    const resolvedLiveProxyUrl = (
+      env.VITE_LIVE_PROXY_URL ||
+      env.LIVE_PROXY_URL ||
+      process.env.VITE_LIVE_PROXY_URL ||
+      process.env.LIVE_PROXY_URL ||
+      ''
+    ).trim();
+
     return {
       // Sets the base path for production to /MindFlow/ (Repo Name) and / for local dev
       base,
@@ -130,12 +154,16 @@ export default defineConfig(({ mode }) => {
         })
       ],
       define: {
-        // Expose environment variables to the client-side code
-        // Handles fallback logic to ensure keys are populated
-        'process.env.SUPABASE_URL': JSON.stringify(env.SUPABASE_URL),
-        'process.env.SUPABASE_ANON_KEY': JSON.stringify(env.SUPABASE_ANON_KEY),
-        'process.env.VITE_VAPID_PUBLIC_KEY': JSON.stringify(env.VITE_VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || ''),
-        'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version)
+        // Expose environment variables to the client-side code as concrete strings (never `undefined`)
+        // so `src/config/environment.ts` resolves GH Pages, Capacitor APK, and local builds uniformly.
+        'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(resolvedSupabaseUrl),
+        'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(resolvedSupabaseAnonKey),
+        'import.meta.env.VITE_LIVE_PROXY_URL': JSON.stringify(resolvedLiveProxyUrl),
+        'import.meta.env.VITE_APP_VERSION': JSON.stringify(process.env.npm_package_version || ''),
+        'process.env.SUPABASE_URL': JSON.stringify(resolvedSupabaseUrl),
+        'process.env.SUPABASE_ANON_KEY': JSON.stringify(resolvedSupabaseAnonKey),
+        'process.env.LIVE_PROXY_URL': JSON.stringify(resolvedLiveProxyUrl),
+        'process.env.VITE_VAPID_PUBLIC_KEY': JSON.stringify(env.VITE_VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY || '')
       },
       resolve: {
         alias: {

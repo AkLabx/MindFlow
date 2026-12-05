@@ -1,9 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { triggerAppRecovery, getIsInternalRecoveryCall } from './recovery/RecoveryManager';
+import { ENV } from '../config/environment';
 
-export const SUPABASE_URL = 'https://sjcfagpjstbfxuiwhlps.supabase.co';
-export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNqY2ZhZ3Bqc3RiZnh1aXdobHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5NDQ5OTUsImV4cCI6MjA3NjUyMDk5NX0.8p6tIdBum2uhi0mRYENtF81WryaVlZFCwukwAAwJwJA';
+export const SUPABASE_URL = ENV.SUPABASE_URL;
+export const SUPABASE_ANON_KEY = ENV.SUPABASE_ANON_KEY;
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   global: { fetch: fetchWithTimeout }

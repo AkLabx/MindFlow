@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Trash2, Clock, BookOpen, Edit2, Check, X, CheckCircle, Loader2, Award, Link, ChevronDown } from 'lucide-react';
-import { motion, AnimatePresence, useAnimation, useMotionValue, useTransform } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { useNotification } from '@/stores/useNotificationStore';
 import { SavedQuiz } from '../types';
 import { CANONICAL_EXAMS } from '@/features/dashboard';
+import { useQuizCardLongPressDelete } from '../hooks/useQuizCardLongPressDelete';
 
 interface AttemptedQuizCardProps {
     quiz: SavedQuiz;
@@ -21,17 +22,12 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
     const [isActionLoading, setIsActionLoading] = useState(false);
     const { showToast } = useNotification();
     const [editName, setEditName] = useState(quiz.name);
-    const [isDeleteConfirming, setIsDeleteConfirming] = useState(false);
 
-    // Swipe gestures
-    const controls = useAnimation();
-    const [isTouchDevice, setIsTouchDevice] = useState(false);
-    const x = useMotionValue(0);
-    const deleteOpacity = useTransform(x, [0, -20, -50], [0, 0, 1]);
-
-    useEffect(() => {
-        setIsTouchDevice(window.matchMedia('(pointer: coarse)').matches);
-    }, []);
+    const { cardTouchProps, shouldSuppressClick } = useQuizCardLongPressDelete({
+        quizId: quiz.id,
+        isEditing,
+        onDelete,
+    });
 
     const scorePercent = quiz.questions.length > 0
         ? (quiz.state.score / quiz.questions.length) * 100
@@ -63,7 +59,11 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
         setEditName(quiz.name);
     };
 
-    const handleCardClick = () => {
+    const handleCardClick = (e: React.MouseEvent) => {
+        if (shouldSuppressClick()) {
+            e.stopPropagation();
+            return;
+        }
         if (!isEditing) {
             setIsExpanded(!isExpanded);
         }
@@ -104,38 +104,18 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
         }
     };
 
-    const handleDragEnd = (event: any, info: any) => {
-        if (info.offset.x < -80) {
-            if (navigator.vibrate) navigator.vibrate(50);
-            onDelete(quiz.id, event as unknown as React.MouseEvent);
-            controls.start({ x: 0 }); // reset position if not deleted
-        } else {
-            controls.start({ x: 0 });
-        }
-    };
-
     const scoreColor = scorePercent < 40 ? '#ef4444' // red-500
         : scorePercent < 70 ? '#f59e0b' // amber-500
         : '#10b981'; // emerald-500
 
     return (
         <div className="relative group/card perspective-1000">
-            {/* Delete Confirmation Overlay / Underlay for Touch Devices */}
-            <motion.div style={{ opacity: deleteOpacity }} className="absolute inset-y-0 right-0 w-24 bg-rose-500 rounded-3xl flex items-center justify-end pr-6 shadow-inner z-0 pointer-events-none">
-                <Trash2 className="w-6 h-6 text-white/80" />
-            </motion.div>
-
             <motion.div
-                drag={isTouchDevice ? "x" : false}
-                dragConstraints={{ left: 0, right: 0 }}
-                dragElastic={0.2}
-                onDragEnd={handleDragEnd}
-
-                style={{ x }}
-                whileHover={!isTouchDevice ? { scale: 1.01 } : {}}
+                data-testid={`attempted-quiz-card-${quiz.id}`}
                 whileTap={{ scale: 0.98 }}
-                className="relative z-10 w-full h-full cursor-pointer touch-pan-y"
+                className={`relative z-10 w-full h-full cursor-pointer touch-pan-y ${!isEditing ? 'select-none' : ''}`}
                 onClick={handleCardClick}
+                {...cardTouchProps}
                 layout
                 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
                 transition={{
@@ -153,18 +133,20 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
                     {/* Zone 1 & 2 Container (Top section with Name and Actions) */}
                     <motion.div layout transition={{ type: "spring", stiffness: 500, damping: 40 }} className="flex flex-col gap-3 relative z-10">
                         <div className="flex justify-between items-start gap-4">
-                            {/* Desktop Delete Button (Absolute Right) */}
-                            {!isTouchDevice && (
-                                <button
-                                    type="button"
-                                    onClick={(e) => onDelete(quiz.id, e)}
-                                    className="absolute -top-1 -right-1 min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-rose-50 dark:bg-rose-900/30 text-rose-500 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 hover:text-rose-600 rounded-full opacity-80 sm:opacity-0 sm:group-hover/card:opacity-100 focus-visible:opacity-100 transition-all duration-300 shrink-0 scale-100 shadow-sm active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer"
-                                    title="Delete Quiz"
-                                    aria-label="Delete Quiz"
-                                >
-                                    <Trash2 className="w-4 h-4" aria-hidden="true" />
-                                </button>
-                            )}
+                            {/* Delete Quiz Button — Always visible on touch & desktop for discoverability */}
+                            <button
+                                type="button"
+                                data-testid={`attempted-quiz-delete-btn-${quiz.id}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDelete(quiz.id, e);
+                                }}
+                                className="absolute -top-1 -right-1 z-20 min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-rose-50 dark:bg-rose-900/30 text-rose-500 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 hover:text-rose-600 rounded-full opacity-90 sm:opacity-70 sm:group-hover/card:opacity-100 focus-visible:opacity-100 transition-all duration-300 shrink-0 scale-100 shadow-sm active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer"
+                                title="Delete Quiz"
+                                aria-label="Delete Quiz"
+                            >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                            </button>
 
                             {/* Zone 1: Icon & Name */}
                             {isEditing ? (
@@ -181,7 +163,7 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
                                     />
                                 </div>
                             ) : (
-                                <div className="flex items-center justify-between flex-1 group min-w-0 pr-8">
+                                <div className="flex items-center justify-between flex-1 group min-w-0 pr-12">
                                     <div className="flex items-center gap-3 min-w-0">
                                         <div className="p-2 rounded-xl bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-900/30 dark:to-purple-900/30 border border-indigo-100 dark:border-indigo-800/50 shadow-inner shrink-0 group-hover/card:scale-110 transition-transform duration-300">
                                             <Award className="w-5 h-5 text-indigo-500 dark:text-indigo-400" />

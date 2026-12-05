@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '../lib/supabase';
+import { DB_TABLES } from '../config/dbTables';
 import { useAuth } from '../features/auth/context/AuthContext';
 import { fetchWithTimeout } from '../lib/fetchWithTimeout';
 import { usePresenceStore } from '../stores/usePresenceStore';
@@ -39,12 +40,12 @@ export const PresenceProvider = ({ children }: { children: React.ReactNode }) =>
       // Get the current session for auth token
       supabase.auth.getSession().then(({ data: { session } }) => {
         if (session) {
-          fetchWithTimeout(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}`, {
+          fetchWithTimeout(`${SUPABASE_URL}/rest/v1/${DB_TABLES.USER.PROFILES}?id=eq.${user.id}`, {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${session.access_token}`,
-              'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY || SUPABASE_ANON_KEY,
+              'apikey': SUPABASE_ANON_KEY,
               'Prefer': 'return=minimal'
             },
             body: JSON.stringify(updateData),
@@ -62,7 +63,7 @@ export const PresenceProvider = ({ children }: { children: React.ReactNode }) =>
       // Update last seen in DB when component unmounts (e.g. sign out)
       Promise.resolve(
         supabase
-          .from('profiles')
+          .from(DB_TABLES.USER.PROFILES)
           .update({ last_seen: new Date().toISOString() })
           .eq('id', user.id)
       ).then(({ error }) => {

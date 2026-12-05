@@ -24,6 +24,14 @@ allprojects {
         maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
+    configurations.configureEach {
+        resolutionStrategy.eachDependency { details ->
+            if (details.requested.group == 'com.google.android.gms' && details.requested.name == 'play-services-auth') {
+                details.useVersion '18.1.0'
+                details.because 'Pin Google Sign-In SDK across :app and :codetrix-studio-capacitor-google-auth (DEC-0050)'
+            }
+        }
+    }
 }
 
 task clean(type: Delete) {
