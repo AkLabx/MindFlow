@@ -39,6 +39,7 @@ import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { SwipeableTabViewport } from '@/components/ui/SwipeableTabViewport';
 import { BrandedThumbnail } from '../components/BrandedThumbnail';
+import { CategoryCoverBanner } from '../components/CategoryCoverBanner';
 import { ContinueLearningSection } from '../components/ContinueLearningSection';
 import { EmptyState } from '../components/EmptyState';
 import { GridSkeleton } from '../components/Skeletons';
@@ -556,27 +557,33 @@ export const ExamCategoriesPage: React.FC = () => {
         const tabSeries = series.filter((s) => s.category_id === tabId);
         if (tabSeries.length === 0) {
             return (
-                <EmptyState
-                    title="No Mock Series Available"
-                    description="No published series found in this category yet."
-                    icon={<Layers className="w-8 h-8" aria-hidden="true" />}
-                    actionLabel="View All Series"
-                    onAction={() => setActiveTab(ALL_TAB)}
-                />
+                <div className="space-y-4">
+                    <CategoryCoverBanner category={matchedCategory} seriesCount={0} />
+                    <EmptyState
+                        title="No Mock Series Available"
+                        description="No published series found in this category yet."
+                        icon={<Layers className="w-8 h-8" aria-hidden="true" />}
+                        actionLabel="View All Series"
+                        onAction={() => setActiveTab(ALL_TAB)}
+                    />
+                </div>
             );
         }
 
         return (
-            <CategorySeriesRail
-                group={{
-                    categoryId: tabId,
-                    categoryName: String(matchedCategory?.name ?? tabSeries[0]?.category_name ?? 'Series'),
-                    items: tabSeries,
-                }}
-                showSeeAll={false}
-                hideHeader
-                renderCard={renderSeriesCard}
-            />
+            <div className="space-y-4">
+                <CategoryCoverBanner category={matchedCategory} seriesCount={tabSeries.length} />
+                <CategorySeriesRail
+                    group={{
+                        categoryId: tabId,
+                        categoryName: String(matchedCategory?.name ?? tabSeries[0]?.category_name ?? 'Series'),
+                        items: tabSeries,
+                    }}
+                    showSeeAll={false}
+                    hideHeader
+                    renderCard={renderSeriesCard}
+                />
+            </div>
         );
     };
 

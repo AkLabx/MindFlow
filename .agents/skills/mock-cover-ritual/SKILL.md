@@ -28,8 +28,7 @@ flowchart TD
    - If the user uploaded Admin Panel screenshots, read all titles, badges (`Published` / `Draft` / `LIVE`, `Free` / `PRO`, `Expert Mock` / `PYQ`), category names, and descriptions directly from the screenshots.
    - Whenever database access is available (`supabase_mcp/execute_sql`), query `public.mock_categories`, `public.mock_series`, and recent `public.mock_tests` to retrieve exact `id`, `slug`, `series_type` (`MOCK` vs `PYQ`), `course_type` (`mock_series` vs `bundle`), `price_inr`, and existing `thumbnail_url` values.
 2. **Apply the Target Scope Rule:**
-   - **Primary Upload Target (`mock_series.thumbnail_url`):** Always generate covers for new/missing **Test Series** or **Course Bundles** because `src/features/admin/test-series/components/SeriesDrawer.tsx` uploads them to Cloudinary (`mindflow/mock-series`) and student views render them (`ExamCategoriesPage.tsx`, `TestSeriesPage.tsx`, `ExamPreparedMockTestsPage.tsx`).
-   - **Categories (`mock_categories.image_url`):** `CategoryDrawer.tsx` currently has no image upload UI and `ExamCategoriesPage.tsx` uses category tabs instead of category banners. Generate a category prompt/image only if explicitly requested or once category cover UI exists.
+   - **Primary Upload Targets (`mock_series.thumbnail_url` & `mock_categories.image_url`):** Both **Test Series / Course Bundles** (`src/features/admin/test-series/components/SeriesDrawer.tsx`) and **Exam Categories** (`src/features/admin/test-series/components/CategoryDrawer.tsx`) support `16:9` Cloudinary upload (`mindflow/mock-series` + `f_auto,q_auto,w_800`) via shared `<CoverImageField />`. Student UI renders Series covers across all rails/grids and renders Category covers on the selected **Category Tab** (`ExamCategoriesPage.tsx`) and **`See All` page** (`TestSeriesPage.tsx`) while keeping the `All` tab purely Series-focused (`DEC-0032`).
    - **Individual Tests (`mock_tests`):** Never generate separate cover art for individual tests (`mock_tests` has no image column). Instead, extract marquee test titles/specs (e.g., `"The Delimitation Bill 2026 (132nd CAB)"`) to enrich the **parent Series** metadata pill and 3D emblem.
 
 ---
@@ -97,4 +96,6 @@ Before presenting generated covers to the user:
 2. Reply with:
    - Clickable `file:///` links + file sizes (`KB`) for each generated cover.
    - Copy-paste prompt summary / path to updated `docs/prompts/mock_series_cover_template.md`.
-   - Exact upload path: **Admin Panel (`#/admin/test-series`) $\rightarrow$ Test Series tab $\rightarrow$ Edit Series (`SeriesDrawer`) $\rightarrow$ `Upload Cover Image`** (auto-uploads to Cloudinary `mindflow/mock-series` with `f_auto,q_auto,w_800` optimization).
+   - Exact upload paths:
+     - **Series Cover:** **Admin Panel (`#/admin/test-series`) $\rightarrow$ Test Series tab $\rightarrow$ Edit Series (`SeriesDrawer`) $\rightarrow$ `Upload Cover Image`**
+     - **Category Cover:** **Admin Panel (`#/admin/test-series`) $\rightarrow$ Categories tab $\rightarrow$ Edit Category (`CategoryDrawer`) $\rightarrow$ `Upload Cover Image`**

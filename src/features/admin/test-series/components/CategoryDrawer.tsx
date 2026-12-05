@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { RightDrawer } from './RightDrawer';
+import { CoverImageField, useCoverImageUpload } from './CoverImageField';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
+import { optimizeSeriesCoverUrl } from '../api/adminTestSeriesApi';
 
 interface CategoryDrawerProps {
     isOpen: boolean;
@@ -9,51 +11,97 @@ interface CategoryDrawerProps {
     onSave: (payload: any) => Promise<void>;
 }
 
-export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({ isOpen, onClose, category, onSave }) => {
-    const [initialData, setInitialData] = useState({
-        name: '',
-        description: '',
-        display_order: 0,
-        is_active: true
-    });
+interface CategoryFormState {
+    name: string;
+    description: string;
+    image_url: string;
+    display_order: number;
+    is_active: boolean;
+}
 
-    const [formData, setFormData] = useState({
-        name: '',
-        description: '',
-        display_order: 0,
-        is_active: true
-    });
+const buildInitialCategoryForm = (category: any): CategoryFormState => ({
+    name: category?.name || '',
+    description: category?.description || '',
+    image_url: typeof category?.image_url === 'string' ? category.image_url : '',
+    display_order: category?.display_order || 0,
+    is_active: category?.is_active ?? true,
+});
+
+export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({ isOpen, onClose, category, onSave }) => {
+    const [initialData, setInitialData] = useState<CategoryFormState>(() =>
+        buildInitialCategoryForm(category)
+    );
+    const [formData, setFormData] = useState<CategoryFormState>(() =>
+        buildInitialCategoryForm(category)
+    );
 
     const [loading, setLoading] = useState(false);
+    const [formError, setFormError] = useState<string | null>(null);
+
+    const {
+        fileInputRef,
+        uploadingCover,
+        coverUploadProgress,
+        coverUploadError,
+        handleCoverFileSelect,
+        handleRemoveCover,
+    } = useCoverImageUpload({
+        resetKey: `${isOpen}:${category?.id ?? 'new'}`,
+        onUploaded: (optimizedUrl) => {
+            setFormData((prev) => ({ ...prev, image_url: optimizedUrl }));
+        },
+        onCleared: () => {
+            setFormData((prev) => ({ ...prev, image_url: '' }));
+        },
+    });
 
     // Calculate if dirty by comparing current formData with initialData
     const isDirty = JSON.stringify(formData) !== JSON.stringify(initialData);
 
-    useEffect(() => {
-        const data = category ? {
-            name: category.name || '',
-            description: category.description || '',
-            display_order: category.display_order || 0,
-            is_active: category.is_active ?? true
-        } : {
-            name: '',
-            description: '',
-            display_order: 0,
-            is_active: true
-        };
+    const prevOpenRef = useRef<boolean>(isOpen);
+    const prevCategoryIdRef = useRef<string | undefined>(category?.id);
 
-        setInitialData(data);
-        setFormData(data);
+    useEffect(() => {
+        const currentCategoryId = category?.id;
+        const justOpened = isOpen && !prevOpenRef.current;
+        const switchedCategory = currentCategoryId !== prevCategoryIdRef.current;
+        prevOpenRef.current = isOpen;
+        prevCategoryIdRef.current = currentCategoryId;
+
+        if (!isOpen || justOpened || switchedCategory) {
+            const data = buildInitialCategoryForm(category);
+            setInitialData(data);
+            setFormData(data);
+            setFormError(null);
+        }
     }, [category, isOpen]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        setFormError(null);
+        if (uploadingCover) {
+            setFormError('Please wait for the cover image upload to finish.');
+            return;
+        }
+
+        const trimmedCover = formData.image_url.trim();
+        const normalizedCover = trimmedCover ? optimizeSeriesCoverUrl(trimmedCover) || trimmedCover : null;
+
         setLoading(true);
         try {
-            await onSave(formData);
+            await onSave({
+                name: formData.name,
+                description: formData.description,
+                image_url: normalizedCover,
+                display_order: formData.display_order,
+                is_active: formData.is_active,
+            });
             onClose();
-        } catch (error) {
+        } catch (error: any) {
             // Handled by hook toast
+            if (error?.message) {
+                setFormError(error.message);
+            }
         } finally {
             setLoading(false);
         }
@@ -71,10 +119,10 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({ isOpen, onClose,
             <button
                 type="submit"
                 form="category-form"
-                disabled={loading || !formData.name.trim()}
+                disabled={loading || uploadingCover || !formData.name.trim()}
                 className="min-h-[44px] px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-xl transition-all active:scale-95 touch-manipulation scroll-mb-28 disabled:opacity-50"
             >
-                {loading ? 'Saving...' : 'Save Category'}
+                {loading ? 'Saving...' : uploadingCover ? 'Uploading...' : 'Save Category'}
             </button>
         </div>
     );
@@ -121,6 +169,26 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({ isOpen, onClose,
                         />
                     </div>
 
+                    {/* Cover Image Upload (Cloudinary) */}
+                    <CoverImageField
+                        title={formData.name}
+                        fallbackTitle="Category Cover"
+                        thumbnailType="category"
+                        imageUrl={formData.image_url}
+                        label="Category Cover Image"
+                        infoTitle="Category Cover Image"
+                        infoPurpose="Upload a custom 16:9 banner displayed at the top of the selected Category Tab and Category Series page."
+                        infoStudentVisibility="Automatically delivered via Cloudinary (f_auto,q_auto,w_800). Falls back to branded gradient if offline."
+                        infoExample="1280×720 px WebP or JPG under 2 MB."
+                        fileInputAriaLabel="Upload category cover image"
+                        fileInputRef={fileInputRef}
+                        uploadingCover={uploadingCover}
+                        coverUploadProgress={coverUploadProgress}
+                        coverUploadError={coverUploadError}
+                        onFileSelect={handleCoverFileSelect}
+                        onRemove={handleRemoveCover}
+                    />
+
                     <div>
                         <div className="flex items-center gap-1 mb-1">
                             <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">Display Order</label>
@@ -165,6 +233,12 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({ isOpen, onClose,
                             <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-indigo-300 dark:peer-focus:ring-indigo-800 rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-indigo-600"></div>
                         </label>
                     </div>
+
+                    {formError && (
+                        <p role="alert" className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                            {formError}
+                        </p>
+                    )}
                 </div>
             </form>
         </RightDrawer>

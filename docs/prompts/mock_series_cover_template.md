@@ -22,9 +22,10 @@
 ### Active Upload Target Matrix (`Category` vs `Series` vs `Test`)
 1. **Test Series / Course Bundle (`public.mock_series.thumbnail_url`) — PRIMARY UPLOAD TARGET:**
    - Directly uploadable in **Admin Panel $\rightarrow$ Test Series $\rightarrow$ Edit / New Series (`SeriesDrawer.tsx`) $\rightarrow$ `Upload Cover Image`**.
-   - Rendered across student cards (`ExamCategoriesPage`, `TestSeriesPage`, `ExamPreparedMockTestsPage`).
-2. **Exam Category (`public.mock_categories.image_url`) — OPTIONAL ARCHIVAL BANNER:**
-   - Schema column exists, and prompts are recorded below for visual parity, **but `CategoryDrawer.tsx` currently does NOT expose an image upload control**, and `ExamCategoriesPage.tsx` uses category tabs + horizontal Series rails instead of category banners. Generate a category banner only when explicitly requested or when category cover UI is wired.
+   - Rendered across all student Series rails and grids (`ExamCategoriesPage`, `TestSeriesPage`, `ExamPreparedMockTestsPage`).
+2. **Exam Category (`public.mock_categories.image_url`) — ACTIVE CATEGORY BANNER TARGET:**
+   - Directly uploadable in **Admin Panel $\rightarrow$ Categories $\rightarrow$ Edit / New Category (`CategoryDrawer.tsx`) $\rightarrow$ `Upload Cover Image`** (shared `<CoverImageField />` uploading to Cloudinary `mindflow/mock-series` with `f_auto,q_auto,w_800`).
+   - Rendered in Admin `CategoryCard.tsx` and on the Student UI via `<CategoryCoverBanner />` at the top of any **selected Category Tab** (`ExamCategoriesPage.tsx`) and **`See All` Category page** (`TestSeriesPage.tsx`), while keeping the `All` tab purely Series-focused (`DEC-0032`).
 3. **Individual Mock Tests (`public.mock_tests`) — NO COVER IMAGE:**
    - Individual test cards (`TestCard.tsx`, `MockTestListCard.tsx`, `TestDetailPage.tsx`) have **no `thumbnail_url`/`image_url` column**. Use details from newly added tests (e.g., `"The Delimitation Bill 2026 (132nd CAB)"`) to craft accurate metadata pills and 3D emblems for the **parent Series cover**.
 
@@ -179,9 +180,9 @@ Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test 
 - Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean typography, zero clutter, zero watermarks, zero human faces, zero tiny unreadable paragraphs.
 ```
 
-### 5.6 Category 3 *(Optional Banner)*: `Current Affairs 2026`
-- **Domain:** `7. Current Affairs, Monthly Issues & Policy` | **DB Target:** `mock_categories` (`d2f7e502-9d1f-46be-a95b-362c33794cb4`)
-- **Admin Note:** `CategoryDrawer.tsx` currently does not have an image upload button; generate only when needed for archive/future category card grids.
+### 5.6 Category 3 *(Active Category Banner)*: `Current Affairs 2026`
+- **Domain:** `7. Current Affairs, Monthly Issues & Policy` | **DB Target:** `mock_categories.image_url` (`d2f7e502-9d1f-46be-a95b-362c33794cb4`)
+- **Admin Upload Path:** **Admin Panel (`#/admin/test-series`) $\rightarrow$ Categories tab $\rightarrow$ Edit `Current Affairs 2026` (`CategoryDrawer`) $\rightarrow$ `Upload Cover Image`**; renders on the `Current Affairs 2026` Category Tab and `See All` page.
 ```text
 Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech course category cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
 - Aspect ratio: strict 16:9 landscape banner.
@@ -220,8 +221,8 @@ Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test 
 
 ## 6. Quick Admin Upload Checklist
 
-1. Open **Admin Panel $\rightarrow$ Test Series (`#/admin/test-series`) $\rightarrow$ Test Series tab**.
-2. Click **Edit** on the target Series (e.g., `Dec 2026 latest issue`) to open `SeriesDrawer`.
-3. Under **Series Cover Image**, click **Upload Cover Image** and select the generated `16:9` `.webp` or `.jpg` file (`<= 2 MB`).
-4. Verify the live `<BrandedThumbnail />` preview updates and click **Save Series** (uploads to Cloudinary `mindflow/mock-series` with automatic `f_auto,q_auto,w_800` delivery optimization).
-5. Spot-check the student rail on **`#/mcqs/test-series`** to confirm the top-right `Free` / `PRO` pill and top-left `BUNDLE` pill sit cleanly over the dark safe zones.
+1. Open **Admin Panel $\rightarrow$ Test Series (`#/admin/test-series`)**.
+2. **For a Series Cover:** Open the **Test Series** tab $\rightarrow$ Edit the Series (e.g., `Dec 2026 latest issue`) $\rightarrow$ `Upload Cover Image` $\rightarrow$ **Save Series**.
+3. **For a Category Cover:** Open the **Categories** tab $\rightarrow$ Edit the Category (e.g., `Current Affairs 2026`) $\rightarrow$ `Upload Cover Image` $\rightarrow$ **Save Category**.
+4. Verify the live `<BrandedThumbnail />` preview updates (`<= 2 MB` `.webp`/`.jpg`/`.png`, auto-optimized via Cloudinary `f_auto,q_auto,w_800`).
+5. Spot-check **`#/mcqs/test-series`** (selected Category Tab & `See All` page for Category Banner; Series rails for Series Cards) to confirm live `Free` / `PRO` / `BUNDLE` pills sit cleanly over dark corner safe zones.

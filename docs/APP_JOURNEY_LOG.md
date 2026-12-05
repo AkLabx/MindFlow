@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.12] - 05 December 2026, 04:24 PM IST
+
+**Executive Summary:** Activated end-to-end **Exam Category Cover Images** (`public.mock_categories.image_url`) across Admin CMS and Student Mock Tests Hub (`Option A`) as a dedicated Bridge release (Step `5O-C`) so GitHub Pages PWA users automatically receive an `"Update Now"` Service Worker refresh prompt upon merge while keeping `Step 5P` (`v1.0.385.8.2.13`) intact (`DEC-0057`, `OLD-042`).
+
+### ✨ Features Added
+- **Admin Category Cover Upload & Shared `<CoverImageField />`:** Extracted shared [`CoverImageField.tsx`](../src/features/admin/test-series/components/CoverImageField.tsx) (`useCoverImageUpload` + `<= 2 MB` `.webp`/`.jpg`/`.png` Cloudinary `mindflow/mock-series` upload + `f_auto,q_auto,w_800` optimization), reused across [`SeriesDrawer.tsx`](../src/features/admin/test-series/components/SeriesDrawer.tsx) and [`CategoryDrawer.tsx`](../src/features/admin/test-series/components/CategoryDrawer.tsx), added URL sanitization to `createExamCategory`/`updateExamCategory` in [`cmsCategoriesAndSeriesApi.ts`](../src/features/admin/test-series/api/cmsCategoriesAndSeriesApi.ts), and rendered `16:9` category covers on [`CategoryCard.tsx`](../src/features/admin/test-series/components/CategoryCard.tsx).
+- **Student Option-A `16:9` Category Banners:** Added [`CategoryCoverBanner.tsx`](../src/features/mock-tests/components/CategoryCoverBanner.tsx) (`w-full md:w-[340px] lg:w-[400px] aspect-video`) on selected Category Tabs in [`ExamCategoriesPage.tsx`](../src/features/mock-tests/pages/ExamCategoriesPage.tsx) and at the top of [`TestSeriesPage.tsx`](../src/features/mock-tests/pages/TestSeriesPage.tsx) (`See All`) while preserving pure Series rails on the `All` tab (`DEC-0032`), verified with [`v10385_8_2_12_categoryCovers.test.tsx`](../src/features/mock-tests/__tests__/v10385_8_2_12_categoryCovers.test.tsx) (`3/3` tests) and synced `mock-cover-ritual` docs.
+
+**Impacted Scope:** `src/features/admin/test-series/{api/cmsCategoriesAndSeriesApi.ts,components/{CoverImageField.tsx,CategoryDrawer.tsx,SeriesDrawer.tsx,CategoryCard.tsx}}`, `src/features/mock-tests/{components/CategoryCoverBanner.tsx,pages/{ExamCategoriesPage.tsx,TestSeriesPage.tsx},__tests__/v10385_8_2_12_categoryCovers.test.tsx}`, `.agents/skills/mock-cover-ritual/SKILL.md`, `docs/prompts/mock_series_cover_template.md`, `package.json`, `package-lock.json`, and release governance docs.
+
+---
+
 ## [v1.0.385.8.2.11] - 05 December 2026, 03:26 PM IST
 
 **Executive Summary:** Codified MindFlow's Admin Mock Test Series cover-art generation workflow as a permanent workspace ritual ([`.agents/skills/mock-cover-ritual/SKILL.md`](../.agents/skills/mock-cover-ritual/SKILL.md)) and canonical `MF-COVER-16x9-V1` prompt registry ([`docs/prompts/mock_series_cover_template.md`](../docs/prompts/mock_series_cover_template.md)), expanded the Domain Color & Emblem Matrix to 7 domains with **Current Affairs, Monthly Issues & Policy**, registered tailored prompts for **Current Affairs 2026** and **Dec 2026 latest issue** (`slug: delimitation-bill-2026`), and verified `16:9` `< 2 MB` Cloudinary-ready assets end-to-end (`DEC-0056`).
