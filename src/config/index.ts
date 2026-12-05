@@ -11,5 +11,5 @@ export * from './app';
 export * from './features';
 export * from './permissions';
 export * from './storage';
-export * from './api';
+export * from './dbTables';
 export * from './environment';

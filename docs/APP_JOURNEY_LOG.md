@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.9] - 05 December 2026, 10:35 AM IST
+
+**Executive Summary:** Pinned `com.google.android.gms:play-services-auth:18.1.0` in Android Gradle alongside `MindFlowGoogleAuthPlugin` (`DEC-0050`), centralized Supabase & Live Proxy configuration through [`src/config/environment.ts`](../src/config/environment.ts) and [`vite.config.ts`](../vite.config.ts) with safe GH Pages/APK production fallbacks, retired stale `src/config/api.ts` placeholders into `DB_TABLES`, removed unused `react-hot-toast`, and resolved `/quiz/library` horizontal swipe conflicts by replacing card `drag="x"` gestures with `useLongPress` + always-visible `>=44x44px` `Trash2` controls.
+
+### 🔒 Security & Architecture
+- **Android Google Auth Dependency Pinning (`android/app/build.gradle`, `android/build.gradle`):** Replaced dynamic `play-services-auth:18.+` with explicit `18.1.0`, bumped `versionCode 31` / `versionName "1.31"`, audited `@codetrix-studio/capacitor-google-auth` (`^3.4.0-rc.4`) alongside `MindFlowGoogleAuthPlugin`, and added a targeted `resolutionStrategy.eachDependency` constraint so both `:app` and the legacy plugin subproject resolve deterministically to `18.1.0`.
+- **Env/Config Single Source of Truth (`src/config/environment.ts`, `src/config/index.ts`, `vite.config.ts`, `src/lib/supabase.ts`, `src/lib/runtimeConfig.ts`):** Unified `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `LIVE_PROXY_URL` resolution across `import.meta.env`, CI secrets, and safe production fallbacks; retired `src/config/api.ts` into `DB_TABLES`/`DB_RPCS`; updated `PresenceProvider.tsx` and `uploadMedia.ts`; and uninstalled unused `react-hot-toast` from `package.json`.
+
+### 🐛 Bug Fixes
+- **`QuizLibrary` Long-Press Delete & Tab Swipe Ergonomics (`SavedQuizCard.tsx`, `AttemptedQuizCard.tsx`, `useQuizCardLongPressDelete.ts`):** Removed horizontal `drag="x"` and red drag underlays that clashed with `SwipeableTabViewport`, added `480ms` / `10px`-threshold long-press delete (`select-none`, `triggerHaptic('medium')`, disabled during `isEditing`, click-suppression after hold), and made `>=44x44px` `Trash2` buttons visible on touch devices as well as desktop.
+
+**Impacted Scope:** `package.json`, `package-lock.json`, `android/app/build.gradle`, `android/build.gradle`, `vite.config.ts`, `src/vite-env.d.ts`, `src/config/*`, `src/lib/{supabase,runtimeConfig}.ts`, `src/providers/PresenceProvider.tsx`, `src/features/community/api/uploadMedia.ts`, and `src/features/quiz/{components,hooks,__tests__}/`.
+
+---
+
 ## [v1.0.385.8.2.8] - 04 December 2026, 02:15 PM IST
 
 **Executive Summary:** Hardened release safety and codebase hygiene across CI, tooling notifications, routing, and storage docs by gating GitHub Pages and Android CI workflows on `tsc --noEmit` and Vitest (`--pool=forks --maxWorkers=1`), migrating silent `react-hot-toast` calls in [`downloadHelper.ts`](../src/lib/tools/downloadHelper.ts) to MindFlow's mounted `useNotificationStore` pipeline, removing the dead `ExamPlaceholderPage` route from [`AppRoutes.tsx`](../src/routes/AppRoutes.tsx), and aligning documentation/comments with raw `indexedDB` (`MindFlowDB`).

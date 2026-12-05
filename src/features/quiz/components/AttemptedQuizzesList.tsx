@@ -198,7 +198,7 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
 
     /** Prompts confirmation dialog before deleting an attempted quiz via IndexedDB + background sync. */
     const handleDelete = (id: string, e: React.MouseEvent) => {
-        e.stopPropagation();
+        e?.stopPropagation?.();
         const quiz = quizzes.find(q => q.id === id);
         setDeleteTarget({
             id,

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Trash2, Play, Clock, BookOpen, Edit2, Check, X, Mic, CheckCircle, Loader2, Link, ChevronDown } from 'lucide-react';
-import { motion, AnimatePresence, useAnimation } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useNotification } from '@/stores/useNotificationStore';
 import { SavedQuiz } from '../types';
 import { CANONICAL_EXAMS } from '@/features/dashboard';
+import { useQuizCardLongPressDelete } from '../hooks/useQuizCardLongPressDelete';
 
 interface SavedQuizCardProps {
     quiz: SavedQuiz;
@@ -21,15 +22,12 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
     const [isActionLoading, setIsActionLoading] = useState(false);
     const { showToast } = useNotification();
     const [editName, setEditName] = useState(quiz.name);
-    const [isDeleteConfirming, setIsDeleteConfirming] = useState(false);
 
-    // Swipe gestures
-    const controls = useAnimation();
-    const [isTouchDevice, setIsTouchDevice] = useState(false);
-
-    useEffect(() => {
-        setIsTouchDevice(window.matchMedia('(pointer: coarse)').matches);
-    }, []);
+    const { cardTouchProps, shouldSuppressClick } = useQuizCardLongPressDelete({
+        quizId: quiz.id,
+        isEditing,
+        onDelete,
+    });
 
     const isQuizFinished = quiz.state?.status === 'result';
 
@@ -80,7 +78,11 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
         setEditName(quiz.name);
     };
 
-    const handleCardClick = () => {
+    const handleCardClick = (e: React.MouseEvent) => {
+        if (shouldSuppressClick()) {
+            e.stopPropagation();
+            return;
+        }
         if (!isEditing) {
             setIsExpanded(!isExpanded);
         }
@@ -106,16 +108,6 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
         }
     };
 
-    const handleDragEnd = (event: any, info: any) => {
-        if (info.offset.x < -80) {
-            if (navigator.vibrate) navigator.vibrate(50);
-            onDelete(quiz.id, event as unknown as React.MouseEvent);
-            controls.start({ x: 0 }); // reset position if not deleted
-        } else {
-            controls.start({ x: 0 });
-        }
-    };
-
     const progressColor = progressPercent === 0 ? '#9ca3af' // grey-400
         : progressPercent < 50 ? '#4f46e5' // indigo-600
         : progressPercent < 100 ? '#d97706' // amber-600
@@ -123,86 +115,33 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
 
     return (
         <motion.div layout transition={{ type: "spring", stiffness: 500, damping: 40 }} className="relative group p-[1px] rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-300 ml-3 mt-3 cursor-pointer">
-            {/* Delete Pane Background (Glassmorphic) */}
-            <div className="absolute inset-0 bg-gradient-to-r from-rose-500 to-rose-600 dark:from-rose-600 dark:to-rose-800 rounded-3xl flex items-center justify-end px-8 z-0">
-                <Trash2 className="text-white w-6 h-6" />
-            </div>
-
             <motion.div
-                drag={isTouchDevice ? "x" : false}
-                dragConstraints={{ left: -100, right: 0 }}
-                dragElastic={0.2}
-                onDragEnd={handleDragEnd}
-                animate={controls}
+                data-testid={`saved-quiz-card-${quiz.id}`}
                 layout transition={{ type: "spring", stiffness: 500, damping: 40 }}
                 whileTap={{ scale: 0.98 }}
-                className="relative w-full h-full bg-indigo-50/90 dark:bg-slate-800/90 backdrop-blur-xl rounded-3xl z-10 flex flex-col"
+                className={`relative w-full h-full bg-indigo-50/90 dark:bg-slate-800/90 backdrop-blur-xl rounded-3xl z-10 flex flex-col touch-pan-y ${!isEditing ? 'select-none' : ''}`}
                 onClick={handleCardClick}
+                {...cardTouchProps}
             >
                 <div className="absolute inset-0 bg-gradient-to-br from-white/60 to-white/10 dark:from-white/10 dark:to-transparent z-0 pointer-events-none rounded-3xl" />
                 <div className="absolute inset-0 rounded-3xl border-[2px] border-black dark:border-gray-400 z-10 transition-all duration-300 group-hover:border-indigo-500 dark:group-hover:border-indigo-400 pointer-events-none" />
 
-                                    {/* Desktop Delete - Appears on Hover */}
-                    {!isTouchDevice && (
-                        <div className="absolute top-3 right-3 z-30 flex items-center justify-center">
-                            <AnimatePresence mode="wait">
-                                {isDeleteConfirming ? (
-                                    <motion.div
-                                        key="confirm"
-                                        initial={{ opacity: 0, scale: 0.8 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.8 }}
-                                        transition={{ duration: 0.15 }}
-                                        className="flex items-center gap-1 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md rounded-full shadow-lg border border-slate-200 dark:border-slate-700 p-1"
-                                    >
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                onDelete(quiz.id, e);
-                                                setIsDeleteConfirming(false);
-                                            }}
-                                            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-emerald-900/30 text-emerald-600 rounded-full transition-all active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer"
-                                            title="Confirm Delete"
-                                            aria-label="Confirm Delete"
-                                        >
-                                            <Check className="w-4 h-4" aria-hidden="true" />
-                                        </button>
-                                        <div className="w-[1px] h-4 bg-slate-300 dark:bg-slate-600" />
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setIsDeleteConfirming(false);
-                                            }}
-                                            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center hover:bg-rose-100 dark:hover:bg-rose-900/30 text-rose-600 rounded-full transition-all active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer"
-                                            title="Cancel"
-                                            aria-label="Cancel delete"
-                                        >
-                                            <X className="w-4 h-4" aria-hidden="true" />
-                                        </button>
-                                    </motion.div>
-                                ) : (
-                                    <motion.button
-                                        key="trash"
-                                        type="button"
-                                        initial={{ opacity: 0, scale: 0.8 }}
-                                        animate={{ opacity: 1, scale: 1 }}
-                                        whileHover={{ scale: 1.05 }}
-                                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 text-slate-400 hover:text-rose-600 hover:drop-shadow-[0_0_8px_rgba(225,29,72,0.5)] transition-all duration-300 active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer rounded-full"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            setIsDeleteConfirming(true);
-                                        }}
-                                        title="Delete Quiz"
-                                        aria-label="Delete Quiz"
-                                    >
-                                        <Trash2 className="w-5 h-5 stroke-[1.5]" aria-hidden="true" />
-                                    </motion.button>
-                                )}
-                            </AnimatePresence>
-                        </div>
-                    )}
+                    {/* Delete Quiz Button — Always visible on touch & desktop for discoverability */}
+                    <div className="absolute top-3 right-3 z-30 flex items-center justify-center">
+                        <button
+                            type="button"
+                            data-testid={`saved-quiz-delete-btn-${quiz.id}`}
+                            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center opacity-90 sm:opacity-70 sm:group-hover:opacity-100 focus-visible:opacity-100 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:drop-shadow-[0_0_8px_rgba(225,29,72,0.5)] transition-all duration-300 active:scale-95 touch-manipulation scroll-mb-28 cursor-pointer rounded-full"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onDelete(quiz.id, e);
+                            }}
+                            title="Delete Quiz"
+                            aria-label="Delete Quiz"
+                        >
+                            <Trash2 className="w-5 h-5 stroke-[1.75]" aria-hidden="true" />
+                        </button>
+                    </div>
 
                 {/* Micro-Typography Tag */}
                 <div className="absolute top-0 left-0 bg-yellow-400 text-black font-mono text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-tl-3xl rounded-br-xl z-20 uppercase tracking-widest border-b-[2px] border-r-[2px] border-black pointer-events-none">
@@ -214,7 +153,7 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
 
                     {/* Zone 2 & 3: Title and Editing State */}
                     <motion.div layout className="flex flex-col gap-2 w-full">
-                        <div className="flex w-full justify-between items-center pr-8">
+                        <div className="flex w-full justify-between items-center pr-12">
                             {isEditing ? (
                                 <input
                                     type="text"

@@ -1,5 +1,5 @@
 import { Upload } from 'tus-js-client';
-import { supabase } from '../../../lib/supabase';
+import { supabase, SUPABASE_URL } from '../../../lib/supabase';
 
 // Helper for TUS Uploads directly to Supabase Storage
 export const uploadMediaWithProgress = async (
@@ -15,9 +15,7 @@ export const uploadMediaWithProgress = async (
       const fileExt = file.name.split('.').pop();
       const fileName = `${userId}-${Date.now()}.${fileExt}`;
       const bucketName = file.type.startsWith('video/') ? 'reels_media' : 'post_media';
-      const projectId = 'sjcfagpjstbfxuiwhlps';
-
-      const uploadUrl = `https://${projectId}.supabase.co/storage/v1/upload/resumable`;
+      const uploadUrl = `${SUPABASE_URL}/storage/v1/upload/resumable`;
 
       const upload = new Upload(file, {
         endpoint: uploadUrl,
