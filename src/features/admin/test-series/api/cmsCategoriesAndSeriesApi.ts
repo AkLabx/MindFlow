@@ -67,13 +67,19 @@ export const fetchExamCategories = async (options?: { forceRefresh?: boolean }) 
 export const createExamCategory = async (payload: {
     name: string;
     description?: string;
-    image_url?: string;
+    image_url?: string | null;
     is_active?: boolean;
     display_order?: number;
 }) => {
+    const { image_url, ...restPayload } = payload;
+    const dbInsertPayload: Record<string, any> = { ...restPayload };
+    if (image_url !== undefined) {
+        dbInsertPayload.image_url = sanitizeSeriesThumbnailUrl(image_url);
+    }
+
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.CATEGORIES)
-        .insert([payload])
+        .insert([dbInsertPayload])
         .select()
         .single();
 
@@ -83,9 +89,15 @@ export const createExamCategory = async (payload: {
 };
 
 export const updateExamCategory = async (id: string, payload: any) => {
+    const { image_url, ...restPayload } = payload ?? {};
+    const dbUpdatePayload: Record<string, any> = { ...restPayload };
+    if (Object.prototype.hasOwnProperty.call(payload ?? {}, 'image_url')) {
+        dbUpdatePayload.image_url = sanitizeSeriesThumbnailUrl(image_url);
+    }
+
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.CATEGORIES)
-        .update(payload)
+        .update(dbUpdatePayload)
         .eq('id', id)
         .select()
         .single();

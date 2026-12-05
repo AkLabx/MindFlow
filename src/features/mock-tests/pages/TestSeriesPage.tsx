@@ -21,6 +21,7 @@ import {
 } from '../api/mockTestsApi';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { BrandedThumbnail } from '../components/BrandedThumbnail';
+import { CategoryCoverBanner } from '../components/CategoryCoverBanner';
 import { EmptyState } from '../components/EmptyState';
 import { GridSkeleton } from '../components/Skeletons';
 
@@ -137,6 +138,8 @@ export const TestSeriesPage: React.FC = () => {
                     />
                 ) : (
                     <>
+                        <CategoryCoverBanner category={category} seriesCount={series.length} />
+
                         {/* Compact Toolbar */}
                         {series.length > 0 && (
                             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

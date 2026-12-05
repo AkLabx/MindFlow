@@ -2,6 +2,7 @@ import React from 'react';
 import { Edit2, Trash2, BookOpen } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { StatusBadge } from './StatusBadge';
+import { BrandedThumbnail } from '@/features/mock-tests/components/BrandedThumbnail';
 
 interface CategoryCardProps {
     category: any;
@@ -12,20 +13,36 @@ interface CategoryCardProps {
 }
 
 export const CategoryCard: React.FC<CategoryCardProps> = ({ category, onEdit, onDelete, seriesCount, testsCount }) => {
+    const coverImageUrl = typeof category?.image_url === 'string' ? category.image_url.trim() : '';
+
     return (
         <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             className="bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-sm border border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors group flex flex-col"
         >
-            <div className="flex justify-between items-start mb-4">
-                <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl flex items-center justify-center">
-                    <BookOpen className="w-6 h-6" />
+            {coverImageUrl ? (
+                <div className="relative aspect-video w-full rounded-xl overflow-hidden mb-4 bg-slate-900 border border-slate-200/80 dark:border-slate-700/80">
+                    <BrandedThumbnail
+                        title={category.name || 'Category Cover'}
+                        type="category"
+                        imageUrl={coverImageUrl}
+                        className="w-full h-full"
+                    />
+                    <div className="absolute top-2.5 right-2.5">
+                        <StatusBadge status={category.is_active ? 'active' : 'hidden'} />
+                    </div>
                 </div>
-                <div className="flex gap-2">
-                    <StatusBadge status={category.is_active ? 'active' : 'hidden'} />
+            ) : (
+                <div className="flex justify-between items-start mb-4">
+                    <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl flex items-center justify-center">
+                        <BookOpen className="w-6 h-6" />
+                    </div>
+                    <div className="flex gap-2">
+                        <StatusBadge status={category.is_active ? 'active' : 'hidden'} />
+                    </div>
                 </div>
-            </div>
+            )}
 
             <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-1 line-clamp-1">{category.name}</h3>
             {category.description && (
