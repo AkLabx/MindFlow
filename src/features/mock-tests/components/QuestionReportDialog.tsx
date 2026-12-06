@@ -57,7 +57,13 @@ export const QuestionReportDialog: React.FC<QuestionReportDialogProps> = ({
         e.preventDefault();
         if (!question?.id || submitting) return;
 
-        if (selectedReason === 'Other' && customNote.trim().length < 3) {
+        // Sanitize control characters & enforce <=500 char ceiling (#28)
+        const sanitizedNote = customNote
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+            .trim()
+            .slice(0, 500);
+
+        if (selectedReason === 'Other' && sanitizedNote.length < 3) {
             setErrorMessage('Please describe the issue briefly in the note field below.');
             return;
         }
@@ -70,7 +76,7 @@ export const QuestionReportDialog: React.FC<QuestionReportDialogProps> = ({
             const result = await submitQuestionReport({
                 questionId: question.id,
                 reason: selectedReason,
-                customNote: customNote.trim() || null,
+                customNote: sanitizedNote || null,
                 testId: testId ?? null,
                 attemptId: attemptId ?? null,
                 questionNumber,

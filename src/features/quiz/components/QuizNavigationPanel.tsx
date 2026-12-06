@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useId, useMemo } from "react";
-import { X, ChevronDown, CheckCircle, Flag, Star } from "lucide-react";
+import { X, ChevronDown, CheckCircle, Flag, Bookmark } from "lucide-react";
 import { Question, QuizMode } from "../types";
 import { cn } from "../../../utils/cn";
 import { NativeDialog } from "../../../components/ui/NativeDialog";
@@ -407,7 +407,7 @@ export function QuizNavigationPanel({
                             <Flag className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 text-purple-600 fill-purple-100 bg-white dark:bg-gray-800 rounded-full shadow-sm ring-1 ring-white dark:ring-gray-800" />
                           )}
                           {isBookmarked && (
-                            <Star className="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 text-amber-400 fill-amber-400 bg-white dark:bg-gray-800 rounded-full shadow-sm ring-1 ring-white dark:ring-gray-800" />
+                            <Bookmark className="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 text-amber-500 fill-amber-500 bg-white dark:bg-gray-800 rounded-full shadow-sm ring-1 ring-white dark:ring-gray-800" />
                           )}
                         </button>
                       );

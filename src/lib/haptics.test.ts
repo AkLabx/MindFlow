@@ -135,14 +135,14 @@ describe('triggerHaptic', () => {
       expect(mockVibrate).toHaveBeenCalledWith([150, 50, 150]);
     });
 
-    it('should call navigator.vibrate with default 50 for string pattern', async () => {
+    it('should call navigator.vibrate with distinct success pattern for string pattern', async () => {
       await triggerHaptic('success');
-      expect(mockVibrate).toHaveBeenCalledWith(50);
+      expect(mockVibrate).toHaveBeenCalledWith([20, 35, 25]);
     });
 
-    it('should call navigator.vibrate with default 50 for default pattern', async () => {
+    it('should call navigator.vibrate with crisp 15ms light pattern by default', async () => {
       await triggerHaptic();
-      expect(mockVibrate).toHaveBeenCalledWith(50);
+      expect(mockVibrate).toHaveBeenCalledWith(15);
     });
 
     it('should safely do nothing if navigator.vibrate is unsupported', async () => {

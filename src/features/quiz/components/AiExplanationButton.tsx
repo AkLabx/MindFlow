@@ -12,22 +12,23 @@ import { Question } from '../types';
 import { supabase } from '../../../lib/supabase';
 import DOMPurify from 'dompurify';
 
-// Configure DOMPurify to allow KaTeX math classes and markdown elements
+// Configure DOMPurify to allow KaTeX math classes and markdown elements (strictly forbid style attr per #29)
 const purifyConfig = {
     ALLOWED_TAGS: [
         'b', 'i', 'em', 'strong', 'a', 'p', 'ul', 'ol', 'li', 'br', 'span',
         'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'code', 'pre', 'blockquote',
         'math', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mroot' // Basic MathML tags
     ],
-    ALLOWED_ATTR: ['href', 'class', 'target', 'rel', 'style'],
+    ALLOWED_ATTR: ['href', 'class', 'target', 'rel'],
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['on*']
+    FORBID_ATTR: ['on*', 'style']
 };
 
 
 interface AiExplanationButtonProps {
     question: Question;
     selectedAnswer?: string;
+    languageMode?: 'bilingual' | 'en' | 'hi';
     triggerVariant?: 'default' | 'compact-pill';
     triggerLabel?: string;
     triggerClassName?: string;
@@ -81,6 +82,7 @@ const ExplanationSkeleton = () => (
 export const AiExplanationButton: React.FC<AiExplanationButtonProps> = ({
     question,
     selectedAnswer,
+    languageMode = 'en',
     triggerVariant = 'default',
     triggerLabel,
     triggerClassName,
@@ -192,45 +194,13 @@ Fun Fact: ${data.fun_fact}
         setIsOpen(true);
         if (data || isLoading) return; // Concurrency protection
 
-        // Check if the explanation is already cached directly on the question object
-        if ((question as any).ask_ai_explanation) {
-            setIsLoading(true);
-            const cachedData = (question as any).ask_ai_explanation;
-
-            // Add a cinematic delay to simulate AI processing even for cached responses
-            const fakeDelay = 1400 + Math.random() * 900;
-
-            // We still want to allow early cancellation if the user closes the modal
-            abortControllerRef.current = new AbortController();
-            const signal = abortControllerRef.current.signal;
-
-            // Capture the current question ID for strict identity validation
-            const requestQuestionId = question.id;
-
-            try {
-                await new Promise<void>((resolve, reject) => {
-                    const timer = setTimeout(resolve, fakeDelay);
-                    signal.addEventListener('abort', () => {
-                        clearTimeout(timer);
-                        reject(new DOMException('abort', 'AbortError'));
-                    });
-                });
-
-                // Ensure component is still mounted and question identity hasn't changed
-                if (!signal.aborted && requestQuestionId === question.id) {
-                    setData(cachedData);
-                    setExplanationId(question.id);
-                    setHasVoted(false);
-                }
-            } catch (err: any) {
-                if (err.name === 'AbortError') {
-                    console.log('AI Explanation cached delay aborted');
-                }
-            } finally {
-                if (!signal.aborted) {
-                    setIsLoading(false);
-                }
-            }
+        // Instant 0ms display when English explanation is already cached on the question object
+        const resolvedLocale = languageMode === 'hi' || languageMode === 'bilingual' ? languageMode : 'en';
+        if (resolvedLocale === 'en' && (question as any).ask_ai_explanation) {
+            setData((question as any).ask_ai_explanation);
+            setExplanationId(question.id);
+            setHasVoted(false);
+            setIsLoading(false);
             return;
         }
 
@@ -245,16 +215,13 @@ Fun Fact: ${data.fun_fact}
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort('timeout');
             }
-        }, 45000); // 45-second strict timeout for grounding models
+        }, 38000);
 
         try {
-            // Using standard fetch structure wrapper if supabase invoke doesn't support signal cleanly,
-            // but we can just use a Promise wrapper to enforce the abort locally.
             const payload = {
                 questionId: question.id,
-                locale: 'en'
+                locale: resolvedLocale
             };
-            console.log("ASK_AI_PAYLOAD", payload);
 
             const invokePromise = supabase.functions.invoke('ask-ai-tutor', {
                 body: payload
@@ -266,25 +233,36 @@ Fun Fact: ${data.fun_fact}
                 });
             });
 
-            const startTime = performance.now();
             const { data: resultData, error: invokeError } = await Promise.race([invokePromise, abortPromise]) as any;
-            const endTime = performance.now();
-            const requestDuration = (endTime - startTime).toFixed(2);
-
-            console.log(`[AI Tutor] Request took ${requestDuration}ms`);
-            console.log("[AI Tutor] RAW invoke result:", resultData);
-            console.log("[AI Tutor] RAW invoke error:", invokeError);
 
             if (invokeError) {
-                console.error("Function invocation error:", invokeError);
-                throw new Error("network_error");
+                // Extract real server error payload instead of mislabeling HTTP 500/503 as network_error
+                let serverErrCode = '';
+                let serverErrMsg = '';
+                try {
+                    const ctxBody = await invokeError?.context?.json?.();
+                    if (ctxBody && typeof ctxBody === 'object') {
+                        serverErrCode = String(ctxBody.error || '');
+                        serverErrMsg = String(ctxBody.message || '');
+                    }
+                } catch {
+                    // Fallback to generic status inspection
+                }
+                if (serverErrCode === 'quota_exceeded') throw new Error('quota_exceeded');
+                if (serverErrCode === 'kill_switch_active') throw new Error('kill_switch_active');
+                if (serverErrCode === 'provider_rate_limited') throw new Error('provider_rate_limited');
+                if (serverErrCode === 'timeout') throw new Error('timeout');
+                if (serverErrMsg) throw new Error(`server:${serverErrMsg}`);
+                const isTrueOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+                throw new Error(isTrueOffline ? 'network_error' : 'provider_error');
             }
 
             if (resultData?.error) {
-                console.error("Backend returned error:", resultData.error);
                 if (resultData.error === 'quota_exceeded') throw new Error('quota_exceeded');
                 if (resultData.error === 'kill_switch_active') throw new Error('kill_switch_active');
-                throw new Error("provider_error");
+                if (resultData.error === 'provider_rate_limited') throw new Error('provider_rate_limited');
+                if (resultData.message) throw new Error(`server:${resultData.message}`);
+                throw new Error('provider_error');
             }
 
             // Accept both flat JSON and nested .data property for backwards compatibility
@@ -294,56 +272,49 @@ Fun Fact: ${data.fun_fact}
             const isValidResponse = actualData && typeof actualData === 'object' && actualData.correct_answer && actualData.reasoning;
 
             if (isValidResponse) {
-                console.log("[AI Tutor] Response parser succeeded");
-                // Prevent state updates if aborted or closed
                 if (!signal.aborted) {
                     setData(actualData);
+                    setExplanationId(question.id);
                 }
             } else {
-                console.error("[AI Tutor] Response parser failed. Data:", actualData);
-                throw new Error("empty_response");
+                throw new Error('empty_response');
             }
 
         } catch (err: any) {
-            if (err.name === 'AbortError') {
-                if (err.message === 'timeout') {
-                    if (!signal.aborted || signal.reason === 'timeout') setError("The request took too long. Please try again.");
-                } else {
-                    // Modal was closed, silent abort
-                    console.log("AI Explanation request cancelled by user.");
+            if (err.name === 'AbortError' || err.message === 'timeout') {
+                if (err.message === 'timeout' || signal.reason === 'timeout') {
+                    setError('AI Tutor took too long to respond. Please tap Try Again.');
                 }
-            } else {
-                console.error("AI Explanation Error:", err);
-
-                // Only update state if modal is still active
-                if (!signal.aborted) {
-                    // User-Friendly Error Translation Layer
+            } else if (!signal.aborted) {
+                if (typeof err.message === 'string' && err.message.startsWith('server:')) {
+                    setError(err.message.slice(7));
+                } else {
                     switch (err.message) {
                         case 'network_error':
-                            setError("Network issue. Please check your connection.");
+                            setError('You appear to be offline. Check your connection and retry.');
                             break;
                         case 'quota_exceeded':
-                            setError("Daily AI Tutor limit reached. Please try again tomorrow.");
+                            setError('Daily AI Tutor limit reached. Please try again tomorrow.');
+                            break;
+                        case 'provider_rate_limited':
+                            setError('AI models are briefly busy (rate limit). Tap Try Again in a few seconds.');
                             break;
                         case 'kill_switch_active':
-                            setError("The AI Tutor is currently down for maintenance. Please check back later.");
+                            setError('The AI Tutor is currently under maintenance. Please check back later.');
                             break;
                         case 'provider_error':
-                            setError("AI Tutor is currently busy or overloaded. Please try again shortly.");
+                            setError('AI Tutor is temporarily busy. Please tap Try Again.');
                             break;
                         case 'empty_response':
-                            setError("AI Tutor returned an unexpected response format.");
+                            setError('AI Tutor returned an incomplete response. Please retry.');
                             break;
                         default:
-                            setError("Something went wrong loading the explanation.");
+                            setError('Something went wrong loading the explanation.');
                     }
                 }
             }
         } finally {
-            console.log("Entering finally block");
             clearTimeout(timeoutId);
-            console.log("AI request finally block executed. Setting isLoading false.");
-            // Always ensure loading is false when the attempt finishes so it never gets stuck
             setIsLoading(false);
 
             if (abortControllerRef.current?.signal === signal) {

@@ -1,117 +1,212 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
 
-/**
- * Custom hook to generate synthesized sound effects for quiz interactions.
- *
- * Instead of loading external audio files, this hook uses the Web Audio API to
- * generate sounds procedurally (Correct, Wrong, Tick). This reduces network requests
- * and allows for dynamic sound manipulation.
- *
- * @param {boolean} [soundEnabledOverride] - Optional override for sound enabled state.
- * @returns {object} An object containing the play functions:
- * - `playCorrect` {() => void}: Plays a cheerful "ding" sound.
- * - `playWrong` {() => void}: Plays a harsh "buzzer" sound.
- * - `playTick` {() => void}: Plays a sharp "tick" sound (useful for timers).
- */
-export const useQuizSounds = (soundEnabledOverride?: boolean) => {
-  const globalSoundEnabled = useSettingsStore(state => state.isSoundEnabled);
-  const isSoundEnabled = soundEnabledOverride !== undefined ? soundEnabledOverride : globalSoundEnabled;
-  const audioCtxRef = useRef<AudioContext | null>(null);
+let sharedAudioCtx: AudioContext | null = null;
+let unlockListenersAttached = false;
 
-  // Initialize AudioContext lazily to comply with browser autoplay policies
-  const getContext = () => {
-    if (!audioCtxRef.current) {
-      const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
-      if (AudioContext) {
-        audioCtxRef.current = new AudioContext();
-      }
+function getOrCreateSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!sharedAudioCtx) {
+    const AudioCtxCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtxCtor) return null;
+    try {
+      sharedAudioCtx = new AudioCtxCtor();
+    } catch {
+      return null;
     }
-    // Resume context if suspended (common browser policy requirement)
-    if (audioCtxRef.current?.state === 'suspended') {
-      audioCtxRef.current.resume();
-    }
-    return audioCtxRef.current;
+  }
+  return sharedAudioCtx;
+}
+
+function handleFirstGestureUnlock() {
+  const ctx = getOrCreateSharedAudioContext();
+  if (!ctx) return;
+
+  const detach = () => {
+    if (!unlockListenersAttached || typeof window === 'undefined') return;
+    window.removeEventListener('pointerdown', handleFirstGestureUnlock, true);
+    window.removeEventListener('touchstart', handleFirstGestureUnlock, true);
+    window.removeEventListener('keydown', handleFirstGestureUnlock, true);
+    unlockListenersAttached = false;
   };
 
-  /**
-   * Plays the "Correct Answer" sound (Sine wave sweep up).
-   */
+  if (ctx.state === 'suspended') {
+    ctx.resume()
+      .then(() => {
+        if (ctx.state === 'running') detach();
+      })
+      .catch(() => {});
+  } else if (ctx.state === 'running') {
+    detach();
+  }
+}
+
+function attachGlobalAudioUnlock() {
+  if (unlockListenersAttached || typeof window === 'undefined') return;
+  unlockListenersAttached = true;
+  window.addEventListener('pointerdown', handleFirstGestureUnlock, { capture: true, passive: true });
+  window.addEventListener('touchstart', handleFirstGestureUnlock, { capture: true, passive: true });
+  window.addEventListener('keydown', handleFirstGestureUnlock, { capture: true, passive: true });
+}
+
+/** Reset singleton context — intended for unit tests only. */
+export function __resetQuizAudioContextForTests() {
+  sharedAudioCtx = null;
+  if (unlockListenersAttached && typeof window !== 'undefined') {
+    window.removeEventListener('pointerdown', handleFirstGestureUnlock, true);
+    window.removeEventListener('touchstart', handleFirstGestureUnlock, true);
+    window.removeEventListener('keydown', handleFirstGestureUnlock, true);
+  }
+  unlockListenersAttached = false;
+}
+
+function scheduleWithUnlockedContext(renderSound: (ctx: AudioContext) => void) {
+  const ctx = getOrCreateSharedAudioContext();
+  if (!ctx) return;
+
+  const invokeSafely = () => {
+    try {
+      renderSound(ctx);
+    } catch {
+      // Ignore Web Audio scheduling errors on unsupported/mock runtimes
+    }
+  };
+
+  if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+    Promise.resolve(ctx.resume())
+      .then(() => {
+        invokeSafely();
+      })
+      .catch(() => {});
+  } else {
+    invokeSafely();
+  }
+}
+
+/**
+ * Synthesized sound-effects hook for all MindFlow quiz and mock exam interfaces.
+ * Uses a shared singleton AudioContext unlocked on first user gesture and awaits
+ * AudioContext.resume() before scheduling oscillators so tones play reliably on
+ * Android WebView and desktop browsers.
+ */
+export const useQuizSounds = (soundEnabledOverride?: boolean) => {
+  const globalSoundEnabled = useSettingsStore((state) => state.isSoundEnabled);
+  const isSoundEnabled = soundEnabledOverride !== undefined ? soundEnabledOverride : globalSoundEnabled;
+
+  useEffect(() => {
+    attachGlobalAudioUnlock();
+  }, []);
+
+  /** Soft tactile click for option selection, palette jumps, and bookmarking. */
+  const playTap = useCallback(() => {
+    if (!isSoundEnabled) return;
+    scheduleWithUnlockedContext((ctx) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.045);
+
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    });
+  }, [isSoundEnabled]);
+
+  /** Cheerful 2-note ascending chime for correct answers. */
   const playCorrect = useCallback(() => {
     if (!isSoundEnabled) return;
-    const ctx = getContext();
-    if (!ctx) return;
-    
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    scheduleWithUnlockedContext((ctx) => {
+      const now = ctx.currentTime;
 
-    osc.type = 'sine';
-    // Start at 800Hz, ramp up to 1200Hz for a "cheerful" lift
-    osc.frequency.setValueAtTime(800, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(1200, ctx.currentTime + 0.1);
+      const playNote = (freq: number, startOffset: number, duration: number, peakGain: number) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        gain.gain.setValueAtTime(peakGain, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + duration + 0.01);
+      };
 
-    // Fade out smoothly
-    gain.gain.setValueAtTime(0.1, ctx.currentTime); // Moderate volume
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
+      playNote(587.33, 0, 0.14, 0.24); // D5
+      playNote(880.0, 0.08, 0.22, 0.28); // A5
+    });
   }, [isSoundEnabled]);
 
-  /**
-   * Plays the "Wrong Answer" sound (Sawtooth wave sweep down).
-   */
+  /** Distinct low double-buzz for wrong answers. */
   const playWrong = useCallback(() => {
     if (!isSoundEnabled) return;
-    const ctx = getContext();
-    if (!ctx) return;
+    scheduleWithUnlockedContext((ctx) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(185, now);
+      osc.frequency.linearRampToValueAtTime(125, now + 0.26);
 
-    osc.type = 'sawtooth'; // Harsh sound
-    // Start low (150Hz) and drop to 50Hz (sad trombone effect)
-    osc.frequency.setValueAtTime(150, ctx.currentTime);
-    osc.frequency.linearRampToValueAtTime(50, ctx.currentTime + 0.3);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
 
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.29);
+    });
   }, [isSoundEnabled]);
 
-  /**
-   * Plays the "Tick" sound (Square wave chirp).
-   */
+  /** Crisp timer tick for countdown warnings. */
   const playTick = useCallback(() => {
     if (!isSoundEnabled) return;
-    const ctx = getContext();
-    if (!ctx) return;
+    scheduleWithUnlockedContext((ctx) => {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, now);
 
-    // Square wave gives a crisp "digital" click
-    osc.type = 'square'; 
-    
-    // High pitch (1000Hz) for a sharp click
-    osc.frequency.setValueAtTime(1000, ctx.currentTime);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
 
-    // Very short duration (0.05s)
-    gain.gain.setValueAtTime(0.05, ctx.currentTime); // Quiet tick
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start();
-    osc.stop(ctx.currentTime + 0.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.05);
+    });
   }, [isSoundEnabled]);
 
-  return { playCorrect, playWrong, playTick };
+  /** Celebratory 3-note triad on quiz / mock test submission. */
+  const playSubmit = useCallback(() => {
+    if (!isSoundEnabled) return;
+    scheduleWithUnlockedContext((ctx) => {
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.07;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.22, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.25);
+      });
+    });
+  }, [isSoundEnabled]);
+
+  return { playTap, playCorrect, playWrong, playTick, playSubmit };
 };

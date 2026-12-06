@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 
+export type PreferredLanguageMode = 'en' | 'hi' | 'bilingual';
+
 export interface SettingsState {
   isDarkMode: boolean;
   toggleDarkMode: (event?: React.MouseEvent | React.TouchEvent | Event | any) => void;
@@ -10,6 +12,12 @@ export interface SettingsState {
   toggleHaptics: () => void;
   areBgAnimationsEnabled: boolean;
   toggleBgAnimations: () => void;
+  learningZoomLevel: number;
+  setLearningZoomLevel: (level: number) => void;
+  cbtZoomScale: number;
+  setCbtZoomScale: (scale: number) => void;
+  preferredLanguageMode: PreferredLanguageMode;
+  setPreferredLanguageMode: (mode: PreferredLanguageMode) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -20,6 +28,9 @@ export const useSettingsStore = create<SettingsState>()(
       isSoundEnabled: true,
       isHapticEnabled: true,
       areBgAnimationsEnabled: false,
+      learningZoomLevel: 0.8,
+      cbtZoomScale: 1,
+      preferredLanguageMode: 'bilingual',
 
       toggleDarkMode: (event?: any) => {
         const { isDarkMode } = get();
@@ -102,6 +113,20 @@ export const useSettingsStore = create<SettingsState>()(
         }
         set({ areBgAnimationsEnabled: willBeEnabled });
       },
+
+      setLearningZoomLevel: (level: number) => {
+        const clamped = Math.max(0.7, Math.min(1.6, Number(level.toFixed(2))));
+        set({ learningZoomLevel: clamped });
+      },
+
+      setCbtZoomScale: (scale: number) => {
+        const clamped = Math.max(0.85, Math.min(1.4, Number(scale.toFixed(2))));
+        set({ cbtZoomScale: clamped });
+      },
+
+      setPreferredLanguageMode: (mode: PreferredLanguageMode) => {
+        set({ preferredLanguageMode: mode });
+      },
     }),
     {
       name: 'mindflow-settings', // Unique name for localStorage
@@ -119,7 +144,7 @@ export const useSettingsStore = create<SettingsState>()(
         }
       },
       // Migrate old localStorage keys to Zustand persist state if they exist
-      version: 2,
+      version: 3,
       migrate: (persistedState: any, version: number) => {
         if (version === 0) {
           // If no Zustand state exists, try to pull from old keys
@@ -132,14 +157,27 @@ export const useSettingsStore = create<SettingsState>()(
             isDarkMode: oldDarkMode ? JSON.parse(oldDarkMode) : false,
             isSoundEnabled: oldSound ? JSON.parse(oldSound) : true,
             isHapticEnabled: oldHaptics ? JSON.parse(oldHaptics) : true,
-            areBgAnimationsEnabled: oldAnimations ? JSON.parse(oldAnimations) : true,
+            areBgAnimationsEnabled: oldAnimations ? JSON.parse(oldAnimations) : false,
+            learningZoomLevel: 0.8,
+            cbtZoomScale: 1,
+            preferredLanguageMode: 'bilingual',
           } as SettingsState;
         }
-        // Version 2 migration forces areBgAnimationsEnabled to false to save resources
         if (version === 1) {
           return {
             ...persistedState,
-            areBgAnimationsEnabled: false
+            areBgAnimationsEnabled: false,
+            learningZoomLevel: 0.8,
+            cbtZoomScale: 1,
+            preferredLanguageMode: 'bilingual',
+          };
+        }
+        if (version === 2) {
+          return {
+            learningZoomLevel: 0.8,
+            cbtZoomScale: 1,
+            preferredLanguageMode: 'bilingual',
+            ...persistedState,
           };
         }
         return persistedState;

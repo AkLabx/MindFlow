@@ -1,312 +1,242 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  chunkTtsText,
+  prepareQuestionTextForTts,
+  type TtsLangCode,
+} from '../utils/ttsTextSanitizer';
 
-/**
- * Hook return interface.
- */
+export interface SpeakOptions {
+  /** Target BCP-47 speech language. Auto-detected from Devanagari script if omitted. */
+  lang?: TtsLangCode;
+  /** Speech rate (default 0.96 for clear exam question reading). */
+  rate?: number;
+  /** Skip sanitizer if caller already sanitized text. */
+  alreadySanitized?: boolean;
+}
+
 interface UseTextToSpeechReturn {
-  /** Function to trigger text-to-speech. */
-  speak: (text: string) => Promise<void>;
-  /** Function to stop playback immediately. */
+  /** Trigger native text-to-speech playback with automatic sanitization & chunking. */
+  speak: (text: string, options?: SpeakOptions) => Promise<void>;
+  /** Stop playback immediately and invalidate any queued chunks. */
   stop: () => void;
-  /** Whether audio is currently playing. */
+  /** Whether speech is currently playing. */
   isPlaying: boolean;
-  /** Whether the audio is being fetched/generated. */
+  /** Whether voices are briefly initializing before playback starts. */
   isLoading: boolean;
-  /** Error message if generation fails. */
+  /** Error message if speech synthesis is unavailable or fails. */
   error: string | null;
 }
 
-/**
- * Adds a standard WAV header to raw PCM audio data.
- */
-function addWavHeader(pcmData: Uint8Array, sampleRate: number = 24000, numChannels: number = 1): ArrayBuffer {
-  const header = new ArrayBuffer(44);
-  const view = new DataView(header);
-  const dataLen = pcmData.length;
+const DEVANAGARI_RE = /[\u0900-\u097F]/;
 
-  writeString(view, 0, 'RIFF');
-  view.setUint32(4, 36 + dataLen, true);
-  writeString(view, 8, 'WAVE');
-
-  writeString(view, 12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * 2, true);
-  view.setUint16(32, numChannels * 2, true);
-  view.setUint16(34, 16, true);
-
-  writeString(view, 36, 'data');
-  view.setUint32(40, dataLen, true);
-
-  const wavFile = new Uint8Array(header.byteLength + pcmData.byteLength);
-  wavFile.set(new Uint8Array(header), 0);
-  wavFile.set(pcmData, header.byteLength);
-
-  return wavFile.buffer;
+function detectSpeechLang(text: string): TtsLangCode {
+  return DEVANAGARI_RE.test(text) ? 'hi-IN' : 'en-IN';
 }
 
-function writeString(view: DataView, offset: number, string: string) {
-  for (let i = 0; i < string.length; i++) {
-    view.setUint8(offset + i, string.charCodeAt(i));
-  }
-}
+function waitForVoices(synth: SpeechSynthesis, timeoutMs = 350): Promise<SpeechSynthesisVoice[]> {
+  const existing = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+  if (existing.length > 0) return Promise.resolve(existing);
 
-// Module-level cache to store generated audio URLs mapped to text content
-const audioCache = new Map<string, string>();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (typeof synth.removeEventListener === 'function') {
+        synth.removeEventListener('voiceschanged', handleVoicesChanged);
+      }
+      resolve(typeof synth.getVoices === 'function' ? synth.getVoices() : []);
+    };
 
-// Quota tracking
-const GEMINI_RPM_LIMIT = 2; // Stop at 2 to be safe (Limit is 3)
-const GEMINI_RPD_LIMIT = 9; // Stop at 9 to be safe (Limit is 10)
-const QUOTA_STORAGE_KEY = 'mindflow_tts_quota';
+    const handleVoicesChanged = () => finish();
+    const timer = setTimeout(finish, timeoutMs);
 
-interface QuotaState {
-  date: string; // YYYY-MM-DD
-  dailyCount: number;
-  minuteTimestamp: number;
-  minuteCount: number;
-}
-
-function getQuotaState(): QuotaState {
-  try {
-    const saved = localStorage.getItem(QUOTA_STORAGE_KEY);
-    if (saved) {
-      return JSON.parse(saved);
+    if (typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', handleVoicesChanged);
+    } else {
+      // Fallback for minimal environments without EventTarget on speechSynthesis
+      const prevHandler = synth.onvoiceschanged;
+      synth.onvoiceschanged = (ev) => {
+        if (typeof prevHandler === 'function') {
+          prevHandler.call(synth, ev);
+        }
+        finish();
+      };
     }
-  } catch (e) {
-    console.error("Failed to parse quota state", e);
-  }
-  return { date: '', dailyCount: 0, minuteTimestamp: 0, minuteCount: 0 };
+  });
 }
 
-function saveQuotaState(state: QuotaState) {
-  try {
-    localStorage.setItem(QUOTA_STORAGE_KEY, JSON.stringify(state));
-  } catch (e) {
-    console.error("Failed to save quota state", e);
+function selectVoiceForLang(
+  voices: SpeechSynthesisVoice[],
+  lang: TtsLangCode
+): SpeechSynthesisVoice | null {
+  if (!voices || voices.length === 0) return null;
+  const normalizedLang = lang.toLowerCase();
+
+  if (normalizedLang.startsWith('hi')) {
+    // Strictly select a Hindi voice (NEVER fall back to en-IN just because it contains 'IN')
+    return (
+      voices.find((v) => v.lang.toLowerCase() === 'hi-in') ??
+      voices.find((v) => v.lang.toLowerCase().startsWith('hi')) ??
+      null
+    );
   }
+
+  return (
+    voices.find((v) => v.lang.toLowerCase() === 'en-in') ??
+    voices.find((v) => v.lang.toLowerCase().startsWith('en-')) ??
+    voices.find((v) => v.lang.toLowerCase() === 'en') ??
+    null
+  );
 }
-
-function checkAndIncrementQuota(): boolean {
-  const state = getQuotaState();
-  const now = new Date();
-  const currentDateString = now.toISOString().split('T')[0];
-  const currentTime = now.getTime();
-
-  // Reset daily count if it's a new day
-  if (state.date !== currentDateString) {
-    state.date = currentDateString;
-    state.dailyCount = 0;
-    state.minuteCount = 0;
-    state.minuteTimestamp = currentTime;
-  }
-
-  // Reset minute count if a minute has passed
-  if (currentTime - state.minuteTimestamp >= 60000) {
-    state.minuteCount = 0;
-    state.minuteTimestamp = currentTime;
-  }
-
-  // Check limits
-  if (state.dailyCount >= GEMINI_RPD_LIMIT || state.minuteCount >= GEMINI_RPM_LIMIT) {
-    return false; // Limit reached, do not increment, should fallback
-  }
-
-  // Increment
-  state.dailyCount++;
-  state.minuteCount++;
-  saveQuotaState(state);
-  return true;
-}
-
 
 /**
- * Custom hook for Text-to-Speech using Google's Gemini Native Audio API
- * with in-memory caching and smart fallback to Native Browser TTS.
+ * Reliable, zero-secret Native Text-to-Speech hook using `window.speechSynthesis`.
+ * Sanitizes HTML/Markdown/LaTeX, picks strict language-matched voices (`hi-IN` vs `en-IN`),
+ * and chunks long exam stems at sentence boundaries so Chrome/Android WebView never truncates playback.
  */
 export function useTextToSpeech(): UseTextToSpeechReturn {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-      if (window.speechSynthesis) { window.speechSynthesis.cancel(); }
-    };
-  }, []);
+  const playbackSeqRef = useRef(0);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   const stop = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+    playbackSeqRef.current += 1;
+    activeUtteranceRef.current = null;
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cancel errors on unsupported WebView implementations
+      }
     }
-    if (window.speechSynthesis) { window.speechSynthesis.cancel(); }
+    setIsLoading(false);
     setIsPlaying(false);
   }, []);
 
-  const playNativeTTS = useCallback((text: string) => {
-    return new Promise<void>((resolve, reject) => {
-      try {
-        console.log("Using Native Browser TTS fallback");
-        const utterance = new SpeechSynthesisUtterance(text);
-
-        // Try to find a Hindi voice if possible
-        const voices = window.speechSynthesis.getVoices();
-        const hindiVoice = voices.find(v => v.lang.includes('hi') || v.lang.includes('IN'));
-        if (hindiVoice) {
-          utterance.voice = hindiVoice;
+  useEffect(() => {
+    return () => {
+      playbackSeqRef.current += 1;
+      activeUtteranceRef.current = null;
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore unmount cancel error
         }
-
-        utterance.onstart = () => setIsPlaying(true);
-        utterance.onend = () => {
-          setIsPlaying(false);
-          resolve();
-        };
-        utterance.onerror = (e) => {
-          console.error("Native TTS Error:", e);
-          setIsPlaying(false);
-          setError("Native TTS playback failed");
-          reject(new Error("Native TTS playback failed"));
-        };
-
-        window.speechSynthesis.speak(utterance);
-      } catch (err: any) {
-        console.error("Failed to initialize Native TTS", err);
-        setError("Failed to initialize Native TTS");
-        setIsPlaying(false);
-        reject(err);
       }
-    });
+    };
   }, []);
 
-  const speak = useCallback(async (text: string) => {
-    stop();
-    setIsLoading(true);
+  const speak = useCallback(async (rawText: string, options?: SpeakOptions) => {
+    const seq = ++playbackSeqRef.current;
     setError(null);
 
+    if (
+      typeof window === 'undefined' ||
+      !window.speechSynthesis ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      setIsPlaying(false);
+      setIsLoading(false);
+      setError('Read-aloud is not supported on this device browser.');
+      return;
+    }
+
+    const lang: TtsLangCode = options?.lang ?? detectSpeechLang(rawText);
+    const cleanedText = options?.alreadySanitized
+      ? rawText.trim()
+      : prepareQuestionTextForTts(rawText, lang);
+
+    if (!cleanedText) {
+      setIsPlaying(false);
+      setIsLoading(false);
+      return;
+    }
+
+    const synth = window.speechSynthesis;
     try {
-      // 1. Check Cache
-      if (audioCache.has(text)) {
-        console.log('Playing TTS from cache');
-        const cachedUrl = audioCache.get(text)!;
-        const audio = new Audio(cachedUrl);
-        audioRef.current = audio;
+      synth.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
 
-        audio.onended = () => setIsPlaying(false);
-        audio.onerror = (e) => {
-          console.error('Cached Audio Playback Error', e);
-          setError('Failed to play cached audio');
-          setIsPlaying(false);
-        };
+    setIsLoading(true);
+    const voices = await waitForVoices(synth);
+    if (playbackSeqRef.current !== seq) {
+      setIsLoading(false);
+      return;
+    }
 
-        setIsLoading(false);
-        await audio.play();
-        setIsPlaying(true);
-        return;
-      }
+    const matchedVoice = selectVoiceForLang(voices, lang);
+    const chunks = chunkTtsText(cleanedText, 180);
+    const rate = options?.rate ?? 0.96;
 
-      // 2. Check Quota
-      const canUseGemini = checkAndIncrementQuota();
-      if (!canUseGemini) {
-        console.log('Gemini TTS Quota Limit Reached. Falling back to native TTS.');
-        setIsLoading(false);
-        await playNativeTTS(text);
-        return;
-      }
+    setIsLoading(false);
+    setIsPlaying(true);
 
-      // 3. Fetch from Gemini
-      const apiKey = process.env.GOOGLE_AI_KEY;
-      if (!apiKey) {
-        console.warn("GOOGLE_AI_KEY is missing. Falling back to native TTS.");
-        setIsLoading(false);
-        await playNativeTTS(text);
-        return;
-      }
+    try {
+      for (const chunk of chunks) {
+        if (playbackSeqRef.current !== seq) break;
 
-      console.log('Requesting Gemini Native Audio (Direct) for:', text.substring(0, 20) + '...');
-      const model = "gemini-2.5-flash-preview-tts";
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-      const payload = {
-        contents: [{ parts: [{ text: text }] }],
-        generationConfig: {
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: "Algenib" }
-            }
+        await new Promise<void>((resolve, reject) => {
+          const utterance = new SpeechSynthesisUtterance(chunk);
+          utterance.lang = lang;
+          utterance.rate = rate;
+          if (matchedVoice) {
+            utterance.voice = matchedVoice;
           }
-        }
-      };
 
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+          activeUtteranceRef.current = utterance;
 
-      if (!response.ok) {
-        throw new Error(`Audio service error (${response.status})`);
+          utterance.onstart = () => {
+            if (playbackSeqRef.current === seq) {
+              setIsPlaying(true);
+            }
+          };
+
+          utterance.onend = () => {
+            if (activeUtteranceRef.current === utterance) {
+              activeUtteranceRef.current = null;
+            }
+            resolve();
+          };
+
+          utterance.onerror = (event: SpeechSynthesisErrorEvent | any) => {
+            if (activeUtteranceRef.current === utterance) {
+              activeUtteranceRef.current = null;
+            }
+            const errType = String(event?.error ?? '').toLowerCase();
+            // 'interrupted' and 'canceled' happen normally when user stops or switches questions
+            if (
+              playbackSeqRef.current !== seq ||
+              errType === 'interrupted' ||
+              errType === 'canceled'
+            ) {
+              resolve();
+              return;
+            }
+            reject(new Error(errType ? `TTS error: ${errType}` : 'Unable to read question aloud.'));
+          };
+
+          synth.speak(utterance);
+        });
       }
-
-      const data = await response.json();
-      const part = data.candidates?.[0]?.content?.parts?.[0];
-
-      if (!part || !part.inlineData) {
-        throw new Error("No audio data received.");
-      }
-
-      const audioBase64 = part.inlineData.data;
-      const binaryString = atob(audioBase64);
-      const len = binaryString.length;
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      const wavBuffer = addWavHeader(bytes, 24000, 1);
-      const audioBlob = new Blob([wavBuffer], { type: 'audio/wav' });
-      const audioUrl = URL.createObjectURL(audioBlob);
-
-      // Store in cache
-      audioCache.set(text, audioUrl);
-
-      const audio = new Audio(audioUrl);
-      audioRef.current = audio;
-
-      audio.onended = () => setIsPlaying(false);
-      audio.onerror = (e) => {
-        console.error('Audio Playback Error', e);
-        setError('Failed to play audio');
-        setIsPlaying(false);
-      };
-
-      setIsLoading(false);
-      await audio.play();
-      setIsPlaying(true);
-
     } catch (err: any) {
-      console.error('Gemini TTS Error, falling back to Native:', err);
-      // Fallback on error
-      setIsLoading(false);
-      try {
-        await playNativeTTS(text);
-      } catch (fallbackErr) {
-        setError(err.message || 'An unexpected error occurred during TTS');
+      if (playbackSeqRef.current === seq) {
+        setError(err?.message || 'Unable to read question aloud.');
       }
     } finally {
-      // Ensure loading state is false if an unhandled exception occurred somehow
-      if (isLoading) {
+      if (playbackSeqRef.current === seq) {
+        setIsPlaying(false);
         setIsLoading(false);
       }
     }
-  }, [stop, playNativeTTS, isLoading]);
+  }, []);
 
   return { speak, stop, isPlaying, isLoading, error };
 }

@@ -113,6 +113,34 @@ export const isSscCglContext = (test: any): boolean => {
     return /\bssc\b[\s_-]*cgl\b/.test(haystack) || haystack.includes('ssc cgl');
 };
 
+/**
+ * Returns true ONLY for pen-and-paper state PCS exams (BPSC / UPPSC) where
+ * students physically cross out eliminated options on question booklets.
+ * Strictly returns false for SSC CGL CBT and other pure-CBT exams.
+ */
+export const isPenPaperExamContext = (context: any): boolean => {
+    if (!context || typeof context !== 'object') return false;
+    if (isSscCglContext(context)) return false;
+
+    const seriesObj = context.mock_series ?? context.test_series ?? {};
+    const catObj = seriesObj.mock_categories ?? seriesObj.exam_categories ?? {};
+    const haystack = [
+        context.name,
+        context.quizName,
+        context.examName,
+        context.series_name,
+        context.category_name,
+        seriesObj.name,
+        seriesObj.slug,
+        catObj.name,
+    ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+    return /\bbpsc\b|\bup\s*psc\b|\buppcs\b|\bup\s*pcs\b/.test(haystack);
+};
+
 export const getPreferredSscCglSkin = (): SscCglCbtSkin => {
     try {
         if (typeof window !== 'undefined' && window.localStorage) {

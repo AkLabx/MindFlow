@@ -5,16 +5,19 @@
 ---
 
 ## 1. Current Verified Baseline
-- **Version:** `v1.0.386.1` (`package.json` = `"1.0.386.1"`)
-- **Latest Shipped Step:** Gen 2 Bridge Step `6A` — Quiz/Mock UX, Durable Instant Pause, Minimal `TestsListPage`, Fullscreen Non-URL Onboarding, Learning Mode Language Toggle & Admin Local Question Sort ([`docs/versions/v1.0.386.1.md`](../versions/v1.0.386.1.md))
+- **Version:** `v1.0.386.2` (`package.json` = `"1.0.386.2"`)
+- **Latest Shipped Step:** Gen 2 Bridge Step `6B` — Quiz Mobile Single-Row Toolbar, `Bookmark` Save Icon, Unified Audio/Haptics + Android `VIBRATE`, Clean Multi-Lang Native TTS, Live `ask-ai-tutor` Free-Plan Model Routing & Cooldown, `<TestTitlePopover />`, Admin-Only `#v1_id` + Reusable `<QuestionReportDialog />`, Dual-Mode Explanation Scroll & BPSC/UPPSC-Only Option Strike-Through ([`docs/versions/v1.0.386.2.md`](../versions/v1.0.386.2.md))
 - **Active Branch / Slot:** Merged to `main` via PR; Slot 1 (`D:\MindFlow-main`) synced to `origin/main` (Dev Port `3000`).
-- **Verification Proof (`v1.0.386.1`):**
+- **Verification Proof (`v1.0.386.2`):**
   - `npx.cmd tsc --noEmit`: **0 errors**
-  - `npx.cmd vitest --run --pool=forks --maxWorkers=1`: **73/73 files, 502/502 tests passed**
-  - `npx.cmd vite build`: **0 errors** (`5,577` modules, PWA precache `207` entries / `5145.83 KiB`, `SW_CLOSURE_BROKEN_EDGES=0`, `vendor-markdown` `429.14 kB` clean)
-  - `npx.cmd playwright test --workers=1`: **3/3 passed** (`0` console/page errors, `0px` overflow)
-  - Chrome DevTools MCP (`http://localhost:3000/`, Desktop `1280x800` & Mobile `390x844` Light/Dark): **0 console errors**, **0px overflow**, `0.8rem` (`12.8px`) Learning font, `Tests in this Series (0/1)` minimal layout, Admin Sort dialog, and instant durable pause verified live.
-- **Database State:** `0` SQL changes in `v1.0.386.1`; all prior migrations including `20261126220000` live on Supabase `GK LLM` (`sjcfagpjstbfxuiwhlps`).
+  - `npm.cmd run test`: **74/74 files, 511/511 tests passed** (incl. 8 new `v10386_2` tests, 3 rewritten `useTextToSpeech` Native TTS tests, 16 `haptics` tests)
+  - `npx.cmd vite build`: **0 errors** (`213` PWA precache entries / `5174.47 KiB`, `Precached JS: 199`, `Broken closure edges: 0`)
+  - `npx.cmd playwright test --workers=1`: **3/3 passed**
+  - Chrome DevTools MCP (`http://localhost:3000/`, Desktop `1280x800` & Mobile Light/Dark): **0 console errors**, **0px overflow**
+- **Database & Edge Function State (`GK LLM` / `sjcfagpjstbfxuiwhlps`):**
+  - Live migration `20261206234500_v1_0_386_2_ai_tutor_routing_cooldown.sql` applied (`gemini-4-hydrogen` seeded across 4 keys in `ai_model_runtime`, `get_execution_plan` & `report_execution_result` updated with `19`-RPD soft cap & instant `>=900s` `429` cooldown on 20-RPD models, `ai_task_config` `ask_ai_tutor` chain set to `["gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-4-hydrogen","gemini-3.8-flash","gemma-4-31b-it","gemma-4-26b-a4b-it"]`).
+  - Live Edge Function `ask-ai-tutor` **v86** deployed (`ACTIVE`, `verify_jwt: false`).
+  - Supabase Security Advisor: `0` new findings on modified RPCs/tables.
 - **Pre-Existing Uncommitted User Files (DO NOT STAGE OR REVERT):**
   - `docs/prompts/mock_series_cover_template.md`
   - `.agents/skills/question-image-ritual/`
@@ -29,35 +32,38 @@
 
 ---
 
-## 3. Critical Do-Not-Break Invariants Added in `v1.0.386.1` (`DEC-0064`)
-1. **Durable Instant Pause (4 Rules):**
-   - Never `await` Supabase network calls before closing/navigating on Pause (`pauseQuizLocalDurable` / `savePreparedMockAttemptProgress(..., { syncRemote: true, backgroundRemoteSync: true })`) — await ONLY fast local durability (`localStorage` + `MindFlowDB` IndexedDB).
-   - Always optimistically patch Dashboard/Library React Query caches before exiting and preserve `localUpdatedAt > remoteUpdatedAt` freshness guards in `DashboardPage.tsx` and `SavedQuizzesList.tsx`.
-   - Never ignore background pause sync failures with `.catch(() => {})` — enqueue `'quiz_progress_saved'` / `'mock_test_attempt_progress'` into `useSyncStore` / `syncService` for automatic reconnect retry (respecting `DEC-0023` `.eq('status', 'in_progress')`).
-   - Never block Android HW back in `useHardwareBackButton.ts` on `quizStore.syncStatus === 'syncing'`.
-2. **Fullscreen Non-URL Onboarding (`MockOnboardingOverlay.tsx`):**
-   - Onboarding lives exclusively inside `<NativeDialog variant="fullscreen">` triggered only on fresh mock starts (`startFresh: true` or no active local attempt & not `instant_only`); never revive URL-bound Step 1/Step 2 onboarding or auto-opening SSC popups on `TestDetailPage.tsx`.
-   - Always navigate with `{ replace: true, state: { returnTo } }` on Cancel, Pause, and Submit so Back never reopens onboarding.
-3. **Minimal `TestsListPage.tsx`:** Start directly with `Tests in this Series (completed/total)` without top `<Breadcrumbs />` or duplicated intro stats; keep consolidated `Your Progress` + Series Info/Unlock at the bottom.
-4. **Learning Mode Defaults & Loop Guard:** Default `zoomLevel = 0.8` (`rem`), interactive `EN | हिन्दी | EN+हिं` toggle wired through `QuizQuestionDisplay`/`QuizOption`/`QuizExplanation`/`SolutionAskAiCard`, and ref-stabilized `onSaveTimer` cleanup in `LearningSession.tsx` + `useCallback` in `PreparedMockExamPage.tsx`.
-5. **Admin-Only Local Question Sorting:** `AdminQuestionSortControl.tsx` must remain strictly gated on `useAuth().isAdmin`, never mutate Supabase DB, preserve active Admin sort across background question refreshes, and chunk placeholder hydration by `100` UUIDs for `>50`-Q custom quizzes.
+## 3. Critical Do-Not-Break Invariants Added in `v1.0.386.2` (`DEC-0065`)
+1. **Single-Row Compact Mobile Learning Toolbar (`LearningSession.tsx`):**
+   - Keep the secondary utility toolbar single-row using the compact cycling language button (`data-testid="learning-lang-cycle-btn"`) + `<Bookmark />` icon (`data-testid="learning-bookmark-btn"`, replacing `<Star />`) with `>=44px` touch targets so Fullscreen & Save never clip on `360–390px` phones.
+2. **Unified Audio & Haptics SSOT:**
+   - Keep `<uses-permission android:name="android.permission.VIBRATE" />` in `android/app/src/main/AndroidManifest.xml`.
+   - `useSettingsStore` (`version: 3`, also persisting `learningZoomLevel`, `cbtZoomScale`, `preferredLanguageMode`) is the SSOT for Sound & Haptics (mirrored by `useQuizSettingsStore`). Never call Zustand setters inside React `setState(prev => ...)` updaters.
+   - `triggerHaptic()` is guarded centrally on `useSettingsStore.getState().isHapticEnabled` and uses `Haptics.vibrate({ duration })` on Android; `useQuizSounds()` uses a shared first-gesture-unlocked singleton `AudioContext` awaiting `resume()`.
+3. **Zero-Secret Sanitized Multi-Language Native TTS:**
+   - Never revive direct client `process.env.GOOGLE_AI_KEY` calls in `useTextToSpeech.ts`. Always sanitize via `prepareQuestionTextForTts()` + chunk `<=180` chars (`chunkTtsText`), strictly select `hi-*` for `hi-IN` (never `en-IN`), and keep the `>=44x44px` Speaker button visible in all 3 language modes (`EN`, `हिन्दी`, `EN+हिं`).
+4. **`ask-ai-tutor` Free-Plan Routing & Client Safety:**
+   - Keep 500-RPD Lite models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) ahead of 20-RPD models (`gemini-4-hydrogen`, `gemini-3.8-flash`) in `ai_task_config`, keep instant `429` cooldown in `report_execution_result`, keep 0ms cached opens and style-stripped `DOMPurify` in `AiExplanationButton.tsx` (zero `console.log` payload leaks).
+5. **Test Title Popover, Admin-Only `#v1_id`, Report Dialog, Dual-Mode Explanation & Pen-Paper Strike-Through:**
+   - Lazy-mount `<TestTitlePopover />` panel DOM only while open so closed popovers never duplicate heading text.
+   - Gate `#v1_id` strictly behind `isAdmin` (`QuizQuestionDisplay.tsx`, `QuizQuestionHeader.tsx`); preserve `<QuestionReportDialog />` (`<AlertTriangle />`) across Learning & all 3 CBT shells.
+   - Preserve `autoScrollToExplanation` dual-mode toggle in `QuizSettingsModal` (smooth auto-scroll ON vs 1-tap floating `See Explanation ↓` pill OFF).
+   - Restrict Option Strike-Through strictly to `isPenPaperExamContext()` (**BPSC / UPPSC ONLY** — NEVER SSC CGL CBT).
 
 ---
 
-## 4. Next Session Execution Brief (`v1.0.386.2` Bridge Release)
-- **Active Track:** User paused Gen 2 Step 7 (`v1.0.387`) to ship targeted bridge improvements (`v1.0.386.1`–`v1.0.386.9`).
-- **Next Target:** `v1.0.386.2` (awaiting user's next concern/brief in the `v1.0.386.2`–`v1.0.386.9` series, or resume Step 7 `v1.0.387` Admin Enrollment Audit & Payment Recovery once the user signals ready).
-- **Pre-Task Ritual:**
-  1. Read `CURRENT_HANDOVER.md`, `docs/DECISIONS_MASTER.md`, and `docs/blueprint/v2.0_blueprint.md`.
-  2. Branch cleanly from `origin/main` (`feat/v1.0.386.2-<task-slug>`).
-  3. Confirm Circuit Breakers before touching `>10` files, adding deps, or altering DB/auth.
-  4. Verify `tsc --noEmit`, full Vitest (`--pool=forks --maxWorkers=1`), `vite build` + SW closure audit, Playwright E2E, and Chrome DevTools MCP before executing the 7-step closeout ritual.
+## 4. Next Session Execution Brief (`v1.0.386.3` Bridge Release)
+- **Active Track:** Gen 2 Step 7 (`v1.0.387`) remains parked while shipping targeted `v1.0.386.x` bridge upgrades.
+- **Parked Elevation Backlog (`v1.0.386.3`–`v1.0.386.4`, 18 remaining items from the 30-item test/solution polish list):**
+  - *UI/UX:* Horizontal swipe Prev/Next on Learning & CBT (axis-locked), Desktop keyboard shortcuts (`1–4`, `N`, `P`, `M`, `C`), Test Series search + status filter (`All | Unattempted | In Progress | Completed`), Solution/Question diagram pinch-to-zoom lightbox, Bookmarked-only quick drill, Timer warning subtle banner (last 5m / 1m), Solution page jump-to-next-incorrect pill, Question palette compact legend drawer polish.
+  - *Performance:* Preload `n+1` question diagram image (`new Image()`), memoized palette tiles & section tabs, IndexedDB write batching for rapid palette jumps, virtualized large `150+` question list cards.
+  - *Security/Privacy:* Screen-capture privacy toggle hint on paid courses, strict CSP check on external diagrams, rate-limit cooldown feedback on rapid report/AI taps.
+- **Or:** User's next custom `v1.0.386.3` concern, or resume Step 7 `v1.0.387`.
 
 ---
 
-## 5. Starter Prompt for Next Chat (`v1.0.386.2`)
+## 5. Starter Prompt for Next Chat (`v1.0.386.3`)
 ```text
 Read docs/handovers/CURRENT_HANDOVER.md, docs/DECISIONS_MASTER.md, and docs/blueprint/v2.0_blueprint.md.
-Baseline is verified v1.0.386.1 (Step 6A done; Step 7 v1.0.387 remains parked for v1.0.386.x bridge releases).
-Let's plan and implement v1.0.386.2 next — tell me you're synced on v1.0.386.1 and ask for my v1.0.386.2 requirements (or whether to proceed to Step 7 v1.0.387).
+Baseline is verified v1.0.386.2 (Step 6B done; SQL 20261206234500 & ask-ai-tutor v86 live; Step 7 v1.0.387 remains parked for v1.0.386.x bridge polish).
+Let's plan and implement v1.0.386.3 next — confirm you're synced on v1.0.386.2 and ask for my v1.0.386.3 requirements (or whether to pick from the remaining 18 test/solution elevation items or proceed to Step 7 v1.0.387).
 ```

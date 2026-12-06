@@ -5,93 +5,99 @@ import { renderHook, act } from '@testing-library/react';
 import { useTextToSpeech } from './useTextToSpeech';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-describe('useTextToSpeech', () => {
+class MockUtterance {
+  text: string;
+  lang = '';
+  rate = 1;
+  voice: SpeechSynthesisVoice | null = null;
+  onstart: (() => void) | null = null;
+  onend: (() => void) | null = null;
+  onerror: ((e: any) => void) | null = null;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+describe('useTextToSpeech (v1.0.386.2 Native TTS)', () => {
+  let spokenUtterances: MockUtterance[];
+  let cancelMock: ReturnType<typeof vi.fn>;
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    // Mock fetch
-    global.fetch = vi.fn(() =>
-      Promise.resolve({
-        ok: true,
-        json: () => Promise.resolve({
-          candidates: [{
-            content: {
-              parts: [{
-                inlineData: {
-                  data: 'base64audio' // Valid base64 not strictly needed for this test unless we decode it
-                }
-              }]
-            }
-          }]
+    spokenUtterances = [];
+    cancelMock = vi.fn();
+    fetchSpy = vi.fn();
+    global.fetch = fetchSpy as any;
+
+    (global as any).SpeechSynthesisUtterance = MockUtterance;
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      writable: true,
+      value: {
+        getVoices: vi.fn(() => [
+          { name: 'English India', lang: 'en-IN' } as SpeechSynthesisVoice,
+          { name: 'Hindi India', lang: 'hi-IN' } as SpeechSynthesisVoice,
+        ]),
+        speak: vi.fn((u: MockUtterance) => {
+          spokenUtterances.push(u);
+          u.onstart?.();
+          u.onend?.();
         }),
-        text: () => Promise.resolve(''),
-      })
-    ) as any;
-
-    // Mock URL.createObjectURL
-    global.URL.createObjectURL = vi.fn(() => 'blob:url');
-    global.URL.revokeObjectURL = vi.fn();
-
-    // Mock Audio
-    // Using a class to ensure it is "newable"
-    global.Audio = class {
-        play = vi.fn().mockResolvedValue(undefined);
-        pause = vi.fn();
-        addEventListener = vi.fn();
-        removeEventListener = vi.fn();
-        currentTime = 0;
-        src = '';
-    } as any;
-
-    // Mock environment variable
-    process.env.GOOGLE_AI_KEY = 'test-api-key';
-
-    // Mock atob for base64 decoding if needed (node environment might not have it or it might be different)
-    if (!global.atob) {
-        global.atob = (str: string) => Buffer.from(str, 'base64').toString('binary');
-    }
+        cancel: cancelMock,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete process.env.GOOGLE_AI_KEY;
   });
 
-  it('should call Gemini API with correct payload (no systemInstruction)', async () => {
+  it('uses zero-secret Native SpeechSynthesis without calling fetch or requiring client API keys', async () => {
     const { result } = renderHook(() => useTextToSpeech());
 
     await act(async () => {
-      await result.current.speak('Hello world');
+      await result.current.speak('**Assertion (A):** Enzymes act as $\\frac{1}{2}$ catalysts.', {
+        lang: 'en-IN',
+      });
     });
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    const callArgs = (global.fetch as any).mock.calls[0];
-    const url = callArgs[0];
-    const options = callArgs[1];
-    const body = JSON.parse(options.body);
-
-    // Verify correct model
-    expect(url).toContain('gemini-2.5-flash-preview-tts');
-
-    // Verify payload structure
-    expect(body).toHaveProperty('contents');
-    expect(body.contents[0].parts[0].text).toBe('Hello world');
-
-    // IMPORTANT: Verify systemInstruction is ABSENT
-    expect(body).not.toHaveProperty('systemInstruction');
-
-    // Verify voice config
-    expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Algenib');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(spokenUtterances.length).toBe(1);
+    expect(spokenUtterances[0].lang).toBe('en-IN');
+    expect(spokenUtterances[0].voice?.lang).toBe('en-IN');
+    // Strips Markdown ** and converts LaTeX \frac{1}{2} to spoken text
+    expect(spokenUtterances[0].text).not.toContain('**');
+    expect(spokenUtterances[0].text).not.toContain('\\frac');
+    expect(spokenUtterances[0].text).toContain('1 over 2');
   });
 
-  it('should use the Algenib voice for Hindi compatibility', async () => {
+  it('strictly selects a hi-IN voice for Hindi text instead of en-IN', async () => {
     const { result } = renderHook(() => useTextToSpeech());
 
     await act(async () => {
-      await result.current.speak('नमस्ते');
+      await result.current.speak('**अभिकथन (A):** एंजाइम जैविक उत्प्रेरक होते हैं।');
     });
 
-    const callArgs = (global.fetch as any).mock.calls[0];
-    const body = JSON.parse(callArgs[1].body);
+    expect(spokenUtterances.length).toBe(1);
+    expect(spokenUtterances[0].lang).toBe('hi-IN');
+    expect(spokenUtterances[0].voice?.lang).toBe('hi-IN');
+    expect(spokenUtterances[0].text).not.toContain('**');
+  });
 
-    expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Algenib');
+  it('chunks long questions (>180 chars) cleanly across sentence boundaries', async () => {
+    const { result } = renderHook(() => useTextToSpeech());
+    const longQuestion =
+      'Consider the following statements regarding the Constitution of India. ' +
+      'Statement 1: The Preamble is an integral part of the Constitution as held in Kesavananda Bharati. ' +
+      'Statement 2: Directive Principles of State Policy are non-justiciable in nature.';
+
+    await act(async () => {
+      await result.current.speak(longQuestion, { lang: 'en-IN' });
+    });
+
+    expect(spokenUtterances.length).toBeGreaterThanOrEqual(2);
+    expect(spokenUtterances.every((u) => u.text.length <= 180)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -12,6 +12,7 @@ import {
     LayoutGrid,
     PauseCircle,
     Send,
+    Strikethrough,
     WifiOff,
     X,
     ZoomIn,
@@ -20,9 +21,15 @@ import {
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
+import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
+import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
-import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
+import {
+    getPaletteStatusBadgeLabel,
+    isPenPaperExamContext,
+    type ExamRunnerSkinProps,
+} from './types';
 import {
     InstantAnswerReveal,
     resolveInstantOptionVisualState,
@@ -91,8 +98,35 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     onConfirmSubmit,
     adminSortSlot,
 }) => {
+    const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
+    const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+    const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
+
+    // Auto-scroll question stage to top on question switch (#3)
+    useEffect(() => {
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+    }, [activeQuestion.id]);
+
+    const allowStrikeThrough = isPenPaperExamContext(test);
+    const currentStruckOptions = struckByQuestion[activeQuestion.id] ?? [];
+    const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
+
+    const handleToggleStrike = (optionValue: string) => {
+        triggerHaptic('selection');
+        setStruckByQuestion((prev) => {
+            const existing = prev[activeQuestion.id] ?? [];
+            const next = existing.includes(optionValue)
+                ? existing.filter((o) => o !== optionValue)
+                : [...existing, optionValue];
+            return { ...prev, [activeQuestion.id]: next };
+        });
+    };
+
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
+    const unansweredCount = Math.max(0, questions.length - totalAnsweredCount);
     const totalMarks = Number(test.total_marks ?? questions.length);
     const negativeMarks = Math.abs(Number(test.negative_marks ?? 0));
     const marksPerQuestion =
@@ -252,10 +286,13 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </button>
 
                         <div className="min-w-0 flex-1">
-                            <h1 className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate leading-tight">
-                                {test.name}
-                            </h1>
-                            <p className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 truncate">
+                            <TestTitlePopover
+                                title={String(test.name ?? 'Mock Test')}
+                                subtitle={`Q ${currentIndex + 1} / ${questions.length} • ${totalAnsweredCount} Answered${studentId ? ` • ${studentId}` : ''}`}
+                                variant="light"
+                                titleClassName="text-sm sm:text-base font-black text-slate-900 dark:text-white"
+                            />
+                            <p className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 truncate -mt-1.5">
                                 Q {currentIndex + 1} / {questions.length} • {totalAnsweredCount} Answered
                                 {studentId ? ` • ${studentId}` : ''}
                             </p>
@@ -379,6 +416,29 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             >
                                 <ZoomIn className="w-4 h-4" aria-hidden="true" />
                             </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setIsReportDialogOpen(true);
+                                }}
+                                aria-label={isCurrentReported ? 'Question issue reported' : 'Report an issue with this question'}
+                                title={isCurrentReported ? 'Reported — tap to update' : 'Report Question Issue'}
+                                data-testid="quiz-report-question-btn"
+                                className={`relative min-h-[44px] min-w-[44px] rounded-xl border inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                    isCurrentReported
+                                        ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'
+                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-amber-400 hover:text-amber-600'
+                                }`}
+                            >
+                                <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                                {isCurrentReported && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500"
+                                    />
+                                )}
+                            </button>
                         </div>
                     </div>
 
@@ -457,6 +517,12 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
                                 const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
+                                const isStruck =
+                                    allowStrikeThrough &&
+                                    !visual.isChecked &&
+                                    !isSelected &&
+                                    currentStruckOptions.includes(option);
+
                                 const optionCardClass = visual.isChecked
                                     ? visual.isCorrectOption
                                         ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 cursor-default'
@@ -465,7 +531,9 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                           : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
                                     : isSelected
                                       ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
-                                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+                                      : isStruck
+                                        ? 'bg-slate-50/50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-55 line-through cursor-pointer'
+                                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
 
                                 const badgeClass = visual.isChecked
                                     ? visual.isCorrectOption
@@ -478,45 +546,74 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                       : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
 
                                 return (
-                                    <button
+                                    <div
                                         key={`${activeQuestion.id}-opt-${idx}`}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={isSelected}
-                                        disabled={visual.isChecked}
-                                        onClick={() => {
-                                            if (!visual.isChecked) {
-                                                onSelectOption(option);
-                                            }
-                                        }}
-                                        className={`w-full min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
+                                        className="flex items-stretch gap-1.5"
                                     >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${badgeClass}`}
+                                        <button
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={isSelected}
+                                            disabled={visual.isChecked}
+                                            onClick={() => {
+                                                if (!visual.isChecked) {
+                                                    if (currentStruckOptions.includes(option)) {
+                                                        handleToggleStrike(option);
+                                                    }
+                                                    onSelectOption(option);
+                                                }
+                                            }}
+                                            className={`flex-1 min-w-0 min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
                                         >
-                                            {letter}
-                                        </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${badgeClass}`}
+                                            >
+                                                {letter}
+                                            </span>
 
-                                        <div className="flex-1 min-w-0 space-y-1">
-                                            {showEnglishOption && (
-                                                <div className="leading-snug font-medium">
-                                                    <MarkdownRenderer
-                                                        content={formatOptionText(option)}
-                                                        className="!text-current"
-                                                    />
-                                                </div>
-                                            )}
-                                            {showHindiOption && optionHi && (
-                                                <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
-                                                    <MarkdownRenderer
-                                                        content={formatOptionText(optionHi)}
-                                                        className="!text-current"
-                                                    />
-                                                </div>
-                                            )}
-                                        </div>
-                                    </button>
+                                            <div className="flex-1 min-w-0 space-y-1">
+                                                {showEnglishOption && (
+                                                    <div className="leading-snug font-medium">
+                                                        <MarkdownRenderer
+                                                            content={formatOptionText(option)}
+                                                            className="!text-current"
+                                                        />
+                                                    </div>
+                                                )}
+                                                {showHindiOption && optionHi && (
+                                                    <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
+                                                        <MarkdownRenderer
+                                                            content={formatOptionText(optionHi)}
+                                                            className="!text-current"
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </button>
+
+                                        {allowStrikeThrough && !visual.isChecked && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleToggleStrike(option)}
+                                                aria-pressed={isStruck}
+                                                aria-label={
+                                                    isStruck
+                                                        ? `Restore option ${letter}`
+                                                        : `Strike through option ${letter}`
+                                                }
+                                                title={isStruck ? 'Restore option' : 'Strike through option'}
+                                                data-testid={`option-strikethrough-btn-${idx}`}
+                                                className={`min-w-[44px] min-h-[44px] px-2 rounded-2xl border-2 inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
+                                                    isStruck
+                                                        ? 'bg-slate-200 dark:bg-slate-800 border-slate-400 dark:border-slate-600 text-slate-700 dark:text-slate-200'
+                                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:border-slate-400 hover:text-slate-700'
+                                                }`}
+                                            >
+                                                <Strikethrough className="w-4 h-4" aria-hidden="true" />
+                                            </button>
+                                        )}
+                                    </div>
                                 );
                             })}
                         </div>
@@ -592,7 +689,13 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         data-testid="cbt-save-next-btn"
                         className="min-h-[44px] min-w-[44px] px-4 sm:px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm shrink-0"
                     >
-                        <span>{isLastQuestion ? 'Review & Submit' : 'Save & Next'}</span>
+                        <span>
+                            {isLastQuestion
+                                ? unansweredCount > 0
+                                    ? `Review & Submit (${unansweredCount} Left)`
+                                    : 'Review & Submit'
+                                : 'Save & Next'}
+                        </span>
                         {!isLastQuestion && <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
                     </button>
                 </div>
@@ -752,6 +855,19 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </button>
                 </div>
             </NativeDialog>
+
+            <QuestionReportDialog
+                isOpen={isReportDialogOpen}
+                onClose={() => setIsReportDialogOpen(false)}
+                question={activeQuestion}
+                questionNumber={currentIndex + 1}
+                testId={test?.id ? String(test.id) : null}
+                attemptId={attemptState?.attemptId ?? null}
+                alreadyReported={isCurrentReported}
+                onSubmitted={(res) => {
+                    setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
+                }}
+            />
         </div>
     );
 };
