@@ -1,0 +1,82 @@
+import React, { useCallback, useMemo } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { ROUTES } from '@/config/routes';
+import { useQuizSessionStore } from '../stores/useQuizSessionStore';
+import {
+    UnifiedSolutionViewerView,
+    type SolutionFilterMode,
+    type SolutionLanguageMode,
+} from '@/features/mock-tests/components/UnifiedSolutionViewerView';
+import {
+    buildSelfPaceStats,
+    convertCustomQuizTimeTakenToSeconds,
+} from './CustomQuizResultPage';
+
+export const CustomQuizSolutionPage: React.FC = () => {
+    const navigate = useNavigate();
+    const location = useLocation();
+    const { quizId: paramQuizId } = useParams<{ quizId: string }>();
+
+    const activeQuestions = useQuizSessionStore((s) => s.activeQuestions);
+    const answers = useQuizSessionStore((s) => s.answers);
+    const timeTaken = useQuizSessionStore((s) => s.timeTaken);
+    const quizName = useQuizSessionStore((s) => s.quizName);
+    const storeQuizId = useQuizSessionStore((s) => s.quizId);
+    const mode = useQuizSessionStore((s) => s.mode);
+
+    const resolvedQuizId = paramQuizId || storeQuizId || 'custom-quiz';
+    const routeState = (location.state ?? null) as {
+        initialQuestionId?: string;
+        initialFilter?: SolutionFilterMode;
+        initialLanguage?: SolutionLanguageMode;
+        returnTo?: string;
+    } | null;
+
+    const { secondsByQId, totalSeconds } = useMemo(
+        () => convertCustomQuizTimeTakenToSeconds(timeTaken),
+        [timeTaken]
+    );
+
+    const selfPaceStats = useMemo(
+        () => buildSelfPaceStats(activeQuestions, answers, totalSeconds),
+        [activeQuestions, answers, totalSeconds]
+    );
+
+    const handleBack = useCallback(() => {
+        if (
+            routeState?.returnTo &&
+            typeof routeState.returnTo === 'string' &&
+            routeState.returnTo.startsWith('/') &&
+            !routeState.returnTo.startsWith('//')
+        ) {
+            navigate(routeState.returnTo, { state: { initialTab: 'solutions' } });
+            return;
+        }
+        navigate(ROUTES.RESULT.view(resolvedQuizId), {
+            state: { initialTab: 'solutions' },
+        });
+    }, [navigate, resolvedQuizId, routeState?.returnTo]);
+
+    const fallbackTitle = mode === 'mock' ? 'Custom Mock Solutions' : 'Practice Solutions';
+
+    return (
+        <UnifiedSolutionViewerView
+            sessionKey={resolvedQuizId}
+            title={quizName && quizName.trim() !== '' ? quizName : fallbackTitle}
+            questions={activeQuestions}
+            userAnswers={answers}
+            timeSpentSecondsByQId={secondsByQId}
+            totalMarks={activeQuestions.length}
+            negativeMarks={0}
+            passingMarks={0}
+            peerStatsByQId={selfPaceStats}
+            showPeerStats={false}
+            testId={null}
+            attemptId={resolvedQuizId}
+            initialQuestionId={routeState?.initialQuestionId}
+            initialFilter={routeState?.initialFilter}
+            initialLanguage={routeState?.initialLanguage}
+            onBack={handleBack}
+        />
+    );
+};

@@ -79,7 +79,9 @@ export const ROUTES = {
   // Shared matching roots
   RESULT: {
     ROOT: '/result/:quizId',
-    view: (quizId: string | number) => `/result/${quizId}`
+    SOLUTION_ROOT: '/result/:quizId/solution',
+    view: (quizId: string | number) => `/result/${quizId}`,
+    solution: (quizId: string | number) => `/result/${quizId}/solution`,
   },
 
   SHARE: {

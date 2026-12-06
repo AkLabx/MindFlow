@@ -27,29 +27,36 @@ export function useMockSessionTimer({ totalTime, onTimeUp }: UseMockSessionTimer
   }, [totalTime]);
 
   useEffect(() => {
-    workerRef.current = new Worker(new URL('../engine/timerWorker.ts', import.meta.url), { type: 'module' });
-
-    workerRef.current.onmessage = (e) => {
-        if (e.data === 'TICK') {
-            setTimeLeft((prev) => {
-                if (prev <= 0) {
-                    workerRef.current?.postMessage('STOP');
-                    onTimeUpRef.current();
-                    return 0;
-                }
-                const newTime = prev - 1;
-                timeLeftRef.current = newTime;
-                // Individual question time is now tracked via exact ms
-                return newTime;
-            });
+    const tick = () => {
+      setTimeLeft((prev) => {
+        if (prev <= 0) {
+          workerRef.current?.postMessage('STOP');
+          onTimeUpRef.current();
+          return 0;
         }
+        const newTime = prev - 1;
+        timeLeftRef.current = newTime;
+        return newTime;
+      });
     };
 
-    workerRef.current.postMessage('START');
-
-    return () => {
+    if (typeof Worker !== 'undefined') {
+      workerRef.current = new Worker(new URL('../engine/timerWorker.ts', import.meta.url), { type: 'module' });
+      workerRef.current.onmessage = (e) => {
+        if (e.data === 'TICK') {
+          tick();
+        }
+      };
+      workerRef.current.postMessage('START');
+      return () => {
         workerRef.current?.postMessage('STOP');
         workerRef.current?.terminate();
+      };
+    }
+
+    const fallbackInterval = window.setInterval(tick, 1000);
+    return () => {
+      window.clearInterval(fallbackInterval);
     };
   }, []); // Empty dependency array ensures worker is only created once
 

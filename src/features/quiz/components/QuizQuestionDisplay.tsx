@@ -35,7 +35,8 @@ export function QuizQuestionDisplay({
     onAnswerSelect,
     zoomLevel,
     isMockMode = false,
-    userTime
+    userTime,
+    showAdminControls = true,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -44,6 +45,7 @@ export function QuizQuestionDisplay({
     zoomLevel: number;
     isMockMode?: boolean;
     userTime?: number;
+    showAdminControls?: boolean;
 }) {
 
     const isAnswered = !!selectedAnswer;
@@ -186,7 +188,7 @@ export function QuizQuestionDisplay({
                             {question.examDateShift || question.sourceInfo?.examDateShift}
                         </span>
                     )}
-                    {isAdmin && (
+                    {isAdmin && showAdminControls && (
                         <button
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -224,13 +226,24 @@ export function QuizQuestionDisplay({
 
 
                 {/* Question Diagram / Image (Maps, Figures, PYQ Visuals) */}
-                {(question.question_image_url || isAdmin) && (
+                {(question.question_image_url || (isAdmin && showAdminControls)) && (
                     <div className="mb-3">
-                        <AdminQuestionImage
-                            questionId={question.id}
-                            kind="question"
-                            initialImageUrl={question.question_image_url}
-                        />
+                        {showAdminControls ? (
+                            <AdminQuestionImage
+                                questionId={question.id}
+                                kind="question"
+                                initialImageUrl={question.question_image_url}
+                            />
+                        ) : question.question_image_url ? (
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center">
+                                <img
+                                    src={question.question_image_url}
+                                    alt="Question diagram"
+                                    className="max-h-72 object-contain rounded-lg"
+                                    loading="lazy"
+                                />
+                            </div>
+                        ) : null}
                     </div>
                 )}
 
@@ -314,7 +327,7 @@ export function QuizQuestionDisplay({
                     />
                 ))}
             </div>
-          {isAdmin && (
+          {isAdmin && showAdminControls && (
                 <AdminEditQuestionModal
                     isOpen={isEditModalOpen}
                     onClose={() => setIsEditModalOpen(false)}

@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.4] - 06 December 2026, 09:38 AM IST
+
+### ✨ Features
+- **Unified 4-Interface Test Architecture (`DEC-0060`):**
+  - **Upgraded Learning Mode (`LearningSession` + Inline AI Chat):** Mounted interactive `SolutionAskAiCard` follow-up AI doubt chat and quick-prompt chips directly inside `LearningSession` below `<QuizExplanation showAdminUpload={false} />`, and reused this exact Learning interface (with `showAdminControls={false}` and `"Finish & View Result"`) for Admin-prepared Test Series tests running in `Instant Answer / Learning Mode`.
+  - **Mode-First 1-Step Learning Onboarding (`TestDetailPage`):** Moved the `Mock Test Mode | Learning Mode` switcher above Exam Overview for `both` tests; selecting `Learning Mode` or opening `instant_only` tests now bypasses CBT skin modals and CBT Exam Declarations in favor of an untimed Practice Overview and direct 1-tap `Start Learning Mode` CTA.
+  - **3 Clean Competitive Mock Skins + Native BPSC Custom Mock:** Retired the redundant `mindflow_quiz` option from `getAvailableCbtSkinOptions`, keeping `TCS iON` and `Eduquity` for SSC CGL and unifying BPSC, Expert Mocks, and Custom Quiz `MockSession` onto `BpscDefaultExamShell` (removing legacy `window.alert` `useAntiCheat` in favor of Android-native Pause & Exit dialogs and HW-back interception).
+- **Unified Result Hub & Solution Viewer (`UnifiedResultHubView` & `UnifiedSolutionViewerView`):**
+  - Custom Quizzes (both Learning & Mock modes) now render the rich mock-grade Analysis + Solutions hub (`CustomQuizResultPage`, 2 tabs `Analysis | Solutions` with zero Leaderboard tab) and swipeable edge-to-edge Solution Viewer (`CustomQuizSolutionPage` at `/result/:quizId/solution` with inline AI Tutor, Reattempt Mode, filters, and question map). Prepared Mock Tests share the exact same components with `showLeaderboard={true}` ranking competitive `mock` attempts exclusively.
+
+### ⚡ Verification & Quality
+- Passed `tsc --noEmit` (`0` errors), full Vitest (`69/69` files, `483/483` tests), `vite build` (`5,571` modules, `206` precache entries / `5091.73 KiB`), `DEC-0058` SW precache closure audit (`0` broken static edges), and Desktop (`1280x800`) + Mobile Touch (`390x844`) Chrome DevTools MCP checks (`0` console errors, `0px` horizontal overflow, `0` sub-`44px` controls).
+
+---
+
 ## [v1.0.385.8.3] - 06 December 2026, 08:20 AM IST
 
 **Executive Summary:** Completed **Step 5Q (`v1.0.385.8.3`)**—a full code, UX, performance, accessibility, offline-sync, and security audit & polish across `PreparedMockSolutionPage`, `PreparedMockResultPage`, `MindFlowQuizExamShell`, `SolutionAskAiCard`, `SolutionFiltersSheet`, `QuestionMapDrawer`, offline `question_times` sync replay, and `AdminReportsQueue`—paired with Android Capacitor sync & debug APK verification (`versionCode 33` / `"1.33"`, `DEC-0059`, `OLD-044`).

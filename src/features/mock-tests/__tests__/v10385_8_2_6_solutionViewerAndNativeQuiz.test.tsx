@@ -197,7 +197,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         cleanup();
     });
 
-    it('exposes MindFlow Quiz across all mock series as an unselected-by-default option and renders MindFlowQuizExamShell cleanly', () => {
+    it('exposes 3 clean Mock CBT skins (bpsc_default, ssc_cgl_eduquity, ssc_cgl_tcs_ion) without redundant mindflow_quiz option', () => {
         const bpscTest = {
             id: 'bpsc-1',
             name: 'BPSC 71st Prelims GS Full Test',
@@ -212,17 +212,16 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         expect(resolveDefaultExamCbtSkin(bpscTest)).toBe('bpsc_default');
         expect(resolveDefaultExamCbtSkin(sscTest)).toBe('ssc_cgl_tcs_ion');
 
-        expect(getAvailableCbtSkinOptions(bpscTest).map((o) => o.id)).toEqual([
-            'bpsc_default',
-            'mindflow_quiz',
-        ]);
+        expect(getAvailableCbtSkinOptions(bpscTest).map((o) => o.id)).toEqual(['bpsc_default']);
         expect(getAvailableCbtSkinOptions(sscTest).map((o) => o.id)).toEqual([
             'ssc_cgl_eduquity',
             'ssc_cgl_tcs_ion',
-            'mindflow_quiz',
         ]);
         expect(resolveExamCbtSkin({ test: bpscTest, requestedSkin: 'mindflow_quiz' })).toBe(
-            'mindflow_quiz'
+            'bpsc_default'
+        );
+        expect(resolveExamCbtSkin({ test: sscTest, requestedSkin: 'mindflow_quiz' })).toBe(
+            'ssc_cgl_tcs_ion'
         );
 
         const qs = buildQuestions();
@@ -316,7 +315,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         expect(nextMock).toHaveBeenCalledTimes(1);
     });
 
-    it('lets BPSC TestDetailPage optionally pick MindFlow Quiz without overwriting default storage preference', async () => {
+    it('keeps BPSC TestDetailPage clean on Standard CBT without redundant pattern switcher and launches with bpsc_default', async () => {
         const bpscTestRow = {
             id: TEST_UUID,
             series_id: SERIES_UUID,
@@ -370,23 +369,10 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             </MemoryRouter>
         );
 
-        const changeBtn = await screen.findByTestId('change-cbt-pattern-btn');
-        expect(changeBtn.textContent).toContain('Standard CBT');
+        await screen.findByTestId('onboarding-next-btn');
+        expect(screen.queryByTestId('change-cbt-pattern-btn')).toBeNull();
         expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
-
-        fireEvent.click(changeBtn);
-        expect(await screen.findByTestId('ssc-cgl-cbt-skin-dialog')).toBeTruthy();
-
-        const standardOpt = screen.getByTestId('cbt-skin-option-bpsc_default');
-        const mindflowOpt = screen.getByTestId('cbt-skin-option-mindflow_quiz');
-        expect(standardOpt.getAttribute('aria-checked')).toBe('true');
-        expect(mindflowOpt.getAttribute('aria-checked')).toBe('false');
-
-        fireEvent.click(mindflowOpt);
-        expect(mindflowOpt.getAttribute('aria-checked')).toBe('true');
         expect(localStorage.getItem(SSC_CGL_CBT_SKIN_STORAGE_KEY)).toBeNull();
-
-        fireEvent.click(screen.getByTestId('confirm-cbt-pattern-btn'));
 
         // Step 1 -> Step 2 -> Select Language + Declaration -> Begin Exam
         fireEvent.click(screen.getByTestId('onboarding-next-btn'));
@@ -399,7 +385,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
 
         await waitFor(() => {
             expect(screen.getByTestId('location-display').textContent).toContain(
-                '"cbtSkin":"mindflow_quiz"'
+                '"cbtSkin":"bpsc_default"'
             );
         });
     });

@@ -12,6 +12,7 @@ import { Question, InitialFilters } from '../types';
 import { QuizQuestionDisplay } from '../components/QuizQuestionDisplay';
 import { QuizExplanation } from '../components/QuizExplanation';
 import { QuizBreadcrumbs } from '../components/QuizBreadcrumbs';
+import { SolutionAskAiCard } from '@/features/mock-tests/components/SolutionAskAiCard';
 import { Button } from '../../../components/Button/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
@@ -52,6 +53,11 @@ interface LearningSessionProps {
     onPause: (questionId?: string, timeLeft?: number) => void;
     onResume: () => void;
     onSaveTimer: (questionId: string, time: number) => void;
+    modeBadgeLabel?: string;
+    pauseBehavior?: 'navigate_dashboard' | 'custom_callback';
+    finishButtonLabel?: string;
+    initialLanguageMode?: 'bilingual' | 'english' | 'hindi';
+    showAdminControls?: boolean;
 }
 
 export const LearningSession: React.FC<LearningSessionProps> = ({
@@ -75,7 +81,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     onGoHome,
     onPause,
     onResume,
-    onSaveTimer
+    onSaveTimer,
+    modeBadgeLabel,
+    pauseBehavior = 'navigate_dashboard',
+    finishButtonLabel,
+    initialLanguageMode = 'bilingual',
+    showAdminControls = true,
 }) => {
     const navigate = useNavigate();
     const analyticsStore = useAnalyticsStore();
@@ -115,6 +126,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const isTimeOut = userAnswer === 'TIME_UP';
     const currentHiddenOptions = hiddenOptions[currentQuestion.id] || [];
     const isFiftyFiftyUsed = currentHiddenOptions.length > 0;
+    const resolvedExplanationLanguage = initialLanguageMode;
+    const correctNorm = String(currentQuestion.correct ?? '').trim().toLowerCase();
+    const correctIdx = (currentQuestion.options ?? []).findIndex(
+        (opt) => String(opt ?? '').trim().toLowerCase() === correctNorm
+    );
+    const correctOptionNumber = correctIdx >= 0 ? correctIdx + 1 : null;
 
     const progress = ((currentIndex + 1) / questions.length) * 100;
 
@@ -187,11 +204,13 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const handlePause = () => {
         if (isHapticEnabled) triggerHaptic('light');
         onPause(currentQuestion.id, timeLeftRef.current);
-        // Small delay to allow the immediate DB save in useQuiz to trigger before we navigate away
-        // and potentially load the old state from DB in SavedQuizzes
-        setTimeout(() => {
-            navigate('/dashboard');
-        }, 100);
+        if (pauseBehavior !== 'custom_callback') {
+            // Small delay to allow the immediate DB save in useQuiz to trigger before we navigate away
+            // and potentially load the old state from DB in SavedQuizzes
+            setTimeout(() => {
+                navigate('/dashboard');
+            }, 100);
+        }
     };
 
     const handleResume = () => {
@@ -289,6 +308,14 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     <h1 className="font-semibold text-white truncate pr-2 text-base md:text-lg">
                         {quizName || 'Learning Session'}
                     </h1>
+                    {modeBadgeLabel && (
+                        <span
+                            data-testid="cbt-instant-mode-badge"
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-100 border border-emerald-300/40 shrink-0"
+                        >
+                            {modeBadgeLabel}
+                        </span>
+                    )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
@@ -490,7 +517,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-[0_4px_14px_rgba(79,70,229,0.3)] dark:shadow-[0_4px_14px_rgba(79,70,229,0.2)] active:scale-95"
                     )}
                 >
-                    {currentIndex === questions.length - 1 ? "Finish" : "Next"}
+                    {currentIndex === questions.length - 1 ? (finishButtonLabel || 'Finish') : 'Next'}
                     <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-1.5 sm:ml-2" strokeWidth={2.5} />
                 </button>
             </div>
@@ -587,7 +614,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             footer={footer}
             overlays={overlays}
         >
-            <div id="quiz-card-container" className={cn("pb-8", isPaused && "filter blur-lg transition-all duration-300 select-none pointer-events-none")}>
+            <div
+                id="quiz-card-container"
+                data-testid="learning-session-shell"
+                className={cn("pb-8", isPaused && "filter blur-lg transition-all duration-300 select-none pointer-events-none")}
+            >
                 <QuizQuestionDisplay
                     question={currentQuestion}
                     selectedAnswer={userAnswer}
@@ -595,10 +626,25 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     onAnswerSelect={handleAnswerSelect}
                     zoomLevel={zoomLevel}
                     isMockMode={false}
+                    showAdminControls={showAdminControls}
                 />
 
                 {isAnswered && isExplanationEnabled && (
-                    <QuizExplanation explanation={currentQuestion.explanation} zoomLevel={zoomLevel} questionId={currentQuestion.id} imageUrl={currentQuestion.explanation_image_url} />
+                    <div data-testid="instant-answer-reveal-panel" className="space-y-4">
+                        <QuizExplanation
+                            explanation={currentQuestion.explanation}
+                            zoomLevel={zoomLevel}
+                            questionId={currentQuestion.id}
+                            imageUrl={currentQuestion.explanation_image_url}
+                            languageMode={resolvedExplanationLanguage}
+                            showAdminUpload={false}
+                        />
+                        <SolutionAskAiCard
+                            question={currentQuestion}
+                            correctOptionNumber={correctOptionNumber}
+                            languageMode={resolvedExplanationLanguage}
+                        />
+                    </div>
                 )}
             </div>
         </ActiveQuizLayout>

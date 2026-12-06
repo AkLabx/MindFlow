@@ -98,10 +98,10 @@ const NotificationsPage = lazy(() => import('../pages/NotificationsPage').then(m
 const SynonymQuizSession = lazy(() => import('../features/vocab/synonyms/components/SynonymQuizSession').then(m => ({ default: m.SynonymQuizSession })));
 const SynonymPhase1Session = lazy(() => import('../features/vocab/synonyms/components/SynonymPhase1Session').then(m => ({ default: m.SynonymPhase1Session })));
 
-const QuizResult = lazy(() => import('../features/quiz/components/QuizResult').then(m => ({ default: m.QuizResult })));
-const MockQuizResult = lazy(() => import('../features/quiz/components/MockQuizResult').then(m => ({ default: m.MockQuizResult })));
 const SynonymFlashcardSession = lazy(() => import("../features/vocab/synonyms/components/SynonymFlashcardSession").then(m => ({ default: m.SynonymFlashcardSession })));
 const GodQuizResult = lazy(() => import('../features/quiz/components/GodQuizResult').then(m => ({ default: m.GodQuizResult })));
+const CustomQuizResultPage = lazy(() => import('../features/quiz/pages/CustomQuizResultPage').then(m => ({ default: m.CustomQuizResultPage })));
+const CustomQuizSolutionPage = lazy(() => import('../features/quiz/pages/CustomQuizSolutionPage').then(m => ({ default: m.CustomQuizSolutionPage })));
 const FlashcardSummary = lazy(() => import('../features/flashcards/components/FlashcardSummary').then(m => ({ default: m.FlashcardSummary })));
 const AboutUs = lazy(() => import('../features/about/components/AboutUs').then(m => ({ default: m.AboutUs })));
 const DeveloperProfile = lazy(() => import('../features/about/components/DeveloperProfile').then(m => ({ default: m.DeveloperProfile })));
@@ -308,18 +308,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <Route path={ROUTES.ABOUT.ROOT} element={<Suspense fallback={<SynapticLoader />}><AboutUs /></Suspense>} />
                     <Route path={ROUTES.RESULT.ROOT} element={
                         <ErrorBoundary><ResultGuard>
-                            {state.mode === 'mock' ? (
-                            <Suspense fallback={<SynapticLoader />}><MockQuizResult
-                                score={state.score}
-                                total={state.activeQuestions.length}
-                                questions={state.activeQuestions}
-                                answers={state.answers}
-                                timeTaken={state.timeTaken}
-                                bookmarks={state.bookmarks}
-                                onRestart={() => handleReattempt(state.quizId!, state.mode)}
-                                onGoHome={navHome}
-                            /></Suspense>
-                        ) : state.mode === 'god' && isAdmin ? (
+                            {state.mode === 'god' && isAdmin ? (
                             <Suspense fallback={<SynapticLoader />}><GodQuizResult
                                 score={state.score}
                                 total={state.activeQuestions.length}
@@ -331,18 +320,17 @@ const handleReattempt = async (quizId: string, mode: string) => {
                                 onGoHome={navHome}
                             /></Suspense>
                         ) : (
-                            <Suspense fallback={<SynapticLoader />}><QuizResult
-                                score={state.score}
-                                total={state.activeQuestions.length}
-                                questions={state.activeQuestions}
-                                answers={state.answers}
-                                timeTaken={state.timeTaken}
-                                bookmarks={state.bookmarks}
+                            <Suspense fallback={<SynapticLoader />}><CustomQuizResultPage
                                 onRestart={() => handleReattempt(state.quizId!, state.mode === 'god' ? 'learning' : state.mode)}
                                 onGoHome={navHome}
                             /></Suspense>
                         )
                     }
+                        </ResultGuard></ErrorBoundary>
+                    } />
+                    <Route path={ROUTES.RESULT.SOLUTION_ROOT} element={
+                        <ErrorBoundary><ResultGuard>
+                            <Suspense fallback={<SynapticLoader />}><CustomQuizSolutionPage /></Suspense>
                         </ResultGuard></ErrorBoundary>
                     } />
 
@@ -467,6 +455,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <QuizSessionGuard>
                         <MockSession
                             questions={state.activeQuestions}
+                            quizName={state.quizName}
                             initialTime={state.quizTimeRemaining}
                             onPause={(timeLeft) => {
                                 syncGlobalTimer(timeLeft);
