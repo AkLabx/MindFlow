@@ -28,6 +28,7 @@ import { AdminEditQuestionModal } from '../../../features/admin/components/Admin
 import { AdminQuestionImage } from './AdminQuestionImage';
 import { QuestionReportDialog } from '@/features/mock-tests/components/QuestionReportDialog';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { triggerHaptic } from '@/lib/haptics';
 
 /**
@@ -40,7 +41,7 @@ import { triggerHaptic } from '@/lib/haptics';
  * - Full-width bilingual question stem without side TTS icon crowding.
  * - Memoized answer options grid (with optional BPSC/UPPSC strike-through elimination).
  */
-export function QuizQuestionDisplay({
+export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     question,
     selectedAnswer,
     hiddenOptions = [],
@@ -85,6 +86,7 @@ export function QuizQuestionDisplay({
     const [isDownloadConfirmOpen, setIsDownloadConfirmOpen] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
     const [isMetaInfoOpen, setIsMetaInfoOpen] = useState(false);
+    const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
 
@@ -99,10 +101,11 @@ export function QuizQuestionDisplay({
     const currentStruckOptions = struckByQuestion[question.id] ?? [];
     const isCurrentReported = Boolean(reportedIds[question.id]);
 
-    // Close info popover on question switch
+    // Close info popover & diagram preview on question switch
     useEffect(() => {
         setIsMetaInfoOpen(false);
         setIsDownloadConfirmOpen(false);
+        setZoomedDiagramUrl(null);
     }, [question.id]);
 
     // Top-Layer native Popover lifecycle for Question Exam Info
@@ -669,14 +672,24 @@ export function QuizQuestionDisplay({
                                 initialImageUrl={question.question_image_url}
                             />
                         ) : question.question_image_url ? (
-                            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center">
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={() => setZoomedDiagramUrl(question.question_image_url || null)}
+                                aria-label={`Zoom diagram for Question ${questionNumber}`}
+                                data-testid={isActiveSlide ? 'quiz-question-diagram-btn' : undefined}
+                                className="relative group w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                            >
                                 <img
                                     src={question.question_image_url}
                                     alt="Question diagram"
                                     className="max-h-72 object-contain rounded-lg"
                                     loading="lazy"
                                 />
-                            </div>
+                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
+                                    Tap to Zoom
+                                </span>
+                            </button>
                         ) : null}
                     </div>
                 )}
@@ -800,6 +813,14 @@ export function QuizQuestionDisplay({
                     </div>
                 </NativeDialog>
             )}
+            {isActiveSlide && (
+                <PinchZoomDiagramDialog
+                    imageUrl={zoomedDiagramUrl}
+                    onClose={() => setZoomedDiagramUrl(null)}
+                    title="Question Diagram"
+                />
+            )}
         </div>
     );
-}
+});
+QuizQuestionDisplay.displayName = 'QuizQuestionDisplay';

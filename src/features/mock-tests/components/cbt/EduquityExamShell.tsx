@@ -20,10 +20,13 @@ import {
 } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
 import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
 import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
+import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardShortcuts';
+import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import {
@@ -104,11 +107,36 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+    const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
     const canSwipePrev = currentIndex > 0;
     const canSwipeNext = currentIndex < questions.length - 1;
     const prevQuestionItem = canSwipePrev ? questions[currentIndex - 1] : undefined;
     const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
+
+    usePreloadQuestionDiagrams([nextQuestionItem, prevQuestionItem], {
+        includeExplanation: Boolean(isInstantAnswerMode),
+    });
+
+    useExamKeyboardShortcuts({
+        disabled:
+            isPaletteDrawerOpen ||
+            isExitDialogOpen ||
+            isSubmitDialogOpen ||
+            isReportDialogOpen ||
+            Boolean(zoomedDiagramUrl),
+        optionCount: activeQuestion.options?.length ?? 0,
+        onSelectOption: (optIdx) => {
+            if (isInstantAnswerMode && Boolean(selectedAnswer)) return;
+            const candidate = activeQuestion.options?.[optIdx];
+            if (candidate !== undefined) onSelectOption(candidate);
+        },
+        onNext: onSaveAndNext,
+        onPrev: () => {
+            if (currentIndex > 0) onPrevious();
+        },
+        onMark: onToggleMarkForReview,
+    });
 
     const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
         activeKey: activeQuestion.id,
@@ -116,12 +144,18 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
         canSwipeNext,
         onPrev: onPrevious,
         onNext: onSaveAndNext,
-        disabled: isPaletteDrawerOpen || isExitDialogOpen || isSubmitDialogOpen || isReportDialogOpen,
+        disabled:
+            isPaletteDrawerOpen ||
+            isExitDialogOpen ||
+            isSubmitDialogOpen ||
+            isReportDialogOpen ||
+            Boolean(zoomedDiagramUrl),
         contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
     });
 
-    // Auto-scroll question stage to top on question switch (#3)
+    // Auto-scroll question stage to top & dismiss zoom preview on question switch (#3)
     useEffect(() => {
+        setZoomedDiagramUrl(null);
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
             window.scrollTo({ top: 0, behavior: 'auto' });
         }
@@ -339,14 +373,24 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                     )}
 
                     {slideQuestion.question_image_url && (
-                        <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
+                        <button
+                            type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
+                            onClick={() => setZoomedDiagramUrl(slideQuestion.question_image_url || null)}
+                            aria-label={`Zoom diagram for Question ${slideIndex + 1}`}
+                            data-testid={isActiveSlide ? 'cbt-question-diagram-btn' : undefined}
+                            className="relative group w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                        >
                             <img
                                 src={slideQuestion.question_image_url}
                                 alt={`Diagram for Question ${slideIndex + 1}`}
                                 loading="lazy"
                                 className="max-h-72 w-auto mx-auto rounded-lg object-contain"
                             />
-                        </div>
+                            <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
+                                Tap to Zoom
+                            </span>
+                        </button>
                     )}
                 </div>
 
@@ -476,7 +520,10 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     Eduquity Pattern
                                 </span>
                             </div>
-                            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1.5 -mt-1.5">
+                            <p
+                                data-privacy-exclude="true"
+                                className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1.5 -mt-1.5"
+                            >
                                 <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
                                 <span>
                                     Verified Session • {studentName}
@@ -660,6 +707,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                             onClick={onPrevious}
                             disabled={currentIndex === 0}
                             aria-label="Previous question"
+                            title="Previous question (P / ←)"
                             className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1 active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40"
                         >
                             <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -670,6 +718,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                             type="button"
                             aria-pressed={isCurrentMarked}
                             onClick={onToggleMarkForReview}
+                            title={isCurrentMarked ? 'Unmark review (M)' : 'Mark for review (M)'}
                             data-testid="cbt-mark-review-btn"
                             className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl border font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer ${
                                 isCurrentMarked
@@ -696,6 +745,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                     <button
                         type="button"
                         onClick={onSaveAndNext}
+                        title={isLastQuestion ? 'Review & Finish (N / →)' : 'Save & Next (N / →)'}
                         data-testid="cbt-save-next-btn"
                         className="min-h-[44px] min-w-[44px] px-4 sm:px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer shadow-sm shrink-0"
                     >
@@ -837,6 +887,11 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onSubmitted={(res) => {
                     setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
                 }}
+            />
+            <PinchZoomDiagramDialog
+                imageUrl={zoomedDiagramUrl}
+                onClose={() => setZoomedDiagramUrl(null)}
+                title="Question Diagram"
             />
         </div>
     );

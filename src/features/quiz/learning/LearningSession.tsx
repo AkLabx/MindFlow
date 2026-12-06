@@ -33,6 +33,9 @@ import { QuizBreadcrumbs } from '../components/QuizBreadcrumbs';
 import { TestTitlePopover } from '../components/TestTitlePopover';
 import { ActiveQuestionSwipeStage } from '../components/ActiveQuestionSwipeStage';
 import { useActiveQuestionSwipe } from '../hooks/useActiveQuestionSwipe';
+import { useExamKeyboardShortcuts } from '../hooks/useExamKeyboardShortcuts';
+import { usePreloadQuestionDiagrams } from '../hooks/usePreloadQuestionDiagrams';
+import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { useAuth } from '@/features/auth/context/AuthContext';
 import { SolutionAskAiCard } from '@/features/mock-tests/components/SolutionAskAiCard';
 import { isPenPaperExamContext } from '@/features/mock-tests/components/cbt/types';
@@ -102,6 +105,7 @@ interface LearningSessionProps {
 const DEFAULT_LEARNING_ZOOM_REM = 0.8;
 const MIN_LEARNING_ZOOM_REM = 0.6;
 const MAX_LEARNING_ZOOM_REM = 1.4;
+const NOOP_ANSWER_SELECT = () => {};
 
 type LearningLanguageMode = 'bilingual' | 'en' | 'hi';
 
@@ -168,6 +172,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     // UI State (Local)
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
+    const [zoomedExplanationImageUrl, setZoomedExplanationImageUrl] = useState<string | null>(null);
     const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
     const hydrateQuestions = useQuizSessionStore((s) => s.hydrateQuestions);
     const effectiveReorderQuestions = onReorderQuestions ?? storeReorderActiveQuestions;
@@ -289,6 +294,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const isTimeOut = userAnswer === 'TIME_UP';
     const currentHiddenOptions = currentQuestionId ? hiddenOptions[currentQuestionId] || [] : [];
     const isFiftyFiftyUsed = currentHiddenOptions.length > 0;
+
+    // Pre-hydrate adjacent (+1 / -1) question & explanation diagrams during idle time
+    usePreloadQuestionDiagrams(
+        [questions[currentIndex + 1], questions[currentIndex - 1]],
+        { includeExplanation: true }
+    );
 
     const questionMountTimeRef = useRef(Date.now());
     const prevAnsweredQuestionRef = useRef<{ qId: string; answered: boolean }>({
@@ -553,22 +564,25 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         onFiftyFifty(currentQuestion.id, optionsToHide);
     };
 
-    const handleAnswerSelect = (option: string) => {
-        if (isAnswered) return;
+    const handleAnswerSelect = useCallback(
+        (option: string) => {
+            if (isAnswered || !currentQuestionId) return;
 
-        const exactSpentMs = Date.now() - questionMountTimeRef.current;
-        onAnswer(currentQuestion.id, option, exactSpentMs);
+            const exactSpentMs = Date.now() - questionMountTimeRef.current;
+            onAnswer(currentQuestionId, option, exactSpentMs);
 
-        if (option === currentQuestion.correct) {
-            if (isHapticEnabled) triggerHaptic('success');
-            playCorrect();
-        } else {
-            if (isHapticEnabled) triggerHaptic('error');
-            playWrong();
-        }
-    };
+            if (option === currentQuestion?.correct) {
+                if (isHapticEnabled) triggerHaptic('success');
+                playCorrect();
+            } else {
+                if (isHapticEnabled) triggerHaptic('error');
+                playWrong();
+            }
+        },
+        [currentQuestion?.correct, currentQuestionId, isAnswered, isHapticEnabled, onAnswer, playCorrect, playWrong]
+    );
 
-    const handleNextClick = () => {
+    const handleNextClick = useCallback(() => {
         if (isHapticEnabled) triggerHaptic('light');
         playTap();
         setShowTimeUpModal(false);
@@ -577,16 +591,16 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         } else {
             finishSession();
         }
-    };
+    }, [currentIndex, isHapticEnabled, onNext, playTap, questions.length]);
 
-    const handlePrevClick = () => {
+    const handlePrevClick = useCallback(() => {
         if (isHapticEnabled) triggerHaptic('light');
         playTap();
         setShowTimeUpModal(false);
         if (currentIndex > 0) {
             onPrev();
         }
-    };
+    }, [currentIndex, isHapticEnabled, onPrev, playTap]);
 
     const toggleFullScreen = () => {
         if (!document.fullscreenElement) {
@@ -614,6 +628,38 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             bookmarkSnackbarTimerRef.current = null;
         }, 1800);
     }, [currentQuestion.id, isCurrentBookmarked, isHapticEnabled, onToggleBookmark, playTap]);
+
+    // Keyboard shortcuts (`1–4`/`N`/`P`/`M`/`B`) for desktop & external keyboards
+    useExamKeyboardShortcuts({
+        disabled:
+            isPaused ||
+            isSettingsOpen ||
+            isNavOpen ||
+            Boolean(zoomedExplanationImageUrl) ||
+            showTimeUpModal,
+        optionCount: currentQuestion.options?.length ?? 0,
+        onSelectOption: (optIdx) => {
+            if (isAnswered) return;
+            const candidate = currentQuestion.options?.[optIdx];
+            if (!candidate || currentHiddenOptions.includes(candidate)) return;
+            handleAnswerSelect(candidate);
+        },
+        onNext: () => {
+            if (!isAnswered) return;
+            handleNextClick();
+        },
+        onPrev: () => {
+            if (currentIndex > 0) {
+                handlePrevClick();
+            }
+        },
+        onMark: () => {
+            if (isHapticEnabled) triggerHaptic('light');
+            playTap();
+            setIsNavOpen((prev) => !prev);
+        },
+        onBookmark: handleTriggerBookmark,
+    });
 
     const compactLangLabel =
         languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं';
@@ -898,7 +944,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     onClick={handlePrevClick}
                     disabled={currentIndex === 0}
                     className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center cursor-pointer"
-                    title="Previous Question"
+                    title="Previous Question (P / ←)"
                     aria-label="Previous Question"
                 >
                     <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={2.5} aria-hidden="true" />
@@ -925,6 +971,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     type="button"
                     onClick={handleNextClick}
                     disabled={!isAnswered}
+                    title={currentIndex === questions.length - 1 ? 'Finish Session (N / →)' : 'Next Question (N / →)'}
                     className={cn(
                         'flex-[2] min-w-[6rem] sm:min-w-[7.5rem] min-h-[44px] px-3 sm:px-4 rounded-xl transition-all font-bold flex items-center justify-center text-sm sm:text-base whitespace-nowrap touch-manipulation cursor-pointer',
                         !isAnswered
@@ -1109,6 +1156,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     <Play className="w-5 h-5 mr-2 fill-current" aria-hidden="true" /> Resume Quiz
                 </Button>
             </NativeDialog>
+            <PinchZoomDiagramDialog
+                imageUrl={zoomedExplanationImageUrl}
+                onClose={() => setZoomedExplanationImageUrl(null)}
+                title="Explanation Diagram"
+            />
         </>
     );
 
@@ -1149,7 +1201,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     question={slideQuestion}
                     selectedAnswer={slideAnswer}
                     hiddenOptions={slideHiddenOptions}
-                    onAnswerSelect={isActiveSlide ? handleAnswerSelect : () => {}}
+                    onAnswerSelect={isActiveSlide ? handleAnswerSelect : NOOP_ANSWER_SELECT}
                     zoomLevel={zoomLevel}
                     isMockMode={false}
                     showAdminControls={showAdminControls}
@@ -1176,6 +1228,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             imageUrl={slideQuestion.explanation_image_url}
                             languageMode={resolvedExplanationLanguage}
                             showAdminUpload={false}
+                            onImageClick={setZoomedExplanationImageUrl}
                         />
                         <SolutionAskAiCard
                             question={slideQuestion}

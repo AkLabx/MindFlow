@@ -2267,6 +2267,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
         memoryContinueLearningCache.clear();
         memorySeriesAttemptsCache.clear();
         memoryAttemptDetailCache.clear();
+        memoryAttemptTimingCache.clear();
         memoryEntitlementsCache.clear();
         memoryReceiptsCache.clear();
         lastEntitlementReconcileAt.clear();
@@ -2286,6 +2287,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
             MOCK_SERIES_ATTEMPTS_STORAGE_PREFIX,
             MOCK_LEADERBOARD_STORAGE_PREFIX,
             MOCK_ATTEMPT_DETAIL_STORAGE_PREFIX,
+            MOCK_ATTEMPT_TIMING_STORAGE_PREFIX,
             MOCK_QUESTION_STATS_STORAGE_PREFIX,
             MOCK_SOLUTION_FEEDBACK_STORAGE_PREFIX,
         ]);
@@ -2308,6 +2310,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
             MOCK_SERIES_ATTEMPTS_IDB_PREFIX,
             MOCK_LEADERBOARD_IDB_PREFIX,
             MOCK_ATTEMPT_DETAIL_IDB_PREFIX,
+            MOCK_ATTEMPT_TIMING_IDB_PREFIX,
             MOCK_QUESTION_STATS_IDB_PREFIX,
             MOCK_SOLUTION_FEEDBACK_IDB_PREFIX,
         ])?.catch(() => {});

@@ -1,6 +1,30 @@
 /* MindFlow Custom Service Worker Add-on (Web Push + PWA Share Target + Private Media Cache) */
 const MF_CHAT_MEDIA_CACHE = 'mf-chat-media-v1';
 const MF_SHARE_TARGET_CACHE = 'mf-share-target-v1';
+const MF_MAX_CHAT_MEDIA_ENTRIES = 150;
+
+async function enforceCacheLimit(cache, maxEntries) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length > maxEntries) {
+      const excess = keys.length - maxEntries;
+      await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+    }
+  } catch {
+    // Best-effort LRU/FIFO cap
+  }
+}
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'MINDFLOW_CLEAR_USER_CACHES') {
+    event.waitUntil(
+      Promise.all([
+        caches.delete(MF_CHAT_MEDIA_CACHE),
+        caches.delete(MF_SHARE_TARGET_CACHE),
+      ]).catch(() => {})
+    );
+  }
+});
 
 function extractCanonicalMediaCacheRequest(urlObj) {
   const match = urlObj.pathname.match(/\/storage\/v1\/object\/(?:sign|public|authenticated)\/chat_media\/(.+)$/);
@@ -135,8 +159,11 @@ self.addEventListener('fetch', (event) => {
 
         try {
           const networkRes = await fetch(event.request);
-          if (networkRes && networkRes.ok) {
-            cache.put(cacheReq, networkRes.clone()).catch(() => {});
+          if (networkRes && networkRes.ok && networkRes.type !== 'opaque') {
+            cache
+              .put(cacheReq, networkRes.clone())
+              .then(() => enforceCacheLimit(cache, MF_MAX_CHAT_MEDIA_ENTRIES))
+              .catch(() => {});
           }
           return networkRes;
         } catch (err) {

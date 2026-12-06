@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useDeferredValue, useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Layers, Lock, Sparkles } from 'lucide-react';
+import { CheckCircle2, Layers, Lock, Search, Sparkles, X } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
 import { triggerHaptic } from '@/lib/haptics';
@@ -25,7 +25,7 @@ import { CategoryCoverBanner } from '../components/CategoryCoverBanner';
 import { EmptyState } from '../components/EmptyState';
 import { GridSkeleton } from '../components/Skeletons';
 
-type TierFilter = 'all' | 'free' | 'premium';
+type TierFilter = 'all' | 'unlocked' | 'free' | 'premium';
 type SourceFilter = 'all' | MockSeriesType;
 
 export const TestSeriesPage: React.FC = () => {
@@ -43,6 +43,8 @@ export const TestSeriesPage: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState<TierFilter>('all');
     const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
 
     const handleBack = useCallback(() => {
         const state = location.state as { returnTo?: unknown; from?: unknown } | null;
@@ -108,14 +110,22 @@ export const TestSeriesPage: React.FC = () => {
     }, [categoryId, loadCategoryData, userId]);
 
     const filteredSeries = useMemo(() => {
+        const trimmedSearch = deferredSearchQuery.trim().toLowerCase();
         return series.filter((s) => {
-            if (filter === 'free' && s.is_premium) return false;
-            if (filter === 'premium' && !s.is_premium) return false;
+            const isPaid = isMockSeriesPaid(s);
+            const isUnlocked = !isPaid || Boolean(resolveEffectiveSeriesEntitlement(String(s.id), entitlements));
+            if (filter === 'unlocked' && !isUnlocked) return false;
+            if (filter === 'free' && isPaid) return false;
+            if (filter === 'premium' && !isPaid) return false;
             const seriesType = normalizeMockSeriesType(s.series_type);
             if (sourceFilter !== 'all' && seriesType !== sourceFilter) return false;
+            if (trimmedSearch) {
+                const haystack = `${s.name ?? ''} ${s.description ?? ''}`.toLowerCase();
+                if (!haystack.includes(trimmedSearch)) return false;
+            }
             return true;
         });
-    }, [series, filter, sourceFilter]);
+    }, [deferredSearchQuery, entitlements, series, filter, sourceFilter]);
 
     return (
         <div className="flex flex-col min-h-[100dvh] w-full pb-28 scroll-mb-28 bg-slate-50 dark:bg-slate-900 transition-colors duration-300 overflow-x-clip">
@@ -148,69 +158,98 @@ export const TestSeriesPage: React.FC = () => {
                     <>
                         <CategoryCoverBanner category={category} seriesCount={series.length} />
 
-                        {/* Compact Toolbar */}
+                        {/* Compact Search & Filter Toolbar */}
                         {series.length > 0 && (
-                            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                                <div
-                                    role="group"
-                                    aria-label="Access tier filter"
-                                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
-                                >
-                                    {(
-                                        [
-                                            { id: 'all', label: 'All' },
-                                            { id: 'free', label: 'Free' },
-                                            { id: 'premium', label: 'Premium' },
-                                        ] as const
-                                    ).map((item) => (
+                            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700/70 p-3 shadow-xs space-y-2.5">
+                                <div className="relative">
+                                    <Search
+                                        className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                        aria-hidden="true"
+                                    />
+                                    <input
+                                        type="search"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="Search series in this category..."
+                                        aria-label="Search series in this category"
+                                        data-testid="category-series-search-input"
+                                        className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                                    />
+                                    {searchQuery && (
                                         <button
-                                            key={item.id}
                                             type="button"
-                                            aria-pressed={filter === item.id}
-                                            onClick={() => {
-                                                triggerHaptic('light');
-                                                setFilter(item.id);
-                                            }}
-                                            className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                                filter === item.id
-                                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                                    : 'bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                            }`}
+                                            onClick={() => setSearchQuery('')}
+                                            aria-label="Clear category series search"
+                                            className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                                         >
-                                            {item.label}
+                                            <X className="w-4 h-4" aria-hidden="true" />
                                         </button>
-                                    ))}
+                                    )}
                                 </div>
 
-                                <div
-                                    role="group"
-                                    aria-label="Series type filter"
-                                    className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
-                                >
-                                    {(
-                                        [
-                                            { id: 'all', label: 'All Types' },
-                                            { id: 'PYQ', label: 'PYQ' },
-                                            { id: 'MOCK', label: 'Expert' },
-                                        ] as const
-                                    ).map((item) => (
-                                        <button
-                                            key={item.id}
-                                            type="button"
-                                            aria-pressed={sourceFilter === item.id}
-                                            onClick={() => {
-                                                triggerHaptic('light');
-                                                setSourceFilter(item.id);
-                                            }}
-                                            className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                                sourceFilter === item.id
-                                                    ? 'bg-slate-900 dark:bg-indigo-500 text-white shadow-xs'
-                                                    : 'bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                                            }`}
-                                        >
-                                            {item.label}
-                                        </button>
-                                    ))}
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                    <div
+                                        role="group"
+                                        aria-label="Access tier filter"
+                                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
+                                    >
+                                        {(
+                                            [
+                                                { id: 'all', label: 'All' },
+                                                { id: 'unlocked', label: 'Unlocked' },
+                                                { id: 'free', label: 'Free' },
+                                                { id: 'premium', label: 'Premium' },
+                                            ] as const
+                                        ).map((item) => (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                aria-pressed={filter === item.id}
+                                                onClick={() => {
+                                                    triggerHaptic('light');
+                                                    setFilter(item.id);
+                                                }}
+                                                className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                    filter === item.id
+                                                        ? 'bg-indigo-600 text-white shadow-xs'
+                                                        : 'bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                {item.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div
+                                        role="group"
+                                        aria-label="Series type filter"
+                                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
+                                    >
+                                        {(
+                                            [
+                                                { id: 'all', label: 'All Types' },
+                                                { id: 'PYQ', label: 'PYQ' },
+                                                { id: 'MOCK', label: 'Expert' },
+                                            ] as const
+                                        ).map((item) => (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                aria-pressed={sourceFilter === item.id}
+                                                onClick={() => {
+                                                    triggerHaptic('light');
+                                                    setSourceFilter(item.id);
+                                                }}
+                                                className={`min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                    sourceFilter === item.id
+                                                        ? 'bg-slate-900 dark:bg-indigo-500 text-white shadow-xs'
+                                                        : 'bg-slate-100 dark:bg-slate-700/60 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                {item.label}
+                                            </button>
+                                        ))}
+                                    </div>
                                 </div>
                             </div>
                         )}
@@ -219,21 +258,22 @@ export const TestSeriesPage: React.FC = () => {
                             <EmptyState
                                 title="No Series Available"
                                 description={
-                                    filter === 'all' && sourceFilter === 'all'
+                                    filter === 'all' && sourceFilter === 'all' && !searchQuery.trim()
                                         ? 'There are no test series in this category yet.'
                                         : 'No test series match the selected filters in this category.'
                                 }
                                 icon={<Layers className="w-8 h-8" aria-hidden="true" />}
                                 actionLabel={
-                                    filter !== 'all' || sourceFilter !== 'all'
+                                    filter !== 'all' || sourceFilter !== 'all' || Boolean(searchQuery.trim())
                                         ? 'Reset Filters'
                                         : undefined
                                 }
                                 onAction={
-                                    filter !== 'all' || sourceFilter !== 'all'
+                                    filter !== 'all' || sourceFilter !== 'all' || Boolean(searchQuery.trim())
                                         ? () => {
                                               setFilter('all');
                                               setSourceFilter('all');
+                                              setSearchQuery('');
                                           }
                                         : undefined
                                 }

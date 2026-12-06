@@ -72,7 +72,7 @@ const buildQuestionGroundContext = (
  * Inline MindFlow AI Doubt Card (`SS 2`) rendered directly below solution feedback.
  * Streams real grounded tutor responses from `RUNTIME_CONFIG.CHAT_AI_URL`.
  */
-export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
+export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
     question,
     correctOptionNumber,
     languageMode,
@@ -333,7 +333,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                     placeholder="Ask your own doubt..."
                     aria-label="Ask your own doubt"
                     data-testid="solution-ai-doubt-input"
-                    className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden scroll-mb-24"
+                    className="flex-1 min-w-0 min-h-[44px] bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden scroll-mb-24"
                 />
                 <button
                     type="submit"
@@ -412,4 +412,5 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
             )}
         </section>
     );
-};
+});
+SolutionAskAiCard.displayName = 'SolutionAskAiCard';

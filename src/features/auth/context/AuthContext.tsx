@@ -18,6 +18,7 @@ import { RestoreAccountModal } from '../components/RestoreAccountModal';
 import { shouldPromptGoogleUsernameClaim } from '../utils/usernameUtils';
 import { revokeNativeChatPushToken } from '../../community/services/nativePushService';
 import { signOutNativeGoogle } from '../services/nativeGoogleAuthService';
+import { clearPreparedMockTestsCache } from '../../mock-tests/api/mockCacheAndSync';
 
 
 /**
@@ -467,6 +468,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         ) {
           localStorage.removeItem(k);
         }
+      }
+    } catch {}
+    try {
+      clearPreparedMockTestsCache();
+    } catch {}
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.controller?.postMessage({ type: 'MINDFLOW_CLEAR_USER_CACHES' });
       }
     } catch {}
     try {

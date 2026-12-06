@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
     CheckCircle2,
     FileText,
     Lock,
     PlayCircle,
+    Search,
     WifiOff,
+    X,
 } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
@@ -48,11 +50,19 @@ import { MockTestListCard } from '../components/MockTestListCard';
 import { ListSkeleton } from '../components/Skeletons';
 
 type SeriesSourceTypeFilter = 'all' | MockTestType;
+type SeriesAttemptStatusFilter = 'all' | 'pending' | 'in_progress' | 'completed';
 
 const SERIES_SOURCE_TYPE_OPTIONS: Array<{ id: SeriesSourceTypeFilter; label: string }> = [
     { id: 'all', label: 'All Types' },
     { id: 'PYQ', label: 'PYQ Papers' },
     { id: 'MOCK', label: 'Expert Mocks' },
+];
+
+const SERIES_STATUS_FILTER_OPTIONS: Array<{ id: SeriesAttemptStatusFilter; label: string }> = [
+    { id: 'all', label: 'All Status' },
+    { id: 'pending', label: 'Unattempted' },
+    { id: 'in_progress', label: 'Ongoing' },
+    { id: 'completed', label: 'Completed' },
 ];
 
 export const resolveSeriesListBackTarget = (locationState: unknown, series: any): string => {
@@ -101,6 +111,9 @@ export const TestsListPage: React.FC = () => {
         userId ? getCachedUserCourseEntitlementsSnapshot(userId) ?? [] : []
     );
     const [sourceFilter, setSourceFilter] = useState<SeriesSourceTypeFilter>('all');
+    const [statusFilter, setStatusFilter] = useState<SeriesAttemptStatusFilter>('all');
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
     const [loading, setLoading] = useState<boolean>(() => Boolean(seriesId && !initialBundle));
     const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
@@ -278,6 +291,8 @@ export const TestsListPage: React.FC = () => {
 
     useEffect(() => {
         setSourceFilter('all');
+        setStatusFilter('all');
+        setSearchQuery('');
     }, [seriesId]);
 
     useEffect(() => {
@@ -378,14 +393,44 @@ export const TestsListPage: React.FC = () => {
 
     const getFilteredTestsForTab = useCallback(
         (tabId: SeriesSourceTypeFilter) => {
-            if (tabId === 'all') return tests;
+            const trimmedSearch = deferredSearchQuery.trim().toLowerCase();
             return tests.filter((t) => {
-                const effectiveType: MockTestType =
-                    normalizeMockTestType(t.test_type) === 'PYQ' || isSeriesPyq ? 'PYQ' : 'MOCK';
-                return effectiveType === tabId;
+                if (tabId !== 'all') {
+                    const effectiveType: MockTestType =
+                        normalizeMockTestType(t.test_type) === 'PYQ' || isSeriesPyq ? 'PYQ' : 'MOCK';
+                    if (effectiveType !== tabId) return false;
+                }
+
+                if (statusFilter !== 'all') {
+                    const attemptIds = attemptLookupByTestId.get(String(t.id));
+                    const isInProgress =
+                        progressStats.inProgressTestIds.includes(t.id) ||
+                        Boolean(attemptIds?.inProgressAttemptId);
+                    const isCompleted =
+                        Boolean(attemptIds?.completedAttemptId) ||
+                        Boolean(progressStats.bestAttemptByTestId[t.id]);
+                    if (statusFilter === 'in_progress' && !isInProgress) return false;
+                    if (statusFilter === 'completed' && !isCompleted) return false;
+                    if (statusFilter === 'pending' && (isInProgress || isCompleted)) return false;
+                }
+
+                if (trimmedSearch) {
+                    const haystack = `${t.name ?? ''} ${t.description ?? ''} ${t.shift_timing ?? ''}`.toLowerCase();
+                    if (!haystack.includes(trimmedSearch)) return false;
+                }
+
+                return true;
             });
         },
-        [tests, isSeriesPyq]
+        [
+            attemptLookupByTestId,
+            deferredSearchQuery,
+            isSeriesPyq,
+            progressStats.bestAttemptByTestId,
+            progressStats.inProgressTestIds,
+            statusFilter,
+            tests,
+        ]
     );
 
     const checkoutSeriesInfo: CourseCheckoutSeriesInfo | null = useMemo(() => {
@@ -555,6 +600,65 @@ export const TestsListPage: React.FC = () => {
                                 </div>
                             </div>
 
+                            {tests.length > 0 && (
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                                    <div className="relative flex-1 min-w-0">
+                                        <Search
+                                            className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                            aria-hidden="true"
+                                        />
+                                        <input
+                                            type="search"
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            placeholder="Search tests in this series..."
+                                            aria-label="Search tests in this series"
+                                            data-testid="series-tests-search-input"
+                                            className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                                        />
+                                        {searchQuery && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSearchQuery('')}
+                                                aria-label="Clear test search"
+                                                className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                            >
+                                                <X className="w-4 h-4" aria-hidden="true" />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div
+                                        role="group"
+                                        aria-label="Filter tests by completion status"
+                                        data-testid="series-tests-status-filter"
+                                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
+                                    >
+                                        {SERIES_STATUS_FILTER_OPTIONS.map((opt) => {
+                                            const active = statusFilter === opt.id;
+                                            return (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    aria-pressed={active}
+                                                    onClick={() => {
+                                                        triggerHaptic('light');
+                                                        setStatusFilter(opt.id);
+                                                    }}
+                                                    className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                        active
+                                                            ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs'
+                                                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
+                                                    }`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
                             <SwipeableTabViewport
                                 tabs={SERIES_SOURCE_TYPE_OPTIONS}
                                 activeTabId={sourceFilter}
@@ -588,13 +692,31 @@ export const TestsListPage: React.FC = () => {
                                     }
 
                                     if (tabTests.length === 0) {
+                                        const hasActiveSearchOrStatus =
+                                            Boolean(searchQuery.trim()) || statusFilter !== 'all';
                                         return (
                                             <EmptyState
-                                                title={`No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`}
-                                                description="Try switching back to All Types to inspect all tests in this series."
+                                                title={
+                                                    hasActiveSearchOrStatus
+                                                        ? 'No Matching Tests'
+                                                        : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
+                                                }
+                                                description={
+                                                    hasActiveSearchOrStatus
+                                                        ? 'Try adjusting your search query or completion status filter.'
+                                                        : 'Try switching back to All Types to inspect all tests in this series.'
+                                                }
                                                 icon={<FileText className="w-8 h-8" />}
-                                                actionLabel="Show All Types"
-                                                onAction={() => setSourceFilter('all')}
+                                                actionLabel={
+                                                    hasActiveSearchOrStatus
+                                                        ? 'Reset Search & Filters'
+                                                        : 'Show All Types'
+                                                }
+                                                onAction={() => {
+                                                    setSearchQuery('');
+                                                    setStatusFilter('all');
+                                                    setSourceFilter('all');
+                                                }}
                                             />
                                         );
                                     }

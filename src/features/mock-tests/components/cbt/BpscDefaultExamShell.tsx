@@ -20,10 +20,13 @@ import {
 } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
 import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
 import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
+import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardShortcuts';
+import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
@@ -104,9 +107,11 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
+    const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
 
-    // Auto-scroll question stage to top on question switch (#3)
+    // Auto-scroll question stage to top & dismiss stale zoom modal on question switch (#3)
     useEffect(() => {
+        setZoomedDiagramUrl(null);
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
             window.scrollTo({ top: 0, behavior: 'auto' });
         }
@@ -120,14 +125,8 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     const prevQuestionItem = canSwipePrev ? questions[currentIndex - 1] : undefined;
     const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
 
-    const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
-        activeKey: activeQuestion.id,
-        canSwipePrev,
-        canSwipeNext,
-        onPrev: onPrevious,
-        onNext: onSaveAndNext,
-        disabled: isPaletteDrawerOpen || isExitDialogOpen || isSubmitDialogOpen || isReportDialogOpen,
-        contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
+    usePreloadQuestionDiagrams([nextQuestionItem, prevQuestionItem], {
+        includeExplanation: Boolean(isInstantAnswerMode),
     });
 
     const handleToggleStrike = (optionValue: string) => {
@@ -140,6 +139,45 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             return { ...prev, [activeQuestion.id]: next };
         });
     };
+
+    useExamKeyboardShortcuts({
+        disabled:
+            isPaletteDrawerOpen ||
+            isExitDialogOpen ||
+            isSubmitDialogOpen ||
+            isReportDialogOpen ||
+            Boolean(zoomedDiagramUrl),
+        optionCount: activeQuestion.options?.length ?? 0,
+        onSelectOption: (optIdx) => {
+            if (isInstantAnswerMode && Boolean(selectedAnswer)) return;
+            const candidate = activeQuestion.options?.[optIdx];
+            if (candidate === undefined) return;
+            if (currentStruckOptions.includes(candidate)) {
+                handleToggleStrike(candidate);
+            }
+            onSelectOption(candidate);
+        },
+        onNext: onSaveAndNext,
+        onPrev: () => {
+            if (currentIndex > 0) onPrevious();
+        },
+        onMark: onToggleMarkForReview,
+    });
+
+    const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
+        activeKey: activeQuestion.id,
+        canSwipePrev,
+        canSwipeNext,
+        onPrev: onPrevious,
+        onNext: onSaveAndNext,
+        disabled:
+            isPaletteDrawerOpen ||
+            isExitDialogOpen ||
+            isSubmitDialogOpen ||
+            isReportDialogOpen ||
+            Boolean(zoomedDiagramUrl),
+        contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
+    });
 
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
@@ -334,14 +372,24 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     )}
 
                     {slideQuestion.question_image_url && (
-                        <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
+                        <button
+                            type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
+                            onClick={() => setZoomedDiagramUrl(slideQuestion.question_image_url || null)}
+                            aria-label={`Zoom diagram for Question ${slideIndex + 1}`}
+                            data-testid={isActiveSlide ? 'cbt-question-diagram-btn' : undefined}
+                            className="relative group w-full rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                        >
                             <img
                                 src={slideQuestion.question_image_url}
                                 alt={`Diagram for Question ${slideIndex + 1}`}
                                 loading="lazy"
                                 className="max-h-72 w-auto mx-auto rounded-xl object-contain"
                             />
-                        </div>
+                            <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
+                                Tap to Zoom
+                            </span>
+                        </button>
                     )}
                 </div>
 
@@ -510,7 +558,10 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 variant="light"
                                 titleClassName="text-sm sm:text-base font-black text-slate-900 dark:text-white"
                             />
-                            <p className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 truncate -mt-1.5">
+                            <p
+                                data-privacy-exclude="true"
+                                className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400 truncate -mt-1.5"
+                            >
                                 Q {currentIndex + 1} / {questions.length} • {totalAnsweredCount} Answered
                                 {studentId ? ` • ${studentId}` : ''}
                             </p>
@@ -704,6 +755,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             onClick={onPrevious}
                             disabled={currentIndex === 0}
                             aria-label="Previous question"
+                            title="Previous question (P / ←)"
                             className="min-h-[44px] min-w-[44px] px-3 sm:px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                             <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -715,6 +767,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             aria-pressed={isCurrentMarked}
                             onClick={onToggleMarkForReview}
                             aria-label={isCurrentMarked ? 'Unmark review' : 'Mark for Review'}
+                            title={isCurrentMarked ? 'Unmark review (M)' : 'Mark for Review (M)'}
                             data-testid="cbt-mark-review-btn"
                             className={`min-h-[44px] min-w-[44px] px-3 sm:px-4 py-2 rounded-xl border font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer ${
                                 isCurrentMarked
@@ -744,6 +797,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     <button
                         type="button"
                         onClick={onSaveAndNext}
+                        title={isLastQuestion ? 'Review & Submit (N / →)' : 'Save & Next (N / →)'}
                         data-testid="cbt-save-next-btn"
                         className="min-h-[44px] min-w-[44px] px-4 sm:px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm shrink-0"
                     >
@@ -925,6 +979,11 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onSubmitted={(res) => {
                     setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
                 }}
+            />
+            <PinchZoomDiagramDialog
+                imageUrl={zoomedDiagramUrl}
+                onClose={() => setZoomedDiagramUrl(null)}
+                title="Question Diagram"
             />
         </div>
     );

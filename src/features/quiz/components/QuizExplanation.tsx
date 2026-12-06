@@ -23,7 +23,7 @@ import {
  * @param {(url: string) => void} [props.onImageClick] - Optional handler to zoom read-only explanation diagrams.
  * @returns {JSX.Element} The rendered explanation blocks.
  */
-export function QuizExplanation({
+export const QuizExplanation = React.memo(function QuizExplanation({
     explanation,
     zoomLevel,
     questionId,
@@ -216,4 +216,5 @@ export function QuizExplanation({
             )}
         </div>
     );
-}
+});
+QuizExplanation.displayName = 'QuizExplanation';

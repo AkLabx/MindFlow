@@ -1,7 +1,7 @@
-import React, { useContext, useState, useEffect, useRef } from 'react';
+import React, { useContext, useState, useRef } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth';
-import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { useNotification } from '../../../hooks/useNotification';
 import { uploadMediaToCloudinary } from '../../../services/mediaUploadService';
 import { useQuestionImage } from '../hooks/useQuestionImage';
@@ -11,11 +11,6 @@ import {
   Trash2, 
   Loader2, 
   Maximize2, 
-  ZoomIn, 
-  ZoomOut, 
-  RotateCcw, 
-  X, 
-  ExternalLink 
 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 
@@ -24,24 +19,50 @@ interface AdminQuestionImageProps {
   kind: 'explanation' | 'question';
   initialImageUrl?: string;
   isVisible?: boolean;
+  showAdminUpload?: boolean;
 }
+
+const StaticQuestionImageViewer: React.FC<{
+  kind: 'explanation' | 'question';
+  imageUrl: string;
+}> = ({ kind, imageUrl }) => {
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+
+  return (
+    <div className="my-4 flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={() => setIsLightboxOpen(true)}
+        aria-label={`Zoom ${kind} diagram`}
+        className="relative group w-full max-w-2xl rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/50 p-2 overflow-hidden flex items-center justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+      >
+        <img
+          src={imageUrl}
+          alt={`${kind} diagram`}
+          className="max-h-72 object-contain rounded-lg"
+          loading="lazy"
+        />
+        <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 bg-black/65 backdrop-blur-md rounded-lg text-white text-[11px] font-medium inline-flex items-center gap-1.5 pointer-events-none">
+          <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Tap to Zoom</span>
+        </span>
+      </button>
+
+      <PinchZoomDiagramDialog
+        imageUrl={isLightboxOpen ? imageUrl : null}
+        onClose={() => setIsLightboxOpen(false)}
+        title={kind === 'explanation' ? 'Explanation Diagram' : 'Question Diagram'}
+        alt={`Full-resolution ${kind} diagram`}
+      />
+    </div>
+  );
+};
 
 export const AdminQuestionImage: React.FC<AdminQuestionImageProps> = (props) => {
   const queryClient = useContext(QueryClientContext);
   if (!queryClient) {
     if (!props.initialImageUrl) return null;
-    return (
-      <div className="my-4 flex flex-col gap-2">
-        <div className="w-full max-w-2xl rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/50 p-2 overflow-hidden flex items-center justify-center">
-          <img
-            src={props.initialImageUrl}
-            alt={`${props.kind} diagram`}
-            className="max-h-72 object-contain rounded-lg"
-            loading="lazy"
-          />
-        </div>
-      </div>
-    );
+    return <StaticQuestionImageViewer kind={props.kind} imageUrl={props.initialImageUrl} />;
   }
   return <AdminQuestionImageWithQuery {...props} />;
 };
@@ -50,13 +71,14 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
   questionId,
   kind,
   initialImageUrl,
-  isVisible = true
+  isVisible = true,
+  showAdminUpload = true,
 }) => {
   const { isAdmin } = useAuth();
+  const canManageImage = Boolean(isAdmin && showAdminUpload);
   const { showToast } = useNotification();
   const [isUploading, setIsUploading] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { imageUrl, updateImage, isUpdating, isFetching } = useQuestionImage(
@@ -86,33 +108,12 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
     }
   };
 
-  // Keyboard navigation for Lightbox (Escape to close, +/- to zoom)
-  useEffect(() => {
-    if (!isLightboxOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setIsLightboxOpen(false);
-        setZoomLevel(1);
-      } else if (e.key === '+' || e.key === '=') {
-        setZoomLevel((prev) => Math.min(prev + 0.5, 3));
-      } else if (e.key === '-' || e.key === '_') {
-        setZoomLevel((prev) => Math.max(prev - 0.5, 1));
-      } else if (e.key === '0') {
-        setZoomLevel(1);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLightboxOpen]);
-
   if (!questionId) return null;
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     e.stopPropagation();
     const file = e.target.files?.[0];
-    if (!file || !isAdmin) return;
+    if (!file || !canManageImage) return;
 
     if (file.size > 5 * 1024 * 1024) {
       showToast({ title: 'Error', message: 'Image must be under 5MB', variant: 'error' });
@@ -146,7 +147,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
 
   const handleImageRemove = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!isAdmin) return;
+    if (!canManageImage) return;
 
     if (!window.confirm(`Are you sure you want to remove this ${kind} image?`)) {
       return;
@@ -178,11 +179,12 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
       {displayUrl && (
         <div className="relative group w-full rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 shadow-sm transition-all hover:shadow-md">
           {/* Main Thumbnail Container with Click to Expand */}
-          <div
+          <button
+            type="button"
             onClick={() => {
               setIsLightboxOpen(true);
-              setZoomLevel(1);
             }}
+            aria-label={`Zoom ${kind} diagram`}
             className="relative w-full aspect-[4/3] sm:aspect-video flex items-center justify-center overflow-hidden cursor-zoom-in bg-slate-900/5 dark:bg-slate-900/30"
             title="Tap to expand full screen"
           >
@@ -201,10 +203,10 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
               <Maximize2 className="w-3.5 h-3.5" />
               <span>Tap to Zoom</span>
             </div>
-          </div>
+          </button>
 
           {/* Touch-Friendly Mobile & Desktop Admin Action Controls */}
-          {isAdmin && (
+          {canManageImage && (
             <div
               className="absolute top-2.5 right-2.5 flex items-center gap-1.5 p-1 bg-black/60 backdrop-blur-md rounded-xl z-20 shadow-lg border border-white/10"
               onClick={(e) => e.stopPropagation()}
@@ -255,7 +257,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
       )}
 
       {/* Admin Upload Zone (When No Image Exists) */}
-      {!displayUrl && isAdmin && (
+      {!displayUrl && canManageImage && (
         <div className="w-full" onClick={(e) => e.stopPropagation()}>
           <input
             type="file"
@@ -297,128 +299,12 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
       {/* ============================================================== */}
       {/* FULL-SCREEN PINCH-AND-PAN LIGHTBOX MODAL                       */}
       {/* ============================================================== */}
-      <NativeDialog
-        isOpen={isLightboxOpen && !!rawUrl}
-        onClose={() => {
-          setIsLightboxOpen(false);
-          setZoomLevel(1);
-        }}
-        variant="fullscreen"
-        ariaLabel={`Detailed ${kind} diagram view`}
-        panelClassName="h-[100dvh] w-full bg-black/90 backdrop-blur-md flex flex-col"
-      >
-        {rawUrl && (
-          <>
-            {/* Lightbox Toolbar */}
-            <div className="flex items-center justify-between px-4 py-3 bg-black/40 border-b border-white/10 z-10 shrink-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-white tracking-wide uppercase">
-                  {kind === 'explanation' ? 'Explanation Diagram' : 'Question Diagram'}
-                </span>
-                <span className="text-[11px] font-mono text-gray-400 px-2 py-0.5 bg-white/10 rounded">
-                  {Math.round(zoomLevel * 100)}%
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1 sm:gap-2">
-                {/* Zoom Out */}
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel((prev) => Math.max(prev - 0.5, 1))}
-                  disabled={zoomLevel <= 1}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="Zoom Out (-)"
-                  aria-label="Zoom out"
-                >
-                  <ZoomOut className="w-4 h-4" />
-                </button>
-
-                {/* Reset Zoom */}
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel(1)}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-                  title="Reset Zoom (1:1)"
-                  aria-label="Reset zoom"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                </button>
-
-                {/* Zoom In */}
-                <button
-                  type="button"
-                  onClick={() => setZoomLevel((prev) => Math.min(prev + 0.5, 3))}
-                  disabled={zoomLevel >= 3}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="Zoom In (+)"
-                  aria-label="Zoom in"
-                >
-                  <ZoomIn className="w-4 h-4" />
-                </button>
-
-                <div className="w-px h-5 bg-white/20 mx-1"></div>
-
-                {/* Open High-Res in New Window */}
-                <a
-                  href={rawUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-                  title="Open high-resolution original"
-                  aria-label="Open high-resolution original"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                </a>
-
-                {/* Close Lightbox */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsLightboxOpen(false);
-                    setZoomLevel(1);
-                  }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 rounded-lg transition-colors ml-1"
-                  title="Close (Esc)"
-                  aria-label="Close diagram view"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Lightbox Canvas Area */}
-            <div
-              className="flex-1 overflow-auto flex items-center justify-center p-4 select-none cursor-grab active:cursor-grabbing"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) {
-                  setIsLightboxOpen(false);
-                  setZoomLevel(1);
-                }
-              }}
-            >
-              <div
-                className="relative max-w-full max-h-full flex items-center justify-center transition-transform duration-200 ease-out"
-                style={{
-                  transform: `scale(${zoomLevel})`,
-                  transformOrigin: 'center center'
-                }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <img
-                  src={rawUrl}
-                  alt={`Full-resolution ${kind} diagram`}
-                  className="max-h-[82vh] max-w-[90vw] object-contain rounded-lg shadow-2xl"
-                />
-              </div>
-            </div>
-
-            {/* Lightbox Footer Guidance */}
-            <div className="py-2 text-center text-xs text-gray-400 bg-black/40 border-t border-white/5 shrink-0">
-              Use pinch or +/- buttons to inspect fine diagram labels • Press Esc to exit
-            </div>
-          </>
-        )}
-      </NativeDialog>
+      <PinchZoomDiagramDialog
+        imageUrl={isLightboxOpen && rawUrl ? rawUrl : null}
+        onClose={() => setIsLightboxOpen(false)}
+        title={kind === 'explanation' ? 'Explanation Diagram' : 'Question Diagram'}
+        alt={`Full-resolution ${kind} diagram`}
+      />
     </div>
   );
 };
