@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.5] - 06 December 2026, 01:18 PM IST
+
+### ✨ Features Added
+- **Dedicated Headers, Dark Mode & Tactile Audit (`DEC-0062`):**
+  - Migrated `SupportPage`, `MyReportsPage`, `PerformanceAnalytics`, `PostPage`, `ReelCommentsPage`, and `CommentThread` onto `<DedicatedPageHeader />`, consistent dark-mode surfaces (`dark:bg-slate-950`/`slate-900`), `>= 44x44px` `type="button"` `active:scale-95` controls, `min-h-[100dvh] overflow-x-clip scroll-mb-28`, and deterministic back navigation honoring validated `resolveSafeReturnPath` (`OLD-001` zero `navigate(-1)`).
+  - Wired `<NativeDialog>` modals for **Help Center & FAQs** and **Contact Support** (`APP.CONTACT_EMAIL` + Student ID copy) inside `SupportPage`, and replaced `window.confirm`/`alert` in `PerformanceAnalytics` with `<ConfirmDialog>` and `useNotificationStore`.
+
+### 🐛 Bug Fixes & 🔒 Security & Architecture
+- **Route & Layout Shell Fixes:** Fixed `ROUTES.SETTINGS.MY_REPORTS` in `src/routes/AppRoutes.tsx` to render `<MyReportsPage />` (preserving `<PerformanceAnalytics />` on `ROUTES.QUIZ.ANALYTICS`), excluded `/community/reels/:id/comments` from `MainLayout.isReelsFullScreen` `overflow-hidden` scroll-lock, expanded `isHeaderHiddenRoute` across migrated routes, added `resolveSafeReturnPath` support in `useHardwareBackButton.ts`, and scrubbed synthetic `@noemail.mindflow.internal` emails from avatar fallbacks in `PostPage` and `ReelCommentsPage`.
+- **Windows Playwright Hydration Stability:** Added local Windows system Chrome/Edge fallback when bundled Playwright Chromium is absent (preserving bundled Chromium on CI), cross-platform `npm`/`npm.cmd` `webServer`, `gotoHydrated()` cold-start reload recovery, and `UnifiedResultHubView` / `UnifiedSolutionViewerView` selector updates in `e2e/mock-tests-smoke.spec.ts` and `e2e/paid-courses-cbt-ux.spec.ts`.
+
+### ⚡ Verification
+- Passed `npx.cmd tsc --noEmit` (`0` errors), full `npm.cmd run test` (`71/71` files, `493/493` tests), `npx.cmd vite build` (`5,574` modules, `209` precache entries / `5122.17 KiB`, `brokenClosureCount: 0`), `npx.cmd playwright test --workers=1` (`2/2` on cold local dev server), `supabase_mcp.get_advisors` (`0` ERRORs), and Chrome DevTools MCP (`1280x800` & `390x844` light/dark: `0` console errors, `0px` overflow, `0` sub-`44px` controls).
+
+---
+
 ## [v1.0.385.8.4.1] - 06 December 2026, 11:31 AM IST
 
 ### ✨ Features Added

@@ -146,6 +146,7 @@ import SignupPage from '../features/auth/components/SignupPage';
 const ResetPasswordPage = lazy(() => import('../features/auth/components/ResetPasswordPage'));
 const ProfilePage = lazy(() => import('../features/auth/components/ProfilePage'));
 const SettingsPage = lazy(() => import('../features/auth/components/SettingsPage'));
+const MyReportsPage = lazy(() => import('../features/settings/components/MyReportsPage').then(m => ({ default: m.MyReportsPage })));
 const DeleteAccountPage = lazy(() => import('../features/settings/components/DeleteAccountPage').then(m => ({ default: m.DeleteAccountPage })));
 const SubscriptionPage = lazy(() => import('../features/auth/components/SubscriptionPage'));
 const SupportPage = lazy(() => import('../features/auth/components/SupportPage'));
@@ -277,7 +278,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                     <Route path={ROUTES.ENGLISH} element={<Suspense fallback={<SynapticLoader />}><EnglishHub /></Suspense>} />
                     <Route path={ROUTES.PROFILE.ROOT} element={<Suspense fallback={<SynapticLoader />}><ProfilePage onNavigateToSettings={() => navigate(ROUTES.SETTINGS.ROOT)} onSignOut={() => { IntentPolicy.clearIntent(); navigate('/'); }} /></Suspense>} />
                     <Route path={ROUTES.SETTINGS.ROOT} element={<Suspense fallback={<SynapticLoader />}><SettingsPage onBack={() => navigate(ROUTES.PROFILE.ROOT)} /></Suspense>} />
-                    <Route path={ROUTES.SETTINGS.MY_REPORTS} element={<Suspense fallback={<SynapticLoader />}><PerformanceAnalytics /></Suspense>} />
+                    <Route path={ROUTES.SETTINGS.MY_REPORTS} element={<Suspense fallback={<SynapticLoader />}><MyReportsPage /></Suspense>} />
                     <Route path={ROUTES.SETTINGS.DELETE_ACCOUNT} element={<Suspense fallback={<SynapticLoader />}><DeleteAccountPage /></Suspense>} />
                     <Route path={ROUTES.PROFILE.SUBSCRIPTION} element={<Suspense fallback={<SynapticLoader />}><SubscriptionPage onBack={() => navigate(ROUTES.PROFILE.ROOT)} /></Suspense>} />
                     <Route path={ROUTES.PROFILE.PREFERENCES} element={<Suspense fallback={<SynapticLoader />}><AppPreferencesPage /></Suspense>} />
