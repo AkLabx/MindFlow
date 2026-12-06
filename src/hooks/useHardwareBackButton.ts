@@ -160,12 +160,15 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
 
     // Community & Messaging Hierarchy
     if (/^\/community\/reels\/[^/]+\/comments$/.test(normalized)) {
-        return '/community/reels';
+        return resolveSafeReturnPath(locationState) ?? '/community/reels';
     }
     if (normalized.startsWith('/u/')) {
         return resolveSafeReturnPath(locationState) ?? '/community';
     }
-    if (normalized.startsWith('/community/post/') || normalized === '/community/search') {
+    if (normalized.startsWith('/community/post/')) {
+        return resolveSafeReturnPath(locationState) ?? '/community';
+    }
+    if (normalized === '/community/search') {
         return '/community';
     }
     if (normalized === '/messages') {
@@ -176,17 +179,26 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     }
 
     // Settings, Profile & About Hierarchy
+    if (normalized === '/settings/my-reports') {
+        return resolveSafeReturnPath(locationState) ?? '/settings';
+    }
     if (normalized.startsWith('/settings/')) {
         return '/settings';
     }
     if (normalized === '/settings') {
         return '/profile';
     }
+    if (normalized === '/profile/support') {
+        return resolveSafeReturnPath(locationState) ?? '/profile';
+    }
     if (normalized.startsWith('/profile/')) {
         return '/profile';
     }
     if (normalized.startsWith('/about/')) {
         return '/about';
+    }
+    if (normalized === '/quiz/analytics') {
+        return resolveSafeReturnPath(locationState) ?? '/dashboard';
     }
 
     // Feature Sub-routes -> Feature Hub

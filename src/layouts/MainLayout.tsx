@@ -122,7 +122,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     };
   }, [user?.id, navigate]);
   const isAIFullScreen = location.pathname.startsWith('/ai/chat') || location.pathname.startsWith('/ai/talk') || location.pathname.startsWith('/tools/text-exporter') || location.pathname.startsWith('/tools/flashcard-maker');
-  const isReelsFullScreen = location.pathname.startsWith('/community/reels');
+  const isReelCommentsRoute = /^\/community\/reels\/[^/]+\/comments\/?$/.test(location.pathname);
+  const isReelsFullScreen = location.pathname.startsWith('/community/reels') && !isReelCommentsRoute;
   const isMessagingFullScreen = location.pathname.startsWith('/messages');
 
   const isHeaderHiddenRoute = [
@@ -133,15 +134,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/notification',
     '/notifications',
     '/profile',
+    '/profile/support',
     '/settings',
     '/settings/delete-account',
     '/quiz/config',
+    '/quiz/analytics',
     '/vocab/synonyms/config',
     '/vocab/idioms/config',
     '/vocab/ows/config',
     '/mistake-notebook',
     '/quiz/mistakes'
   ].includes(location.pathname) ||
+    location.pathname.startsWith('/settings') ||
     location.pathname.startsWith('/about') ||
     location.pathname.startsWith('/result') ||
     location.pathname.includes('/result/') ||
@@ -149,7 +153,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     location.pathname.startsWith('/mcqs/test-series') ||
     location.pathname.startsWith('/quiz/library') ||
     location.pathname.startsWith('/purchased') ||
-    location.pathname.startsWith('/u/');
+    location.pathname.startsWith('/u/') ||
+    location.pathname.startsWith('/community/post/') ||
+    isReelCommentsRoute;
 
   // Auto toggle based on pathname if user lands directly on a social route
   useEffect(() => {

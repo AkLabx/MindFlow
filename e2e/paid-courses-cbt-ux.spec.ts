@@ -167,6 +167,27 @@ function parseIn(val: string | null): string[] | null {
   return m[1].split(',').map((s) => s.trim().replace(/^"|"$/g, '')).filter(Boolean);
 }
 
+async function gotoHydrated(page: Page, url: string) {
+  await page.goto(url, { waitUntil: 'load', timeout: 90_000 });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.waitForFunction(
+        () => Boolean(document.querySelector('#root')?.childElementCount),
+        null,
+        { timeout: 30_000 }
+      );
+      return;
+    } catch (err: any) {
+      const msg = String(err?.message ?? '');
+      if (attempt < 2 && /Execution context was destroyed|navigation/i.test(msg)) {
+        await page.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function fulfillPostgrest(route: Route, rows: any[], status = 200) {
   const accept = route.request().headers()['accept'] ?? '';
   if (accept.includes('application/vnd.pgrst.object+json')) {
@@ -402,6 +423,11 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
       return;
     }
 
+    if (pathname.endsWith('/rest/v1/rpc/get_mock_test_question_stats')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+      return;
+    }
+
     const accept = route.request().headers()['accept'] ?? '';
     await route.fulfill({
       status: 200,
@@ -436,21 +462,21 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   const mockControls = await setupMockBackend(mPage, { withPurchase: false });
 
   // 1. /profile -> Student ID MIND-100042 + 44px copy button
-  await mPage.goto('http://127.0.0.1:3000/#/profile', { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, '/#/profile');
   await expect(mPage.getByTestId('profile-student-id')).toHaveText(STUDENT_ID);
   const copyBtnBox = await mPage.getByTestId('copy-student-id-btn').boundingBox();
   expect(copyBtnBox?.height).toBeGreaterThanOrEqual(44);
   expect(copyBtnBox?.width).toBeGreaterThanOrEqual(44);
 
   // 2. /purchased -> My Purchase empty state ("No purchase yet", no Saved Mock Tests)
-  await mPage.goto('http://127.0.0.1:3000/#/purchased', { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, '/#/purchased');
   await expect(mPage.getByRole('heading', { level: 1, name: 'My Purchase' })).toBeVisible();
   await expect(mPage.getByTestId('no-purchase-empty-state')).toBeVisible();
   await expect(mPage.getByText('No purchase yet')).toBeVisible();
   await expect(mPage.getByText(/Saved Mock Tests/i)).toHaveCount(0);
 
   // 3. /mcqs/test-series -> Horizontal rails, bottom strip clearance above AI orb, zero horizontal overflow
-  await mPage.goto('http://127.0.0.1:3000/#/mcqs/test-series', { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, '/#/mcqs/test-series');
   await expect(mPage.getByText('71st BPSC Prelims Official PYQ')).toBeVisible();
   await expect(mPage.getByText('SSC CGL Tier 1 Pro Batch')).toBeVisible();
   await expect(mPage.getByRole('group', { name: 'Series source type filter' })).toHaveCount(0);
@@ -483,7 +509,7 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await mPage.getByTestId('live-tests-sheet').getByRole('button', { name: /Close/i }).click();
 
   // 4. Inside Paid Series (/series/:id) -> PYQ/Expert filter & Checkout modal
-  await mPage.goto(`http://127.0.0.1:3000/#/mcqs/test-series/series/${SER_SSC_PAID_ID}`, { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, `/#/mcqs/test-series/series/${SER_SSC_PAID_ID}`);
   const insideFilter = mPage.getByTestId('series-tests-source-filter');
   await expect(insideFilter).toBeVisible();
   await insideFilter.getByRole('tab', { name: 'PYQ Papers' }).click();
@@ -493,12 +519,12 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
 
   // 5. Direct #/exam/:lockedId URL guard -> blocked with 0 question fetches
   mockControls.resetQuestionsFetchCount();
-  await mPage.goto(`http://127.0.0.1:3000/#/exam/${TEST_SSC_LOCKED_ID}`, { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, `/#/exam/${TEST_SSC_LOCKED_ID}`);
   await expect(mPage.getByTestId('cbt-paid-lock-screen')).toBeVisible();
   expect(mockControls.getQuestionsFetchCount()).toBe(0);
 
   // 6. Mobile BPSC Exam -> fixed bottom-0 footer fits inside 390x844 viewport with 0px horizontal overflow
-  await mPage.goto(`http://127.0.0.1:3000/#/exam/${TEST_BPSC_ID}`, { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, `/#/exam/${TEST_BPSC_ID}`);
   await expect(mPage.getByTestId('cbt-save-next-btn')).toBeVisible();
   const bpscMobileMetrics = await mPage.evaluate(() => {
     const saveBtn = document.querySelector('[data-testid="cbt-save-next-btn"]');
@@ -519,7 +545,7 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   expect(bpscMobileMetrics.footerHeight).toBeGreaterThanOrEqual(52);
 
   // 7. SSC CGL TCS iON Classic on Mobile (390x844) -> Step 0 pattern popup -> Step 1 -> Step 2 -> fits cleanly without overflow
-  await mPage.goto(`http://127.0.0.1:3000/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`, { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(mPage, `/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`);
   await expect(mPage.getByTestId('ssc-cgl-cbt-skin-selector')).toBeVisible();
   await mPage.getByTestId('confirm-cbt-pattern-btn').click();
   await mPage.getByTestId('onboarding-next-btn').click();
@@ -542,17 +568,18 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   expect(tcsMobileMetrics.footerHeight).toBeGreaterThanOrEqual(52);
 
   // 8. v1.0.385 Result Hub on Mobile (390x844): Analysis negative marking + Solutions mastery chips & 1-tap bookmark
-  await mPage.goto(`http://127.0.0.1:3000/#/mcqs/test-series/test/${TEST_BPSC_ID}/result/att-e2e-385`, {
-    waitUntil: 'domcontentloaded',
-  });
+  await gotoHydrated(mPage, `/#/mcqs/test-series/test/${TEST_BPSC_ID}/result/att-e2e-385`);
   await expect(mPage.getByTestId('analysis-negative-marking-card')).toBeVisible();
   await expect(mPage.getByTestId('analysis-negative-marking-card')).toContainText('-0.33');
   await expect(mPage.getByTestId('analysis-subject-breakdown')).toBeVisible();
   await mPage.getByRole('tab', { name: 'Solutions' }).click();
   await expect(mPage.getByRole('button', { name: /Incorrect \(1\)/i })).toBeVisible();
   await expect(mPage.getByRole('button', { name: /Saved \(0\)/i })).toBeVisible();
-  await mPage.getByTestId('solution-bookmark-toggle').click();
+  await mPage.getByTestId('solution-card-bookmark-1').click();
   await expect(mPage.getByRole('button', { name: /Saved \(1\)/i })).toBeVisible();
+  await mPage.getByTestId('view-solution-card-btn-1').click();
+  await expect(mPage.getByTestId('dedicated-solution-page')).toBeVisible();
+  await expect(mPage.getByTestId('solution-bookmark-toggle')).toHaveAttribute('aria-pressed', 'true');
   const resultOverflow = await mPage.evaluate(() =>
     Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)
   );
@@ -567,7 +594,7 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   dPage.on('pageerror', (e) => pageErrors.push(e.message));
   await setupMockBackend(dPage, { withPurchase: true });
 
-  await dPage.goto('http://127.0.0.1:3000/#/purchased', { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(dPage, '/#/purchased');
   const card = dPage.getByTestId('purchase-receipt-card').first();
   await expect(card).toBeVisible();
   await expect(card).toContainText('SSC CGL Tier 1 Pro Batch');
@@ -577,7 +604,7 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await expect(dPage).toHaveURL(new RegExp(`#/mcqs/test-series/series/${SER_SSC_PAID_ID}`));
 
   // Switch SSC CGL CBT Skin to Eduquity New Pattern & verify on Desktop
-  await dPage.goto(`http://127.0.0.1:3000/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`, { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(dPage, `/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`);
   await expect(dPage.getByTestId('ssc-cgl-cbt-skin-selector')).toBeVisible();
   await dPage.getByTestId('cbt-skin-option-ssc_cgl_eduquity').click();
   await dPage.getByTestId('confirm-cbt-pattern-btn').click();

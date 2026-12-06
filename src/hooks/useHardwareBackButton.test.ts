@@ -68,8 +68,16 @@ describe('resolveHardwareBackTarget (Phase 9 Hierarchical Back Navigation)', () 
     expect(resolveHardwareBackTarget('/messages', { from: '/community' })).toBe('/community');
     expect(resolveHardwareBackTarget('/messages', { returnTo: '//evil.com' })).toBe('/dashboard');
     expect(resolveHardwareBackTarget('/community/reels/abc/comments')).toBe('/community/reels');
+    expect(
+      resolveHardwareBackTarget('/community/reels/abc/comments', { returnTo: '/community' })
+    ).toBe('/community');
+    expect(
+      resolveHardwareBackTarget('/community/reels/abc/comments', { returnTo: '//evil.com' })
+    ).toBe('/community/reels');
     expect(resolveHardwareBackTarget('/community/reels')).toBe('/dashboard');
     expect(resolveHardwareBackTarget('/community/post/99')).toBe('/community');
+    expect(resolveHardwareBackTarget('/community/post/99', { returnTo: '/u/aalok' })).toBe('/u/aalok');
+    expect(resolveHardwareBackTarget('/community/post/99', { returnTo: '//evil.com' })).toBe('/community');
     expect(resolveHardwareBackTarget('/community/search')).toBe('/community');
     expect(resolveHardwareBackTarget('/u/aalok')).toBe('/community');
     expect(resolveHardwareBackTarget('/community')).toBe('/dashboard');
@@ -78,11 +86,20 @@ describe('resolveHardwareBackTarget (Phase 9 Hierarchical Back Navigation)', () 
   it('preserves Settings, Profile, About, School, Tools, and AI hierarchies', () => {
     expect(resolveHardwareBackTarget('/settings/deleteaccount')).toBe('/settings');
     expect(resolveHardwareBackTarget('/settings/my-reports')).toBe('/settings');
+    expect(
+      resolveHardwareBackTarget('/settings/my-reports', { returnTo: '/profile/support' })
+    ).toBe('/profile/support');
+    expect(
+      resolveHardwareBackTarget('/settings/my-reports', { returnTo: '//evil.com' })
+    ).toBe('/settings');
     expect(resolveHardwareBackTarget('/settings')).toBe('/profile');
     expect(resolveHardwareBackTarget('/profile/preferences')).toBe('/profile');
     expect(resolveHardwareBackTarget('/profile/subscription')).toBe('/profile');
     expect(resolveHardwareBackTarget('/profile/support')).toBe('/profile');
+    expect(resolveHardwareBackTarget('/profile/support', { returnTo: '/settings' })).toBe('/settings');
     expect(resolveHardwareBackTarget('/profile')).toBe('/dashboard');
+    expect(resolveHardwareBackTarget('/quiz/analytics')).toBe('/dashboard');
+    expect(resolveHardwareBackTarget('/quiz/analytics', { returnTo: '/profile' })).toBe('/profile');
     expect(resolveHardwareBackTarget('/about/terms-of-use')).toBe('/about');
     expect(resolveHardwareBackTarget('/about')).toBe('/dashboard');
     expect(resolveHardwareBackTarget('/school/download')).toBe('/school');

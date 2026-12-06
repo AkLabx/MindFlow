@@ -133,6 +133,27 @@ function parsePostgrestInFilter(paramValue: string | null): string[] | null {
     .filter(Boolean);
 }
 
+async function gotoHydrated(page: Page, url: string) {
+  await page.goto(url, { waitUntil: 'load', timeout: 90_000 });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      await page.waitForFunction(
+        () => Boolean(document.querySelector('#root')?.childElementCount),
+        null,
+        { timeout: 30_000 }
+      );
+      return;
+    } catch (err: any) {
+      const msg = String(err?.message ?? '');
+      if (attempt < 2 && /Execution context was destroyed|navigation/i.test(msg)) {
+        await page.waitForLoadState('load', { timeout: 30_000 }).catch(() => {});
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function fulfillPostgrest(route: Route, rows: any[], status = 200) {
   const accept = route.request().headers()['accept'] ?? '';
   const wantsSingleObject = accept.includes('application/vnd.pgrst.object+json');
@@ -333,6 +354,15 @@ async function setupMockSupabase(page: Page) {
       return;
     }
 
+    if (pathname.endsWith('/rest/v1/rpc/get_mock_test_question_stats')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+
     if (pathname.endsWith('/rest/v1/user_active_sessions')) {
       const sessionRow = {
         user_id: MOCK_USER_ID,
@@ -494,7 +524,7 @@ test('BPSC Prepared Mock Test student E2E smoke flow', async ({ page }) => {
   const mockControls = isLive ? null : await setupMockSupabase(page);
 
   // 1. Visit BPSC Prepared Mock Tests hub
-  await page.goto('/#/mcqs/test-series/bpsc', { waitUntil: 'domcontentloaded', timeout: 90_000 });
+  await gotoHydrated(page, '/#/mcqs/test-series/bpsc');
 
   await expect(page.getByRole('heading', { level: 1, name: 'BPSC Prepared Mock Tests' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: '70th BPSC Full-Length Mock #1' })).toBeVisible();
@@ -575,20 +605,26 @@ test('BPSC Prepared Mock Test student E2E smoke flow', async ({ page }) => {
   await expect(mainRegion.getByText(/^Incorrect$/i).locator('..')).toContainText('0');
   await expect(mainRegion.getByText(/^Skipped$/i).locator('..')).toContainText('1');
 
-  // Verify the Review Solutions CTA is unobstructed (global bottom nav hidden on result page) and switch to Solutions view
+  // Verify the Review Solutions CTA is unobstructed (global bottom nav hidden on result page) and open Dedicated Solution Viewer
   await page.getByRole('button', { name: /Review Solutions/i }).click();
-  await expect(page.getByText(/Question 1\b/i)).toBeVisible();
-  await expect(page.getByText('Detailed Solution & Explanation')).toBeVisible();
-  await expect(page.getByText(MOCK_QUESTIONS[0].question)).toBeVisible();
+  await expect(page.getByTestId('solutions-compact-list')).toBeVisible();
+  await expect(page.getByTestId('compact-solution-card-1')).toBeVisible();
 
-  await page.getByRole('button', { name: /^Next$/i }).click();
-  await expect(page.getByText(/Question 2\b/i)).toBeVisible();
-  await expect(page.getByText('Detailed Solution & Explanation')).toBeVisible();
+  await page.getByTestId('open-full-solution-viewer-btn').click();
+  await expect(page).toHaveURL(new RegExp(`#/mcqs/test-series/test/${TEST_ID}/result/.+/solution`));
+  await expect(page.getByTestId('dedicated-solution-page')).toBeVisible();
+  await expect(page.getByTestId('solution-explanation-section')).toBeVisible();
+  await expect(page.getByText(MOCK_QUESTIONS[0].question)).toBeVisible();
+  await expect(page.getByText(MOCK_QUESTIONS[0].explanation.summary)).toBeVisible();
+
+  await page.getByTestId('solution-next-btn').click();
+  await expect(page.getByTestId('solution-explanation-section')).toBeVisible();
   await expect(page.getByText(MOCK_QUESTIONS[1].question)).toBeVisible();
+  await expect(page.getByText(MOCK_QUESTIONS[1].explanation.summary)).toBeVisible();
 
   // 5. Revisit BPSC Prepared Mock Tests hub and verify 0ms SWR hydration (no re-fetch of /rest/v1/mock_tests within 5m stale-time)
   const fetchesBeforeRevisit = mockControls ? mockControls.getMockTestsFetchCount() : 0;
-  await page.goto('/#/mcqs/test-series/bpsc', { waitUntil: 'domcontentloaded' });
+  await gotoHydrated(page, '/#/mcqs/test-series/bpsc');
   await expect(page.getByRole('heading', { level: 1, name: 'BPSC Prepared Mock Tests' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 3, name: '70th BPSC Full-Length Mock #1' })).toBeVisible();
 
