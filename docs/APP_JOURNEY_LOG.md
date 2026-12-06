@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386] - 06 December 2026, 04:17 PM IST
+
+### ✨ Features Added & 🔒 Security & Architecture
+- **3-Tier Offline Entitlement/Receipt SWR Hydration & Locked-Payload Isolation (`DEC-0063`):**
+  - Added Tier-3 IndexedDB (`MindFlowDB`) fallback and per-user in-flight deduplication for entitlements, purchase receipts, and bundle `included_series_ids` (`mockCacheAndSync.ts`, `entitlementsAndPayments.ts`), plus fingerprint-diffed `reconcileCourseEntitlementsOnReconnect()` broadcasting `MOCK_CACHE_INVALIDATED_EVENT` (`scope: 'entitlements'`) for 0ms updates across catalog and test screens (`ExamCategoriesPage`, `TestsListPage`, `TestDetailPage`, `ExamPreparedMockTestsPage`, `TestSeriesPage`).
+  - Upgraded `PurchasedCoursesPage` with offline-first SWR (`loadPurchaseHistory(false)` + `Promise.allSettled`), dual-snapshot loading state, accessible `role="status"` offline banner with `>= 44px` `Retry` button, and online/offline listeners.
+  - Enforced fail-closed `isTestFromPaidCourse()` and forced online entitlement checks in `PreparedMockExamPage` with immediate `purgeLockedTestQuestionPayload(testId)` eviction across memory/`localStorage`/`MindFlowDB` when access is denied (preserving `mock_active_attempt_*`), and gated `PreparedMockResultPage` / `PreparedMockSolutionPage` cache hydration on resolved `attempt` presence.
+
+### 🐛 Bug Fixes & ⚡ Performance & Refactoring
+- **Duplicate-Free Reconnect/Visibility Sync & Async-IIFE Cleanup Fix (`OLD-048`):**
+  - Coalesced duplicate `mock_test_attempt_submit` (`user_id` + `payload.id`) and `bookmark_toggled` (`questionId`) events across `useSyncStore` and `syncService.collapseCoalescableQueueEvents`, added bookmark query invalidation and bounded follow-up queue draining, and gated `useAppVisibilityReawakening` on `navigator.onLine !== false`.
+  - Fixed a synchronous-return IIFE cleanup bug in `syncService.processEventQueue` and `entitlementsAndPayments.ts` where inner `finally` reset ran before outer assignment, permanently blocking reconnect queue flushes or entitlement reconciliations; moved cleanup to external reference-checked `.finally()` handlers.
+  - Added Vitest offline/expiry/coalescing coverage (`v10386_offlineEntitlementsSync.test.tsx`), Playwright offline reload + reconnect replay coverage (`e2e/paid-courses-cbt-ux.spec.ts`), and cold-Vite headroom (`e2e/mock-tests-smoke.spec.ts`).
+- **Verification:** Passed `npx.cmd tsc --noEmit` (`0` errors), full Vitest (`72/72` files, `496/496` tests), `npx.cmd vite build` (`5,574` modules, `207` precache entries / `5129.98 KiB`, `brokenClosureCount: 0`), `npx.cmd playwright test --workers=1` (`3/3`), `supabase_mcp.get_advisors` (`0` ERRORs, `0` SQL changes), and Chrome DevTools MCP (`1280x800` & `390x844` Light/Dark: `0` console errors, `0px` overflow, `0` sub-`44px` controls).
+
+---
+
 ## [v1.0.385.8.5] - 06 December 2026, 01:18 PM IST
 
 ### ✨ Features Added

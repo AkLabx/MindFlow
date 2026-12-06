@@ -59,7 +59,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
         attemptId ? getCachedPreparedMockAttemptByIdSnapshot(attemptId) : null
     );
     const [questions, setQuestions] = useState<Question[]>(() => {
-        if (!testId) return [];
+        if (!testId || !attemptId) return [];
+        const syncAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
+        if (!syncAttempt) return [];
         const syncTest = getCachedTestDetailsSnapshot(testId);
         return syncTest
             ? getCachedPreparedTestQuestionsSnapshot(testId, syncTest.question_ids) ?? []
@@ -142,6 +144,14 @@ export const PreparedMockSolutionPage: React.FC = () => {
                 setLoading(false);
                 return;
             }
+        }
+
+        if (!resolvedAttempt) {
+            if (isMountedRef.current && seqRef.current === seq) {
+                setLoadError('Could not load attempt details.');
+                setLoading(false);
+            }
+            return;
         }
 
         if (resolvedTest && Array.isArray(resolvedTest.question_ids)) {

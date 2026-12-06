@@ -23,6 +23,7 @@ export {
     invalidatePreparedMockQuestionCaches,
     invalidatePreparedMockPostReplayCaches,
     invalidateCoursePurchaseCaches,
+    purgeLockedTestQuestionPayload,
     clearPreparedMockTestsCache,
     extractAttemptAnswersAndMeta,
     getCachedActivePreparedMockAttempt,
@@ -110,6 +111,7 @@ export {
     getCachedUserPurchaseReceiptsSnapshot,
     readUserPurchaseReceiptsIndexedDBCache,
     fetchUserPurchaseReceipts,
+    reconcileCourseEntitlementsOnReconnect,
     submitCoursePaymentRequest,
 } from './entitlementsAndPayments';
 

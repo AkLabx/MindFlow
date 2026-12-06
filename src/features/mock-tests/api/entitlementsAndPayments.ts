@@ -11,18 +11,34 @@ import {
     MockTestAccessResolution,
     UserCourseEntitlementItem,
     UserPaymentReceiptItem,
+    emitMockCacheInvalidatedEvent,
+    getCachedUserCourseEntitlementsMeta,
+    getCachedUserPurchaseReceiptsMeta,
     invalidateCoursePurchaseCaches,
     isMockCacheFresh,
     isMockSeriesPaid,
+    lastEntitlementReconcileAt,
     memoryEntitlementsCache,
     memoryReceiptsCache,
     normalizeCourseType,
     normalizeIncludedSeriesIds,
+    readCachedBundleItemsMapSnapshot,
     safeReadLocalStorage,
     safeWriteLocalStorage,
     sanitizeTargetRoute,
 } from './mockCacheAndSync';
 import { fetchBundleItemsBySeriesMapSafe } from './catalogAndBundles';
+
+const inFlightEntitlementsRequests = new Map<string, Promise<UserCourseEntitlementItem[]>>();
+const inFlightReceiptsRequests = new Map<string, Promise<UserPaymentReceiptItem[]>>();
+const inFlightEntitlementReconcile = new Map<
+    string,
+    Promise<{
+        changed: boolean;
+        entitlements: UserCourseEntitlementItem[];
+        receipts: UserPaymentReceiptItem[];
+    }>
+>();
 
 export const resolveEffectiveSeriesEntitlement = (
     seriesId: string,
@@ -248,11 +264,10 @@ const sanitizeReceiptRow = (row: any): UserPaymentReceiptItem | null => {
         series_id: row.series_id ? String(row.series_id) : null,
         series_name: seriesName,
         course_type: normalizeCourseType(row.course_type),
-        target_route: row.target_route
-            ? String(row.target_route)
-            : row.series_id
-              ? `/mcqs/test-series/series/${String(row.series_id)}`
-              : null,
+        target_route:
+            sanitizeTargetRoute(row.target_route) ??
+            sanitizeTargetRoute(embeddedSeries?.target_route) ??
+            (row.series_id ? `/mcqs/test-series/series/${String(row.series_id)}` : null),
         validity_days:
             row.validity_days != null && Number.isFinite(Number(row.validity_days))
                 ? Number(row.validity_days)
@@ -321,68 +336,134 @@ export const fetchUserCourseEntitlements = async (
     if (!trimmed) return [];
 
     if (!options?.forceRefresh) {
-        const mem = memoryEntitlementsCache.get(trimmed);
-        if (mem && isMockCacheFresh(mem.fetchedAt, MOCK_SWR_STALE_TIMES_MS.ENTITLEMENTS)) {
-            return mem.entitlements;
+        const meta = getCachedUserCourseEntitlementsMeta(trimmed);
+        if (meta && isMockCacheFresh(meta.fetchedAt, MOCK_SWR_STALE_TIMES_MS.ENTITLEMENTS)) {
+            return meta.entitlements;
         }
-        const stored = safeReadLocalStorage<{
-            entitlements: UserCourseEntitlementItem[];
-            fetchedAt: number;
-        }>(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmed}`);
-        if (
-            stored &&
-            Array.isArray(stored.entitlements) &&
-            isMockCacheFresh(stored.fetchedAt, MOCK_SWR_STALE_TIMES_MS.ENTITLEMENTS)
-        ) {
-            memoryEntitlementsCache.set(trimmed, stored);
-            return stored.entitlements;
+        try {
+            const idbEntry = await db.getCacheEntry<{
+                entitlements: UserCourseEntitlementItem[];
+                fetchedAt: number;
+            }>(`${MOCK_ENTITLEMENTS_IDB_PREFIX}${trimmed}`);
+            if (
+                idbEntry?.data &&
+                Array.isArray(idbEntry.data.entitlements) &&
+                isMockCacheFresh(idbEntry.data.fetchedAt, MOCK_SWR_STALE_TIMES_MS.ENTITLEMENTS)
+            ) {
+                memoryEntitlementsCache.set(trimmed, idbEntry.data);
+                safeWriteLocalStorage(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmed}`, idbEntry.data);
+                return idbEntry.data.entitlements;
+            }
+        } catch {
+            // Ignore IndexedDB unavailability
         }
     }
 
-    if (typeof (supabase as any)?.from !== 'function') {
-        return getCachedUserCourseEntitlementsSnapshot(trimmed) ?? [];
+    if (
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        typeof (supabase as any)?.from !== 'function'
+    ) {
+        return (
+            getCachedUserCourseEntitlementsSnapshot(trimmed) ??
+            (await readUserCourseEntitlementsIndexedDBCache(trimmed)) ??
+            []
+        );
     }
 
-    const { data, error } = await supabase
-        .from(DB_TABLES.BILLING.ENTITLEMENTS)
-        .select(`*, ${DB_TABLES.MOCK.SERIES}(id, name)`)
-        .eq('user_id', trimmed)
-        .order('valid_until', { ascending: false });
+    const reqKey = `${trimmed}:${options?.forceRefresh ? 'force' : 'swr'}`;
+    const existingInFlight = inFlightEntitlementsRequests.get(reqKey);
+    if (existingInFlight) {
+        return existingInFlight;
+    }
 
-    if (error) throw error;
+    let trackedPromise!: Promise<UserCourseEntitlementItem[]>;
+    const requestPromise = (async () => {
+        try {
+            const previousCached =
+                getCachedUserCourseEntitlementsSnapshot(trimmed) ??
+                (await readUserCourseEntitlementsIndexedDBCache(trimmed)) ??
+                [];
 
-    const rawEntitlements = (data || [])
-        .map(sanitizeEntitlementRow)
-        .filter((item): item is UserCourseEntitlementItem => item !== null);
+            const { data, error } = await supabase
+                .from(DB_TABLES.BILLING.ENTITLEMENTS)
+                .select(`*, ${DB_TABLES.MOCK.SERIES}(id, name, target_route, course_type)`)
+                .eq('user_id', trimmed)
+                .order('valid_until', { ascending: false });
 
-    const bundleSeriesIds = Array.from(
-        new Set(
-            rawEntitlements
-                .filter((ent) => ent.course_type === 'bundle' && Boolean(ent.series_id))
-                .map((ent) => ent.series_id)
-        )
-    );
-    const bundleItemsMap =
-        bundleSeriesIds.length > 0
-            ? await fetchBundleItemsBySeriesMapSafe(bundleSeriesIds)
-            : {};
+            if (error) throw error;
 
-    const entitlements = rawEntitlements.map((ent) => {
-        if (ent.course_type !== 'bundle' || !ent.series_id) return ent;
-        const mappedChildren = bundleItemsMap[ent.series_id];
-        if (!Array.isArray(mappedChildren) || mappedChildren.length === 0) return ent;
-        return {
-            ...ent,
-            included_series_ids: mappedChildren,
-        };
+            const rawEntitlements = (data || [])
+                .map(sanitizeEntitlementRow)
+                .filter((item): item is UserCourseEntitlementItem => item !== null);
+
+            const bundleSeriesIds = Array.from(
+                new Set(
+                    rawEntitlements
+                        .filter((ent) => ent.course_type === 'bundle' && Boolean(ent.series_id))
+                        .map((ent) => ent.series_id)
+                )
+            );
+            const bundleItemsMap =
+                bundleSeriesIds.length > 0
+                    ? await fetchBundleItemsBySeriesMapSafe(bundleSeriesIds)
+                    : {};
+            const cachedBundleMap =
+                bundleSeriesIds.length > 0 ? readCachedBundleItemsMapSnapshot() : {};
+
+            const entitlements = rawEntitlements.map((ent) => {
+                if (ent.course_type !== 'bundle' || !ent.series_id) return ent;
+                const mappedChildren = bundleItemsMap[ent.series_id];
+                if (Array.isArray(mappedChildren) && mappedChildren.length > 0) {
+                    return {
+                        ...ent,
+                        included_series_ids: mappedChildren,
+                    };
+                }
+                if (Array.isArray(ent.included_series_ids) && ent.included_series_ids.length > 0) {
+                    return ent;
+                }
+                const prevMatch = previousCached.find(
+                    (prev) =>
+                        prev.series_id === ent.series_id &&
+                        Array.isArray(prev.included_series_ids) &&
+                        prev.included_series_ids.length > 0
+                );
+                const catalogFallback = cachedBundleMap[ent.series_id];
+                const fallbackChildren =
+                    prevMatch?.included_series_ids ??
+                    (Array.isArray(catalogFallback) && catalogFallback.length > 0
+                        ? catalogFallback
+                        : []);
+                return fallbackChildren.length > 0
+                    ? { ...ent, included_series_ids: fallbackChildren }
+                    : ent;
+            });
+
+            const payload = { entitlements, fetchedAt: Date.now() };
+            memoryEntitlementsCache.set(trimmed, payload);
+            safeWriteLocalStorage(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmed}`, payload);
+            db.setCacheEntry(`${MOCK_ENTITLEMENTS_IDB_PREFIX}${trimmed}`, payload).catch(() => {});
+
+            return entitlements;
+        } catch (err) {
+            const fallback =
+                getCachedUserCourseEntitlementsSnapshot(trimmed) ??
+                (await readUserCourseEntitlementsIndexedDBCache(trimmed));
+            if (fallback !== null) {
+                return fallback;
+            }
+            throw err;
+        }
+    })();
+
+    trackedPromise = requestPromise.finally(() => {
+        if (inFlightEntitlementsRequests.get(reqKey) === trackedPromise) {
+            inFlightEntitlementsRequests.delete(reqKey);
+        }
     });
 
-    const payload = { entitlements, fetchedAt: Date.now() };
-    memoryEntitlementsCache.set(trimmed, payload);
-    safeWriteLocalStorage(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmed}`, payload);
-    db.setCacheEntry(`${MOCK_ENTITLEMENTS_IDB_PREFIX}${trimmed}`, payload).catch(() => {});
-
-    return entitlements;
+    inFlightEntitlementsRequests.set(reqKey, trackedPromise);
+    return trackedPromise;
 };
 
 export const getCachedUserPurchaseReceiptsSnapshot = (
@@ -440,49 +521,244 @@ export const fetchUserPurchaseReceipts = async (
     if (!trimmed) return [];
 
     if (!options?.forceRefresh) {
-        const mem = memoryReceiptsCache.get(trimmed);
-        if (mem && isMockCacheFresh(mem.fetchedAt, MOCK_SWR_STALE_TIMES_MS.RECEIPTS)) {
-            return mem.receipts;
+        const meta = getCachedUserPurchaseReceiptsMeta(trimmed);
+        if (meta && isMockCacheFresh(meta.fetchedAt, MOCK_SWR_STALE_TIMES_MS.RECEIPTS)) {
+            return meta.receipts;
         }
-        const stored = safeReadLocalStorage<{
-            receipts: UserPaymentReceiptItem[];
-            fetchedAt: number;
-        }>(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmed}`);
-        if (
-            stored &&
-            Array.isArray(stored.receipts) &&
-            isMockCacheFresh(stored.fetchedAt, MOCK_SWR_STALE_TIMES_MS.RECEIPTS)
-        ) {
-            memoryReceiptsCache.set(trimmed, stored);
-            return stored.receipts;
+        try {
+            const idbEntry = await db.getCacheEntry<{
+                receipts: UserPaymentReceiptItem[];
+                fetchedAt: number;
+            }>(`${MOCK_RECEIPTS_IDB_PREFIX}${trimmed}`);
+            if (
+                idbEntry?.data &&
+                Array.isArray(idbEntry.data.receipts) &&
+                isMockCacheFresh(idbEntry.data.fetchedAt, MOCK_SWR_STALE_TIMES_MS.RECEIPTS)
+            ) {
+                memoryReceiptsCache.set(trimmed, idbEntry.data);
+                safeWriteLocalStorage(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmed}`, idbEntry.data);
+                return idbEntry.data.receipts;
+            }
+        } catch {
+            // Ignore IndexedDB unavailability
         }
     }
 
-    if (typeof (supabase as any)?.from !== 'function') {
-        return getCachedUserPurchaseReceiptsSnapshot(trimmed) ?? [];
+    if (
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        typeof (supabase as any)?.from !== 'function'
+    ) {
+        return (
+            getCachedUserPurchaseReceiptsSnapshot(trimmed) ??
+            (await readUserPurchaseReceiptsIndexedDBCache(trimmed)) ??
+            []
+        );
     }
 
-    const { data, error } = await supabase
-        .from(DB_TABLES.BILLING.PAYMENTS)
-        .select(
-            `id, user_id, created_at, order_code, razorpay_order_id, razorpay_payment_id, amount, currency, status, plan_purchased, series_id, course_type, target_route, validity_days, valid_until, payment_method, upi_reference, student_id_snapshot, admin_note, ${DB_TABLES.MOCK.SERIES}(id, name, slug)`
+    const reqKey = `${trimmed}:${options?.forceRefresh ? 'force' : 'swr'}`;
+    const existingInFlight = inFlightReceiptsRequests.get(reqKey);
+    if (existingInFlight) {
+        return existingInFlight;
+    }
+
+    let trackedPromise!: Promise<UserPaymentReceiptItem[]>;
+    const requestPromise = (async () => {
+        try {
+            const { data, error } = await supabase
+                .from(DB_TABLES.BILLING.PAYMENTS)
+                .select(
+                    `id, user_id, created_at, order_code, razorpay_order_id, razorpay_payment_id, amount, currency, status, plan_purchased, series_id, course_type, target_route, validity_days, valid_until, payment_method, upi_reference, student_id_snapshot, admin_note, ${DB_TABLES.MOCK.SERIES}(id, name, slug, target_route)`
+                )
+                .eq('user_id', trimmed)
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+
+            const receipts = (data || [])
+                .map(sanitizeReceiptRow)
+                .filter((item): item is UserPaymentReceiptItem => item !== null)
+                .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+
+            const payload = { receipts, fetchedAt: Date.now() };
+            memoryReceiptsCache.set(trimmed, payload);
+            safeWriteLocalStorage(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmed}`, payload);
+            db.setCacheEntry(`${MOCK_RECEIPTS_IDB_PREFIX}${trimmed}`, payload).catch(() => {});
+
+            return receipts;
+        } catch (err) {
+            const fallback =
+                getCachedUserPurchaseReceiptsSnapshot(trimmed) ??
+                (await readUserPurchaseReceiptsIndexedDBCache(trimmed));
+            if (fallback !== null) {
+                return fallback;
+            }
+            throw err;
+        }
+    })();
+
+    trackedPromise = requestPromise.finally(() => {
+        if (inFlightReceiptsRequests.get(reqKey) === trackedPromise) {
+            inFlightReceiptsRequests.delete(reqKey);
+        }
+    });
+
+    inFlightReceiptsRequests.set(reqKey, trackedPromise);
+    return trackedPromise;
+};
+
+const computeEntitlementsFingerprint = (list: UserCourseEntitlementItem[]): string =>
+    list
+        .map(
+            (e) =>
+                `${e.id}|${e.series_id}|${e.status}|${e.valid_until}|${(e.included_series_ids || []).join(',')}`
         )
-        .eq('user_id', trimmed)
-        .order('created_at', { ascending: false });
+        .sort()
+        .join(';');
 
-    if (error) throw error;
+const computeReceiptsFingerprint = (list: UserPaymentReceiptItem[]): string =>
+    list
+        .map((r) => `${r.id}|${r.status}|${r.valid_until ?? ''}|${r.order_code}`)
+        .sort()
+        .join(';');
 
-    const receipts = (data || [])
-        .map(sanitizeReceiptRow)
-        .filter((item): item is UserPaymentReceiptItem => item !== null)
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+export const reconcileCourseEntitlementsOnReconnect = async (
+    userId: string,
+    options?: {
+        reason?: 'online' | 'visibility' | 'manual';
+        forceRefresh?: boolean;
+        minIntervalMs?: number;
+    }
+): Promise<{
+    changed: boolean;
+    entitlements: UserCourseEntitlementItem[];
+    receipts: UserPaymentReceiptItem[];
+}> => {
+    const trimmed = String(userId ?? '').trim();
+    if (!trimmed) {
+        return { changed: false, entitlements: [], receipts: [] };
+    }
 
-    const payload = { receipts, fetchedAt: Date.now() };
-    memoryReceiptsCache.set(trimmed, payload);
-    safeWriteLocalStorage(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmed}`, payload);
-    db.setCacheEntry(`${MOCK_RECEIPTS_IDB_PREFIX}${trimmed}`, payload).catch(() => {});
+    if (
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        typeof (supabase as any)?.from !== 'function'
+    ) {
+        const [cachedEnt, cachedRec] = await Promise.all([
+            readUserCourseEntitlementsIndexedDBCache(trimmed),
+            readUserPurchaseReceiptsIndexedDBCache(trimmed),
+        ]);
+        return {
+            changed: false,
+            entitlements: cachedEnt ?? [],
+            receipts: cachedRec ?? [],
+        };
+    }
 
-    return receipts;
+    const existingReconcile = inFlightEntitlementReconcile.get(trimmed);
+    if (existingReconcile) {
+        return existingReconcile;
+    }
+
+    let trackedPromise!: Promise<{
+        changed: boolean;
+        entitlements: UserCourseEntitlementItem[];
+        receipts: UserPaymentReceiptItem[];
+    }>;
+    const reconcilePromise = (async () => {
+        const reason = options?.reason ?? 'online';
+            const minIntervalMs =
+                options?.minIntervalMs ?? (reason === 'visibility' ? 15_000 : 5_000);
+            const nowMs = Date.now();
+            const lastAt = lastEntitlementReconcileAt.get(trimmed) ?? 0;
+
+            let entMeta = getCachedUserCourseEntitlementsMeta(trimmed);
+            let recMeta = getCachedUserPurchaseReceiptsMeta(trimmed);
+
+            if (!entMeta) {
+                const idbEnt = await readUserCourseEntitlementsIndexedDBCache(trimmed);
+                if (idbEnt !== null) {
+                    entMeta = getCachedUserCourseEntitlementsMeta(trimmed);
+                }
+            }
+            if (!recMeta) {
+                const idbRec = await readUserPurchaseReceiptsIndexedDBCache(trimmed);
+                if (idbRec !== null) {
+                    recMeta = getCachedUserPurchaseReceiptsMeta(trimmed);
+                }
+            }
+
+            const prevEnt = entMeta?.entitlements ?? [];
+            const prevRec = recMeta?.receipts ?? [];
+
+            if (!options?.forceRefresh && lastAt > 0 && nowMs - lastAt < minIntervalMs) {
+                return { changed: false, entitlements: prevEnt, receipts: prevRec };
+            }
+
+            const hasPendingReceipts = prevRec.some((r) => {
+                const st = String(r.status ?? '').toLowerCase();
+                return st === 'pending_verification' || st === 'pending';
+            });
+            const hasNewlyExpiredEntitlement = prevEnt.some((e) => {
+                if (e.status !== 'active') return false;
+                const endMs = Date.parse(String(e.valid_until ?? ''));
+                return Number.isFinite(endMs) && endMs <= nowMs;
+            });
+            const entStale =
+                !entMeta ||
+                !isMockCacheFresh(entMeta.fetchedAt, MOCK_SWR_STALE_TIMES_MS.ENTITLEMENTS, nowMs);
+            const recStale =
+                !recMeta ||
+                !isMockCacheFresh(recMeta.fetchedAt, MOCK_SWR_STALE_TIMES_MS.RECEIPTS, nowMs);
+
+            const needsRefresh =
+                Boolean(options?.forceRefresh) ||
+                reason === 'online' ||
+                entStale ||
+                recStale ||
+                hasPendingReceipts ||
+                hasNewlyExpiredEntitlement;
+
+            if (!needsRefresh) {
+                return { changed: false, entitlements: prevEnt, receipts: prevRec };
+            }
+
+            const prevEntFp = computeEntitlementsFingerprint(prevEnt);
+            const prevRecFp = computeReceiptsFingerprint(prevRec);
+
+            const [entRes, recRes] = await Promise.allSettled([
+                fetchUserCourseEntitlements(trimmed, { forceRefresh: true }),
+                fetchUserPurchaseReceipts(trimmed, { forceRefresh: true }),
+            ]);
+
+            if (entRes.status === 'fulfilled' || recRes.status === 'fulfilled') {
+                lastEntitlementReconcileAt.set(trimmed, Date.now());
+            }
+
+            const nextEnt = entRes.status === 'fulfilled' ? entRes.value : prevEnt;
+            const nextRec = recRes.status === 'fulfilled' ? recRes.value : prevRec;
+
+            const changed =
+                computeEntitlementsFingerprint(nextEnt) !== prevEntFp ||
+                computeReceiptsFingerprint(nextRec) !== prevRecFp;
+
+            if (changed) {
+                emitMockCacheInvalidatedEvent({ scope: 'entitlements', userId: trimmed });
+            }
+
+            return {
+                changed,
+                entitlements: nextEnt,
+                receipts: nextRec,
+            };
+    })();
+
+    trackedPromise = reconcilePromise.finally(() => {
+        if (inFlightEntitlementReconcile.get(trimmed) === trackedPromise) {
+            inFlightEntitlementReconcile.delete(trimmed);
+        }
+    });
+
+    inFlightEntitlementReconcile.set(trimmed, trackedPromise);
+    return trackedPromise;
 };
 
 export const submitCoursePaymentRequest = async (params: {

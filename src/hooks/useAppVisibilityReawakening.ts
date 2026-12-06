@@ -13,14 +13,21 @@ export function useAppVisibilityReawakening() {
 
   useEffect(() => {
     const handleReawaken = () => {
-      // 1. Tell React Query that the network is back online IMMEDIATELY.
-      // This forces React Query to retry any stalled "pending" queries.
-      queryClient.resumePausedMutations();
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
       focusManager.setFocused(true);
-      onlineManager.setOnline(true);
-      syncService.flushOfflineQueue().catch((err) =>
-        console.warn('[Reawakening] Offline queue flush skipped:', err)
-      );
+      onlineManager.setOnline(isOnline);
+
+      if (isOnline) {
+        // Tell React Query that the network is active and flush/reconcile queued work
+        queryClient.resumePausedMutations();
+        const reconcilePromise =
+          typeof syncService.reconcileOnReconnectOrResume === 'function'
+            ? syncService.reconcileOnReconnectOrResume({ reason: 'visibility' })
+            : syncService.flushOfflineQueue();
+        reconcilePromise.catch((err) =>
+          console.warn('[Reawakening] Reconnect/visibility sync skipped:', err)
+        );
+      }
 
       const { setStatus, status } = useRecoveryStore.getState();
 
@@ -71,13 +78,22 @@ export function useAppVisibilityReawakening() {
     const handleOnline = () => {
       queryClient.resumePausedMutations();
       onlineManager.setOnline(true);
-      syncService.flushOfflineQueue().catch((err) =>
-        console.warn('[Network] Offline queue flush on reconnect failed:', err)
+      const reconcilePromise =
+        typeof syncService.reconcileOnReconnectOrResume === 'function'
+          ? syncService.reconcileOnReconnectOrResume({ reason: 'online' })
+          : syncService.flushOfflineQueue();
+      reconcilePromise.catch((err) =>
+        console.warn('[Network] Reconnect sync failed:', err)
       );
+    };
+
+    const handleOffline = () => {
+      onlineManager.setOnline(false);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
 
     // Native App (Capacitor) listener
     let capListener: any = null;
@@ -96,6 +112,7 @@ export function useAppVisibilityReawakening() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       if (capListener) {
         capListener.remove();
       }

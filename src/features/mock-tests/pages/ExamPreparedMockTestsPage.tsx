@@ -210,7 +210,15 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
     useEffect(() => {
         if (typeof window === 'undefined') return;
 
-        const handleCacheInvalidation = () => {
+        const handleCacheInvalidation = (e?: Event) => {
+            const scope = (e as CustomEvent<{ scope?: string }> | undefined)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (userId) {
+                    const cachedEnt = getCachedUserCourseEntitlementsSnapshot(userId);
+                    if (cachedEnt) setEntitlements(cachedEnt);
+                }
+                return;
+            }
             loadExamMockTests(true);
         };
 
@@ -242,7 +250,7 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
                 channel.close();
             }
         };
-    }, [loadExamMockTests]);
+    }, [loadExamMockTests, userId]);
 
     const handleLogicalBack = () => {
         const target = resolveSafeReturnTarget(location.state);

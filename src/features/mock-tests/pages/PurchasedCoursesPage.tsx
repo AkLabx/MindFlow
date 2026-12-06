@@ -7,6 +7,7 @@ import {
     Receipt,
     RefreshCw,
     ShoppingBag,
+    WifiOff,
 } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
@@ -149,8 +150,16 @@ export const PurchasedCoursesPage: React.FC = () => {
     const [renewalSeries, setRenewalSeries] = useState<CourseCheckoutSeriesInfo | null>(null);
     const [loading, setLoading] = useState<boolean>(() => {
         if (!userId) return false;
-        return getCachedUserPurchaseReceiptsSnapshot(userId) === null;
+        return (
+            getCachedUserPurchaseReceiptsSnapshot(userId) === null &&
+            getCachedUserCourseEntitlementsSnapshot(userId) === null
+        );
     });
+    const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+    const [isOffline, setIsOffline] = useState<boolean>(
+        () => typeof navigator !== 'undefined' && navigator.onLine === false
+    );
+    const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
 
     const loadPurchaseHistory = useCallback(
         async (forceRefresh = false) => {
@@ -159,8 +168,15 @@ export const PurchasedCoursesPage: React.FC = () => {
                 setReceipts([]);
                 setEntitlements([]);
                 setLoading(false);
+                setIsRefreshing(false);
+                setOfflineNotice(null);
                 return;
             }
+
+            setIsRefreshing(true);
+            let hasAnyCached =
+                getCachedUserPurchaseReceiptsSnapshot(userId) !== null ||
+                getCachedUserCourseEntitlementsSnapshot(userId) !== null;
 
             try {
                 const [idbReceipts, idbEntitlements] = await Promise.all([
@@ -168,26 +184,55 @@ export const PurchasedCoursesPage: React.FC = () => {
                     readUserCourseEntitlementsIndexedDBCache(userId),
                 ]);
                 if (!isMountedRef.current || fetchSeqRef.current !== seq) return;
-                if (idbReceipts) setReceipts(idbReceipts);
-                if (idbEntitlements) setEntitlements(idbEntitlements);
-                if (idbReceipts !== null || idbEntitlements !== null) {
+                if (idbReceipts) {
+                    setReceipts(idbReceipts);
+                    hasAnyCached = true;
+                }
+                if (idbEntitlements) {
+                    setEntitlements(idbEntitlements);
+                    hasAnyCached = true;
+                }
+                if (hasAnyCached) {
                     setLoading(false);
                 }
 
-                if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-                    const [freshReceipts, freshEntitlements] = await Promise.all([
-                        fetchUserPurchaseReceipts(userId, { forceRefresh }),
-                        fetchUserCourseEntitlements(userId, { forceRefresh }),
-                    ]);
-                    if (!isMountedRef.current || fetchSeqRef.current !== seq) return;
-                    setReceipts(freshReceipts);
-                    setEntitlements(freshEntitlements);
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                    setIsOffline(true);
+                    setOfflineNotice(
+                        hasAnyCached
+                            ? 'Showing cached purchases while offline.'
+                            : 'You are offline. Reconnect and tap Retry to check purchases.'
+                    );
+                    return;
+                }
+
+                setIsOffline(false);
+                const [receiptsRes, entitlementsRes] = await Promise.allSettled([
+                    fetchUserPurchaseReceipts(userId, { forceRefresh }),
+                    fetchUserCourseEntitlements(userId, { forceRefresh }),
+                ]);
+                if (!isMountedRef.current || fetchSeqRef.current !== seq) return;
+
+                if (receiptsRes.status === 'fulfilled') {
+                    setReceipts(receiptsRes.value);
+                }
+                if (entitlementsRes.status === 'fulfilled') {
+                    setEntitlements(entitlementsRes.value);
+                }
+
+                if (receiptsRes.status === 'rejected' || entitlementsRes.status === 'rejected') {
+                    setOfflineNotice('Showing cached purchases — unable to refresh right now.');
+                } else {
+                    setOfflineNotice(null);
                 }
             } catch {
-                // Keep cached receipts when offline
+                if (isMountedRef.current && fetchSeqRef.current === seq) {
+                    setOfflineNotice('Showing cached purchases — unable to refresh right now.');
+                }
             } finally {
                 if (isMountedRef.current && fetchSeqRef.current === seq) {
                     setLoading(false);
+                    setIsRefreshing(false);
                 }
             }
         },
@@ -195,18 +240,52 @@ export const PurchasedCoursesPage: React.FC = () => {
     );
 
     useEffect(() => {
-        void loadPurchaseHistory(true);
-    }, [loadPurchaseHistory]);
+        if (!userId) {
+            setReceipts([]);
+            setEntitlements([]);
+            setLoading(false);
+        } else {
+            const syncReceipts = getCachedUserPurchaseReceiptsSnapshot(userId);
+            const syncEnts = getCachedUserCourseEntitlementsSnapshot(userId);
+            setReceipts(syncReceipts ?? []);
+            setEntitlements(syncEnts ?? []);
+            setLoading(syncReceipts === null && syncEnts === null);
+        }
+        void loadPurchaseHistory(false);
+    }, [userId, loadPurchaseHistory]);
 
     useEffect(() => {
-        const handleCacheInvalidated = () => {
+        const handleCacheInvalidated = (e: Event) => {
+            const scope = (e as CustomEvent<{ scope?: string }>)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (!userId) return;
+                const syncReceipts = getCachedUserPurchaseReceiptsSnapshot(userId);
+                const syncEnts = getCachedUserCourseEntitlementsSnapshot(userId);
+                if (syncReceipts) setReceipts(syncReceipts);
+                if (syncEnts) setEntitlements(syncEnts);
+                return;
+            }
             void loadPurchaseHistory(true);
         };
+        const handleOnline = () => {
+            setIsOffline(false);
+            setOfflineNotice(null);
+            void loadPurchaseHistory(false);
+        };
+        const handleOffline = () => {
+            setIsOffline(true);
+            setOfflineNotice('You are offline. Showing saved course receipts.');
+        };
+
         window.addEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
         return () => {
             window.removeEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
         };
-    }, [loadPurchaseHistory]);
+    }, [loadPurchaseHistory, userId]);
 
     const purchaseCards = useMemo(() => {
         const nowMs = Date.now();
@@ -378,6 +457,34 @@ export const PurchasedCoursesPage: React.FC = () => {
             />
 
             <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-5 pb-10">
+                {(isOffline || offlineNotice) && (
+                    <div
+                        role="status"
+                        data-testid="purchases-offline-banner"
+                        className="mb-4 rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                        <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-amber-800 dark:text-amber-200">
+                            <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{offlineNotice || 'Showing saved course receipts while offline.'}</span>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={isRefreshing}
+                            onClick={() => {
+                                triggerHaptic('light');
+                                void loadPurchaseHistory(true);
+                            }}
+                            className="min-h-[44px] min-w-[44px] scroll-mb-28 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                        >
+                            <RefreshCw
+                                className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                            />
+                            <span>Retry</span>
+                        </button>
+                    </div>
+                )}
+
                 {loading ? (
                     <div className="space-y-3" aria-label="Loading purchases">
                         {[1, 2].map((idx) => (

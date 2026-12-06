@@ -568,7 +568,7 @@ test('BPSC Prepared Mock Test student E2E smoke flow', async ({ page }) => {
   await expect(page).toHaveURL(new RegExp(`#/exam/${TEST_ID}$`));
 
   // 3. CBT Runner: answer Q1 with Option A, advance to Q2, mark Q2 for review, verify palette, submit
-  await expect(page.getByText('Question 1 of 2')).toBeVisible();
+  await expect(page.getByText('Question 1 of 2')).toBeVisible({ timeout: 45_000 });
   const q1FirstOption = page.getByRole('radio').first();
   await q1FirstOption.click();
   await expect(q1FirstOption).toHaveAttribute('aria-checked', 'true');

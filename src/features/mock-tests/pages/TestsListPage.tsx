@@ -295,14 +295,22 @@ export const TestsListPage: React.FC = () => {
     }, [seriesId, userId, loadSeriesData]);
 
     useEffect(() => {
-        const handleCacheInvalidated = () => {
+        const handleCacheInvalidated = (e: Event) => {
+            const scope = (e as CustomEvent<{ scope?: string }>)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (userId) {
+                    const cachedEnt = getCachedUserCourseEntitlementsSnapshot(userId);
+                    if (cachedEnt) setEntitlements(cachedEnt);
+                }
+                return;
+            }
             void loadSeriesData(true);
         };
         window.addEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
         return () => {
             window.removeEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
         };
-    }, [loadSeriesData]);
+    }, [loadSeriesData, userId]);
 
     const progressStats: SeriesProgressStats = useMemo(
         () => computeSeriesProgressStats(tests, attempts),

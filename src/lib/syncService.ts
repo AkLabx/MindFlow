@@ -17,9 +17,13 @@ import { Question, SavedQuiz, QuizHistoryRecord } from "../features/quiz/types";
 /**
  * Service responsible for synchronizing local IndexedDB data with the Supabase backend.
  */
-import { useSyncStore } from "../features/quiz/stores/useSyncStore";
+import { useSyncStore, type SyncEvent } from "@/features/quiz/stores/useSyncStore";
 import { telemetry } from "./telemetry";
-import { invalidatePreparedMockPostReplayCaches, sanitizeTimeSpentMap } from "@/features/mock-tests/api/mockTestsApi";
+import {
+  invalidatePreparedMockPostReplayCaches,
+  reconcileCourseEntitlementsOnReconnect,
+  sanitizeTimeSpentMap,
+} from "@/features/mock-tests/api/mockTestsApi";
 
 export function parseCreatedAtMs(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) {
@@ -49,6 +53,57 @@ function chunkArray<T>(array: T[], size: number): T[][] {
 let isSyncing = false;
 let lastSyncedUserIdForFullSync: string | null = null;
 let inFlightEventQueueSync: Promise<void> | null = null;
+let pendingFollowUpUserId: string | null = null;
+
+function collapseCoalescableQueueEvents(
+  queue: SyncEvent[]
+): Array<{ event: SyncEvent; supersededIds: string[] }> {
+  const latestIndexByKey = new Map<string, number>();
+
+  const getCoalesceKey = (event: SyncEvent): string | null => {
+    if (event.type === 'mock_test_attempt_submit' && event.payload?.id) {
+      const attemptId = String(event.payload.id).trim();
+      const attemptUserId = String(event.payload?.user_id ?? '').trim();
+      if (attemptId) return `attempt:${attemptUserId}:${attemptId}`;
+    }
+    if (event.type === 'bookmark_toggled' && event.payload?.questionId) {
+      const qId = String(event.payload.questionId).trim();
+      if (qId) return `bookmark:${qId}`;
+    }
+    return null;
+  };
+
+  queue.forEach((event, index) => {
+    const key = getCoalesceKey(event);
+    if (key) {
+      latestIndexByKey.set(key, index);
+    }
+  });
+
+  const supersededByKey = new Map<string, string[]>();
+  const collapsed: Array<{ event: SyncEvent; supersededIds: string[] }> = [];
+
+  queue.forEach((event, index) => {
+    const key = getCoalesceKey(event);
+    if (!key) {
+      collapsed.push({ event, supersededIds: [] });
+      return;
+    }
+    const latestIdx = latestIndexByKey.get(key);
+    if (index !== latestIdx) {
+      const prev = supersededByKey.get(key) ?? [];
+      prev.push(event.id);
+      supersededByKey.set(key, prev);
+      return;
+    }
+    collapsed.push({
+      event,
+      supersededIds: supersededByKey.get(key) ?? [],
+    });
+  });
+
+  return collapsed;
+}
 
 export const syncService = {
   /** Returns the current sync status */
@@ -436,29 +491,76 @@ export const syncService = {
    */
 
   /**
+   * Flushes any queued offline events and reconciles stale entitlements/receipts on reconnect or foreground resume.
+   */
+  reconcileOnReconnectOrResume: async (options?: {
+    reason?: 'online' | 'visibility' | 'manual';
+    forceEntitlements?: boolean;
+  }) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const tasks: Promise<unknown>[] = [];
+    if (useSyncStore.getState().queue.length > 0) {
+      tasks.push(syncService.processEventQueue(userId));
+    }
+    if (typeof reconcileCourseEntitlementsOnReconnect === 'function') {
+      tasks.push(
+        reconcileCourseEntitlementsOnReconnect(userId, {
+          reason: options?.reason ?? 'online',
+          forceRefresh: options?.forceEntitlements,
+        })
+      );
+    }
+    if (tasks.length > 0) {
+      const results = await Promise.allSettled(tasks);
+      results.forEach((result) => {
+        if (result.status === 'rejected') {
+          console.warn('[SyncService] Reconnect reconciliation task failed:', result.reason);
+        }
+      });
+    }
+  },
+
+  /**
    * Processes the offline event queue from Zustand and dispatches them to Supabase.
    */
-  processEventQueue: async (userId: string) => {
+  processEventQueue: async (userId: string, allowFollowUp: boolean = true) => {
     if (inFlightEventQueueSync) {
+      pendingFollowUpUserId = userId;
       return inFlightEventQueueSync;
     }
 
-    inFlightEventQueueSync = (async () => {
+    const initialQueue = useSyncStore.getState().queue;
+    if (initialQueue.length === 0) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+    let snapshotEventIds = new Set<string>();
+    let trackedPromise!: Promise<void>;
+
+    const runPromise = (async () => {
+      let followUpUser: string | null = null;
       try {
         const { queue, removeEvents } = useSyncStore.getState();
         if (queue.length === 0) return;
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 
+        snapshotEventIds = new Set(queue.map((e) => e.id));
+        const coalescedEntries = collapseCoalescableQueueEvents(queue);
+
         const startTime = performance.now();
         const processedIds: string[] = [];
         let hasQuizChanges = false;
+        let hasBookmarkChanges = false;
         let hasMockAttemptChanges = false;
         const BATCH_SIZE = 15; // Bounded concurrency to avoid rate limits
 
-        for (let i = 0; i < queue.length; i += BATCH_SIZE) {
-          const batch = queue.slice(i, i + BATCH_SIZE);
+        for (let i = 0; i < coalescedEntries.length; i += BATCH_SIZE) {
+          const batch = coalescedEntries.slice(i, i + BATCH_SIZE);
 
-          const promises = batch.map(async (event): Promise<string | null> => {
+          const promises = batch.map(async ({ event, supersededIds }): Promise<string[] | null> => {
             switch (event.type) {
               case "flashcard_reviewed":
                 // The payload is assumed to be a SynonymInteraction or similar
@@ -476,6 +578,7 @@ export const syncService = {
                     true
                   );
                 }
+                hasBookmarkChanges = true;
                 break;
 
               case 'quiz_deleted':
@@ -531,7 +634,7 @@ export const syncService = {
                 break;
               }
             }
-            return event.id;
+            return [event.id, ...supersededIds];
           });
 
           const results = await Promise.allSettled(promises);
@@ -539,8 +642,8 @@ export const syncService = {
           // Collect successfully processed IDs
           results.forEach(result => {
             if (result.status === 'fulfilled') {
-              if (result.value !== null) {
-                processedIds.push(result.value);
+              if (Array.isArray(result.value) && result.value.length > 0) {
+                processedIds.push(...result.value);
               }
             } else {
               console.error('Failed to sync event in batch:', result.reason);
@@ -559,16 +662,39 @@ export const syncService = {
             queryClient.invalidateQueries({ queryKey: ['attempted-quizzes'] });
             queryClient.invalidateQueries({ queryKey: ['latest-paused-quiz'] });
           }
+          if (hasBookmarkChanges) {
+            queryClient.invalidateQueries({ queryKey: ['bookmarks'] });
+            queryClient.invalidateQueries({ queryKey: ['dashboard-bookmark-count'] });
+          }
           if (hasMockAttemptChanges) {
             invalidatePreparedMockPostReplayCaches(userId);
           }
         }
       } finally {
-        inFlightEventQueueSync = null;
+        followUpUser = pendingFollowUpUserId;
+        pendingFollowUpUserId = null;
+      }
+
+      if (
+        allowFollowUp &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+        useSyncStore.getState().queue.some((e) => !snapshotEventIds.has(e.id))
+      ) {
+        if (inFlightEventQueueSync === trackedPromise) {
+          inFlightEventQueueSync = null;
+        }
+        await syncService.processEventQueue(followUpUser || userId, false);
       }
     })();
 
-    return inFlightEventQueueSync;
+    trackedPromise = runPromise.finally(() => {
+      if (inFlightEventQueueSync === trackedPromise) {
+        inFlightEventQueueSync = null;
+      }
+    });
+
+    inFlightEventQueueSync = trackedPromise;
+    return trackedPromise;
   },
 
   syncOnLogin: async (userId: string, isSignup: boolean = false) => {
