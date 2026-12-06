@@ -39,13 +39,28 @@ export const useQuizSettingsStore = create<QuizSettingsState>()(
       isExplanationEnabled: true,
       toggleExplanation: () => set((state) => ({ isExplanationEnabled: !state.isExplanationEnabled })),
 
-      autoScrollToExplanation: true,
+      autoScrollToExplanation: false,
       toggleAutoScrollToExplanation: () =>
         set((state) => ({ autoScrollToExplanation: !state.autoScrollToExplanation })),
     }),
     {
       name: 'quiz-settings',
+      version: 2,
       storage: createJSONStorage(() => localStorage),
+      // Migrate legacy v0/v1 persisted autoScrollToExplanation=true default to calm manual scroll default (false)
+      migrate: (persistedState: unknown, version: number) => {
+        if (!persistedState || typeof persistedState !== 'object') {
+          return persistedState as QuizSettingsState;
+        }
+        const raw = persistedState as Partial<QuizSettingsState>;
+        if (version < 2) {
+          return {
+            ...raw,
+            autoScrollToExplanation: false,
+          } as QuizSettingsState;
+        }
+        return raw as QuizSettingsState;
+      },
       // Keep audio/haptics strictly sourced from useSettingsStore (SSOT)
       partialize: (state) => ({
         isTimerEnabled: state.isTimerEnabled,

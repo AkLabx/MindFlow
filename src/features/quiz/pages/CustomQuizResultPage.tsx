@@ -2,6 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 import { triggerHaptic } from '@/lib/haptics';
+import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import {
     UnifiedResultHubView,
@@ -77,6 +78,7 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
     const resolvedQuizId = paramQuizId || storeQuizId || 'custom-quiz';
     const isMockMode = mode === 'mock';
     const requestedInitialTab = (location.state as { initialTab?: ResultTabId } | null)?.initialTab;
+    const safeReturnTo = resolveSafeReturnPath(location.state);
 
     const { secondsByQId, totalSeconds } = useMemo(
         () => convertCustomQuizTimeTakenToSeconds(timeTaken),
@@ -96,10 +98,11 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
                     initialQuestionId: questionId ?? activeQuestions[0]?.id,
                     initialFilter: overrideFilter ?? 'all',
                     returnTo: ROUTES.RESULT.view(resolvedQuizId),
+                    ...(safeReturnTo ? { resultReturnTo: safeReturnTo } : {}),
                 },
             });
         },
-        [activeQuestions, navigate, resolvedQuizId]
+        [activeQuestions, navigate, resolvedQuizId, safeReturnTo]
     );
 
     const modeSubtitle = isMockMode ? 'Custom Mock Mode' : 'Learning Mode';
@@ -126,9 +129,14 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
             cutoffBadgeMode="custom_summary"
             peerStatsByQId={selfPaceStats}
             initialTab={requestedInitialTab}
-            backAriaLabel="Back to Dashboard"
+            backAriaLabel="Back to Quiz History"
             onBack={() => {
                 triggerHaptic('light');
+                if (safeReturnTo) {
+                    useQuizSessionStore.getState().goHome();
+                    navigate(safeReturnTo, { replace: true });
+                    return;
+                }
                 onGoHome();
             }}
             onReattempt={() => {

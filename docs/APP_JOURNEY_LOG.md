@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.3] - 07 December 2026, 02:31 AM IST
+
+### ✨ Features Added
+- **Calm Learning Explanation Flow & `<1 Year` Q1–Q2 Swipe-Up Coach-Mark (`DEC-0066`):**
+  - Defaulted `autoScrollToExplanation` to `false` (`useQuizSettingsStore` `version: 2` migration) while preserving the `QuizSettingsModal` toggle so answering keeps the screen calmly on the options with the 1-tap `See Explanation ↓` pill.
+  - Added a subtle Q1–Q2 swipe-up coach-mark in `LearningSession.tsx` gated to `<1 year` accounts that auto-dismisses on scroll, pill tap, dismiss tap, or `5s`.
+- **1:1 Axis-Locked Horizontal Swipe Across All Active Tests:**
+  - Created `useActiveQuestionSwipe.ts` & `ActiveQuestionSwipeStage.tsx` (3-panel `translate3d` swipe with `.katex-display`/`table`/`pre`/`[data-h-rail]` overflow guards and `onTouchCancel` recovery) across `LearningSession`, `BpscDefaultExamShell`, `TcsIonExamShell`, and `EduquityExamShell`; Learning Mode forward left-swipes rubber-band cleanly until the question is answered.
+- **Unified Single-Row Question Metadata Bar & Material 3 Bookmark Snackbar:**
+  - Placed compact `Q#` badge on the far left, moved exam metadata into a Top-Layer `popover="auto"` (`ⓘ`) that compactly collapses on `<sm` phones once answered, and aligned `[Copy, Download Confirm, AI]` (post-answer), `Speaker`, `Bookmark`, and `Report` cleanly on one `>=44x44px` row in `QuizQuestionDisplay.tsx` while freeing full reading width in question stems.
+  - Added centered Material 3 floating pill feedback (`"Question Saved"` / `"Question Unsaved"`) in `LearningSession.tsx`.
+
+### 🐛 Bug Fixes
+- **Mock Test Series Learning Timer Fix (`useLearningTimer.ts`):** Ref-stabilized `onTimeUp`/`onTick` callbacks so per-second attempt ticks from `PreparedMockExamPage` no longer restart the 1-minute per-question countdown every second.
+- **Completed Learning Result Back-Navigation & Copy/Download Polish:** Updated copy confirmation to `'Copied question and options successfully'`, gated question screenshot downloads behind a confirmation `<NativeDialog>`, suppressed duplicate pause modals on `pauseBehavior === 'custom_callback'`, replaced quiz completion history (`{ replace: true }`), blocked `QuizSessionGuard` from reopening `status === 'result'` quizzes, and routed `<ArrowLeft />` & Android HW Back to validated `returnTo` origins or `/quiz/library?tab=attempted`.
+
+---
+
 ## [v1.0.386.2] - 07 December 2026, 12:21 AM IST
 
 ### ✨ Features Added

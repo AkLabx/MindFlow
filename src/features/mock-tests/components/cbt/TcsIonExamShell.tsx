@@ -25,12 +25,15 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
+import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
+import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import {
     resolveQuestionPaletteStatus,
     type PreparedMockPaletteStatus,
 } from '../../api/mockTestsApi';
+import type { Question } from '@/types/models';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
 import {
     InstantAnswerReveal,
@@ -106,6 +109,20 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
+    const canSwipePrev = currentIndex > 0;
+    const canSwipeNext = currentIndex < questions.length - 1;
+    const prevQuestionItem = canSwipePrev ? questions[currentIndex - 1] : undefined;
+    const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
+
+    const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
+        activeKey: activeQuestion.id,
+        canSwipePrev,
+        canSwipeNext,
+        onPrev: onPrevious,
+        onNext: onSaveAndNext,
+        disabled: isPaletteDrawerOpen || isExitDialogOpen || isSubmitDialogOpen || isReportDialogOpen,
+        contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
+    });
 
     // Auto-scroll question stage to top on question switch (#3)
     useEffect(() => {
@@ -343,6 +360,145 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
         </div>
     );
 
+    const renderTcsQuestionCard = (
+        slideQuestion: Question,
+        slideIndex: number,
+        isActiveSlide: boolean
+    ) => {
+        const slideSelectedAnswer = isActiveSlide
+            ? selectedAnswer
+            : attemptState.answers[slideQuestion.id];
+
+        return (
+            <article
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5"
+                style={{ fontSize: `${zoomScale}rem` }}
+            >
+                {isInstantAnswerMode && (
+                    <div className="flex items-center">
+                        <span
+                            data-testid={isActiveSlide ? 'cbt-instant-mode-badge' : undefined}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
+                        >
+                            Instant Answer Mode
+                        </span>
+                    </div>
+                )}
+                <div className="space-y-4">
+                    {(languageMode !== 'hi' || !slideQuestion.question_hi) && (
+                        <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
+                            <MarkdownRenderer content={formatQuestionText(slideQuestion.question)} />
+                        </div>
+                    )}
+
+                    {languageMode !== 'en' && slideQuestion.question_hi && (
+                        <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-[#2c5e9e] pl-4">
+                            <MarkdownRenderer content={formatQuestionText(slideQuestion.question_hi)} />
+                        </div>
+                    )}
+
+                    {slideQuestion.question_image_url && (
+                        <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
+                            <img
+                                src={slideQuestion.question_image_url}
+                                alt={`Diagram for Question ${slideIndex + 1}`}
+                                loading="lazy"
+                                className="max-h-72 w-auto mx-auto rounded-lg object-contain"
+                            />
+                        </div>
+                    )}
+                </div>
+
+                <div
+                    role="radiogroup"
+                    aria-label={`Options for Question ${slideIndex + 1}`}
+                    className="space-y-2.5"
+                >
+                    {slideQuestion.options.map((option, idx) => {
+                        const visual = resolveInstantOptionVisualState({
+                            isInstantAnswerMode,
+                            option,
+                            selectedAnswer: slideSelectedAnswer,
+                            correctAnswer: slideQuestion.correct,
+                        });
+                        const isSelected = visual.isSelected;
+                        const optionHi = slideQuestion.options_hi?.[idx];
+                        const showEnglishOption = languageMode !== 'hi' || !optionHi;
+                        const showHindiOption =
+                            languageMode !== 'en' &&
+                            Boolean(optionHi) &&
+                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
+                        const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
+
+                        const optionCardClass = visual.isChecked
+                            ? visual.isCorrectOption
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
+                                : visual.isSelectedWrong
+                                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
+                                  : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                            : isSelected
+                              ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
+                              : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
+
+                        const badgeClass = visual.isChecked
+                            ? visual.isCorrectOption
+                                ? 'bg-emerald-600 text-white'
+                                : visual.isSelectedWrong
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                            : isSelected
+                              ? 'bg-[#1e3a5f] text-white'
+                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+
+                        return (
+                            <button
+                                key={`${slideQuestion.id}-opt-${idx}`}
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                role="radio"
+                                aria-checked={isSelected}
+                                disabled={visual.isChecked}
+                                onClick={() => {
+                                    if (isActiveSlide && !visual.isChecked) {
+                                        onSelectOption(option);
+                                    }
+                                }}
+                                className={`w-full min-h-[52px] scroll-mb-32 text-left p-3.5 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className={`mt-0.5 w-6 h-6 rounded-full text-xs font-black inline-flex items-center justify-center shrink-0 ${badgeClass}`}
+                                >
+                                    {letter}
+                                </span>
+                                <div className="flex-1 min-w-0 space-y-1">
+                                    {showEnglishOption && (
+                                        <div className="leading-snug font-medium">
+                                            <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
+                                        </div>
+                                    )}
+                                    {showHindiOption && optionHi && (
+                                        <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
+                                            <MarkdownRenderer content={formatOptionText(optionHi)} className="!text-current" />
+                                        </div>
+                                    )}
+                                </div>
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
+                    <InstantAnswerReveal
+                        question={slideQuestion}
+                        selectedAnswer={slideSelectedAnswer}
+                        languageMode={languageMode}
+                    />
+                )}
+            </article>
+        );
+    };
+
     return (
         <div
             data-testid="cbt-skin-tcs-ion"
@@ -499,7 +655,10 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
 
             {/* Main Split Container */}
             <div className="flex-1 flex w-full max-w-[1440px] mx-auto">
-                <main className="flex-1 min-w-0 px-3 sm:px-6 pt-4 pb-32 scroll-mb-32">
+                <main
+                    {...touchHandlers}
+                    className="flex-1 min-w-0 px-3 sm:px-6 pt-4 pb-32 scroll-mb-32 touch-pan-y"
+                >
                     {/* Question Meta & View Language Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3 bg-white dark:bg-slate-900 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800">
                         <div className="flex flex-wrap items-center gap-2">
@@ -590,132 +749,27 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
                     </div>
 
-                    {/* Question Stem & Options */}
-                    <article
-                        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5"
-                        style={{ fontSize: `${zoomScale}rem` }}
-                    >
-                        {isInstantAnswerMode && (
-                            <div className="flex items-center">
-                                <span
-                                    data-testid="cbt-instant-mode-badge"
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
-                                >
-                                    Instant Answer Mode
-                                </span>
-                            </div>
-                        )}
-                        <div className="space-y-4">
-                            {(languageMode !== 'hi' || !activeQuestion.question_hi) && (
-                                <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
-                                    <MarkdownRenderer content={formatQuestionText(activeQuestion.question)} />
-                                </div>
-                            )}
-
-                            {languageMode !== 'en' && activeQuestion.question_hi && (
-                                <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-[#2c5e9e] pl-4">
-                                    <MarkdownRenderer content={formatQuestionText(activeQuestion.question_hi)} />
-                                </div>
-                            )}
-
-                            {activeQuestion.question_image_url && (
-                                <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
-                                    <img
-                                        src={activeQuestion.question_image_url}
-                                        alt={`Diagram for Question ${currentIndex + 1}`}
-                                        loading="lazy"
-                                        className="max-h-72 w-auto mx-auto rounded-lg object-contain"
-                                    />
-                                </div>
-                            )}
-                        </div>
-
-                        <div
-                            role="radiogroup"
-                            aria-label={`Options for Question ${currentIndex + 1}`}
-                            className="space-y-2.5"
-                        >
-                            {activeQuestion.options.map((option, idx) => {
-                                const visual = resolveInstantOptionVisualState({
-                                    isInstantAnswerMode,
-                                    option,
-                                    selectedAnswer,
-                                    correctAnswer: activeQuestion.correct,
-                                });
-                                const isSelected = visual.isSelected;
-                                const optionHi = activeQuestion.options_hi?.[idx];
-                                const showEnglishOption = languageMode !== 'hi' || !optionHi;
-                                const showHindiOption =
-                                    languageMode !== 'en' &&
-                                    Boolean(optionHi) &&
-                                    optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
-                                const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
-
-                                const optionCardClass = visual.isChecked
-                                    ? visual.isCorrectOption
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
-                                        : visual.isSelectedWrong
-                                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
-                                          : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                                    : isSelected
-                                      ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
-                                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
-
-                                const badgeClass = visual.isChecked
-                                    ? visual.isCorrectOption
-                                        ? 'bg-emerald-600 text-white'
-                                        : visual.isSelectedWrong
-                                          ? 'bg-rose-600 text-white'
-                                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                                    : isSelected
-                                      ? 'bg-[#1e3a5f] text-white'
-                                      : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
-
-                                return (
-                                    <button
-                                        key={`${activeQuestion.id}-opt-${idx}`}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={isSelected}
-                                        disabled={visual.isChecked}
-                                        onClick={() => {
-                                            if (!visual.isChecked) {
-                                                onSelectOption(option);
-                                            }
-                                        }}
-                                        className={`w-full min-h-[52px] scroll-mb-32 text-left p-3.5 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
-                                    >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`mt-0.5 w-6 h-6 rounded-full text-xs font-black inline-flex items-center justify-center shrink-0 ${badgeClass}`}
-                                        >
-                                            {letter}
-                                        </span>
-                                        <div className="flex-1 min-w-0 space-y-1">
-                                            {showEnglishOption && (
-                                                <div className="leading-snug font-medium">
-                                                    <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
-                                                </div>
-                                            )}
-                                            {showHindiOption && optionHi && (
-                                                <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
-                                                    <MarkdownRenderer content={formatOptionText(optionHi)} className="!text-current" />
-                                                </div>
-                                            )}
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                        </div>
-
-                        {isInstantAnswerMode && selectedAnswer && (
-                            <InstantAnswerReveal
-                                question={activeQuestion}
-                                selectedAnswer={selectedAnswer}
-                                languageMode={languageMode}
-                            />
-                        )}
-                    </article>
+                    {/* Question Stem & Options (1:1 Horizontal Swipe Stage) */}
+                    <ActiveQuestionSwipeStage
+                        viewportRef={viewportRef}
+                        trackRef={trackRef}
+                        activePanelRef={activePanelRef}
+                        activeKey={activeQuestion.id}
+                        prevKey={prevQuestionItem?.id ?? null}
+                        nextKey={nextQuestionItem?.id ?? null}
+                        testId="tcs-swipe-stage"
+                        renderPrev={
+                            prevQuestionItem
+                                ? () => renderTcsQuestionCard(prevQuestionItem, currentIndex - 1, false)
+                                : undefined
+                        }
+                        renderActive={() => renderTcsQuestionCard(activeQuestion, currentIndex, true)}
+                        renderNext={
+                            nextQuestionItem
+                                ? () => renderTcsQuestionCard(nextQuestionItem, currentIndex + 1, false)
+                                : undefined
+                        }
+                    />
                 </main>
 
                 {/* Collapsible Right TCS iON Question Palette */}

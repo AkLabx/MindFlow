@@ -34,6 +34,10 @@ export function useLearningTimer({
 }: UseLearningTimerProps) {
   const [timeLeft, setTimeLeft] = useState(initialTime);
   const timeLeftRef = useRef(initialTime);
+  const onTimeUpRef = useRef(onTimeUp);
+  const onTickRef = useRef(onTick);
+  onTimeUpRef.current = onTimeUp;
+  onTickRef.current = onTick;
 
   // Reset timer when switching to a new question or if initialTime updates
   useEffect(() => {
@@ -41,28 +45,27 @@ export function useLearningTimer({
     timeLeftRef.current = initialTime;
   }, [initialTime, questionId]);
 
-  // Timer interval logic
+  // Timer interval logic (refs prevent parent re-renders from starving/resetting the 1s tick)
   useEffect(() => {
     if (isPaused) {
       return;
     }
 
     const intervalId = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 0) {
-          clearInterval(intervalId);
-          onTimeUp();
-          return 0;
-        }
-        const newTime = prev - 1;
-        timeLeftRef.current = newTime;
-        onTick?.(newTime);
-        return newTime;
-      });
+      const current = timeLeftRef.current;
+      if (current <= 0) {
+        clearInterval(intervalId);
+        onTimeUpRef.current();
+        return;
+      }
+      const newTime = current - 1;
+      timeLeftRef.current = newTime;
+      setTimeLeft(newTime);
+      onTickRef.current?.(newTime);
     }, 1000);
 
     return () => clearInterval(intervalId);
-  }, [isPaused, onTimeUp, onTick]);
+  }, [isPaused, questionId]);
 
   /**
    * Formats seconds into MM:SS string.

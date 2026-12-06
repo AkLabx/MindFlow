@@ -30,7 +30,7 @@ interface AiExplanationButtonProps {
     selectedAnswer?: string;
     languageMode?: 'bilingual' | 'en' | 'hi';
     triggerVariant?: 'default' | 'compact-pill';
-    triggerLabel?: string;
+    triggerLabel?: React.ReactNode;
     triggerClassName?: string;
     stopPropagation?: boolean;
 }

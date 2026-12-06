@@ -533,7 +533,15 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         }
 
         setIsModeSheetOpen(false);
-        navigate(`/quiz/session/${launchMode}/${result.quizId}`);
+        const originReturnTo =
+          typeof locState?.returnTo === 'string' &&
+          locState.returnTo.startsWith('/') &&
+          !locState.returnTo.startsWith('//')
+            ? locState.returnTo
+            : `${ROUTES.QUIZ.LIBRARY}?tab=created`;
+        navigate(`/quiz/session/${launchMode}/${result.quizId}`, {
+          state: { returnTo: originReturnTo },
+        });
       } catch (err) {
         console.error('Failed to create quiz:', err);
         useNotificationStore.getState().showToast({
@@ -544,7 +552,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         setIsStartingQuiz(false);
       }
     },
-    [activeExamInfo, navigate]
+    [activeExamInfo, locState?.returnTo, navigate]
   );
 
   const handleCreate = useCallback(

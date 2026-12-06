@@ -22,9 +22,12 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
+import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
+import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
+import type { Question } from '@/types/models';
 import {
     getPaletteStatusBadgeLabel,
     isPenPaperExamContext,
@@ -112,6 +115,20 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     const allowStrikeThrough = isPenPaperExamContext(test);
     const currentStruckOptions = struckByQuestion[activeQuestion.id] ?? [];
     const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
+    const canSwipePrev = currentIndex > 0;
+    const canSwipeNext = currentIndex < questions.length - 1;
+    const prevQuestionItem = canSwipePrev ? questions[currentIndex - 1] : undefined;
+    const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
+
+    const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
+        activeKey: activeQuestion.id,
+        canSwipePrev,
+        canSwipeNext,
+        onPrev: onPrevious,
+        onNext: onSaveAndNext,
+        disabled: isPaletteDrawerOpen || isExitDialogOpen || isSubmitDialogOpen || isReportDialogOpen,
+        contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
+    });
 
     const handleToggleStrike = (optionValue: string) => {
         triggerHaptic('selection');
@@ -265,6 +282,207 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
         </div>
     );
 
+    const renderBpscQuestionCard = (
+        slideQuestion: Question,
+        slideIndex: number,
+        isActiveSlide: boolean
+    ) => {
+        const slideSelectedAnswer = isActiveSlide
+            ? selectedAnswer
+            : attemptState.answers[slideQuestion.id];
+        const slideStruckOptions = struckByQuestion[slideQuestion.id] ?? [];
+
+        return (
+            <article
+                className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 shadow-sm space-y-6"
+                style={{ fontSize: `${zoomScale}rem` }}
+            >
+                {(slideQuestion.examName || slideQuestion.examYear) && (
+                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                        Source: {slideQuestion.examName || 'Mock Bank'}
+                        {slideQuestion.examYear ? ` • ${slideQuestion.examYear}` : ''}
+                        {slideQuestion.examDateShift ? ` • ${slideQuestion.examDateShift}` : ''}
+                    </p>
+                )}
+
+                {isInstantAnswerMode && (
+                    <div className="flex items-center">
+                        <span
+                            data-testid={isActiveSlide ? 'cbt-instant-mode-badge' : undefined}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
+                        >
+                            Instant Answer Mode
+                        </span>
+                    </div>
+                )}
+
+                <div className="space-y-4">
+                    {(languageMode !== 'hi' || !slideQuestion.question_hi) && (
+                        <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
+                            <MarkdownRenderer
+                                content={formatQuestionText(slideQuestion.question)}
+                            />
+                        </div>
+                    )}
+
+                    {languageMode !== 'en' && slideQuestion.question_hi && (
+                        <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-indigo-200 dark:border-indigo-800 pl-4">
+                            <MarkdownRenderer
+                                content={formatQuestionText(slideQuestion.question_hi)}
+                            />
+                        </div>
+                    )}
+
+                    {slideQuestion.question_image_url && (
+                        <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
+                            <img
+                                src={slideQuestion.question_image_url}
+                                alt={`Diagram for Question ${slideIndex + 1}`}
+                                loading="lazy"
+                                className="max-h-72 w-auto mx-auto rounded-xl object-contain"
+                            />
+                        </div>
+                    )}
+                </div>
+
+                {/* Options Radio Group */}
+                <div
+                    role="radiogroup"
+                    aria-label={`Options for Question ${slideIndex + 1}`}
+                    className="space-y-3"
+                >
+                    {slideQuestion.options.map((option, idx) => {
+                        const visual = resolveInstantOptionVisualState({
+                            isInstantAnswerMode,
+                            option,
+                            selectedAnswer: slideSelectedAnswer,
+                            correctAnswer: slideQuestion.correct,
+                        });
+                        const isSelected = visual.isSelected;
+                        const optionHi = slideQuestion.options_hi?.[idx];
+                        const showEnglishOption = languageMode !== 'hi' || !optionHi;
+                        const showHindiOption =
+                            languageMode !== 'en' &&
+                            Boolean(optionHi) &&
+                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
+                        const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
+
+                        const isStruck =
+                            allowStrikeThrough &&
+                            !visual.isChecked &&
+                            !isSelected &&
+                            slideStruckOptions.includes(option);
+
+                        const optionCardClass = visual.isChecked
+                            ? visual.isCorrectOption
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 cursor-default'
+                                : visual.isSelectedWrong
+                                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 ring-1 ring-rose-500 text-rose-950 dark:text-rose-100 cursor-default'
+                                  : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                            : isSelected
+                              ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
+                              : isStruck
+                                ? 'bg-slate-50/50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-55 line-through cursor-pointer'
+                                : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+
+                        const badgeClass = visual.isChecked
+                            ? visual.isCorrectOption
+                                ? 'bg-emerald-600 text-white'
+                                : visual.isSelectedWrong
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                            : isSelected
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+
+                        return (
+                            <div
+                                key={`${slideQuestion.id}-opt-${idx}`}
+                                className="flex items-stretch gap-1.5"
+                            >
+                                <button
+                                    type="button"
+                                    tabIndex={isActiveSlide ? 0 : -1}
+                                    role="radio"
+                                    aria-checked={isSelected}
+                                    disabled={visual.isChecked}
+                                    onClick={() => {
+                                        if (isActiveSlide && !visual.isChecked) {
+                                            if (currentStruckOptions.includes(option)) {
+                                                handleToggleStrike(option);
+                                            }
+                                            onSelectOption(option);
+                                        }
+                                    }}
+                                    className={`flex-1 min-w-0 min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${badgeClass}`}
+                                    >
+                                        {letter}
+                                    </span>
+
+                                    <div className="flex-1 min-w-0 space-y-1">
+                                        {showEnglishOption && (
+                                            <div className="leading-snug font-medium">
+                                                <MarkdownRenderer
+                                                    content={formatOptionText(option)}
+                                                    className="!text-current"
+                                                />
+                                            </div>
+                                        )}
+                                        {showHindiOption && optionHi && (
+                                            <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
+                                                <MarkdownRenderer
+                                                    content={formatOptionText(optionHi)}
+                                                    className="!text-current"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                </button>
+
+                                {allowStrikeThrough && !visual.isChecked && (
+                                    <button
+                                        type="button"
+                                        tabIndex={isActiveSlide ? 0 : -1}
+                                        onClick={() => isActiveSlide && handleToggleStrike(option)}
+                                        aria-pressed={isStruck}
+                                        aria-label={
+                                            isStruck
+                                                ? `Restore option ${letter}`
+                                                : `Strike through option ${letter}`
+                                        }
+                                        title={isStruck ? 'Restore option' : 'Strike through option'}
+                                        data-testid={
+                                            isActiveSlide ? `option-strikethrough-btn-${idx}` : undefined
+                                        }
+                                        className={`min-w-[44px] min-h-[44px] px-2 rounded-2xl border-2 inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
+                                            isStruck
+                                                ? 'bg-slate-200 dark:bg-slate-800 border-slate-400 dark:border-slate-600 text-slate-700 dark:text-slate-200'
+                                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:border-slate-400 hover:text-slate-700'
+                                        }`}
+                                    >
+                                        <Strikethrough className="w-4 h-4" aria-hidden="true" />
+                                    </button>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+
+                {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
+                    <InstantAnswerReveal
+                        question={slideQuestion}
+                        selectedAnswer={slideSelectedAnswer}
+                        languageMode={languageMode}
+                    />
+                )}
+            </article>
+        );
+    };
+
     return (
         <div className="min-h-[100dvh] w-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-clip">
             {/* Sticky Immersive CBT Header */}
@@ -352,7 +570,10 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
 
             {/* Split Workspace: Question Stage + Desktop Sidebar */}
             <div className="flex-1 flex w-full max-w-7xl mx-auto">
-                <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-32 scroll-mb-32">
+                <main
+                    {...touchHandlers}
+                    className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-32 scroll-mb-32 touch-pan-y"
+                >
                     {/* Question Toolbar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-200 dark:border-slate-800">
                         <div className="flex flex-wrap items-center gap-2">
@@ -442,190 +663,27 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
                     </div>
 
-                    {/* Question Card */}
-                    <article
-                        className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 shadow-sm space-y-6"
-                        style={{ fontSize: `${zoomScale}rem` }}
-                    >
-                        {(activeQuestion.examName || activeQuestion.examYear) && (
-                            <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                                Source: {activeQuestion.examName || 'Mock Bank'}
-                                {activeQuestion.examYear ? ` • ${activeQuestion.examYear}` : ''}
-                                {activeQuestion.examDateShift ? ` • ${activeQuestion.examDateShift}` : ''}
-                            </p>
-                        )}
-
-                        {isInstantAnswerMode && (
-                            <div className="flex items-center">
-                                <span
-                                    data-testid="cbt-instant-mode-badge"
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
-                                >
-                                    Instant Answer Mode
-                                </span>
-                            </div>
-                        )}
-
-                        <div className="space-y-4">
-                            {(languageMode !== 'hi' || !activeQuestion.question_hi) && (
-                                <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
-                                    <MarkdownRenderer
-                                        content={formatQuestionText(activeQuestion.question)}
-                                    />
-                                </div>
-                            )}
-
-                            {languageMode !== 'en' && activeQuestion.question_hi && (
-                                <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-indigo-200 dark:border-indigo-800 pl-4">
-                                    <MarkdownRenderer
-                                        content={formatQuestionText(activeQuestion.question_hi)}
-                                    />
-                                </div>
-                            )}
-
-                            {activeQuestion.question_image_url && (
-                                <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2">
-                                    <img
-                                        src={activeQuestion.question_image_url}
-                                        alt={`Diagram for Question ${currentIndex + 1}`}
-                                        loading="lazy"
-                                        className="max-h-72 w-auto mx-auto rounded-xl object-contain"
-                                    />
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Options Radio Group */}
-                        <div
-                            role="radiogroup"
-                            aria-label={`Options for Question ${currentIndex + 1}`}
-                            className="space-y-3"
-                        >
-                            {activeQuestion.options.map((option, idx) => {
-                                const visual = resolveInstantOptionVisualState({
-                                    isInstantAnswerMode,
-                                    option,
-                                    selectedAnswer,
-                                    correctAnswer: activeQuestion.correct,
-                                });
-                                const isSelected = visual.isSelected;
-                                const optionHi = activeQuestion.options_hi?.[idx];
-                                const showEnglishOption = languageMode !== 'hi' || !optionHi;
-                                const showHindiOption =
-                                    languageMode !== 'en' &&
-                                    Boolean(optionHi) &&
-                                    optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
-                                const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
-
-                                const isStruck =
-                                    allowStrikeThrough &&
-                                    !visual.isChecked &&
-                                    !isSelected &&
-                                    currentStruckOptions.includes(option);
-
-                                const optionCardClass = visual.isChecked
-                                    ? visual.isCorrectOption
-                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 cursor-default'
-                                        : visual.isSelectedWrong
-                                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 ring-1 ring-rose-500 text-rose-950 dark:text-rose-100 cursor-default'
-                                          : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                                    : isSelected
-                                      ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
-                                      : isStruck
-                                        ? 'bg-slate-50/50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-55 line-through cursor-pointer'
-                                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
-
-                                const badgeClass = visual.isChecked
-                                    ? visual.isCorrectOption
-                                        ? 'bg-emerald-600 text-white'
-                                        : visual.isSelectedWrong
-                                          ? 'bg-rose-600 text-white'
-                                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                                    : isSelected
-                                      ? 'bg-indigo-600 text-white'
-                                      : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
-
-                                return (
-                                    <div
-                                        key={`${activeQuestion.id}-opt-${idx}`}
-                                        className="flex items-stretch gap-1.5"
-                                    >
-                                        <button
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={isSelected}
-                                            disabled={visual.isChecked}
-                                            onClick={() => {
-                                                if (!visual.isChecked) {
-                                                    if (currentStruckOptions.includes(option)) {
-                                                        handleToggleStrike(option);
-                                                    }
-                                                    onSelectOption(option);
-                                                }
-                                            }}
-                                            className={`flex-1 min-w-0 min-h-[56px] scroll-mb-32 text-left p-3.5 sm:p-4 rounded-2xl border-2 flex items-start gap-3.5 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
-                                        >
-                                            <span
-                                                aria-hidden="true"
-                                                className={`mt-0.5 w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors ${badgeClass}`}
-                                            >
-                                                {letter}
-                                            </span>
-
-                                            <div className="flex-1 min-w-0 space-y-1">
-                                                {showEnglishOption && (
-                                                    <div className="leading-snug font-medium">
-                                                        <MarkdownRenderer
-                                                            content={formatOptionText(option)}
-                                                            className="!text-current"
-                                                        />
-                                                    </div>
-                                                )}
-                                                {showHindiOption && optionHi && (
-                                                    <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
-                                                        <MarkdownRenderer
-                                                            content={formatOptionText(optionHi)}
-                                                            className="!text-current"
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </button>
-
-                                        {allowStrikeThrough && !visual.isChecked && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleToggleStrike(option)}
-                                                aria-pressed={isStruck}
-                                                aria-label={
-                                                    isStruck
-                                                        ? `Restore option ${letter}`
-                                                        : `Strike through option ${letter}`
-                                                }
-                                                title={isStruck ? 'Restore option' : 'Strike through option'}
-                                                data-testid={`option-strikethrough-btn-${idx}`}
-                                                className={`min-w-[44px] min-h-[44px] px-2 rounded-2xl border-2 inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
-                                                    isStruck
-                                                        ? 'bg-slate-200 dark:bg-slate-800 border-slate-400 dark:border-slate-600 text-slate-700 dark:text-slate-200'
-                                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 hover:border-slate-400 hover:text-slate-700'
-                                                }`}
-                                            >
-                                                <Strikethrough className="w-4 h-4" aria-hidden="true" />
-                                            </button>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        {isInstantAnswerMode && selectedAnswer && (
-                            <InstantAnswerReveal
-                                question={activeQuestion}
-                                selectedAnswer={selectedAnswer}
-                                languageMode={languageMode}
-                            />
-                        )}
-                    </article>
+                    {/* Question Card (1:1 Horizontal Swipe Stage) */}
+                    <ActiveQuestionSwipeStage
+                        viewportRef={viewportRef}
+                        trackRef={trackRef}
+                        activePanelRef={activePanelRef}
+                        activeKey={activeQuestion.id}
+                        prevKey={prevQuestionItem?.id ?? null}
+                        nextKey={nextQuestionItem?.id ?? null}
+                        testId="bpsc-swipe-stage"
+                        renderPrev={
+                            prevQuestionItem
+                                ? () => renderBpscQuestionCard(prevQuestionItem, currentIndex - 1, false)
+                                : undefined
+                        }
+                        renderActive={() => renderBpscQuestionCard(activeQuestion, currentIndex, true)}
+                        renderNext={
+                            nextQuestionItem
+                                ? () => renderBpscQuestionCard(nextQuestionItem, currentIndex + 1, false)
+                                : undefined
+                        }
+                    />
                 </main>
 
                 {/* Persistent Desktop Question Palette Sidebar */}

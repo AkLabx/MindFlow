@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useLocation, useParams, useNavigate } from 'react-router-dom';
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import { supabase } from '../../../lib/supabase';
 import { db } from '../../../lib/db';
@@ -9,6 +9,8 @@ import { ErrorState } from '../../../components/ui/ErrorState';
 import { ArrowLeft } from 'lucide-react';
 import { fetchQuestionsByIds } from '../services/questionService';
 import { DB_TABLES } from '../../../config/dbTables';
+import { ROUTES } from '../../../config/routes';
+import { resolveSafeReturnPath } from '../../../hooks/useHardwareBackButton';
 
 const WINDOW_SIZE = 50;
 const PREFETCH_THRESHOLD = 10;
@@ -16,9 +18,12 @@ const PREFETCH_THRESHOLD = 10;
 export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) => {
     const { quizId } = useParams<{ quizId: string }>();
     const navigate = useNavigate();
+    const location = useLocation();
     const state = useQuizSessionStore();
     const [isHydrating, setIsHydrating] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const resolvedReturnTo =
+        resolveSafeReturnPath(location.state) ?? `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
 
     // Ref to keep track of which IDs we've already hydrated to avoid redundant network calls
     const hydratedIdsRef = useRef<Set<string>>(new Set());
@@ -32,8 +37,17 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                 return;
             }
 
-            // A. If the store is already active with this specific quiz (New Quiz Started)
+            // A. If the store is already active with this specific quiz (New Quiz Started or Completed)
             if (state.quizId === quizId && state.activeQuestions && state.activeQuestions.length > 0) {
+                if (state.status === 'result') {
+                    setIsHydrating(false);
+                    navigate(ROUTES.RESULT.view(quizId), {
+                        replace: true,
+                        state: { returnTo: resolvedReturnTo },
+                    });
+                    return;
+                }
+
                 // Determine which questions need full content based on current index
                 const startIndex = Math.max(0, state.currentQuestionIndex - 10); // buffer for backward nav
                 const endIndex = startIndex + WINDOW_SIZE;
@@ -142,13 +156,26 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                          return { id: strId, question: '', options: [] };
                     });
 
+                    const isCompletedQuiz =
+                        finalStateToLoad.status === 'result' || quizData.status === 'result';
+
                     state.loadSavedQuiz({
                         ...finalStateToLoad,
+                        status: isCompletedQuiz ? 'result' : finalStateToLoad.status,
                         activeQuestions: mixedQuestions,
                         quizId: quizId,
                         quizName: quizData.name,
                         isPaused: false
                     });
+
+                    if (isCompletedQuiz) {
+                        setIsHydrating(false);
+                        navigate(ROUTES.RESULT.view(quizId), {
+                            replace: true,
+                            state: { returnTo: resolvedReturnTo },
+                        });
+                        return;
+                    }
                 } else {
                      setError("Quiz is empty.");
                      setIsHydrating(false);
@@ -224,7 +251,7 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
         );
     }
 
-    if (isHydrating) {
+    if (isHydrating || (quizId && state.quizId === quizId && state.status === 'result')) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
                 <SynapticLoader size="lg" />
