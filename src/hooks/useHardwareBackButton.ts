@@ -54,8 +54,17 @@ export function resolveHardwareBackNavigationState(
     }
 
     if (/^\/result\/[^/]+\/solution$/.test(normalized)) {
+        const resultReturnRaw = (locationState as { resultReturnTo?: unknown } | null)?.resultReturnTo;
+        const safeResultReturnTo =
+            typeof resultReturnRaw === 'string' &&
+            resultReturnRaw.startsWith('/') &&
+            !resultReturnRaw.startsWith('//')
+                ? resultReturnRaw
+                : undefined;
+
         return {
             initialTab: 'solutions',
+            ...(safeResultReturnTo ? { returnTo: safeResultReturnTo } : {}),
         };
     }
 
@@ -125,6 +134,11 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
             resolveSafeReturnPath(locationState) ??
             ROUTES.RESULT.view(customQuizSolutionMatch[1])
         );
+    }
+
+    const customQuizResultMatch = normalized.match(/^\/result\/([^/]+)$/);
+    if (customQuizResultMatch) {
+        return resolveSafeReturnPath(locationState) ?? ROUTES.QUIZ.LIBRARY;
     }
 
     // Test Series & MCQs Hierarchy

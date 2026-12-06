@@ -22,6 +22,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useNotification } from '@/stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import { DB_TABLES } from '@/config/dbTables';
+import { ROUTES } from '@/config/routes';
 
 /**
  * Screen for managing attempted (completed) quizzes.
@@ -191,9 +192,9 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
 
     /** Views results for completed quiz. */
     const handleViewResults = (quiz: SavedQuiz) => {
-        // Hydrate the global context state with the saved session data
-
-        navigate(`/result/${quiz.id}`);
+        navigate(`/result/${quiz.id}`, {
+            state: { returnTo: `${ROUTES.QUIZ.LIBRARY}?tab=attempted` },
+        });
     };
 
     /** Prompts confirmation dialog before deleting an attempted quiz via IndexedDB + background sync. */

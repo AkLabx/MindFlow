@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatQuestionText } from '../utils/questionFormatter';
 import { Question } from '../types';
@@ -16,6 +16,9 @@ import {
     Download,
     Edit,
     AlertTriangle,
+    Bookmark,
+    Info,
+    X,
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { useTextToSpeech } from '../hooks/useTextToSpeech';
@@ -24,15 +27,17 @@ import { useAuth } from '../../../features/auth/context/AuthContext';
 import { AdminEditQuestionModal } from '../../../features/admin/components/AdminEditQuestionModal';
 import { AdminQuestionImage } from './AdminQuestionImage';
 import { QuestionReportDialog } from '@/features/mock-tests/components/QuestionReportDialog';
+import { NativeDialog } from '@/components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
 
 /**
  * The core component for displaying a single quiz question.
  *
  * Includes:
+ * - Compact single-row header: Q# badge on left + Exam Info popover (`ⓘ`),
+ *   and right-aligned Copy / Download (with confirm modal) / Ask AI / Native TTS Speaker / Bookmark / Report (`!`).
  * - Admin-only internal v1_id badge & Edit shortcut.
- * - Student-facing Report Question Issue trigger (`<AlertTriangle />`) reusing `QuestionReportDialog`.
- * - Bilingual question stem with clean multi-language Native TTS playback.
+ * - Full-width bilingual question stem without side TTS icon crowding.
  * - Memoized answer options grid (with optional BPSC/UPPSC strike-through elimination).
  */
 export function QuizQuestionDisplay({
@@ -49,6 +54,9 @@ export function QuizQuestionDisplay({
     testId = null,
     attemptId = null,
     allowStrikeThrough = false,
+    isBookmarked = false,
+    onToggleBookmark,
+    isActiveSlide = true,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -63,6 +71,9 @@ export function QuizQuestionDisplay({
     testId?: string | null;
     attemptId?: string | null;
     allowStrikeThrough?: boolean;
+    isBookmarked?: boolean;
+    onToggleBookmark?: () => void;
+    isActiveSlide?: boolean;
 }) {
     const isAnswered = !!selectedAnswer;
     const { speak, stop, isPlaying, isLoading, error } = useTextToSpeech();
@@ -71,11 +82,80 @@ export function QuizQuestionDisplay({
     const { isAdmin } = useAuth();
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
+    const [isDownloadConfirmOpen, setIsDownloadConfirmOpen] = useState(false);
+    const [isDownloading, setIsDownloading] = useState(false);
+    const [isMetaInfoOpen, setIsMetaInfoOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
 
+    const metaPopoverId = useId();
+    const downloadTitleId = useId();
+    const metaPopoverRef = useRef<HTMLDivElement | null>(null);
+    const metaTriggerRef = useRef<HTMLButtonElement | null>(null);
+    const supportsNativePopover =
+        typeof HTMLElement !== 'undefined' &&
+        typeof (HTMLElement.prototype as unknown as { showPopover?: () => void }).showPopover === 'function';
+
     const currentStruckOptions = struckByQuestion[question.id] ?? [];
     const isCurrentReported = Boolean(reportedIds[question.id]);
+
+    // Close info popover on question switch
+    useEffect(() => {
+        setIsMetaInfoOpen(false);
+        setIsDownloadConfirmOpen(false);
+    }, [question.id]);
+
+    // Top-Layer native Popover lifecycle for Question Exam Info
+    useEffect(() => {
+        if (!isMetaInfoOpen) return;
+
+        if (supportsNativePopover && metaPopoverRef.current) {
+            const el = metaPopoverRef.current as HTMLDivElement & {
+                showPopover?: () => void;
+                hidePopover?: () => void;
+            };
+            const handleToggle = (ev: Event) => {
+                const nextState = (ev as unknown as { newState?: string }).newState;
+                if (nextState === 'closed') setIsMetaInfoOpen(false);
+            };
+            el.addEventListener('toggle', handleToggle);
+            try {
+                el.showPopover?.();
+            } catch {
+                // Ignore if already open or unsupported
+            }
+            return () => {
+                el.removeEventListener('toggle', handleToggle);
+                try {
+                    el.hidePopover?.();
+                } catch {
+                    // Ignore
+                }
+            };
+        }
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsMetaInfoOpen(false);
+        };
+        const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+            const target = e.target as Node | null;
+            if (
+                target &&
+                !metaPopoverRef.current?.contains(target) &&
+                !metaTriggerRef.current?.contains(target)
+            ) {
+                setIsMetaInfoOpen(false);
+            }
+        };
+        document.addEventListener('keydown', handleKeyDown);
+        document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('touchstart', handlePointerDown, { passive: true });
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('touchstart', handlePointerDown);
+        };
+    }, [isMetaInfoOpen, supportsNativePopover]);
 
     const handleToggleStrike = React.useCallback(
         (optionValue: string) => {
@@ -134,8 +214,13 @@ export function QuizQuestionDisplay({
         [stripHtmlRegex]
     );
 
-    const handleDownload = React.useCallback(async () => {
+    const executeDownload = React.useCallback(async () => {
+        setIsDownloading(true);
+        setIsDownloadConfirmOpen(false);
         try {
+            // Allow dialog to dismiss cleanly before html2canvas captures the question card
+            await new Promise((resolve) => setTimeout(resolve, 80));
+
             const container = document.getElementById('quiz-card-container');
             if (!container) {
                 showToast({
@@ -176,9 +261,15 @@ export function QuizQuestionDisplay({
             link.click();
             document.body.removeChild(link);
 
-            showToast({ variant: 'success', message: 'Downloaded successfully', duration: 2000 });
+            showToast({
+                variant: 'success',
+                message: 'Question screenshot downloaded successfully',
+                duration: 2200,
+            });
         } catch {
             showToast({ variant: 'error', message: 'Failed to download image', duration: 2000 });
+        } finally {
+            setIsDownloading(false);
         }
     }, [questionNumber, showToast]);
 
@@ -189,8 +280,8 @@ export function QuizQuestionDisplay({
             setIsCopied(true);
             showToast({
                 variant: 'success',
-                message: 'Copied successfully',
-                duration: 1000,
+                message: 'Copied question and options successfully',
+                duration: 1800,
             });
             setTimeout(() => {
                 setIsCopied(false);
@@ -233,107 +324,300 @@ export function QuizQuestionDisplay({
 
     const showEnglishBlock = languageMode !== 'hi' || !question.question_hi;
     const showHindiBlock = languageMode !== 'en' && Boolean(question.question_hi);
+    const examName = question.examName || question.sourceInfo?.examName || '';
+    const examYear = question.examYear || question.sourceInfo?.examYear || '';
+    const examDateShift = question.examDateShift || question.sourceInfo?.examDateShift || '';
+    const hasExamMeta = Boolean(examName || examYear || examDateShift);
+    const speakerAriaLabel = showHindiBlock
+        ? 'Read question aloud in Hindi'
+        : 'Read question aloud in English';
 
     const renderSpeakerButton = (ariaLabel: string) => (
-        <div className="shrink-0">
-            <button
-                type="button"
-                onClick={handleSpeakQuestion}
-                disabled={isLoading}
-                data-testid="quiz-tts-btn"
-                aria-label={isPlaying ? 'Stop reading question' : ariaLabel}
-                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full transition-all shadow-sm border cursor-pointer touch-manipulation ${
-                    isPlaying
-                        ? 'text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-950/50 border-red-200 dark:border-red-800 hover:bg-red-200 shadow-red-100'
-                        : 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 shadow-indigo-100'
-                } active:scale-95`}
-                title={isPlaying ? 'Stop reading' : ariaLabel}
-            >
-                {isLoading ? (
-                    <svg
-                        className="animate-spin w-5 h-5 text-current"
-                        xmlns="http://www.w3.org/2000/svg"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                    >
-                        <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
-                        />
-                        <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                        />
-                    </svg>
-                ) : isPlaying ? (
-                    <Square className="w-4 h-4 fill-current" aria-hidden="true" />
-                ) : (
-                    <Volume2 className="w-5 h-5" aria-hidden="true" />
-                )}
-            </button>
-        </div>
+        <button
+            type="button"
+            tabIndex={isActiveSlide ? 0 : -1}
+            onClick={handleSpeakQuestion}
+            disabled={isLoading}
+            data-testid={isActiveSlide ? 'quiz-tts-btn' : undefined}
+            aria-label={isPlaying ? 'Stop reading question' : ariaLabel}
+            className={`min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center rounded-xl transition-all cursor-pointer touch-manipulation shrink-0 ${
+                isPlaying
+                    ? 'text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-950/50'
+                    : 'text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40'
+            } active:scale-95`}
+            title={isPlaying ? 'Stop reading' : ariaLabel}
+        >
+            {isLoading ? (
+                <svg
+                    className="animate-spin w-4 h-4 text-current"
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                >
+                    <circle
+                        className="opacity-25"
+                        cx="12"
+                        cy="12"
+                        r="10"
+                        stroke="currentColor"
+                        strokeWidth="4"
+                    />
+                    <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    />
+                </svg>
+            ) : isPlaying ? (
+                <Square className="w-4 h-4 fill-current" aria-hidden="true" />
+            ) : (
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+            )}
+        </button>
     );
+
+    const showPostAnswerTools = isAnswered && !isMockMode;
 
     return (
         <div
-            className="space-y-6 transition-all duration-200 ease-out"
+            className="space-y-4 sm:space-y-5 transition-all duration-200 ease-out"
             style={{ fontSize: `${zoomLevel}rem` }}
         >
-            {/* Metadata Header */}
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-800 text-[0.75rem] text-gray-400 dark:text-slate-500 font-medium select-none">
-                <div className="flex items-center gap-2 flex-wrap min-w-0">
-                    {/* Internal Question ID strictly restricted to Admins */}
+            {/* Compact Single-Row Question Metadata & Action Toolbar */}
+            <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-gray-100 dark:border-gray-800 text-[0.75rem] text-gray-500 dark:text-slate-400 font-medium select-none">
+                <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
+                    {/* Compact Question Number Badge on Far Left */}
+                    <span
+                        data-testid={isActiveSlide ? 'quiz-question-number-badge' : undefined}
+                        className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 shrink-0"
+                    >
+                        Q{questionNumber}
+                    </span>
+
+                    {/* Internal Question ID strictly restricted to Admins (hidden on narrow mobile to keep single-row clearance) */}
                     {isAdmin && (
                         <span
-                            data-testid="admin-question-v1-id"
+                            data-testid={isActiveSlide ? 'admin-question-v1-id' : undefined}
                             data-privacy-exclude="true"
-                            className="flex items-center gap-1 bg-gray-50 dark:bg-gray-900 px-1.5 py-0.5 rounded text-gray-500 dark:text-gray-400 font-mono"
+                            className="hidden sm:inline-flex items-center gap-1 bg-gray-50 dark:bg-gray-900 px-1.5 py-0.5 rounded text-gray-500 dark:text-gray-400 font-mono shrink-0"
                         >
                             <Hash className="w-3 h-3" aria-hidden="true" />{' '}
                             {question.v1_id || question.id}
                         </span>
                     )}
-                    {(question.examName || question.sourceInfo?.examName) && (
-                        <span className="flex items-center gap-1 text-indigo-500 dark:text-indigo-400">
-                            <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>
-                                {question.examName || question.sourceInfo?.examName}{' '}
-                                {question.examYear || question.sourceInfo?.examYear}
-                            </span>
-                        </span>
+
+                    {/* Compact Exam Meta + Top-Layer Info Popover */}
+                    {(hasExamMeta || isAdmin) && (
+                        <div className="relative min-w-0 flex items-center">
+                            <button
+                                ref={metaTriggerRef}
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerHaptic('selection');
+                                    setIsMetaInfoOpen((prev) => !prev);
+                                }}
+                                aria-haspopup="dialog"
+                                aria-expanded={isMetaInfoOpen}
+                                aria-controls={isMetaInfoOpen ? metaPopoverId : undefined}
+                                aria-label="View exam and shift details"
+                                title="View full exam & shift details"
+                                data-testid={isActiveSlide ? 'question-meta-info-trigger' : undefined}
+                                className="min-w-[44px] min-h-[44px] -mx-1 px-1.5 rounded-xl inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 transition-colors active:scale-95 touch-manipulation cursor-pointer max-w-full"
+                            >
+                                {examName && (
+                                    <span
+                                        className={
+                                            showPostAnswerTools
+                                                ? 'hidden sm:inline truncate max-w-[140px] md:max-w-[200px] text-[11px] font-semibold'
+                                                : 'truncate max-w-[92px] sm:max-w-[180px] text-[11px] font-semibold'
+                                        }
+                                    >
+                                        {examName}
+                                        {examYear ? ` ${examYear}` : ''}
+                                    </span>
+                                )}
+                                <Info className="w-3.5 h-3.5 shrink-0 opacity-85" aria-hidden="true" />
+                            </button>
+
+                            {isActiveSlide && isMetaInfoOpen && (
+                                <div
+                                    ref={metaPopoverRef}
+                                    id={metaPopoverId}
+                                    {...(supportsNativePopover ? { popover: 'auto' as any } : {})}
+                                    role="dialog"
+                                    aria-label="Question exam metadata"
+                                    data-testid="question-meta-info-panel"
+                                    className={
+                                        supportsNativePopover
+                                            ? 'w-[min(calc(100vw-2rem),22rem)] m-auto rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 shadow-2xl p-4 backdrop:bg-black/20'
+                                            : 'fixed top-20 left-4 right-4 mx-auto w-[min(calc(100vw-2rem),22rem)] z-[70] rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 shadow-2xl p-4'
+                                    }
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="space-y-2 min-w-0">
+                                            <p className="text-[11px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                                                Question Source
+                                            </p>
+                                            {examName && (
+                                                <div className="flex items-start gap-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                                                    <FileText className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" aria-hidden="true" />
+                                                    <span className="break-words">
+                                                        {examName}
+                                                        {examYear ? ` • ${examYear}` : ''}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {examDateShift && (
+                                                <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
+                                                    <Calendar className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+                                                    <span className="break-words">{examDateShift}</span>
+                                                </div>
+                                            )}
+                                            {(question.subject || question.topic) && (
+                                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                    {[question.subject, question.topic].filter(Boolean).join(' • ')}
+                                                </p>
+                                            )}
+                                            {isAdmin && (
+                                                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                                    ID: {question.v1_id || question.id}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsMetaInfoOpen(false)}
+                                            aria-label="Close exam details"
+                                            className="min-w-[44px] min-h-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                        >
+                                            <X className="w-4 h-4" aria-hidden="true" />
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
                     )}
-                    {(question.examDateShift || question.sourceInfo?.examDateShift) && (
-                        <span className="flex items-center gap-1 text-gray-400 dark:text-slate-500 border-l border-gray-200 dark:border-gray-700 pl-2">
+
+                    {/* Show Shift Inline on Desktop when unanswered or plenty of space */}
+                    {examDateShift && !showPostAnswerTools && (
+                        <span className="hidden md:inline-flex items-center gap-1 text-gray-400 dark:text-slate-500 border-l border-gray-200 dark:border-gray-700 pl-2 truncate max-w-[160px]">
                             <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>{question.examDateShift || question.sourceInfo?.examDateShift}</span>
+                            <span className="truncate">{examDateShift}</span>
                         </span>
                     )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                {/* Right Action Cluster: [Copy, Download, Ask AI] (when answered) + Speaker + Bookmark + Report (!) */}
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     {isAdmin && showAdminControls && (
                         <button
                             type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
                             onClick={(e) => {
                                 e.stopPropagation();
                                 setIsEditModalOpen(true);
                             }}
-                            className="min-h-[36px] flex items-center gap-1 text-[0.65rem] font-bold uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg shadow-sm active:scale-95 transition-all cursor-pointer"
+                            className="hidden sm:inline-flex min-h-[36px] items-center gap-1 text-[0.65rem] font-bold uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg shadow-sm active:scale-95 transition-all cursor-pointer mr-1"
                             title="Edit Question"
                         >
                             <Edit className="w-3 h-3" aria-hidden="true" /> Edit
                         </button>
                     )}
 
-                    {/* Report Question Issue (reuses Solution page QuestionReportDialog) */}
+                    {showPostAnswerTools && (
+                        <>
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerHaptic('light');
+                                    void handleCopy();
+                                }}
+                                data-testid={isActiveSlide ? 'quiz-copy-btn' : undefined}
+                                className="min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                title="Copy Question & Options"
+                                aria-label="Copy question and options"
+                            >
+                                {isCopied ? (
+                                    <Check className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+                                ) : (
+                                    <Copy className="w-4 h-4" aria-hidden="true" />
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    triggerHaptic('light');
+                                    setIsDownloadConfirmOpen(true);
+                                }}
+                                disabled={isDownloading}
+                                data-testid={isActiveSlide ? 'quiz-download-btn' : undefined}
+                                className="min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 disabled:opacity-50"
+                                title="Download Question Screenshot"
+                                aria-label="Download question screenshot"
+                            >
+                                <Download className="w-4 h-4" aria-hidden="true" />
+                            </button>
+
+                            {isActiveSlide && (
+                                <AiExplanationButton
+                                    key={question.id}
+                                    question={question}
+                                    selectedAnswer={selectedAnswer}
+                                    languageMode={languageMode}
+                                    triggerVariant="compact-pill"
+                                    triggerLabel={
+                                        <>
+                                            <span className="sm:hidden">AI</span>
+                                            <span className="hidden sm:inline">Ask AI Tutor</span>
+                                        </>
+                                    }
+                                    triggerClassName="min-h-[44px] min-w-[44px] px-2 sm:px-3 py-1 rounded-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 shadow-xs hover:brightness-105 active:scale-95 transition-all touch-manipulation cursor-pointer shrink-0"
+                                />
+                            )}
+                        </>
+                    )}
+
+                    {/* Native TTS Speaker Icon (moved from question stem to free reading width) */}
+                    {renderSpeakerButton(speakerAriaLabel)}
+
+                    {/* Save Question (Bookmark) Icon — directly beside Report (!) */}
+                    {onToggleBookmark && (
+                        <button
+                            type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleBookmark();
+                            }}
+                            data-testid={isActiveSlide ? 'learning-bookmark-btn' : undefined}
+                            aria-pressed={isBookmarked}
+                            aria-label={isBookmarked ? 'Remove saved question' : 'Save question'}
+                            title={isBookmarked ? 'Saved Question' : 'Save Question'}
+                            className={`min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
+                                isBookmarked
+                                    ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/50'
+                                    : 'text-gray-400 dark:text-slate-500 hover:text-amber-500 hover:bg-amber-50/70 dark:hover:bg-amber-950/30'
+                            }`}
+                        >
+                            <Bookmark
+                                className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`}
+                                aria-hidden="true"
+                            />
+                        </button>
+                    )}
+
+                    {/* Report Question Issue (far right) */}
                     <button
                         type="button"
+                        tabIndex={isActiveSlide ? 0 : -1}
                         onClick={(e) => {
                             e.stopPropagation();
                             triggerHaptic('light');
@@ -341,8 +625,8 @@ export function QuizQuestionDisplay({
                         }}
                         aria-label={isCurrentReported ? 'Question issue reported' : 'Report an issue with this question'}
                         title={isCurrentReported ? 'Reported — tap to update' : 'Report Question Issue'}
-                        data-testid="quiz-report-question-btn"
-                        className={`relative min-w-[44px] min-h-[44px] -my-2 -mr-1.5 flex items-center justify-center rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                        data-testid={isActiveSlide ? 'quiz-report-question-btn' : undefined}
+                        className={`relative min-w-[44px] min-h-[44px] -mr-1.5 flex items-center justify-center rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
                             isCurrentReported
                                 ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40'
                                 : 'text-gray-400 dark:text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50/70 dark:hover:bg-amber-950/30'
@@ -359,33 +643,26 @@ export function QuizQuestionDisplay({
                 </div>
             </div>
 
-            {/* Question Text Area */}
-            <div className="space-y-4">
+            {/* Question Text Area (Full Width without Speaker crowding) */}
+            <div className="space-y-3.5">
                 {showEnglishBlock && (
-                    <div className="flex justify-between items-start gap-3">
-                        <div
-                            className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10 min-w-0"
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onTouchStart={(e) => e.stopPropagation()}
-                        >
+                    <div className="flex justify-between items-start gap-2.5">
+                        <div className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10 min-w-0">
                             <MarkdownRenderer content={formatQuestionText(question.question)} />
                         </div>
 
                         {userTime !== undefined && (
-                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start">
+                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
                                 <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
                             </div>
                         )}
-
-                        {/* Show Speaker button beside English stem when Hindi block is hidden */}
-                        {!showHindiBlock && renderSpeakerButton('Read question aloud in English')}
                     </div>
                 )}
 
                 {/* Question Diagram / Image (Maps, Figures, PYQ Visuals) */}
-                {(question.question_image_url || (isAdmin && showAdminControls)) && (
-                    <div className="mb-3">
-                        {showAdminControls ? (
+                {(question.question_image_url || (isAdmin && showAdminControls && isActiveSlide)) && (
+                    <div className="mb-2">
+                        {showAdminControls && isActiveSlide ? (
                             <AdminQuestionImage
                                 questionId={question.id}
                                 kind="question"
@@ -404,61 +681,24 @@ export function QuizQuestionDisplay({
                     </div>
                 )}
 
-                {/* AI Explanation Button & Copy/Download Controls - Learning Mode */}
-                {isAnswered && !isMockMode && (
-                    <div className="flex justify-end items-center gap-2 -mt-2 mb-2">
-                        <button
-                            type="button"
-                            onClick={handleCopy}
-                            className="min-w-[44px] min-h-[44px] flex items-center justify-center mt-3 px-3 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 rounded-full hover:bg-gray-50 dark:hover:bg-gray-700 transition-all shadow-sm active:scale-95 touch-manipulation cursor-pointer"
-                            title="Copy Question & Options"
-                            aria-label="Copy text"
-                        >
-                            {isCopied ? (
-                                <Check className="w-4 h-4 text-green-500" aria-hidden="true" />
-                            ) : (
-                                <Copy className="w-4 h-4" aria-hidden="true" />
-                            )}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleDownload}
-                            className="min-w-[44px] min-h-[44px] flex items-center justify-center mt-3 px-3 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 rounded-full hover:bg-gray-50 dark:hover:bg-gray-700 transition-all shadow-sm active:scale-95 touch-manipulation cursor-pointer"
-                            title="Download Question Card"
-                            aria-label="Download file"
-                        >
-                            <Download className="w-4 h-4" aria-hidden="true" />
-                        </button>
-                        <AiExplanationButton
-                            key={question.id}
-                            question={question}
-                            selectedAnswer={selectedAnswer}
-                            languageMode={languageMode}
-                        />
-                    </div>
-                )}
-
-                {/* Hindi Translation & TTS Control */}
+                {/* Hindi Translation */}
                 {showHindiBlock && question.question_hi && (
-                    <div className="flex items-start gap-3 group">
+                    <div className="flex items-start gap-2.5 group">
                         <div
                             lang="hi"
                             className={
                                 languageMode === 'hi'
                                     ? 'flex-1 min-w-0 text-gray-900 dark:text-white font-hindi leading-relaxed selectable-text'
-                                    : 'flex-1 min-w-0 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-4 selectable-text'
+                                    : 'flex-1 min-w-0 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-3.5 selectable-text'
                             }
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onTouchStart={(e) => e.stopPropagation()}
                         >
                             <MarkdownRenderer content={formatQuestionText(question.question_hi)} />
                         </div>
                         {languageMode === 'hi' && userTime !== undefined && (
-                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start">
+                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
                                 <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
                             </div>
                         )}
-                        {renderSpeakerButton('Read question aloud in Hindi')}
                     </div>
                 )}
             </div>
@@ -485,7 +725,7 @@ export function QuizQuestionDisplay({
                 ))}
             </div>
 
-            {isAdmin && showAdminControls && (
+            {isActiveSlide && isAdmin && showAdminControls && (
                 <AdminEditQuestionModal
                     isOpen={isEditModalOpen}
                     onClose={() => setIsEditModalOpen(false)}
@@ -493,18 +733,73 @@ export function QuizQuestionDisplay({
                 />
             )}
 
-            <QuestionReportDialog
-                isOpen={isReportDialogOpen}
-                onClose={() => setIsReportDialogOpen(false)}
-                question={question}
-                questionNumber={questionNumber}
-                testId={testId}
-                attemptId={attemptId}
-                alreadyReported={isCurrentReported}
-                onSubmitted={(res) => {
-                    setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
-                }}
-            />
+            {isActiveSlide && (
+                <QuestionReportDialog
+                    isOpen={isReportDialogOpen}
+                    onClose={() => setIsReportDialogOpen(false)}
+                    question={question}
+                    questionNumber={questionNumber}
+                    testId={testId}
+                    attemptId={attemptId}
+                    alreadyReported={isCurrentReported}
+                    onSubmitted={(res) => {
+                        setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
+                    }}
+                />
+            )}
+
+            {isActiveSlide && (
+                <NativeDialog
+                    isOpen={isDownloadConfirmOpen}
+                    onClose={() => setIsDownloadConfirmOpen(false)}
+                    role="alertdialog"
+                    variant="center"
+                    ariaLabelledBy={downloadTitleId}
+                    dataTestId="quiz-download-confirm-dialog"
+                    className="max-w-sm"
+                    panelClassName="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-4"
+                >
+                    <div
+                        data-privacy-exclude="true"
+                        className="space-y-4"
+                    >
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                                <Download className="w-5 h-5" aria-hidden="true" />
+                            </div>
+                            <div>
+                                <h2
+                                    id={downloadTitleId}
+                                    className="text-base font-black text-slate-900 dark:text-white"
+                                >
+                                    Download Question Screenshot?
+                                </h2>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                                    This saves an image containing Question {questionNumber}, its options, and the currently visible explanation to your device.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setIsDownloadConfirmOpen(false)}
+                                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm active:scale-95 transition-all touch-manipulation cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => void executeDownload()}
+                                data-testid="quiz-download-confirm-btn"
+                                className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs sm:text-sm active:scale-95 transition-all touch-manipulation cursor-pointer"
+                            >
+                                Yes, Download
+                            </button>
+                        </div>
+                    </div>
+                </NativeDialog>
+            )}
         </div>
     );
 }

@@ -22,6 +22,7 @@ import {
     Play,
     ChevronDown,
     ChevronUp,
+    ChevronsUp,
     Languages,
     ArrowDown,
 } from 'lucide-react';
@@ -30,6 +31,9 @@ import { QuizQuestionDisplay } from '../components/QuizQuestionDisplay';
 import { QuizExplanation } from '../components/QuizExplanation';
 import { QuizBreadcrumbs } from '../components/QuizBreadcrumbs';
 import { TestTitlePopover } from '../components/TestTitlePopover';
+import { ActiveQuestionSwipeStage } from '../components/ActiveQuestionSwipeStage';
+import { useActiveQuestionSwipe } from '../hooks/useActiveQuestionSwipe';
+import { useAuth } from '@/features/auth/context/AuthContext';
 import { SolutionAskAiCard } from '@/features/mock-tests/components/SolutionAskAiCard';
 import { isPenPaperExamContext } from '@/features/mock-tests/components/cbt/types';
 import { Button } from '../../../components/Button/Button';
@@ -143,6 +147,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     adminSortSlot,
 }) => {
     const navigate = useNavigate();
+    const { user, profile } = useAuth();
 
     // Global persisted user preferences (SSOT)
     const isSoundEnabled = useSettingsStore((s) => s.isSoundEnabled);
@@ -173,6 +178,27 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const scrollContainerRef = useRef<HTMLElement | null>(null);
     const explanationSectionRef = useRef<HTMLDivElement | null>(null);
     const [showJumpToExplanationPill, setShowJumpToExplanationPill] = useState(false);
+    const [showExplanationCoachMark, setShowExplanationCoachMark] = useState(false);
+    const coachMarkShownForQRef = useRef<Set<string>>(new Set());
+    const [bookmarkSnackbar, setBookmarkSnackbar] = useState<{
+        id: number;
+        saved: boolean;
+    } | null>(null);
+    const bookmarkSnackbarTimerRef = useRef<number | null>(null);
+
+    const accountCreatedRaw = user?.created_at || profile?.created_at;
+    const accountCreatedMs = accountCreatedRaw ? Date.parse(String(accountCreatedRaw)) : NaN;
+    const isAccountUnderOneYear =
+        !Number.isFinite(accountCreatedMs) ||
+        Date.now() - accountCreatedMs < 365 * 24 * 60 * 60 * 1000;
+
+    useEffect(() => {
+        return () => {
+            if (bookmarkSnackbarTimerRef.current !== null) {
+                window.clearTimeout(bookmarkSnackbarTimerRef.current);
+            }
+        };
+    }, []);
 
     const handleHydratePlaceholders = useCallback(
         async (ids: string[]): Promise<Question[]> => {
@@ -270,11 +296,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         answered: isAnswered,
     });
 
-    // Auto-scroll question pane to top on question switch (#3) and reset explanation pill
+    // Auto-scroll question pane to top on question switch (#3) and reset explanation pill/coach-mark
     useEffect(() => {
         if (!currentQuestionId) return;
         questionMountTimeRef.current = Date.now();
         setShowJumpToExplanationPill(false);
+        setShowExplanationCoachMark(false);
         prevAnsweredQuestionRef.current = { qId: currentQuestionId, answered: isAnswered };
         if (typeof scrollContainerRef.current?.scrollTo === 'function') {
             scrollContainerRef.current.scrollTo({ top: 0, behavior: 'auto' });
@@ -285,7 +312,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     // Dual-mode Explanation Reveal Scroll (#4):
     // When user answers a question freshly and explanations are enabled:
     // - autoScrollToExplanation === true  -> smoothly scroll to revealed explanation
-    // - autoScrollToExplanation === false -> show 1-tap floating "See Explanation ↓" micro-pill
+    // - autoScrollToExplanation === false -> stay on options, show 1-tap "See Explanation ↓" pill,
+    //   and display subtle Instagram-Reels-style swipe-up coach-mark on Q1–Q2 (< 1 year account)
     useEffect(() => {
         const prev = prevAnsweredQuestionRef.current;
         const justAnsweredThisQuestion =
@@ -296,6 +324,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
         if (autoScrollToExplanation) {
             setShowJumpToExplanationPill(false);
+            setShowExplanationCoachMark(false);
             const timer = window.setTimeout(() => {
                 if (typeof explanationSectionRef.current?.scrollIntoView === 'function') {
                     explanationSectionRef.current.scrollIntoView({
@@ -307,36 +336,91 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             return () => window.clearTimeout(timer);
         } else {
             setShowJumpToExplanationPill(true);
+            if (
+                currentIndex <= 1 &&
+                isAccountUnderOneYear &&
+                !coachMarkShownForQRef.current.has(currentQuestionId)
+            ) {
+                coachMarkShownForQRef.current.add(currentQuestionId);
+                setShowExplanationCoachMark(true);
+            }
         }
-    }, [autoScrollToExplanation, currentQuestionId, isAnswered, isExplanationEnabled]);
+    }, [
+        autoScrollToExplanation,
+        currentIndex,
+        currentQuestionId,
+        isAccountUnderOneYear,
+        isAnswered,
+        isExplanationEnabled,
+    ]);
 
-    // Hide the "See Explanation ↓" pill automatically if user manually scrolls explanation into view
+    // Auto-dismiss swipe-up coach-mark gracefully after 5 seconds
     useEffect(() => {
-        if (!showJumpToExplanationPill) return;
+        if (!showExplanationCoachMark) return;
+        const timer = window.setTimeout(() => {
+            setShowExplanationCoachMark(false);
+        }, 5000);
+        return () => window.clearTimeout(timer);
+    }, [showExplanationCoachMark]);
+
+    // Hide "See Explanation ↓" pill & coach-mark automatically when user manually scrolls explanation into view
+    useEffect(() => {
+        if (!showJumpToExplanationPill && !showExplanationCoachMark) return;
         const scroller = scrollContainerRef.current;
         const target = explanationSectionRef.current;
-        if (!scroller || !target) return;
+        if (!scroller) return;
 
         const handleScroll = () => {
-            const scrollerRect = scroller.getBoundingClientRect();
-            const targetRect = target.getBoundingClientRect();
-            if (targetRect.top <= scrollerRect.bottom - 60) {
-                setShowJumpToExplanationPill(false);
+            if (scroller.scrollTop > 36) {
+                setShowExplanationCoachMark(false);
+            }
+            if (target) {
+                const scrollerRect = scroller.getBoundingClientRect();
+                const targetRect = target.getBoundingClientRect();
+                if (targetRect.top <= scrollerRect.bottom - 60) {
+                    setShowJumpToExplanationPill(false);
+                    setShowExplanationCoachMark(false);
+                }
             }
         };
 
         scroller.addEventListener('scroll', handleScroll, { passive: true });
         return () => scroller.removeEventListener('scroll', handleScroll);
-    }, [showJumpToExplanationPill]);
+    }, [showJumpToExplanationPill, showExplanationCoachMark]);
 
     const handleJumpToExplanation = useCallback(() => {
         triggerHaptic('selection');
         playTap();
         setShowJumpToExplanationPill(false);
+        setShowExplanationCoachMark(false);
         if (typeof explanationSectionRef.current?.scrollIntoView === 'function') {
             explanationSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
     }, [playTap]);
+
+    const canSwipePrev = currentIndex > 0;
+    const canSwipeNext = isAnswered && currentIndex < questions.length - 1;
+    const prevQuestionItem = canSwipePrev ? questions[currentIndex - 1] : undefined;
+    const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
+
+    const { viewportRef, trackRef, activePanelRef, touchHandlers } = useActiveQuestionSwipe({
+        activeKey: currentQuestionId || `idx-${currentIndex}`,
+        canSwipePrev,
+        canSwipeNext,
+        onPrev: () => {
+            setShowTimeUpModal(false);
+            onPrev();
+        },
+        onNext: () => {
+            setShowTimeUpModal(false);
+            onNext();
+        },
+        onBlockedNext: () => {
+            if (isHapticEnabled) triggerHaptic('selection');
+        },
+        disabled: isPaused || isSettingsOpen || isNavOpen,
+        contentVersion: `${isAnswered}-${languageMode}`,
+    });
 
     // Safety check: if question is undefined, show loader
     if (!currentQuestion) {
@@ -515,6 +599,22 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     };
 
     const isCurrentBookmarked = bookmarks.includes(currentQuestion.id);
+
+    const handleTriggerBookmark = useCallback(() => {
+        if (isHapticEnabled) triggerHaptic('medium');
+        playTap();
+        const willSave = !isCurrentBookmarked;
+        onToggleBookmark(currentQuestion.id);
+        setBookmarkSnackbar({ id: Date.now(), saved: willSave });
+        if (bookmarkSnackbarTimerRef.current !== null) {
+            window.clearTimeout(bookmarkSnackbarTimerRef.current);
+        }
+        bookmarkSnackbarTimerRef.current = window.setTimeout(() => {
+            setBookmarkSnackbar(null);
+            bookmarkSnackbarTimerRef.current = null;
+        }, 1800);
+    }, [currentQuestion.id, isCurrentBookmarked, isHapticEnabled, onToggleBookmark, playTap]);
+
     const compactLangLabel =
         languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं';
     const compactModePill =
@@ -750,31 +850,6 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                     <Maximize2 className="w-4 h-4" aria-hidden="true" />
                                 )}
                             </button>
-
-                            {/* Iconic Save Question (Bookmark) */}
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (isHapticEnabled) triggerHaptic('medium');
-                                    playTap();
-                                    onToggleBookmark(currentQuestion.id);
-                                }}
-                                data-testid="learning-bookmark-btn"
-                                aria-pressed={isCurrentBookmarked}
-                                className={cn(
-                                    'min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-all shrink-0 active:scale-95 touch-manipulation cursor-pointer',
-                                    isCurrentBookmarked
-                                        ? 'bg-amber-100 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-500'
-                                        : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
-                                )}
-                                aria-label={isCurrentBookmarked ? 'Remove saved question' : 'Save question'}
-                                title={isCurrentBookmarked ? 'Saved Question' : 'Save Question'}
-                            >
-                                <Bookmark
-                                    className={cn('w-4 h-4', isCurrentBookmarked && 'fill-current')}
-                                    aria-hidden="true"
-                                />
-                            </button>
                         </div>
                     </div>
                 </div>
@@ -884,6 +959,34 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 onReorderQuestions={effectiveReorderQuestions}
             />
 
+            {/* Instagram-Reels-style subtle swipe-up coach-mark on Q1–Q2 (<1yr account) */}
+            {showExplanationCoachMark && isAnswered && isExplanationEnabled && (
+                <div
+                    role="status"
+                    aria-live="polite"
+                    data-testid="learning-swipe-up-coachmark"
+                    className="fixed bottom-[calc(8.1rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-40 flex justify-center pointer-events-none px-4 animate-in fade-in slide-in-from-bottom-3 duration-300"
+                >
+                    <div className="pointer-events-auto inline-flex items-center gap-2 rounded-2xl bg-slate-900/90 dark:bg-slate-800/95 text-white border border-white/15 backdrop-blur-md px-3.5 py-2 shadow-xl text-xs font-semibold">
+                        <span
+                            aria-hidden="true"
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-indigo-500/30 text-indigo-300 animate-bounce motion-reduce:animate-none"
+                        >
+                            <ChevronsUp className="w-4 h-4" />
+                        </span>
+                        <span>Swipe up for explanation</span>
+                        <button
+                            type="button"
+                            onClick={() => setShowExplanationCoachMark(false)}
+                            aria-label="Dismiss swipe up hint"
+                            className="min-w-[32px] min-h-[32px] -mr-1.5 inline-flex items-center justify-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                        >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Floating "See Explanation ↓" micro-pill when Auto-Scroll is OFF */}
             {showJumpToExplanationPill && isAnswered && isExplanationEnabled && (
                 <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-40 flex justify-center pointer-events-none px-4">
@@ -896,6 +999,42 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                         <span>See Explanation</span>
                         <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
+                </div>
+            )}
+
+            {/* Material 3 Floating Pill Snackbar for Question Saved / Unsaved */}
+            {bookmarkSnackbar && (
+                <div
+                    key={bookmarkSnackbar.id}
+                    role="status"
+                    aria-live="polite"
+                    data-testid="bookmark-snackbar-pill"
+                    className={cn(
+                        'fixed left-0 right-0 z-[45] flex justify-center pointer-events-none px-4 animate-in fade-in slide-in-from-bottom-2 duration-200',
+                        showJumpToExplanationPill && isAnswered && isExplanationEnabled
+                            ? 'bottom-[calc(8.25rem+env(safe-area-inset-bottom,0px))]'
+                            : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+                    )}
+                >
+                    <div
+                        className={cn(
+                            'inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold shadow-xl backdrop-blur-md border',
+                            bookmarkSnackbar.saved
+                                ? 'bg-slate-900/95 dark:bg-slate-800/95 text-white border-emerald-500/45'
+                                : 'bg-slate-900/95 dark:bg-slate-800/95 text-white border-amber-500/35'
+                        )}
+                    >
+                        <Bookmark
+                            className={cn(
+                                'w-3.5 h-3.5 shrink-0',
+                                bookmarkSnackbar.saved
+                                    ? 'fill-emerald-400 text-emerald-400'
+                                    : 'text-amber-300'
+                            )}
+                            aria-hidden="true"
+                        />
+                        <span>{bookmarkSnackbar.saved ? 'Question Saved' : 'Question Unsaved'}</span>
+                    </div>
                 </div>
             )}
 
@@ -941,7 +1080,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
             {/* Pause Overlay - Top Layer Modal */}
             <NativeDialog
-                isOpen={isPaused && !isExitingOnPause}
+                isOpen={isPaused && !isExitingOnPause && pauseBehavior !== 'custom_callback'}
                 onClose={handleResume}
                 dismissible={false}
                 ariaLabelledBy="learning-paused-title"
@@ -973,60 +1112,110 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         </>
     );
 
-    return (
-        <ActiveQuizLayout
-            header={isFullScreen ? null : header}
-            footer={footer}
-            overlays={overlays}
-            scrollContainerRef={scrollContainerRef}
-        >
+    const renderLearningQuestionSlide = (
+        slideQuestion: Question,
+        slideIndex: number,
+        isActiveSlide: boolean
+    ) => {
+        const slideAnswer = answers[slideQuestion.id];
+        const slideHiddenOptions = hiddenOptions[slideQuestion.id] || [];
+        const slideBookmarked = bookmarks.includes(slideQuestion.id);
+        const slideAnswered = Boolean(slideAnswer);
+        const slideCorrectNorm = String(slideQuestion.correct ?? '').trim().toLowerCase();
+        const slideCorrectIdx = (slideQuestion.options ?? []).findIndex(
+            (opt) => String(opt ?? '').trim().toLowerCase() === slideCorrectNorm
+        );
+        const slideCorrectNumber = slideCorrectIdx >= 0 ? slideCorrectIdx + 1 : null;
+        const slideAllowStrike = isPenPaperExamContext(
+            examContext ?? {
+                name: quizName,
+                examName: filters?.examName ?? slideQuestion.examName,
+            }
+        );
+
+        return (
             <div
-                id="quiz-card-container"
-                data-testid="learning-session-shell"
+                id={isActiveSlide ? 'quiz-card-container' : undefined}
+                data-testid={isActiveSlide ? 'learning-session-shell' : undefined}
                 className={cn(
                     'pb-8',
-                    isPaused &&
+                    isActiveSlide &&
+                        isPaused &&
                         !isExitingOnPause &&
                         'filter blur-lg transition-all duration-300 select-none pointer-events-none'
                 )}
             >
                 <QuizQuestionDisplay
-                    question={currentQuestion}
-                    selectedAnswer={userAnswer}
-                    hiddenOptions={currentHiddenOptions}
-                    onAnswerSelect={handleAnswerSelect}
+                    question={slideQuestion}
+                    selectedAnswer={slideAnswer}
+                    hiddenOptions={slideHiddenOptions}
+                    onAnswerSelect={isActiveSlide ? handleAnswerSelect : () => {}}
                     zoomLevel={zoomLevel}
                     isMockMode={false}
                     showAdminControls={showAdminControls}
                     languageMode={languageMode}
-                    questionNumber={currentIndex + 1}
+                    questionNumber={slideIndex + 1}
                     testId={testId}
                     attemptId={attemptId}
-                    allowStrikeThrough={allowStrikeThrough}
+                    allowStrikeThrough={slideAllowStrike}
+                    isBookmarked={slideBookmarked}
+                    onToggleBookmark={isActiveSlide ? handleTriggerBookmark : undefined}
+                    isActiveSlide={isActiveSlide}
                 />
 
-                {isAnswered && isExplanationEnabled && (
+                {isActiveSlide && slideAnswered && isExplanationEnabled && (
                     <div
                         ref={explanationSectionRef}
                         data-testid="instant-answer-reveal-panel"
                         className="space-y-4 scroll-mt-4"
                     >
                         <QuizExplanation
-                            explanation={currentQuestion.explanation}
+                            explanation={slideQuestion.explanation}
                             zoomLevel={zoomLevel}
-                            questionId={currentQuestion.id}
-                            imageUrl={currentQuestion.explanation_image_url}
+                            questionId={slideQuestion.id}
+                            imageUrl={slideQuestion.explanation_image_url}
                             languageMode={resolvedExplanationLanguage}
                             showAdminUpload={false}
                         />
                         <SolutionAskAiCard
-                            question={currentQuestion}
-                            correctOptionNumber={correctOptionNumber}
+                            question={slideQuestion}
+                            correctOptionNumber={slideCorrectNumber}
                             languageMode={resolvedExplanationLanguage}
                         />
                     </div>
                 )}
             </div>
+        );
+    };
+
+    return (
+        <ActiveQuizLayout
+            header={isFullScreen ? null : header}
+            footer={footer}
+            overlays={overlays}
+            scrollContainerRef={scrollContainerRef}
+            mainTouchHandlers={touchHandlers}
+        >
+            <ActiveQuestionSwipeStage
+                viewportRef={viewportRef}
+                trackRef={trackRef}
+                activePanelRef={activePanelRef}
+                activeKey={currentQuestion.id}
+                prevKey={prevQuestionItem?.id ?? null}
+                nextKey={nextQuestionItem?.id ?? null}
+                testId="learning-swipe-stage"
+                renderPrev={
+                    prevQuestionItem
+                        ? () => renderLearningQuestionSlide(prevQuestionItem, currentIndex - 1, false)
+                        : undefined
+                }
+                renderActive={() => renderLearningQuestionSlide(currentQuestion, currentIndex, true)}
+                renderNext={
+                    nextQuestionItem
+                        ? () => renderLearningQuestionSlide(nextQuestionItem, currentIndex + 1, false)
+                        : undefined
+                }
+            />
         </ActiveQuizLayout>
     );
 };

@@ -12,7 +12,7 @@ import { SynapticLoader } from '../components/ui/SynapticLoader';
 
 import { ErrorBoundary } from '../providers/ErrorBoundary';
 import { OnboardingFlow } from '../features/onboarding/pages/OnboardingFlow';
-import { useHardwareBackButton } from '../hooks/useHardwareBackButton';
+import { useHardwareBackButton, resolveSafeReturnPath } from '../hooks/useHardwareBackButton';
 import { useNotificationStore } from '../stores/useNotificationStore';
 
 // Lazy Loaded Components for Code Splitting
@@ -180,7 +180,12 @@ const AppRoutesContent: React.FC = () => {
     const handleQuizComplete = async (results: any, quizId: string) => {
         try {
             await submitSessionResults(results);
-            navTo(ROUTES.RESULT.view(quizId));
+            const safeReturnTo =
+                resolveSafeReturnPath(location.state) ?? `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
+            navigate(ROUTES.RESULT.view(quizId), {
+                replace: true,
+                state: { returnTo: safeReturnTo },
+            });
         } catch (error) {
             useNotificationStore.getState().showToast({
                 variant: 'error',
@@ -216,7 +221,12 @@ const handleReattempt = async (quizId: string, mode: string) => {
             });
             if (error) throw error;
             if (data && data.new_quiz_id) {
-                navigate(`/quiz/session/${mode}/${data.new_quiz_id}`);
+                const safeReturnTo =
+                    resolveSafeReturnPath(location.state) ?? `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
+                navigate(`/quiz/session/${mode}/${data.new_quiz_id}`, {
+                    replace: true,
+                    state: { returnTo: safeReturnTo },
+                });
             }
         } catch (err: any) {
             console.error('Error reattempting quiz:', err);
@@ -323,7 +333,13 @@ const handleReattempt = async (quizId: string, mode: string) => {
                         ) : (
                             <Suspense fallback={<SynapticLoader />}><CustomQuizResultPage
                                 onRestart={() => handleReattempt(state.quizId!, state.mode === 'god' ? 'learning' : state.mode)}
-                                onGoHome={navHome}
+                                onGoHome={() => {
+                                    const safeReturnTo =
+                                        resolveSafeReturnPath(location.state) ??
+                                        `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
+                                    goHome();
+                                    navigate(safeReturnTo, { replace: true });
+                                }}
                             /></Suspense>
                         )
                     }

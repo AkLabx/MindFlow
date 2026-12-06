@@ -1512,7 +1512,7 @@ export const PreparedMockExamPage: React.FC = () => {
                     questions={questions}
                     filters={{} as any}
                     remainingTimes={learningRemainingTimes}
-                    isPaused={false}
+                    isPaused={isExitDialogOpen || isSubmitDialogOpen}
                     quizName={test.name}
                     testId={String(test.id ?? '')}
                     attemptId={attemptState.attemptId}

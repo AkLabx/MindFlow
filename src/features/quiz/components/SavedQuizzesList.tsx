@@ -22,6 +22,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useNotification } from '@/stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import { DB_TABLES } from '@/config/dbTables';
+import { ROUTES } from '@/config/routes';
 
 /**
  * Screen for managing saved quizzes.
@@ -219,18 +220,18 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
 
     /** Resumes a selected quiz session or views results if completed. */
     const handleResume = (quiz: SavedQuiz) => {
-        // Hydrate the global context state with the saved session data
-
+        const returnTab = filterMode === 'paused' ? 'paused' : 'created';
+        const returnState = { returnTo: `${ROUTES.QUIZ.LIBRARY}?tab=${returnTab}` };
 
         // Navigate based on completion status
         if (quiz.state?.status === 'result') {
-            navigate(`/result/${quiz.id}`);
+            navigate(`/result/${quiz.id}`, { state: returnState });
         } else {
             // Navigate to the appropriate active session view
             if (quiz.mode === 'mock') {
-                navigate(`/quiz/session/mock/${quiz.id}`);
+                navigate(`/quiz/session/mock/${quiz.id}`, { state: returnState });
             } else {
-                navigate(`/quiz/session/learning/${quiz.id}`);
+                navigate(`/quiz/session/learning/${quiz.id}`, { state: returnState });
             }
         }
     };

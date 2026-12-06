@@ -1,69 +1,55 @@
-# MindFlow — Active Session Handover Baton (`CURRENT_HANDOVER.md`)
+# MindFlow Live Handover (`CURRENT_HANDOVER.md`)
 
-> **Hot-Context Rule:** Keep this file under **10 KB**. Overwrite completely at the end of every versioned session (`version-ritual`).
+> **READ THIS FIRST (`GEMINI.md` Step 1).** This file is the live single-source baton for the next autonomous session (`DEC-0044`: strictly `< 10 KB`). Do NOT load archived dossiers in `docs/versions/` unless specifically investigating an incident.
 
 ---
 
 ## 1. Current Verified Baseline
-- **Version:** `v1.0.386.2` (`package.json` = `"1.0.386.2"`)
-- **Latest Shipped Step:** Gen 2 Bridge Step `6B` — Quiz Mobile Single-Row Toolbar, `Bookmark` Save Icon, Unified Audio/Haptics + Android `VIBRATE`, Clean Multi-Lang Native TTS, Live `ask-ai-tutor` Free-Plan Model Routing & Cooldown, `<TestTitlePopover />`, Admin-Only `#v1_id` + Reusable `<QuestionReportDialog />`, Dual-Mode Explanation Scroll & BPSC/UPPSC-Only Option Strike-Through ([`docs/versions/v1.0.386.2.md`](../versions/v1.0.386.2.md))
-- **Active Branch / Slot:** Merged to `main` via PR; Slot 1 (`D:\MindFlow-main`) synced to `origin/main` (Dev Port `3000`).
-- **Verification Proof (`v1.0.386.2`):**
-  - `npx.cmd tsc --noEmit`: **0 errors**
-  - `npm.cmd run test`: **74/74 files, 511/511 tests passed** (incl. 8 new `v10386_2` tests, 3 rewritten `useTextToSpeech` Native TTS tests, 16 `haptics` tests)
-  - `npx.cmd vite build`: **0 errors** (`213` PWA precache entries / `5174.47 KiB`, `Precached JS: 199`, `Broken closure edges: 0`)
-  - `npx.cmd playwright test --workers=1`: **3/3 passed**
-  - Chrome DevTools MCP (`http://localhost:3000/`, Desktop `1280x800` & Mobile Light/Dark): **0 console errors**, **0px overflow**
-- **Database & Edge Function State (`GK LLM` / `sjcfagpjstbfxuiwhlps`):**
-  - Live migration `20261206234500_v1_0_386_2_ai_tutor_routing_cooldown.sql` applied (`gemini-4-hydrogen` seeded across 4 keys in `ai_model_runtime`, `get_execution_plan` & `report_execution_result` updated with `19`-RPD soft cap & instant `>=900s` `429` cooldown on 20-RPD models, `ai_task_config` `ask_ai_tutor` chain set to `["gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-4-hydrogen","gemini-3.8-flash","gemma-4-31b-it","gemma-4-26b-a4b-it"]`).
-  - Live Edge Function `ask-ai-tutor` **v86** deployed (`ACTIVE`, `verify_jwt: false`).
-  - Supabase Security Advisor: `0` new findings on modified RPCs/tables.
-- **Pre-Existing Uncommitted User Files (DO NOT STAGE OR REVERT):**
-  - `docs/prompts/mock_series_cover_template.md`
-  - `.agents/skills/question-image-ritual/`
+- **Active Released Version:** **`v1.0.386.3`** (`package.json` = `"1.0.386.3"`, `package-lock.json` = `"1.0.386.3"`, `main` synced with `origin/main`).
+- **Timestamp:** `07 December 2026, 02:31 AM IST`
+- **Active Roadmap Position:**
+  - `Step 6B` (`v1.0.386.2`) = `[x] DONE`
+  - `Step 6C` (`v1.0.386.3` — Learning Mode Timer Fix, Calm Explanation Reveal + `<1yr` Q1–Q2 Coach-Mark, Single-Row Question Header Bar + Copy/Download Confirm Polish, 1:1 Active Test Horizontal Swipe Across Learning & 3 CBT Shells, Material 3 Bookmark Pill Snackbar, & Completed Result Back-Navigation Hygiene) = **`[x] DONE`**
+  - **NEXT Target (`Step 6D` / `v1.0.386.4`):** Remaining **17** Test & Solution Page elevation items (keyboard shortcuts `1–4`/`N`/`P`/`M`, Series Search/Status filter, image pinch-to-zoom, mistake bookmarks, pre-hydrate next diagram, SW/Memo perf & signed exam privacy polish) — OR proceed to **Step 7 (`v1.0.387`)** Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification per user prompt.
+- **Verification Status on `v1.0.386.3`:**
+  - `npx.cmd tsc --noEmit`: `0` errors
+  - `npm.cmd run test`: `75/75` files, `517/517` tests passed (`v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` + full suite)
+  - `npx.cmd vite build`: `0` errors (`5581 modules`, `213` PWA entries `5194.15 KiB`, SW closure `0` broken edges)
+  - `npx.cmd playwright test --workers=1`: `3/3` passed
+  - Chrome DevTools MCP (`http://localhost:3000/`): `0` console errors, `0px` horizontal overflow (`360x780` Mobile Light/Dark & `1280x800` Desktop) across Mock Learning Mode countdown, Custom Quiz Learning Mode, BPSC CBT shell, and Completed Result back-navigation.
 
 ---
 
-## 2. Workstation & Shell Rules
-- **Slot 1 (`D:\MindFlow-main`):** Sole owner of local `main`, Dev Port `3000` (`http://localhost:3000/`).
-- **Slot 2 (Worker 1):** Dev Port `3001`; **Slot 3 (Worker 2):** Dev Port `3002`.
-- **Windows PowerShell 5.1:** Use `;` (never `&&`), `npx.cmd` / `npm.cmd`, and `& "C:\Program Files\GitHub CLI\gh.exe" auth setup-git` before pushing.
-- **Git Staging Safety:** Always stage explicit paths (`git add <files>`) — NEVER `git add .` while the 2 pre-existing user files above remain in the working tree.
+## 2. Workstation & Safety Guardrails
+- **Multi-Slot Architecture:** Slot 1 (`main` host) runs on port `3000`; Worker 1 on `3001`; Worker 2 on `3002`. Never checkout `main` inside worker worktrees.
+- **Pre-Existing Untouched User Working-Tree Paths:** `docs/prompts/mock_series_cover_template.md` and `.agents/skills/question-image-ritual/` may exist locally uncommitted — **NEVER run `git add .`**; always stage explicit file paths!
+- **Windows Shell:** PowerShell 5.1 only — use `;` (never `&&`), `npm.cmd`/`npx.cmd`, and `Get-ChildItem ... | Select-String` instead of `rg`.
+- **Supabase Project:** `GK LLM` (`sjcfagpjstbfxuiwhlps`). Live `ask-ai-tutor` v86 + SQL `20261206234500` active (no DB changes in `v1.0.386.3`).
+- **`npm version` Semver Quirk:** `npm version` rewrites 4-part strings like `1.0.386.4` to `1.0.38-6.4`! Set `"version"` cleanly inside `package.json` & `package-lock.json` directly or verify right after bumping.
 
 ---
 
-## 3. Critical Do-Not-Break Invariants Added in `v1.0.386.2` (`DEC-0065`)
-1. **Single-Row Compact Mobile Learning Toolbar (`LearningSession.tsx`):**
-   - Keep the secondary utility toolbar single-row using the compact cycling language button (`data-testid="learning-lang-cycle-btn"`) + `<Bookmark />` icon (`data-testid="learning-bookmark-btn"`, replacing `<Star />`) with `>=44px` touch targets so Fullscreen & Save never clip on `360–390px` phones.
-2. **Unified Audio & Haptics SSOT:**
-   - Keep `<uses-permission android:name="android.permission.VIBRATE" />` in `android/app/src/main/AndroidManifest.xml`.
-   - `useSettingsStore` (`version: 3`, also persisting `learningZoomLevel`, `cbtZoomScale`, `preferredLanguageMode`) is the SSOT for Sound & Haptics (mirrored by `useQuizSettingsStore`). Never call Zustand setters inside React `setState(prev => ...)` updaters.
-   - `triggerHaptic()` is guarded centrally on `useSettingsStore.getState().isHapticEnabled` and uses `Haptics.vibrate({ duration })` on Android; `useQuizSounds()` uses a shared first-gesture-unlocked singleton `AudioContext` awaiting `resume()`.
-3. **Zero-Secret Sanitized Multi-Language Native TTS:**
-   - Never revive direct client `process.env.GOOGLE_AI_KEY` calls in `useTextToSpeech.ts`. Always sanitize via `prepareQuestionTextForTts()` + chunk `<=180` chars (`chunkTtsText`), strictly select `hi-*` for `hi-IN` (never `en-IN`), and keep the `>=44x44px` Speaker button visible in all 3 language modes (`EN`, `हिन्दी`, `EN+हिं`).
-4. **`ask-ai-tutor` Free-Plan Routing & Client Safety:**
-   - Keep 500-RPD Lite models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) ahead of 20-RPD models (`gemini-4-hydrogen`, `gemini-3.8-flash`) in `ai_task_config`, keep instant `429` cooldown in `report_execution_result`, keep 0ms cached opens and style-stripped `DOMPurify` in `AiExplanationButton.tsx` (zero `console.log` payload leaks).
-5. **Test Title Popover, Admin-Only `#v1_id`, Report Dialog, Dual-Mode Explanation & Pen-Paper Strike-Through:**
-   - Lazy-mount `<TestTitlePopover />` panel DOM only while open so closed popovers never duplicate heading text.
-   - Gate `#v1_id` strictly behind `isAdmin` (`QuizQuestionDisplay.tsx`, `QuizQuestionHeader.tsx`); preserve `<QuestionReportDialog />` (`<AlertTriangle />`) across Learning & all 3 CBT shells.
-   - Preserve `autoScrollToExplanation` dual-mode toggle in `QuizSettingsModal` (smooth auto-scroll ON vs 1-tap floating `See Explanation ↓` pill OFF).
-   - Restrict Option Strike-Through strictly to `isPenPaperExamContext()` (**BPSC / UPPSC ONLY** — NEVER SSC CGL CBT).
+## 3. Critical Active Invariants (DO NOT BREAK)
+- **`DEC-0066` (Latest `v1.0.386.3`):**
+  - Keep `useLearningTimer` `onTimeUp`/`onTick` stored in refs so its interval depends strictly on `[isPaused, questionId]` (never re-create interval on per-second `PreparedMockExamPage` clock ticks).
+  - Keep `autoScrollToExplanation` toggle in `QuizSettingsModal` (`DEC-0065`) defaulting to `false` (`version: 2` migration) alongside `See Explanation ↓` pill + `<1yr` Q1–Q2 coach-mark.
+  - Keep `QuizQuestionDisplay` metadata bar single-row (`Q#`, Top-Layer `popover="auto"` Exam Info, post-answer `[Copy, Download confirm <NativeDialog>, AI]`, `Speaker`, `Bookmark`, `Report`, gated cleanly on `isActiveSlide`), copy toast `'Copied question and options successfully'`, no inline stem Speaker, and no toolbar Bookmark.
+  - Keep shared `useActiveQuestionSwipe` + `ActiveQuestionSwipeStage` (`translate3d`, overflowing `.katex-display`/`table`/`pre`/`[data-h-rail]` guard, `onTouchCancel` cleanup) across Learning & all 3 CBT shells — Learning Mode left-swipe MUST rubber-band & block until answered.
+  - Keep `QuizSessionGuard` blocking `status === 'result'` from reopening interactive test views and keep `{ replace: true }` + `returnTo` / `resultReturnTo` back hygiene across `AppRoutes`, Result/Solution pages, and `useHardwareBackButton`.
+- **`DEC-0065` (`v1.0.386.2`):** Keep unified `useSettingsStore` audio/haptics SSOT (`android.permission.VIBRATE`), singleton `AudioContext`, zero-secret sanitized Native TTS, 500-RPD-first `ask_ai_tutor`, admin-only `#v1_id`, and BPSC/UPPSC-only strike-through (`isPenPaperExamContext`).
+- **`DEC-0064` (`v1.0.386.1`):** Keep instant local pause durability + non-URL fullscreen `MockOnboardingOverlay`.
 
 ---
 
-## 4. Next Session Execution Brief (`v1.0.386.3` Bridge Release)
-- **Active Track:** Gen 2 Step 7 (`v1.0.387`) remains parked while shipping targeted `v1.0.386.x` bridge upgrades.
-- **Parked Elevation Backlog (`v1.0.386.3`–`v1.0.386.4`, 18 remaining items from the 30-item test/solution polish list):**
-  - *UI/UX:* Horizontal swipe Prev/Next on Learning & CBT (axis-locked), Desktop keyboard shortcuts (`1–4`, `N`, `P`, `M`, `C`), Test Series search + status filter (`All | Unattempted | In Progress | Completed`), Solution/Question diagram pinch-to-zoom lightbox, Bookmarked-only quick drill, Timer warning subtle banner (last 5m / 1m), Solution page jump-to-next-incorrect pill, Question palette compact legend drawer polish.
-  - *Performance:* Preload `n+1` question diagram image (`new Image()`), memoized palette tiles & section tabs, IndexedDB write batching for rapid palette jumps, virtualized large `150+` question list cards.
-  - *Security/Privacy:* Screen-capture privacy toggle hint on paid courses, strict CSP check on external diagrams, rate-limit cooldown feedback on rapid report/AI taps.
-- **Or:** User's next custom `v1.0.386.3` concern, or resume Step 7 `v1.0.387`.
+## 4. Next Session Execution Brief (`v1.0.386.4` or Step 7 `v1.0.387`)
+1. Confirm baseline `v1.0.386.3` is synced cleanly on `main`.
+2. Ask the user whether to execute **Step 6D (`v1.0.386.4`)** covering the remaining 17 Test & Solution Elevation items (keyboard shortcuts `1–4`/`N`/`P`/`M`, Series Search/Status filter, image pinch-to-zoom, mistake bookmarks, pre-hydrate next diagram, SW/Memo perf & signed exam privacy polish) — or a custom scope — or advance to **Step 7 (`v1.0.387`)**.
 
 ---
 
-## 5. Starter Prompt for Next Chat (`v1.0.386.3`)
+## 5. Copy-Paste Starter Prompt for Next Chat
 ```text
 Read docs/handovers/CURRENT_HANDOVER.md, docs/DECISIONS_MASTER.md, and docs/blueprint/v2.0_blueprint.md.
-Baseline is verified v1.0.386.2 (Step 6B done; SQL 20261206234500 & ask-ai-tutor v86 live; Step 7 v1.0.387 remains parked for v1.0.386.x bridge polish).
-Let's plan and implement v1.0.386.3 next — confirm you're synced on v1.0.386.2 and ask for my v1.0.386.3 requirements (or whether to pick from the remaining 18 test/solution elevation items or proceed to Step 7 v1.0.387).
+Baseline is verified v1.0.386.3 (Step 6C done; 7 Learning timer/scroll/header/swipe/bookmark-pill/result-back fixes live on main).
+Let's plan and implement v1.0.386.4 next — confirm you're synced on v1.0.386.3 and ask whether to tackle the remaining 17 test/solution elevation items (Step 6D), a custom scope, or proceed to Step 7 (v1.0.387).
 ```

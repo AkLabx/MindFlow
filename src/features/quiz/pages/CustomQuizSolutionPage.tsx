@@ -30,6 +30,7 @@ export const CustomQuizSolutionPage: React.FC = () => {
         initialFilter?: SolutionFilterMode;
         initialLanguage?: SolutionLanguageMode;
         returnTo?: string;
+        resultReturnTo?: string;
     } | null;
 
     const { secondsByQId, totalSeconds } = useMemo(
@@ -43,19 +44,29 @@ export const CustomQuizSolutionPage: React.FC = () => {
     );
 
     const handleBack = useCallback(() => {
+        const preservedResultReturnTo =
+            typeof routeState?.resultReturnTo === 'string' &&
+            routeState.resultReturnTo.startsWith('/') &&
+            !routeState.resultReturnTo.startsWith('//')
+                ? routeState.resultReturnTo
+                : undefined;
+        const backState = {
+            initialTab: 'solutions' as const,
+            ...(preservedResultReturnTo ? { returnTo: preservedResultReturnTo } : {}),
+        };
         if (
             routeState?.returnTo &&
             typeof routeState.returnTo === 'string' &&
             routeState.returnTo.startsWith('/') &&
             !routeState.returnTo.startsWith('//')
         ) {
-            navigate(routeState.returnTo, { state: { initialTab: 'solutions' } });
+            navigate(routeState.returnTo, { state: backState });
             return;
         }
         navigate(ROUTES.RESULT.view(resolvedQuizId), {
-            state: { initialTab: 'solutions' },
+            state: backState,
         });
-    }, [navigate, resolvedQuizId, routeState?.returnTo]);
+    }, [navigate, resolvedQuizId, routeState?.resultReturnTo, routeState?.returnTo]);
 
     const fallbackTitle = mode === 'mock' ? 'Custom Mock Solutions' : 'Practice Solutions';
 

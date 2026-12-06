@@ -6,6 +6,12 @@ interface ActiveQuizLayoutProps {
   footer: React.ReactNode;
   overlays?: React.ReactNode;
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
+  mainTouchHandlers?: {
+    onTouchStart?: (e: React.TouchEvent<HTMLElement>) => void;
+    onTouchMove?: (e: React.TouchEvent<HTMLElement>) => void;
+    onTouchEnd?: (e: React.TouchEvent<HTMLElement>) => void;
+    onTouchCancel?: () => void;
+  };
 }
 
 export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
@@ -14,9 +20,10 @@ export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
   footer,
   overlays,
   scrollContainerRef,
+  mainTouchHandlers,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 bg-white dark:bg-gray-900 flex flex-col animate-in fade-in duration-200 overflow-x-hidden w-full max-w-[100vw] select-none">
+    <div className="fixed inset-0 z-50 bg-white dark:bg-gray-900 flex flex-col animate-in fade-in duration-200 overflow-x-clip w-full max-w-[100vw] select-none">
       {/* Sticky Top App Bar & Timer Header */}
       {header && (
         <header className="flex-none z-30 border-b border-gray-200 dark:border-gray-800 shadow-xs bg-white dark:bg-gray-900">
@@ -27,9 +34,10 @@ export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
       {/* Main Scrollable Question & Explanation Canvas */}
       <main
         ref={scrollContainerRef}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y w-full max-w-[100vw] bg-white dark:bg-gray-900 relative scroll-smooth"
+        {...mainTouchHandlers}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain touch-pan-y w-full max-w-[100vw] bg-white dark:bg-gray-900 relative scroll-smooth"
       >
-        <div className="max-w-3xl mx-auto p-4 md:p-6 pb-24">
+        <div className="max-w-3xl mx-auto px-3 py-3 sm:p-5 md:p-6 pb-24">
           {children}
         </div>
       </main>
