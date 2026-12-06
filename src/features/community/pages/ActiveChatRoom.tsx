@@ -6,57 +6,41 @@ import * as chatApi from '../api/chatApi';
 import type { ChatMessage, ChatRoom } from '../api/chatApi';
 import { chatCacheService, ChatRoomDraft } from '../services/chatCacheService';
 import { supabase } from '../../../lib/supabase';
-import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowDown, Loader2 } from 'lucide-react';
+import type { VirtuosoHandle } from 'react-virtuoso';
 import { useSocialRealtime } from '../hooks/useSocialRealtime';
 import { usePresenceStore } from '../../../stores/usePresenceStore';
 import { ChatTopBar } from '../components/chat/ChatTopBar';
 import { ChatWallpaper } from '../components/chat/ChatWallpaper';
 import { ChatInputBar, BatchMediaUploadItem } from '../components/chat/ChatInputBar';
-import { ChatMessageItem, ChatDeleteTarget } from './ChatMessageItem';
-import { ChatDeleteDialog } from '../components/chat/ChatDeleteDialog';
-import { MediaLightbox, MediaLightboxItem } from '../components/chat/MediaLightbox';
-import { ForwardToChatsSheet } from '../components/chat/ForwardToChatsSheet';
-import { MessageInfoSheet } from '../components/chat/MessageInfoSheet';
-import { RoomMediaDocsLinksSheet } from '../components/chat/RoomMediaDocsLinksSheet';
-import { RoomStarredMessagesSheet } from '../components/chat/RoomStarredMessagesSheet';
-import { ChatPrivacyAndLockSheet } from '../components/chat/ChatPrivacyAndLockSheet';
+import type { ChatDeleteTarget } from './ChatMessageItem';
 import { ChatLockOverlay } from '../components/chat/ChatLockOverlay';
+import { ChatMessageFeed } from '../components/chat/ChatMessageFeed';
+import { ChatRoomOverlaysHost } from '../components/chat/ChatRoomOverlaysHost';
+import {
+  INITIAL_PAGE_SIZE,
+  PHOTO_UPLOAD_CONCURRENCY,
+  FALLBACK_DELETE_WINDOW_MS,
+  generateUuidFallback,
+  buildRoomLightboxItems,
+  computeCanDeleteForEveryone,
+} from '../components/chat/chatRoomHelpers';
 import { usePendingShareStore, shareChatMediaOut } from '../services/shareBridgeService';
 import {
   fetchChatPrivacyPreferences,
   registerNativeChatPush,
   type ChatPrivacySettings,
 } from '../services/nativePushService';
-import { formatDateDivider, formatMessageTime } from '../utils/chatTheme';
 import { groupChatMessagesIntoStream } from '../utils/chatStreamGrouping';
-import { ReportModal } from '../components/reports/ReportModal';
-import { BlockUserPromptModal } from '../components/reports/BlockUserPromptModal';
 import { checkBlockStatus, blockUser, unblockUser } from '../api/communityApi';
 import { submitReport } from '../api/reportsApi';
 import { useNotification } from '../../../hooks/useNotification';
 import { getCanonicalAvatarUrl } from '../../../utils/avatar';
-import { VerifyIdentityModal, useVerificationGate } from '../../auth/components/VerifyIdentityModal';
+import { useVerificationGate } from '../../auth/components/VerifyIdentityModal';
 import { yieldToMain } from '../../../utils/yieldToMain';
 
-const INITIAL_PAGE_SIZE = 50;
-const PHOTO_UPLOAD_CONCURRENCY = 2;
-const FALLBACK_DELETE_WINDOW_MS = 60 * 60 * 60 * 1000;
 const hasChatApiExport = (name: string): boolean => Object.keys(chatApi).includes(name);
 const hasChatCacheExport = (name: string): boolean =>
   Boolean(chatCacheService && name in chatCacheService);
-
-function generateUuidFallback(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-}
 
 export const ActiveChatRoom: React.FC = () => {
   const { roomId } = useParams<{ roomId: string }>();
@@ -1416,19 +1400,10 @@ export const ActiveChatRoom: React.FC = () => {
     [streamEntries]
   );
 
-  const roomImages = useMemo<MediaLightboxItem[]>(() => {
-    if (!messages) return [];
-    return messages
-      .filter((m) => !m.deleted_at && m.media_type === 'image' && Boolean(m.media_url))
-      .map((m) => ({
-        id: m.id,
-        url: m.media_url!,
-        senderName: m.sender_id === user?.id ? 'You' : otherParticipant?.full_name || 'User',
-        timestamp: formatMessageTime(m.created_at),
-        caption: m.text_content || null,
-        fileName: m.file_name || null,
-      }));
-  }, [messages, user?.id, otherParticipant?.full_name]);
+  const roomImages = useMemo(
+    () => buildRoomLightboxItems(messages, user?.id, otherParticipant?.full_name),
+    [messages, user?.id, otherParticipant?.full_name]
+  );
 
   const handleOpenMedia = useCallback(
     (url: string, _senderName?: string, _timestamp?: string, messageId?: string) => {
@@ -1774,14 +1749,11 @@ export const ActiveChatRoom: React.FC = () => {
     [room.id, user?.id, queryClient, showToast]
   );
 
-  const canDeleteTargetForEveryone = Boolean(
-    deleteTarget &&
-      deleteTarget.isMine &&
-      deleteTarget.createdAt &&
-      Date.now() - new Date(deleteTarget.createdAt).getTime() <=
-        (hasChatApiExport('DELETE_FOR_EVERYONE_WINDOW_MS')
-          ? chatApi.DELETE_FOR_EVERYONE_WINDOW_MS
-          : FALLBACK_DELETE_WINDOW_MS)
+  const canDeleteTargetForEveryone = computeCanDeleteForEveryone(
+    deleteTarget,
+    hasChatApiExport('DELETE_FOR_EVERYONE_WINDOW_MS')
+      ? chatApi.DELETE_FOR_EVERYONE_WINDOW_MS
+      : FALLBACK_DELETE_WINDOW_MS
   );
 
   const otherAvatar = getCanonicalAvatarUrl(otherParticipant, null);
@@ -1867,183 +1839,43 @@ export const ActiveChatRoom: React.FC = () => {
           onOpenPrivacy={() => setIsRoomPrivacyOpen(true)}
         />
 
-        {/* Virtualized Message Stream */}
-        <div className="flex-1 min-h-0 relative z-10 flex flex-col">
-          {/* Sticky Top Floating Date Pill on Scroll */}
-          {stickyDateLabel && showScrollToBottom && (
-            <div
-              data-testid="chat-sticky-date-pill"
-              className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20"
-            >
-              <span className="text-[11px] font-bold tracking-wider uppercase text-slate-600 dark:text-slate-300 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-1 rounded-full shadow-sm border border-slate-200/80 dark:border-slate-800">
-                {stickyDateLabel}
-              </span>
-            </div>
-          )}
-
-          {isLoading && !messages ? (
-            <div className="flex justify-center items-center h-full text-xs font-semibold text-slate-500 dark:text-slate-400">
-              Loading conversation...
-            </div>
-          ) : (
-            <Virtuoso
-              ref={virtuosoRef}
-              style={{ height: '100%' }}
-              followOutput={(isAtBottom) => (isAtBottom ? 'smooth' : false)}
-              data={streamEntries}
-              initialTopMostItemIndex={Math.max(0, streamEntries.length - 1)}
-              startReached={handleLoadOlderMessages}
-              rangeChanged={({ startIndex }) => {
-                const topEntry = streamEntries[startIndex];
-                const createdAt =
-                  topEntry?.kind === 'album'
-                    ? topEntry.leadMsg.created_at
-                    : topEntry?.msg.created_at;
-                if (createdAt) {
-                  setStickyDateLabel(formatDateDivider(createdAt));
-                }
-              }}
-              atBottomStateChange={(atBottom) => {
-                isAtBottomRef.current = atBottom;
-                setShowScrollToBottom(!atBottom);
-                if (atBottom) {
-                  setPendingUnreadCount(0);
-                }
-              }}
-              components={{
-                Header: () =>
-                  hasMoreOlder ? (
-                    <div className="py-3 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={handleLoadOlderMessages}
-                        disabled={isLoadingOlder}
-                        data-testid="chat-load-older-btn"
-                        className="min-h-[36px] px-4 py-1.5 rounded-full bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-indigo-600 dark:text-indigo-400 shadow-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                      >
-                        {isLoadingOlder ? (
-                          <>
-                            <Loader2 size={13} className="animate-spin" /> Loading older...
-                          </>
-                        ) : (
-                          'Load older messages'
-                        )}
-                      </button>
-                    </div>
-                  ) : null,
-              }}
-              itemContent={(_index, entry) => {
-                const activeMatchMsgId = searchMatches[activeMatchIdx]?.messageId || null;
-                const hideRead = chatPrivacy?.read_receipts === false;
-                const isSelectionMode = selectedMessageIds.length > 0;
-                const isSelected = entry.messageIds.some((id) => selectedMessageIds.includes(id));
-
-                if (entry.kind === 'album') {
-                  const isMine = entry.leadMsg.sender_id === user?.id;
-                  return (
-                    <ChatMessageItem
-                      key={entry.key}
-                      msg={entry.leadMsg}
-                      albumMessages={entry.messages}
-                      isMine={isMine}
-                      showTimeSeparator={entry.showTimeSeparator}
-                      showUnreadDivider={entry.showUnreadDivider}
-                      unreadCountBanner={entry.unreadCountBanner}
-                      isGroupedWithPrev={entry.isGroupedWithPrev}
-                      showTail={!entry.isGroupedWithPrev}
-                      isHighlighted={highlightedMessageId === entry.leadMsg.id}
-                      otherParticipantAvatar={otherAvatar}
-                      otherParticipantName={otherName}
-                      onReply={handleReplySelect}
-                      onOpenMedia={handleOpenMedia}
-                      onReact={handleToggleReaction}
-                      onRequestDelete={setDeleteTarget}
-                      onScrollToMessage={handleScrollToMessage}
-                      isSelectionMode={isSelectionMode}
-                      isSelected={isSelected}
-                      onToggleSelect={handleToggleSelect}
-                      onForward={(ids) => setForwardMessageIds(ids)}
-                      onStarToggle={handleToggleStar}
-                      onShowInfo={setInfoMessage}
-                      onRetryOutbox={handleRetryOutbox}
-                      searchQuery={searchQuery}
-                      isActiveSearchMatch={entry.messageIds.includes(activeMatchMsgId || '')}
-                      hideReadTicks={hideRead}
-                    />
-                  );
-                }
-
-                const msg = entry.msg;
-                const isMine = msg.sender_id === user?.id;
-                return (
-                  <ChatMessageItem
-                    key={entry.key}
-                    msg={msg}
-                    isMine={isMine}
-                    showTimeSeparator={entry.showTimeSeparator}
-                    showUnreadDivider={entry.showUnreadDivider}
-                    unreadCountBanner={entry.unreadCountBanner}
-                    isGroupedWithPrev={entry.isGroupedWithPrev}
-                    showTail={!entry.isGroupedWithPrev}
-                    isHighlighted={highlightedMessageId === msg.id}
-                    otherParticipantAvatar={otherAvatar}
-                    otherParticipantName={otherName}
-                    onReply={handleReplySelect}
-                    onOpenMedia={handleOpenMedia}
-                    onReact={handleToggleReaction}
-                    onRequestDelete={setDeleteTarget}
-                    onScrollToMessage={handleScrollToMessage}
-                    isSelectionMode={isSelectionMode}
-                    isSelected={isSelected}
-                    onToggleSelect={handleToggleSelect}
-                    onEdit={setEditingMessage}
-                    onForward={(ids) => setForwardMessageIds(ids)}
-                    onStarToggle={handleToggleStar}
-                    onShowInfo={setInfoMessage}
-                    onRetryOutbox={handleRetryOutbox}
-                    searchQuery={searchQuery}
-                    isActiveSearchMatch={activeMatchMsgId === msg.id}
-                    hideReadTicks={hideRead}
-                  />
-                );
-              }}
-            />
-          )}
-        </div>
-
-        {/* Floating Scroll to Bottom Button (with Live Unread Pill) */}
-        <AnimatePresence>
-          {showScrollToBottom && (
-            <motion.button
-              type="button"
-              data-testid="chat-scroll-to-bottom-btn"
-              initial={{ opacity: 0, scale: 0.8, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.8, y: 10 }}
-              onClick={() => {
-                setPendingUnreadCount(0);
-                scrollToBottom('smooth');
-              }}
-              className="absolute right-4 bottom-24 z-30 min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 border border-slate-200/90 dark:border-slate-800 shadow-xl active:scale-90 transition-all flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label={
-                pendingUnreadCount > 0
-                  ? `Scroll to ${pendingUnreadCount} new messages`
-                  : 'Scroll to latest messages'
-              }
-              title="Scroll to latest messages"
-            >
-              <ArrowDown size={19} strokeWidth={2.4} />
-              {pendingUnreadCount > 0 && (
-                <span
-                  data-testid="chat-scroll-unread-badge"
-                  className="absolute -top-2 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm tabular-nums"
-                >
-                  {pendingUnreadCount > 99 ? '99+' : pendingUnreadCount}
-                </span>
-              )}
-            </motion.button>
-          )}
-        </AnimatePresence>
+        <ChatMessageFeed
+          virtuosoRef={virtuosoRef}
+          isAtBottomRef={isAtBottomRef}
+          isLoading={isLoading}
+          messages={messages}
+          streamEntries={streamEntries}
+          currentUserId={user?.id}
+          otherAvatar={otherAvatar}
+          otherName={otherName}
+          stickyDateLabel={stickyDateLabel}
+          showScrollToBottom={showScrollToBottom}
+          pendingUnreadCount={pendingUnreadCount}
+          hasMoreOlder={hasMoreOlder}
+          isLoadingOlder={isLoadingOlder}
+          highlightedMessageId={highlightedMessageId}
+          selectedMessageIds={selectedMessageIds}
+          searchQuery={searchQuery}
+          searchMatches={searchMatches}
+          activeMatchIdx={activeMatchIdx}
+          hideReadTicks={chatPrivacy?.read_receipts === false}
+          onStickyDateChange={setStickyDateLabel}
+          onShowScrollToBottomChange={setShowScrollToBottom}
+          onClearPendingUnread={() => setPendingUnreadCount(0)}
+          onLoadOlderMessages={handleLoadOlderMessages}
+          onScrollToBottom={scrollToBottom}
+          onReply={handleReplySelect}
+          onOpenMedia={handleOpenMedia}
+          onReact={handleToggleReaction}
+          onRequestDelete={setDeleteTarget}
+          onScrollToMessage={handleScrollToMessage}
+          onToggleSelect={handleToggleSelect}
+          onEdit={setEditingMessage}
+          onForward={(ids) => setForwardMessageIds(ids)}
+          onStarToggle={handleToggleStar}
+          onShowInfo={setInfoMessage}
+          onRetryOutbox={handleRetryOutbox}
+        />
 
         {/* MindFlow Dual-Capsule Input Bar */}
         <ChatInputBar
@@ -2104,97 +1936,44 @@ export const ActiveChatRoom: React.FC = () => {
           onUnblock={() => unblockMutation.mutate()}
         />
 
-        {/* Full-Screen Zoomable 3-Slide Media Lightbox (+ 3-dot Share Menu) */}
-        <MediaLightbox
-          isOpen={lightboxIndex !== null && roomImages.length > 0}
-          onClose={() => setLightboxIndex(null)}
-          items={roomImages}
-          initialIndex={lightboxIndex ?? 0}
-          onShowInChat={handleScrollToMessage}
-        />
-
-        {/* Forward Messages Picker Sheet (max 5 rooms) */}
-        <ForwardToChatsSheet
-          isOpen={Boolean(forwardMessageIds && forwardMessageIds.length > 0)}
-          onClose={() => setForwardMessageIds(null)}
+        <ChatRoomOverlaysHost
+          currentUserId={user?.id}
+          room={room}
           rooms={rooms || []}
-          currentUserId={user?.id || ''}
-          itemCount={forwardMessageIds?.length ?? 1}
-          isSubmitting={isForwarding}
+          otherParticipant={otherParticipant}
+          otherName={otherName}
+          roomImages={roomImages}
+          lightboxIndex={lightboxIndex}
+          onCloseLightbox={() => setLightboxIndex(null)}
+          forwardMessageIds={forwardMessageIds}
+          isForwarding={isForwarding}
+          onCloseForward={() => setForwardMessageIds(null)}
           onConfirmForward={handleConfirmForward}
-        />
-
-        {/* Message Info Sheet */}
-        <MessageInfoSheet message={infoMessage} onClose={() => setInfoMessage(null)} />
-
-        {/* Room Media, Links & Docs Sheet */}
-        <RoomMediaDocsLinksSheet
-          isOpen={isMediaGalleryOpen}
-          onClose={() => setIsMediaGalleryOpen(false)}
-          roomId={room.id}
-          roomTitle={otherName}
-          onOpenImage={(msg) =>
-            handleOpenMedia(msg.media_url!, otherName, formatMessageTime(msg.created_at), msg.id)
-          }
-          onJumpToMessage={handleScrollToMessage}
-        />
-
-        {/* Room Starred Messages Sheet */}
-        <RoomStarredMessagesSheet
-          isOpen={isRoomStarredOpen}
-          onClose={() => setIsRoomStarredOpen(false)}
-          roomId={room.id}
-          title={`Starred in ${otherName}`}
-          onSelectMessage={(msg) => handleScrollToMessage(msg.id)}
-        />
-
-        {/* Disappearing Timer & Privacy Lock Sheet */}
-        {user?.id && (
-          <ChatPrivacyAndLockSheet
-            isOpen={isRoomPrivacyOpen}
-            onClose={() => setIsRoomPrivacyOpen(false)}
-            userId={user.id}
-            roomId={room.id}
-            currentDisappearingSeconds={room.disappearing_seconds || 0}
-            onChangeDisappearingSeconds={handleChangeDisappearingSeconds}
-            onPrivacyUpdated={setChatPrivacy}
-          />
-        )}
-
-        {/* Delete for Me / Delete for Everyone Dialog */}
-        <ChatDeleteDialog
-          isOpen={Boolean(deleteTarget)}
-          onClose={() => !isDeletingMessage && setDeleteTarget(null)}
-          isMine={Boolean(deleteTarget?.isMine)}
-          canDeleteForEveryone={canDeleteTargetForEveryone}
-          itemCount={deleteTarget?.messageIds.length ?? 1}
-          isDeleting={isDeletingMessage}
+          infoMessage={infoMessage}
+          onCloseInfoMessage={() => setInfoMessage(null)}
+          isMediaGalleryOpen={isMediaGalleryOpen}
+          onCloseMediaGallery={() => setIsMediaGalleryOpen(false)}
+          onOpenMedia={handleOpenMedia}
+          isRoomStarredOpen={isRoomStarredOpen}
+          onCloseRoomStarred={() => setIsRoomStarredOpen(false)}
+          isRoomPrivacyOpen={isRoomPrivacyOpen}
+          onCloseRoomPrivacy={() => setIsRoomPrivacyOpen(false)}
+          onChangeDisappearingSeconds={handleChangeDisappearingSeconds}
+          onPrivacyUpdated={setChatPrivacy}
+          deleteTarget={deleteTarget}
+          isDeletingMessage={isDeletingMessage}
+          canDeleteTargetForEveryone={canDeleteTargetForEveryone}
+          onCloseDeleteDialog={() => !isDeletingMessage && setDeleteTarget(null)}
           onDeleteForMe={handleDeleteForMe}
           onDeleteForEveryone={handleDeleteForEveryone}
-        />
-
-        {/* Modals */}
-        <ReportModal
-          isOpen={isReportModalOpen}
-          onClose={() => setIsReportModalOpen(false)}
-          onSubmit={(reason, customNote) => reportMutation.mutate({ reason, customNote })}
-          targetName={otherParticipant?.full_name || 'User'}
-          targetType="user"
-        />
-
-        <BlockUserPromptModal
-          isOpen={isBlockPromptOpen}
-          onClose={() => setIsBlockPromptOpen(false)}
-          onBlock={() => blockMutation.mutate()}
-          targetName={otherParticipant?.full_name || 'User'}
-        />
-
-        <VerifyIdentityModal
-          isOpen={verificationGate.isModalOpen}
-          onClose={verificationGate.closeModal}
-          title={verificationGate.modalTitle}
-          reason={verificationGate.modalReason}
-          onVerified={verificationGate.handleVerified}
+          isReportModalOpen={isReportModalOpen}
+          onCloseReportModal={() => setIsReportModalOpen(false)}
+          onSubmitReport={(reason, customNote) => reportMutation.mutate({ reason, customNote })}
+          isBlockPromptOpen={isBlockPromptOpen}
+          onCloseBlockPrompt={() => setIsBlockPromptOpen(false)}
+          onConfirmBlock={() => blockMutation.mutate()}
+          verificationGate={verificationGate}
+          onScrollToMessage={handleScrollToMessage}
         />
       </div>
     </ChatLockOverlay>

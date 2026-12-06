@@ -1,0 +1,604 @@
+import React from 'react';
+import { AlertCircle, Calendar, Clock, Sparkles } from 'lucide-react';
+import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
+import {
+    ERROR_BORDER_CLASS,
+    EXAM_PRESETS,
+    INPUT_BASE_CLASS,
+    VALID_BORDER_CLASS,
+    type ExamPreset,
+    type FieldKey,
+    type StepNumber,
+    type TestBuilderValidation,
+    type TestFormState,
+} from './testBuilderTypesAndHelpers';
+
+export interface TimingScheduleStepProps {
+    formData: TestFormState;
+    setFormData: React.Dispatch<React.SetStateAction<TestFormState>>;
+    validation: TestBuilderValidation;
+    showFieldError: (key: FieldKey, step: StepNumber) => boolean;
+    markTouched: (key: FieldKey) => void;
+    stepHeadingRef: React.RefObject<HTMLHeadingElement | null>;
+    fieldRefs: React.MutableRefObject<Partial<Record<FieldKey, HTMLInputElement | HTMLSelectElement | null>>>;
+    onApplyPreset: (preset: ExamPreset) => void;
+    onNextStep: () => void;
+}
+
+export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
+    formData,
+    setFormData,
+    validation,
+    showFieldError,
+    markTouched,
+    stepHeadingRef,
+    fieldRefs,
+    onApplyPreset,
+    onNextStep,
+}) => (
+    <section className="max-w-4xl mx-auto bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-8 shadow-sm space-y-6">
+        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+            <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            <h2
+                ref={stepHeadingRef}
+                tabIndex={-1}
+                className="text-xl font-bold text-slate-900 dark:text-white outline-none"
+            >
+                2. Timing, Marking &amp; Schedule
+            </h2>
+        </div>
+
+        <form
+            id="step-2-form"
+            noValidate
+            onSubmit={e => {
+                e.preventDefault();
+                onNextStep();
+            }}
+            className="space-y-8"
+        >
+            {/* Preset Bar */}
+            <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1 mr-1">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" /> Exam Presets:
+                    <InfoHintPopover
+                        title="Exam Presets"
+                        purpose="One-tap fills Duration, Total Marks, Passing Marks, and Negative Marking to match standard exam blueprints."
+                        example="Tap BPSC Prelims for 120m · 150M · Pass 95 · -0.33."
+                        align="start"
+                    />
+                </span>
+                {EXAM_PRESETS.map(preset => (
+                    <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onApplyPreset(preset)}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/60 dark:hover:bg-indigo-900/20 text-left transition-all active:scale-95 touch-manipulation scroll-mb-28"
+                    >
+                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                            {preset.label}
+                        </span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                            {preset.summary}
+                        </span>
+                    </button>
+                ))}
+            </div>
+
+            <fieldset className="space-y-4">
+                <legend className="text-base font-bold text-slate-800 dark:text-slate-200 pb-1">
+                    Timing &amp; Marking Scheme
+                </legend>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div>
+                        <div className="flex items-center gap-1 mb-1">
+                            <label
+                                htmlFor="test-duration"
+                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                            >
+                                Duration (mins) *
+                            </label>
+                            <InfoHintPopover
+                                title="Duration (Minutes)"
+                                purpose="Total countdown time allowed for the CBT exam runner before auto-submission."
+                                studentVisibility="Shown on test instructions and the live CBT countdown timer."
+                                example="120 for a 2-hour BPSC full mock."
+                                align="start"
+                            />
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.duration_minutes = el;
+                            }}
+                            id="test-duration"
+                            name="duration_minutes"
+                            type="number"
+                            inputMode="numeric"
+                            min="1"
+                            step="1"
+                            required
+                            value={formData.duration_minutes}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    duration_minutes: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('duration_minutes')}
+                            aria-invalid={
+                                showFieldError('duration_minutes', 2) ? 'true' : 'false'
+                            }
+                            aria-describedby={
+                                showFieldError('duration_minutes', 2)
+                                    ? 'test-duration-error'
+                                    : undefined
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('duration_minutes', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        {showFieldError('duration_minutes', 2) && (
+                            <p
+                                id="test-duration-error"
+                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                            >
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{validation.fieldErrors.duration_minutes}</span>
+                            </p>
+                        )}
+                    </div>
+
+                    <div>
+                        <div className="flex items-center gap-1 mb-1">
+                            <label
+                                htmlFor="test-total-marks"
+                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                            >
+                                Total Marks *
+                            </label>
+                            <InfoHintPopover
+                                title="Total Marks"
+                                purpose="Maximum possible score for the test. Marks per question = Total Marks ÷ Question Count."
+                                studentVisibility="Shown on test card, instructions, and final Scorecard."
+                                example="150 marks for 150 questions (1 mark each)."
+                                align="start"
+                            />
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.total_marks = el;
+                            }}
+                            id="test-total-marks"
+                            name="total_marks"
+                            type="number"
+                            inputMode="decimal"
+                            min="0.01"
+                            step="any"
+                            required
+                            value={formData.total_marks}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    total_marks: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('total_marks')}
+                            aria-invalid={showFieldError('total_marks', 2) ? 'true' : 'false'}
+                            aria-describedby={
+                                showFieldError('total_marks', 2)
+                                    ? 'test-total-marks-error'
+                                    : undefined
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('total_marks', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        {showFieldError('total_marks', 2) && (
+                            <p
+                                id="test-total-marks-error"
+                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                            >
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{validation.fieldErrors.total_marks}</span>
+                            </p>
+                        )}
+                    </div>
+
+                    <div>
+                        <div className="flex items-center gap-1 mb-1">
+                            <label
+                                htmlFor="test-passing-marks"
+                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                            >
+                                Passing Marks *
+                            </label>
+                            <InfoHintPopover
+                                title="Passing Marks"
+                                purpose="Cutoff score (between 0 and Total Marks) used to mark Pass/Fail status on student scorecards."
+                                studentVisibility="Displayed on the test overview and result verdict."
+                                example="95 out of 150 for BPSC Prelims."
+                                align="center"
+                            />
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.passing_marks = el;
+                            }}
+                            id="test-passing-marks"
+                            name="passing_marks"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            required
+                            value={formData.passing_marks}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    passing_marks: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('passing_marks')}
+                            aria-invalid={
+                                showFieldError('passing_marks', 2) ? 'true' : 'false'
+                            }
+                            aria-describedby={
+                                showFieldError('passing_marks', 2)
+                                    ? 'test-passing-marks-error'
+                                    : undefined
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('passing_marks', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        {showFieldError('passing_marks', 2) && (
+                            <p
+                                id="test-passing-marks-error"
+                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                            >
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{validation.fieldErrors.passing_marks}</span>
+                            </p>
+                        )}
+                    </div>
+
+                    <div>
+                        <div className="flex items-center gap-1 mb-1">
+                            <label
+                                htmlFor="test-negative-marks"
+                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                            >
+                                Negative Marks *
+                            </label>
+                            <InfoHintPopover
+                                title="Negative Marking"
+                                purpose="Marks deducted per wrong answer (set 0 for no negative marking)."
+                                studentVisibility="Displayed on test details and deducted automatically during scoring."
+                                example="0.33 for 1/3rd penalty or 0.25 for 1/4th penalty."
+                                align="end"
+                            />
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.negative_marks = el;
+                            }}
+                            id="test-negative-marks"
+                            name="negative_marks"
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="0.01"
+                            required
+                            value={formData.negative_marks}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    negative_marks: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('negative_marks')}
+                            aria-invalid={
+                                showFieldError('negative_marks', 2) ? 'true' : 'false'
+                            }
+                            aria-describedby={
+                                showFieldError('negative_marks', 2)
+                                    ? 'test-negative-marks-error'
+                                    : undefined
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('negative_marks', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        {showFieldError('negative_marks', 2) && (
+                            <p
+                                id="test-negative-marks-error"
+                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                            >
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{validation.fieldErrors.negative_marks}</span>
+                            </p>
+                        )}
+                    </div>
+                </div>
+            </fieldset>
+
+            <fieldset className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-700">
+                <legend className="text-base font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-slate-500" />
+                    <span>Schedule Window (Optional)</span>
+                </legend>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-1">
+                                <label
+                                    htmlFor="test-release-date"
+                                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                >
+                                    Release Date
+                                </label>
+                                <InfoHintPopover
+                                    title="Release Date (Schedule Window)"
+                                    purpose="Optional date/time when a Published test opens to students. Leave blank for immediate access."
+                                    studentVisibility="Before Release Date, published tests are locked/hidden outside their schedule window."
+                                    align="start"
+                                />
+                            </div>
+                            {formData.release_date && (
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setFormData(prev => ({ ...prev, release_date: '' }))
+                                    }
+                                    className="min-h-[44px] px-2 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 touch-manipulation scroll-mb-28"
+                                >
+                                    Clear
+                                </button>
+                            )}
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.release_date = el;
+                            }}
+                            id="test-release-date"
+                            name="release_date"
+                            type="datetime-local"
+                            value={formData.release_date}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    release_date: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('release_date')}
+                            aria-invalid={
+                                showFieldError('release_date', 2) ? 'true' : 'false'
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('release_date', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                            Leave blank to make available immediately once published.
+                        </p>
+                    </div>
+
+                    <div>
+                        <div className="flex items-center justify-between mb-1">
+                            <div className="flex items-center gap-1">
+                                <label
+                                    htmlFor="test-expiry-date"
+                                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                >
+                                    Expiry Date
+                                </label>
+                                <InfoHintPopover
+                                    title="Expiry Date"
+                                    purpose="Optional cutoff timestamp (must be after Release Date) when new student attempts close."
+                                    studentVisibility="After Expiry Date, students can no longer start new attempts."
+                                    align="end"
+                                />
+                            </div>
+                            {formData.expiry_date && (
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        setFormData(prev => ({ ...prev, expiry_date: '' }))
+                                    }
+                                    className="min-h-[44px] px-2 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 touch-manipulation scroll-mb-28"
+                                >
+                                    Clear
+                                </button>
+                            )}
+                        </div>
+                        <input
+                            ref={el => {
+                                fieldRefs.current.expiry_date = el;
+                            }}
+                            id="test-expiry-date"
+                            name="expiry_date"
+                            type="datetime-local"
+                            value={formData.expiry_date}
+                            onChange={e =>
+                                setFormData(prev => ({
+                                    ...prev,
+                                    expiry_date: e.target.value,
+                                }))
+                            }
+                            onBlur={() => markTouched('expiry_date')}
+                            aria-invalid={showFieldError('expiry_date', 2) ? 'true' : 'false'}
+                            aria-describedby={
+                                showFieldError('expiry_date', 2)
+                                    ? 'test-expiry-date-error'
+                                    : undefined
+                            }
+                            className={`${INPUT_BASE_CLASS} ${
+                                showFieldError('expiry_date', 2)
+                                    ? ERROR_BORDER_CLASS
+                                    : VALID_BORDER_CLASS
+                            }`}
+                        />
+                        {showFieldError('expiry_date', 2) ? (
+                            <p
+                                id="test-expiry-date-error"
+                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                            >
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{validation.fieldErrors.expiry_date}</span>
+                            </p>
+                        ) : (
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                Optional cutoff after which new attempts are closed.
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+                {/* Demo Access & Live Test Strip Controls */}
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-700/60 space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="flex items-center justify-between p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50">
+                            <div>
+                                <label
+                                    htmlFor="test-free-demo-toggle"
+                                    className="font-bold text-sm text-slate-900 dark:text-white cursor-pointer"
+                                >
+                                    Free Demo Test
+                                </label>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Always unlocked in paid series for previewing.
+                                </p>
+                            </div>
+                            <label className="relative inline-flex items-center min-h-[44px] min-w-[44px] justify-center cursor-pointer">
+                                <input
+                                    id="test-free-demo-toggle"
+                                    name="is_free_demo"
+                                    type="checkbox"
+                                    checked={formData.is_free_demo}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            is_free_demo: e.target.checked,
+                                        }))
+                                    }
+                                    className="sr-only peer"
+                                />
+                                <div className="relative w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-emerald-300 dark:peer-focus:ring-emerald-800 rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-emerald-600" />
+                            </label>
+                        </div>
+
+                        <div className="flex items-center justify-between p-4 rounded-xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-800/50">
+                            <div>
+                                <label
+                                    htmlFor="test-live-toggle"
+                                    className="font-bold text-sm text-slate-900 dark:text-white cursor-pointer"
+                                >
+                                    Feature in Live Test Strip
+                                </label>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Highlights test inside the bottom Live Test drawer.
+                                </p>
+                            </div>
+                            <label className="relative inline-flex items-center min-h-[44px] min-w-[44px] justify-center cursor-pointer">
+                                <input
+                                    id="test-live-toggle"
+                                    name="is_live"
+                                    type="checkbox"
+                                    checked={formData.is_live}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            is_live: e.target.checked,
+                                        }))
+                                    }
+                                    className="sr-only peer"
+                                />
+                                <div className="relative w-11 h-6 bg-slate-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-rose-300 dark:peer-focus:ring-rose-800 rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-slate-600 peer-checked:bg-rose-600" />
+                            </label>
+                        </div>
+                    </div>
+
+                    {formData.is_live && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-rose-50/40 dark:bg-rose-950/15 border border-rose-200/60 dark:border-rose-800/40">
+                            <div>
+                                <label
+                                    htmlFor="test-live-start-at"
+                                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                >
+                                    Live Window Start (Optional)
+                                </label>
+                                <input
+                                    id="test-live-start-at"
+                                    type="datetime-local"
+                                    value={formData.live_start_at}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            live_start_at: e.target.value,
+                                        }))
+                                    }
+                                    className={`${INPUT_BASE_CLASS} ${VALID_BORDER_CLASS}`}
+                                />
+                            </div>
+                            <div>
+                                <label
+                                    htmlFor="test-live-end-at"
+                                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+                                >
+                                    Live Window End (Optional)
+                                </label>
+                                <input
+                                    ref={el => {
+                                        fieldRefs.current.live_end_at = el;
+                                    }}
+                                    id="test-live-end-at"
+                                    type="datetime-local"
+                                    value={formData.live_end_at}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            live_end_at: e.target.value,
+                                        }))
+                                    }
+                                    onBlur={() => markTouched('live_end_at')}
+                                    aria-invalid={showFieldError('live_end_at', 2) ? 'true' : 'false'}
+                                    aria-describedby={
+                                        showFieldError('live_end_at', 2)
+                                            ? 'test-live-end-error'
+                                            : undefined
+                                    }
+                                    className={`${INPUT_BASE_CLASS} ${
+                                        showFieldError('live_end_at', 2)
+                                            ? ERROR_BORDER_CLASS
+                                            : VALID_BORDER_CLASS
+                                    }`}
+                                />
+                                {showFieldError('live_end_at', 2) && (
+                                    <p
+                                        id="test-live-end-error"
+                                        className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                    >
+                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{validation.fieldErrors.live_end_at}</span>
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </fieldset>
+        </form>
+    </section>
+);

@@ -59,8 +59,13 @@ export default defineConfig(({ mode }) => {
         modulePreload: {
           resolveDependencies: (filename, deps, { hostType }) => {
             if (hostType === 'html') {
-              // Prevent heavy document export (1.37MB) and markdown/KaTeX (1.05MB) from being injected as initial HTML modulepreloads
-              return deps.filter(dep => !dep.includes('vendor-export') && !dep.includes('vendor-markdown'));
+              // Prevent heavy document export, syntax highlighting, and markdown/KaTeX from being injected as initial HTML modulepreloads
+              return deps.filter(
+                (dep) =>
+                  !dep.includes('vendor-export') &&
+                  !dep.includes('vendor-syntax') &&
+                  !dep.includes('vendor-markdown')
+              );
             }
             return deps;
           }
@@ -68,10 +73,42 @@ export default defineConfig(({ mode }) => {
         rollupOptions: {
           output: {
             manualChunks: (id) => {
-              if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers')) return 'vendor-react';
+              if (
+                id.includes('vite/preload-helper') ||
+                id.includes('commonjsHelpers') ||
+                id.includes('node_modules/@babel/runtime') ||
+                id.includes('node_modules/tslib')
+              ) {
+                return 'vendor-react';
+              }
               if (id.includes('node_modules/@supabase')) return 'vendor-supabase';
-              if (id.includes('node_modules/jspdf') || id.includes('node_modules/pptxgenjs') || id.includes('node_modules/html2canvas') || id.includes('node_modules/jszip') || id.includes('node_modules/mammoth')) return 'vendor-export';
-              if (id.includes('node_modules/react-markdown') || id.includes('node_modules/remark-gfm') || id.includes('node_modules/remark-math') || id.includes('node_modules/rehype-katex') || id.includes('node_modules/katex') || id.includes('node_modules/react-syntax-highlighter')) return 'vendor-markdown';
+              if (id.includes('node_modules/html2canvas')) return 'vendor-capture';
+              if (
+                id.includes('node_modules/jspdf') ||
+                id.includes('node_modules/pptxgenjs') ||
+                id.includes('node_modules/jszip') ||
+                id.includes('node_modules/mammoth')
+              ) {
+                return 'vendor-export';
+              }
+              if (
+                id.includes('node_modules/react-syntax-highlighter') ||
+                id.includes('node_modules/refractor') ||
+                id.includes('node_modules/prismjs') ||
+                id.includes('node_modules/highlight.js') ||
+                id.includes('node_modules/lowlight')
+              ) {
+                return 'vendor-syntax';
+              }
+              if (
+                id.includes('node_modules/react-markdown') ||
+                id.includes('node_modules/remark-gfm') ||
+                id.includes('node_modules/remark-math') ||
+                id.includes('node_modules/rehype-katex') ||
+                id.includes('node_modules/katex')
+              ) {
+                return 'vendor-markdown';
+              }
               if (id.includes('node_modules/framer-motion')) return 'vendor-framer';
               if (id.includes('node_modules/lucide-react') || id.includes('node_modules/react-icons') || id.includes('node_modules/@headlessui/react')) return 'vendor-ui';
               if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('node_modules/react-router-dom')) return 'vendor-react';
@@ -150,6 +187,48 @@ export default defineConfig(({ mode }) => {
           workbox: {
             maximumFileSizeToCacheInBytes: 15000000,
             importScripts: ['sw-custom.js'],
+            globIgnores: [
+              '**/vendor-export-*.js',
+              '**/vendor-syntax-*.js',
+              '**/AIChatPage-*.js',
+              '**/AdminLayout-*.js',
+              '**/AdminAnalyticsPage-*.js',
+              '**/AdminContentStudio-*.js',
+              '**/AdminEnrichmentControlCenter-*.js',
+              '**/AdminFinancialsPage-*.js',
+              '**/AdminQuestionsPage-*.js',
+              '**/AdminReportsQueue-*.js',
+              '**/AdminTestBuilderPage-*.js',
+              '**/AdminTestSeriesDashboard-*.js',
+              '**/AdminUsersPage-*.js',
+              '**/AdminVocabPage-*.js',
+              '**/AppConfigHub-*.js',
+              '**/QuestionPreviewDrawer-*.js',
+              '**/QuestionInspectorDrawer-*.js',
+              '**/UniversalContentImporter-*.js',
+              '**/QuestionBuilder-*.js',
+              '**/TextExporter-*.js',
+              '**/QuizPdfPptGenerator-*.js',
+              '**/BilingualPdfMaker-*.js',
+              '**/pdfGenerator-*.js',
+              '**/FlashcardMaker-*.js',
+              '**/Ascii*.js',
+              '**/KaTeX_*.ttf',
+              '**/KaTeX_*.woff',
+            ],
+            runtimeCaching: [
+              {
+                urlPattern: /\/assets\/.*\.(?:js|css|woff2)$/i,
+                handler: 'CacheFirst',
+                options: {
+                  cacheName: 'mf-runtime-assets-v1',
+                  expiration: {
+                    maxEntries: 150,
+                    maxAgeSeconds: 60 * 60 * 24 * 30,
+                  },
+                },
+              },
+            ],
           }
         })
       ],
