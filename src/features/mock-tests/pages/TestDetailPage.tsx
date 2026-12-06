@@ -515,6 +515,13 @@ export const TestDetailPage: React.FC = () => {
         () => normalizeMockTestAttemptMode(test?.attempt_mode),
         [test?.attempt_mode]
     );
+    const effectiveAttemptMode: StudentAttemptMode =
+        testAttemptPolicy === 'instant_only'
+            ? 'instant'
+            : testAttemptPolicy === 'mock_only'
+              ? 'mock'
+              : selectedAttemptMode;
+    const isLearningFlow = effectiveAttemptMode === 'instant';
 
     useEffect(() => {
         hasUserSelectedSkinRef.current = false;
@@ -534,12 +541,28 @@ export const TestDetailPage: React.FC = () => {
         }
     }, [test, testAttemptPolicy]);
 
-    // Step 0: Auto-open SSC CGL Pattern modal once per visit when unlocked
+    // Step 0: Auto-open SSC CGL Pattern modal once per visit when unlocked in Mock Mode
     useEffect(() => {
-        if (!loading && test && showSscCglSkinChooser && testAccess.unlocked && !patternPromptDismissed) {
+        if (
+            !loading &&
+            test &&
+            showSscCglSkinChooser &&
+            testAccess.unlocked &&
+            !patternPromptDismissed &&
+            !isLearningFlow &&
+            availableSkinOptions.length > 1
+        ) {
             setIsPatternDialogOpen(true);
         }
-    }, [loading, test, showSscCglSkinChooser, testAccess.unlocked, patternPromptDismissed]);
+    }, [
+        loading,
+        test,
+        showSscCglSkinChooser,
+        testAccess.unlocked,
+        patternPromptDismissed,
+        isLearningFlow,
+        availableSkinOptions.length,
+    ]);
 
     const onboardingConfig = useMemo(
         () => resolveExamOnboardingConfig(test, selectedCbtSkin),
@@ -735,20 +758,15 @@ export const TestDetailPage: React.FC = () => {
             setIsCheckoutOpen(true);
             return;
         }
-        if (!selectedTestLanguage || !declarationAccepted) return;
-        const resolvedMode: StudentAttemptMode =
-            testAttemptPolicy === 'instant_only'
-                ? 'instant'
-                : testAttemptPolicy === 'mock_only'
-                  ? 'mock'
-                  : selectedAttemptMode;
+        if (!isLearningFlow && (!selectedTestLanguage || !declarationAccepted)) return;
+        const resolvedLanguage: LanguageViewMode = selectedTestLanguage || 'bilingual';
         triggerHaptic('medium');
         navigate(`/exam/${test.id}`, {
             state: {
                 returnTo: location.pathname,
-                initialLanguage: selectedTestLanguage,
-                cbtSkin: selectedCbtSkin,
-                attemptMode: resolvedMode,
+                initialLanguage: resolvedLanguage,
+                cbtSkin: isLearningFlow ? 'bpsc_default' : selectedCbtSkin,
+                attemptMode: effectiveAttemptMode,
             },
         });
     };
@@ -847,12 +865,14 @@ export const TestDetailPage: React.FC = () => {
             <DedicatedPageHeader
                 title={test.name || 'Test Details'}
                 subtitle={
-                    step === 1
-                        ? `${series?.name ? `${series.name} • ` : ''}Step 1 of 2: General Instructions`
-                        : `${series?.name ? `${series.name} • ` : ''}Step 2 of 2: Special Instructions`
+                    isLearningFlow
+                        ? `${series?.name ? `${series.name} • ` : ''}Learning Mode`
+                        : step === 1
+                          ? `${series?.name ? `${series.name} • ` : ''}Step 1 of 2: General Instructions`
+                          : `${series?.name ? `${series.name} • ` : ''}Step 2 of 2: Special Instructions`
                 }
                 onBack={handleLogicalBack}
-                backLabel={step === 2 ? 'Back to Step 1' : 'Back'}
+                backLabel={step === 2 && !isLearningFlow ? 'Back to Step 1' : 'Back'}
                 rightActions={headerActions}
                 maxWidthClass="max-w-4xl"
             />
@@ -904,7 +924,7 @@ export const TestDetailPage: React.FC = () => {
                     </div>
                 )}
 
-                {step === 1 ? (
+                {step === 1 || isLearningFlow ? (
                     <>
                         {/* Active Attempt / Latest Result Quick Banner */}
                         {(attemptStats.inProgressAttempt || attemptStats.latestCompleted) && (
@@ -1019,21 +1039,23 @@ export const TestDetailPage: React.FC = () => {
                                         )}
                                     </div>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            triggerHaptic('light');
-                                            setIsPatternDialogOpen(true);
-                                        }}
-                                        data-testid="change-cbt-pattern-btn"
-                                        className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
-                                    >
-                                        <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                                        <span>
-                                            {activePatternOption.shortTitle} •{' '}
-                                            {showSscCglSkinChooser ? 'Change Pattern' : 'Change Interface'}
-                                        </span>
-                                    </button>
+                                    {!isLearningFlow && availableSkinOptions.length > 1 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                triggerHaptic('light');
+                                                setIsPatternDialogOpen(true);
+                                            }}
+                                            data-testid="change-cbt-pattern-btn"
+                                            className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                        >
+                                            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                                            <span>
+                                                {activePatternOption.shortTitle} •{' '}
+                                                {showSscCglSkinChooser ? 'Change Pattern' : 'Change Interface'}
+                                            </span>
+                                        </button>
+                                    )}
                                 </div>
 
                                 {test.description && (
@@ -1060,22 +1082,115 @@ export const TestDetailPage: React.FC = () => {
                                 )}
                             </div>
 
+                            {/* Mode-First Attempt Mode Selector (shown in Step 1 when policy === 'both') */}
+                            {testAttemptPolicy === 'both' && (
+                                <section
+                                    aria-labelledby="select-attempt-mode-heading"
+                                    className="border-t border-slate-100 dark:border-slate-700/50 pt-5 space-y-3"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <Target className="w-4 h-4 text-violet-500" aria-hidden="true" />
+                                        <h2
+                                            id="select-attempt-mode-heading"
+                                            className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
+                                        >
+                                            Choose Attempt Mode <span className="text-rose-500">*</span>
+                                        </h2>
+                                    </div>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Practice in interactive Learning Mode with AI tutor support, or take a competitive timed Mock Exam.
+                                    </p>
+                                    <div
+                                        role="radiogroup"
+                                        aria-labelledby="select-attempt-mode-heading"
+                                        className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                    >
+                                        <button
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={selectedAttemptMode === 'mock'}
+                                            data-testid="student-attempt-mode-mock"
+                                            onClick={() => {
+                                                triggerHaptic('light');
+                                                setSelectedAttemptMode('mock');
+                                            }}
+                                            className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                selectedAttemptMode === 'mock'
+                                                    ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 text-indigo-950 dark:text-indigo-100 shadow-xs'
+                                                    : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                                            }`}
+                                        >
+                                            <span className="block text-sm font-black">
+                                                Mock Test Mode
+                                            </span>
+                                            <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
+                                                Standard timed CBT exam · Score, solutions &amp; leaderboard rank after submission
+                                            </span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={selectedAttemptMode === 'instant'}
+                                            data-testid="student-attempt-mode-instant"
+                                            onClick={() => {
+                                                triggerHaptic('light');
+                                                setSelectedAttemptMode('instant');
+                                                setStep(1);
+                                            }}
+                                            className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                selectedAttemptMode === 'instant'
+                                                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 shadow-xs'
+                                                    : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                                            }`}
+                                        >
+                                            <span className="block text-sm font-black">
+                                                Learning Mode (Instant Answer)
+                                            </span>
+                                            <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
+                                                Instant answer, bilingual explanation, inline AI follow-up chat &amp; 50:50 lifeline (excluded from leaderboard)
+                                            </span>
+                                        </button>
+                                    </div>
+                                </section>
+                            )}
+
+                            {isLearningFlow && (
+                                <section
+                                    data-testid="student-instant-only-banner"
+                                    className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 p-3.5 flex items-start gap-3"
+                                >
+                                    <CheckCircle2
+                                        className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                                        aria-hidden="true"
+                                    />
+                                    <div>
+                                        <p className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-100">
+                                            Learning Mode Active (Instant Answer + AI Tutor)
+                                        </p>
+                                        <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-200/85 mt-0.5 leading-snug">
+                                            Opens in MindFlow&apos;s interactive Learning interface with instant right/wrong feedback, 50:50 lifeline, detailed explanation, and inline AI doubt chat. Competitive leaderboards rank only timed Mock Mode attempts.
+                                        </p>
+                                    </div>
+                                </section>
+                            )}
+
                             {/* Quick Facts Grid */}
                             <section aria-labelledby="exam-overview-heading">
                                 <h2
                                     id="exam-overview-heading"
                                     className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white mb-3"
                                 >
-                                    Exam Overview
+                                    {isLearningFlow ? 'Practice Overview' : 'Exam Overview'}
                                 </h2>
-                                <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                                <dl className={`grid gap-3 ${isLearningFlow ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
                                     <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
                                         <Clock className="w-4 h-4 text-indigo-500 mb-1.5" aria-hidden="true" />
                                         <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                            {durationMinutes} mins
+                                            {isLearningFlow ? 'Untimed' : `${durationMinutes} mins`}
                                         </dd>
                                         <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Duration
+                                            {isLearningFlow ? 'Pace' : 'Duration'}
                                         </dt>
                                     </div>
 
@@ -1099,28 +1214,84 @@ export const TestDetailPage: React.FC = () => {
                                         </dt>
                                     </div>
 
-                                    <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
-                                        <Target className="w-4 h-4 text-purple-500 mb-1.5" aria-hidden="true" />
-                                        <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                            {passingMarks > 0 ? passingMarks : 'N/A'}
-                                        </dd>
-                                        <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Passing Marks
-                                        </dt>
-                                    </div>
+                                    {!isLearningFlow && (
+                                        <>
+                                            <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
+                                                <Target className="w-4 h-4 text-purple-500 mb-1.5" aria-hidden="true" />
+                                                <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
+                                                    {passingMarks > 0 ? passingMarks : 'N/A'}
+                                                </dd>
+                                                <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                                    Passing Marks
+                                                </dt>
+                                            </div>
 
-                                    <div className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
-                                        <AlertTriangle className="w-4 h-4 text-rose-500 mb-1.5" aria-hidden="true" />
-                                        <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                            {negativeMarks > 0 ? `-${negativeMarks}` : 'None'}
-                                        </dd>
-                                        <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Negative Marking
-                                        </dt>
-                                    </div>
+                                            <div className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
+                                                <AlertTriangle className="w-4 h-4 text-rose-500 mb-1.5" aria-hidden="true" />
+                                                <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
+                                                    {negativeMarks > 0 ? `-${negativeMarks}` : 'None'}
+                                                </dd>
+                                                <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                                    Negative Marking
+                                                </dt>
+                                            </div>
+                                        </>
+                                    )}
                                 </dl>
                             </section>
 
+                            {isLearningFlow ? (
+                                <section
+                                    aria-labelledby="select-learning-language-heading"
+                                    className="border-t border-slate-100 dark:border-slate-700/50 pt-5 space-y-3"
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <Languages className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+                                        <h2
+                                            id="select-learning-language-heading"
+                                            className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
+                                        >
+                                            Explanation &amp; Display Language
+                                        </h2>
+                                    </div>
+                                    <div
+                                        role="radiogroup"
+                                        aria-labelledby="select-learning-language-heading"
+                                        className="grid grid-cols-3 gap-2.5"
+                                    >
+                                        {TEST_LANGUAGE_OPTIONS.map((langOpt) => {
+                                            const activeLang = selectedTestLanguage || 'bilingual';
+                                            const isSelected = activeLang === langOpt.id;
+                                            return (
+                                                <button
+                                                    key={langOpt.id}
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked={isSelected}
+                                                    data-testid={`onboarding-lang-${langOpt.id}`}
+                                                    onClick={() => {
+                                                        triggerHaptic('light');
+                                                        setSelectedTestLanguage(langOpt.id);
+                                                    }}
+                                                    className={`min-h-[48px] px-3 py-2.5 rounded-xl border-2 text-center transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                        isSelected
+                                                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-900 dark:text-emerald-100 shadow-xs'
+                                                            : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
+                                                    }`}
+                                                >
+                                                    <span className="block text-xs sm:text-sm font-black">
+                                                        {langOpt.label}
+                                                    </span>
+                                                    <span className="block text-[10px] sm:text-[11px] font-semibold opacity-75">
+                                                        {langOpt.nativeHint}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </section>
+                            ) : (
+                            <>
                             {/* General Instructions + Language Preview Toggle */}
                             <section
                                 aria-labelledby="general-instructions-heading"
@@ -1202,6 +1373,8 @@ export const TestDetailPage: React.FC = () => {
                                     </ul>
                                 )}
                             </section>
+                            </>
+                            )}
 
                             {/* Real Attempt History */}
                             <section className="border-t border-slate-100 dark:border-slate-700/50 pt-5">
@@ -1499,98 +1672,6 @@ export const TestDetailPage: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Attempt Mode Selector / Instant Mode Banner */}
-                        {testAttemptPolicy === 'both' && (
-                            <section
-                                aria-labelledby="select-attempt-mode-heading"
-                                className="border-t border-slate-100 dark:border-slate-700/50 pt-5 space-y-3"
-                            >
-                                <div className="flex items-center gap-2">
-                                    <Target className="w-4 h-4 text-violet-500" aria-hidden="true" />
-                                    <h2
-                                        id="select-attempt-mode-heading"
-                                        className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white"
-                                    >
-                                        Choose Attempt Mode <span className="text-rose-500">*</span>
-                                    </h2>
-                                </div>
-                                <p className="text-xs text-slate-500 dark:text-slate-400">
-                                    Practice with instant per-question answers &amp; explanations, or take a competitive timed exam.
-                                </p>
-                                <div
-                                    role="radiogroup"
-                                    aria-labelledby="select-attempt-mode-heading"
-                                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
-                                >
-                                    <button
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={selectedAttemptMode === 'mock'}
-                                        data-testid="student-attempt-mode-mock"
-                                        onClick={() => {
-                                            triggerHaptic('light');
-                                            setSelectedAttemptMode('mock');
-                                        }}
-                                        className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                            selectedAttemptMode === 'mock'
-                                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 text-indigo-950 dark:text-indigo-100 shadow-xs'
-                                                : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
-                                        }`}
-                                    >
-                                        <span className="block text-sm font-black">
-                                            Mock Test Mode
-                                        </span>
-                                        <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
-                                            Standard timed CBT exam · Score, solutions &amp; leaderboard rank after submission
-                                        </span>
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={selectedAttemptMode === 'instant'}
-                                        data-testid="student-attempt-mode-instant"
-                                        onClick={() => {
-                                            triggerHaptic('light');
-                                            setSelectedAttemptMode('instant');
-                                        }}
-                                        className={`min-h-[68px] text-left p-3.5 rounded-2xl border-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                            selectedAttemptMode === 'instant'
-                                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 shadow-xs'
-                                                : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-400'
-                                        }`}
-                                    >
-                                        <span className="block text-sm font-black">
-                                            Instant Answer Mode
-                                        </span>
-                                        <span className="block text-[11px] sm:text-xs opacity-80 mt-0.5 leading-snug">
-                                            Lock option &amp; see right/wrong + explanation immediately (excluded from leaderboard)
-                                        </span>
-                                    </button>
-                                </div>
-                            </section>
-                        )}
-
-                        {testAttemptPolicy === 'instant_only' && (
-                            <section
-                                data-testid="student-instant-only-banner"
-                                className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 p-3.5 flex items-start gap-3"
-                            >
-                                <CheckCircle2
-                                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                                    aria-hidden="true"
-                                />
-                                <div>
-                                    <p className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-100">
-                                        Instant Answer Mode Active
-                                    </p>
-                                    <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-200/85 mt-0.5 leading-snug">
-                                        Selecting an option immediately checks the answer, locks your response, and reveals the detailed bilingual explanation below. Instant attempts do not affect competitive test leaderboards.
-                                    </p>
-                                </div>
-                            </section>
-                        )}
-
                         {/* Select Test Language */}
                         <section
                             aria-labelledby="select-test-language-heading"
@@ -1687,7 +1768,7 @@ export const TestDetailPage: React.FC = () => {
                 className="z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
             >
                 <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-                    {step === 1 ? (
+                    {step === 1 || isLearningFlow ? (
                         !testAccess.unlocked ? (
                             <button
                                 type="button"
@@ -1697,6 +1778,16 @@ export const TestDetailPage: React.FC = () => {
                             >
                                 <Lock className="w-5 h-5 shrink-0" aria-hidden="true" />
                                 <span>Unlock Series — ₹{testAccess.priceInr}</span>
+                            </button>
+                        ) : isLearningFlow ? (
+                            <button
+                                type="button"
+                                onClick={handleBeginExam}
+                                data-testid="test-detail-primary-cta"
+                                className="w-full min-h-[44px] min-w-[44px] px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md"
+                            >
+                                <PlayCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                                <span>Start Learning Mode</span>
                             </button>
                         ) : (
                             <button

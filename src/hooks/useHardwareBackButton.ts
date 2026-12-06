@@ -53,6 +53,12 @@ export function resolveHardwareBackNavigationState(
         };
     }
 
+    if (/^\/result\/[^/]+\/solution$/.test(normalized)) {
+        return {
+            initialTab: 'solutions',
+        };
+    }
+
     const inboxReturnCandidate = (locationState as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
     if (
         (normalized.startsWith('/messages/') || normalized.startsWith('/u/')) &&
@@ -111,6 +117,14 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
         normalized.startsWith('/flashcards/')
     ) {
         return '/english';
+    }
+
+    const customQuizSolutionMatch = normalized.match(/^\/result\/([^/]+)\/solution$/);
+    if (customQuizSolutionMatch) {
+        return (
+            resolveSafeReturnPath(locationState) ??
+            ROUTES.RESULT.view(customQuizSolutionMatch[1])
+        );
     }
 
     // Test Series & MCQs Hierarchy
@@ -290,7 +304,7 @@ export const useHardwareBackButton = () => {
                     return; // Step decrement and root minimization are managed locally by OnboardingFlow / AuthPage
                 }
 
-                if (currentPath.startsWith('/exam/')) {
+                if (currentPath.startsWith('/exam/') || currentPath.startsWith('/quiz/session/mock/')) {
                     const examBackEvent = new CustomEvent('mindflow:exam-back-request', { cancelable: true });
                     if (!window.dispatchEvent(examBackEvent)) {
                         return; // Active CBT runner intercepted hardware back to show exit confirmation dialog

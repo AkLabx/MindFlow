@@ -377,17 +377,17 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
             </QueryClientProvider>
         );
 
-        const nextBtn = await screen.findByTestId('onboarding-next-btn');
-        fireEvent.click(nextBtn);
-
         const mockChoice = await screen.findByTestId('student-attempt-mode-mock');
         const instantChoice = await screen.findByTestId('student-attempt-mode-instant');
         expect(mockChoice.getAttribute('aria-checked')).toBe('true');
+        expect(screen.getByTestId('onboarding-next-btn')).toBeTruthy();
         fireEvent.click(instantChoice);
         expect(instantChoice.getAttribute('aria-checked')).toBe('true');
 
+        // Choosing Learning Mode streamlines onboarding to 1 step (no Step 2 CBT declaration)
+        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        expect(screen.getByTestId('student-instant-only-banner')).toBeTruthy();
         fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
-        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
         fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
 
         const locationEl = await screen.findByTestId('location-display');
@@ -419,18 +419,18 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
             </QueryClientProvider>
         );
 
-        fireEvent.click(await screen.findByTestId('onboarding-next-btn'));
         expect(await screen.findByTestId('student-instant-only-banner')).toBeTruthy();
         expect(screen.queryByTestId('student-attempt-mode-mock')).toBeNull();
+        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        expect(screen.queryByTestId('onboarding-declaration-checkbox')).toBeNull();
         fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
-        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
         fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
 
         const instantLocationEl = await screen.findByTestId('location-display');
         expect(instantLocationEl.textContent).toContain('"attemptMode":"instant"');
     });
 
-    it('4. PreparedMockExamPage locks option on first click, reveals <QuizExplanation showAdminUpload={false} />, disables Clear, and preserves instant mode on reload', async () => {
+    it('4. PreparedMockExamPage mounts enhanced LearningSession in instant mode, locks option, reveals explanation + inline AI card, and preserves instant mode on reload', async () => {
         const upsertedAttempts: any[] = [];
         const testRow = {
             id: TEST_UUID,
@@ -522,24 +522,25 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
         );
 
         await screen.findByText(/Which Article guarantees equality before law/i);
-        expect(screen.getByTestId('cbt-instant-mode-badge')).toBeTruthy();
+        expect(screen.getByTestId('learning-session-shell')).toBeTruthy();
+        expect(screen.getByTestId('cbt-instant-mode-badge').textContent).toContain('Learning Mode');
 
-        const optWrong = screen.getByRole('radio', { name: /Article 19/i });
+        const optWrong = screen.getByRole('button', { name: /Article 19/i });
         fireEvent.click(optWrong);
 
-        // Immediately locked + explanation shown with zero admin upload buttons
+        // Immediately locked + explanation shown + inline AI follow-up chat with zero admin upload buttons
         const reveal = await screen.findByTestId('instant-answer-reveal-panel');
-        expect(reveal.textContent).toContain('Incorrect Answer');
         expect(reveal.textContent).toContain('Fundamental Right under Part III');
+        expect(reveal.textContent).toContain('Ask MindFlow AI');
         expect(screen.queryByRole('button', { name: /Upload Diagram/i })).toBeNull();
         expect(screen.queryByTestId('cbt-clear-response-btn')).toBeNull();
 
         // Attempting to change selection after checking is blocked
-        const optRight = screen.getByRole('radio', { name: /Article 14/i });
+        const optRight = screen.getByRole('button', { name: /Article 14/i });
         expect((optRight as HTMLButtonElement).disabled).toBe(true);
         fireEvent.click(optRight);
-        expect(optWrong.getAttribute('aria-checked')).toBe('true');
-        expect(optRight.getAttribute('aria-checked')).toBe('false');
+        expect(optWrong.getAttribute('aria-pressed')).toBe('true');
+        expect(optRight.getAttribute('aria-pressed')).toBe('false');
 
         expect(upsertedAttempts[0]?.attempt_mode).toBe('instant');
 
@@ -550,9 +551,6 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
                 initialEntries={[
                     {
                         pathname: `/exam/${TEST_UUID}`,
-                        state: {
-                            cbtSkin: 'mindflow_quiz',
-                        },
                     },
                 ]}
             >
@@ -563,6 +561,7 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
         );
 
         await screen.findByText(/Which Article guarantees equality before law/i);
+        expect(screen.getByTestId('learning-session-shell')).toBeTruthy();
         expect(screen.getByTestId('cbt-instant-mode-badge')).toBeTruthy();
         expect(screen.getByTestId('instant-answer-reveal-panel')).toBeTruthy();
     });

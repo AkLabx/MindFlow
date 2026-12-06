@@ -1,334 +1,405 @@
-import { useQuizSessionStore } from '../stores/useQuizSessionStore';
-
-import React, { useState, useEffect, useRef, useContext } from 'react';
-import { Clock, Menu, Flag, CheckCircle, ChevronLeft, ChevronRight, AlertTriangle, ZoomIn, ZoomOut, Maximize2, Minimize2, Eraser, Pause } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Question } from '../types';
-import { QuizQuestionDisplay } from '../components/QuizQuestionDisplay';
-import { QuizNavigationPanel } from '../components/QuizNavigationPanel';
-import { Button } from '../../../components/Button/Button';
-import { ActiveQuizLayout } from '../layouts/ActiveQuizLayout';
-import { useSettingsStore } from '../../../stores/useSettingsStore';
-import { cn } from '../../../utils/cn';
 import { APP_CONFIG } from '../../../constants/config';
 import { useMockSessionTimer } from '../hooks/useMockSessionTimer';
-import { useAntiCheat } from '../hooks/useAntiCheat';
-import { quizEngine } from '../engine';
-import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { useAuth } from '@/features/auth';
+import { useSettingsStore } from '../../../stores/useSettingsStore';
+import { triggerHaptic } from '@/lib/haptics';
+import { SynapticLoader } from '../../../components/ui/SynapticLoader';
+import { BpscDefaultExamShell } from '@/features/mock-tests/components/cbt/BpscDefaultExamShell';
+import {
+    buildCbtSections,
+    type LanguageViewMode,
+    type PaletteFilterMode,
+} from '@/features/mock-tests/components/cbt/types';
+import {
+    resolveQuestionPaletteStatus,
+    type PreparedMockActiveAttemptState,
+} from '@/features/mock-tests/api/mockTestsApi';
 
 interface MockSessionProps {
     questions: Question[];
+    quizName?: string;
     initialTime?: number;
     onPause?: (timeLeft: number) => void;
-    onComplete: (results: { answers: Record<string, string>, timeTaken: Record<string, number>, score: number, bookmarks: string[] }) => void;
+    onComplete: (results: {
+        answers: Record<string, string>;
+        timeTaken: Record<string, number>;
+        score: number;
+        bookmarks: string[];
+    }) => void;
 }
 
-export const MockSession: React.FC<MockSessionProps> = ({ questions, initialTime, onPause, onComplete }) => {
-    // Local State
+const formatMockCountdown = (totalSeconds: number): string => {
+    const safe = Math.max(0, Math.floor(totalSeconds));
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    if (hrs > 0) return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+    return `${pad(mins)}:${pad(secs)}`;
+};
+
+export const MockSession: React.FC<MockSessionProps> = ({
+    questions,
+    quizName,
+    initialTime,
+    onPause,
+    onComplete,
+}) => {
+    const { user, profile } = useAuth();
+    const isHapticEnabled = useSettingsStore((state) => state.isHapticEnabled);
+
     const [currentIndex, setCurrentIndex] = useState(0);
     const [answers, setAnswers] = useState<Record<string, string>>({});
     const [markedForReview, setMarkedForReview] = useState<string[]>([]);
-    const [isNavOpen, setIsNavOpen] = useState(false);
-    const reorderActiveQuestions = useQuizSessionStore(s => s.reorderActiveQuestions);
-    const [showConfirmModal, setShowConfirmModal] = useState(false);
-    const [zoomLevel, setZoomLevel] = useState(1);
-    const [isFullScreen, setIsFullScreen] = useState(false);
-
-    // Track time per question for analytics (approximate)
+    const [visitedQuestionIds, setVisitedQuestionIds] = useState<string[]>(() =>
+        questions[0]?.id ? [questions[0].id] : []
+    );
     const [timeSpentPerQuestion, setTimeSpentPerQuestion] = useState<Record<string, number>>({});
 
-    // Dedicated Mock Timer (Global)
-    // If initialTime is provided (resumed session), use it. Otherwise calculate default.
-    const totalExamTime = (initialTime !== undefined && initialTime > 0)
-        ? initialTime
-        : questions.length * APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION;
+    const [languageMode, setLanguageMode] = useState<LanguageViewMode>('bilingual');
+    const [paletteFilter, setPaletteFilter] = useState<PaletteFilterMode>('all');
+    const [zoomScale, setZoomScale] = useState<number>(1);
+    const [isPaletteDrawerOpen, setIsPaletteDrawerOpen] = useState(false);
+    const [isExitDialogOpen, setIsExitDialogOpen] = useState(false);
+    const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isOfflineMode, setIsOfflineMode] = useState(
+        typeof navigator !== 'undefined' && navigator.onLine === false
+    );
 
-        const { timeLeft, formatTime, getAndResetCurrentQuestionTime, getCurrentQuestionTimeRef } = useMockSessionTimer({
+    const answersRef = useRef(answers);
+    answersRef.current = answers;
+    const timeSpentRef = useRef(timeSpentPerQuestion);
+    timeSpentRef.current = timeSpentPerQuestion;
+    const currentIndexRef = useRef(currentIndex);
+    currentIndexRef.current = currentIndex;
+    const isSubmittingRef = useRef(false);
+
+    useEffect(() => {
+        const handleOnline = () => setIsOfflineMode(false);
+        const handleOffline = () => setIsOfflineMode(true);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        return () => {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+        };
+    }, []);
+
+    useEffect(() => {
+        const activeQ = questions[currentIndex];
+        if (!activeQ?.id) return;
+        setVisitedQuestionIds((prev) =>
+            prev.includes(activeQ.id) ? prev : [...prev, activeQ.id]
+        );
+    }, [currentIndex, questions]);
+
+    useEffect(() => {
+        const handleExamBackRequest = (e: Event) => {
+            e.preventDefault();
+            setIsExitDialogOpen(true);
+        };
+        window.addEventListener('mindflow:exam-back-request', handleExamBackRequest);
+        return () => {
+            window.removeEventListener('mindflow:exam-back-request', handleExamBackRequest);
+        };
+    }, []);
+
+    const totalExamTime =
+        initialTime !== undefined && initialTime > 0
+            ? initialTime
+            : Math.max(1, questions.length) * APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION;
+
+    const finishSessionRef = useRef<() => void>(() => {});
+
+    const { timeLeft, getAndResetCurrentQuestionTime } = useMockSessionTimer({
         totalTime: totalExamTime,
-        onTimeUp: () => finishSession()
+        onTimeUp: () => finishSessionRef.current(),
     });
 
+    const flushCurrentQuestionTime = useCallback((): Record<string, number> => {
+        const q = questions[currentIndexRef.current];
+        if (!q?.id) return timeSpentRef.current;
+        const deltaMs = Math.max(0, getAndResetCurrentQuestionTime());
+        const nextMap: Record<string, number> = {
+            ...timeSpentRef.current,
+            [q.id]: (timeSpentRef.current[q.id] || 0) + deltaMs,
+        };
+        timeSpentRef.current = nextMap;
+        setTimeSpentPerQuestion(nextMap);
+        return nextMap;
+    }, [getAndResetCurrentQuestionTime, questions]);
 
+    const finishSession = useCallback(() => {
+        if (isSubmittingRef.current || questions.length === 0) return;
+        isSubmittingRef.current = true;
+        setIsSubmitting(true);
+        setIsSubmitDialogOpen(false);
+        setIsExitDialogOpen(false);
+        setIsPaletteDrawerOpen(false);
 
-    // ENTERPRISE: Web Worker Timer (Replaces standard hook)
-
-
-    // ENTERPRISE: Offline Auto-Save (IndexedDB Resilience)
-
-    // ENTERPRISE: Anti-Cheating System (Visibility change detection)
-    useAntiCheat({
-        isEnabled: true,
-        maxViolations: 3,
-        onViolation: (count) => {
-            alert(`⚠️ Warning! Tab switching or minimizing is not allowed during Mock Test. Violation ${count}/3`);
-        },
-        onMaxViolationsReached: () => {
-            alert('❌ Maximum violations reached. The test is being auto-submitted.');
-            finishSession();
-        }
-    });
-
-        const finishSession = () => {
-        saveCurrentQuestionTime(); // Save last question time
-
-        // Calculate score
+        const finalTimeMap = flushCurrentQuestionTime();
+        const latestAnswers = answersRef.current;
         let score = 0;
-        questions.forEach(q => {
-            if (answers[q.id] === q.correct) score++;
-        });
+        for (const q of questions) {
+            if (latestAnswers[q.id] && latestAnswers[q.id] === q.correct) {
+                score += 1;
+            }
+        }
 
-        if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => { });
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
         }
 
         onComplete({
-            answers,
-            timeTaken: timeSpentPerQuestion,
+            answers: latestAnswers,
+            timeTaken: finalTimeMap,
             score,
-            bookmarks: []
+            bookmarks: [],
         });
-    };
+    }, [flushCurrentQuestionTime, onComplete, questions]);
 
+    finishSessionRef.current = finishSession;
 
-
-    // Record time when switching questions
-    const saveCurrentQuestionTime = () => {
-        const qId = questions[currentIndex].id;
-        const timeSpent = getAndResetCurrentQuestionTime();
-        setTimeSpentPerQuestion(prev => ({
-            ...prev,
-            [qId]: (prev[qId] || 0) + timeSpent
-        }));
-    };
-
-    const handlePause = () => {
+    const handleConfirmPauseAndExit = useCallback(() => {
+        if (isHapticEnabled) triggerHaptic('light');
+        flushCurrentQuestionTime();
+        setIsExitDialogOpen(false);
         if (onPause) {
-            saveCurrentQuestionTime();
             onPause(timeLeft);
         }
-    };
+    }, [flushCurrentQuestionTime, isHapticEnabled, onPause, timeLeft]);
 
-    const handleAnswer = (option: string) => {
-        if (isHapticEnabled && window.navigator && window.navigator.vibrate) window.navigator.vibrate(50);
-        setAnswers(prev => ({ ...prev, [questions[currentIndex].id]: option }));
-    };
+    const handleSelectOption = useCallback(
+        (option: string) => {
+            const q = questions[currentIndexRef.current];
+            if (!q?.id) return;
+            if (isHapticEnabled) triggerHaptic('light');
+            setAnswers((prev) => ({ ...prev, [q.id]: option }));
+        },
+        [isHapticEnabled, questions]
+    );
 
-    const handleClearResponse = () => {
-        setAnswers(prev => {
+    const handleClearResponse = useCallback(() => {
+        const q = questions[currentIndexRef.current];
+        if (!q?.id) return;
+        if (isHapticEnabled) triggerHaptic('light');
+        setAnswers((prev) => {
             const next = { ...prev };
-            delete next[questions[currentIndex].id];
+            delete next[q.id];
             return next;
         });
-    };
+    }, [isHapticEnabled, questions]);
 
-    const handleNext = () => {
-        saveCurrentQuestionTime();
-        if (currentIndex < questions.length - 1) {
-            setCurrentIndex(prev => prev + 1);
+    const handleToggleMarkForReview = useCallback(() => {
+        const q = questions[currentIndexRef.current];
+        if (!q?.id) return;
+        if (isHapticEnabled) triggerHaptic('light');
+        setMarkedForReview((prev) =>
+            prev.includes(q.id) ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+        );
+    }, [isHapticEnabled, questions]);
+
+    const handleJumpToIndex = useCallback(
+        (targetIndex: number) => {
+            if (targetIndex < 0 || targetIndex >= questions.length) return;
+            if (isHapticEnabled) triggerHaptic('light');
+            flushCurrentQuestionTime();
+            setIsPaletteDrawerOpen(false);
+            setCurrentIndex(targetIndex);
+        },
+        [flushCurrentQuestionTime, isHapticEnabled, questions.length]
+    );
+
+    const handlePrevious = useCallback(() => {
+        const idx = currentIndexRef.current;
+        if (idx > 0) {
+            handleJumpToIndex(idx - 1);
         }
-    };
+    }, [handleJumpToIndex]);
 
-    const handlePrev = () => {
-        saveCurrentQuestionTime();
-        if (currentIndex > 0) {
-            setCurrentIndex(prev => prev - 1);
-        }
-    };
-
-    const handleJump = (index: number) => {
-        saveCurrentQuestionTime();
-        setCurrentIndex(index);
-        setIsNavOpen(false);
-    };
-
-    const toggleReview = () => {
-        const qId = questions[currentIndex].id;
-        setMarkedForReview(prev => {
-            if (prev.includes(qId)) return prev.filter(id => id !== qId);
-            return [...prev, qId];
-        });
-    };
-
-    const toggleFullScreen = () => {
-        if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen().catch(err => {
-                console.error(`Error attempting to enable full-screen mode: ${err.message}`);
-            });
-            setIsFullScreen(true);
+    const handleSaveAndNext = useCallback(() => {
+        const idx = currentIndexRef.current;
+        if (idx < questions.length - 1) {
+            handleJumpToIndex(idx + 1);
         } else {
-            if (document.exitFullscreen) {
-                document.exitFullscreen();
-                setIsFullScreen(false);
+            setIsSubmitDialogOpen(true);
+        }
+    }, [handleJumpToIndex, questions.length]);
+
+    const handleCycleLanguage = useCallback(() => {
+        if (isHapticEnabled) triggerHaptic('light');
+        setLanguageMode((prev) =>
+            prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual'
+        );
+    }, [isHapticEnabled]);
+
+    const syntheticTest = useMemo(
+        () => ({
+            id: 'custom-mock',
+            name: quizName || 'Custom Mock Test',
+            total_marks: questions.length,
+            negative_marks: 0,
+            passing_marks: 0,
+        }),
+        [questions.length, quizName]
+    );
+
+    const timeSpentSecondsMap = useMemo(() => {
+        const out: Record<string, number> = {};
+        for (const [qId, ms] of Object.entries(timeSpentPerQuestion)) {
+            if (Number.isFinite(ms) && ms > 0) {
+                out[qId] = Math.round(ms / 1000);
             }
         }
-    };
+        return out;
+    }, [timeSpentPerQuestion]);
 
-    const isHapticEnabled = useSettingsStore(state => state.isHapticEnabled);
+    const attemptState: PreparedMockActiveAttemptState = useMemo(
+        () => ({
+            attemptId: 'custom-mock-active',
+            testId: 'custom-mock',
+            userId: user?.id ?? 'custom-user',
+            status: 'in_progress',
+            attemptMode: 'mock',
+            answers,
+            markedForReview,
+            visitedQuestionIds,
+            currentIndex,
+            totalDurationSeconds: totalExamTime,
+            remainingSeconds: timeLeft,
+            elapsedSeconds: Math.max(0, totalExamTime - timeLeft),
+            timeSpentByQuestion: timeSpentSecondsMap,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            remotePersisted: false,
+        }),
+        [
+            answers,
+            currentIndex,
+            markedForReview,
+            timeLeft,
+            timeSpentSecondsMap,
+            totalExamTime,
+            user?.id,
+            visitedQuestionIds,
+        ]
+    );
 
-    const attemptedCount = Object.keys(answers).length;
+    const paletteCounts = useMemo(() => {
+        const counts = {
+            answered: 0,
+            notAnswered: 0,
+            markedForReview: 0,
+            answeredAndMarked: 0,
+            notVisited: 0,
+        };
+        for (const q of questions) {
+            const st = resolveQuestionPaletteStatus(q.id, attemptState);
+            if (st === 'answered') counts.answered += 1;
+            else if (st === 'not_answered') counts.notAnswered += 1;
+            else if (st === 'marked_for_review') counts.markedForReview += 1;
+            else if (st === 'answered_and_marked') counts.answeredAndMarked += 1;
+            else counts.notVisited += 1;
+        }
+        return counts;
+    }, [attemptState, questions]);
+
+    const filteredPaletteItems = useMemo(
+        () =>
+            questions
+                .map((q, index) => ({
+                    question: q,
+                    index,
+                    status: resolveQuestionPaletteStatus(q.id, attemptState),
+                }))
+                .filter((item) => {
+                    if (paletteFilter === 'unanswered') {
+                        return item.status === 'not_answered' || item.status === 'not_visited';
+                    }
+                    if (paletteFilter === 'marked') {
+                        return (
+                            item.status === 'marked_for_review' ||
+                            item.status === 'answered_and_marked'
+                        );
+                    }
+                    return true;
+                }),
+        [attemptState, paletteFilter, questions]
+    );
+
+    const sections = useMemo(
+        () => buildCbtSections(questions, attemptState, resolveQuestionPaletteStatus),
+        [attemptState, questions]
+    );
+
     const activeQuestion = questions[currentIndex];
-    const isAnswered = !!answers[activeQuestion.id];
-
-    // --- RENDER ---
-
-    const header = (
-        <div className="flex items-center justify-between p-3 sm:p-4 bg-slate-900 text-white shadow-md">
-            <div className="font-bold text-lg tracking-tight hidden xs:block">Mock Test</div>
-
-            <div className={cn(
-                "flex items-center gap-2 px-3 py-1.5 rounded-lg font-mono font-bold text-lg border border-slate-700 bg-slate-800",
-                timeLeft < 60 ? "text-red-400 border-red-900 animate-pulse" : "text-emerald-400"
-            )}>
-                <Clock className="w-5 h-5" />
-                {formatTime(timeLeft)}
+    if (!activeQuestion) {
+        return (
+            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
+                <SynapticLoader size="lg" />
             </div>
+        );
+    }
 
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar flex-nowrap shrink-0">
-                {/* Pause Button */}
-                <button
-                    onClick={handlePause}
-                    className="p-2 hover:bg-slate-800 text-slate-400 rounded-lg transition-colors shrink-0"
-                    title="Pause Test"
-                 aria-label="Pause">
-                    <Pause className="w-5 h-5" />
-                </button>
-
-                {/* Zoom Controls (Dark Theme) */}
-                <div className="flex items-center border border-slate-700 rounded-lg overflow-hidden bg-slate-800 mr-2 shrink-0">
-                    <button onClick={() => setZoomLevel(z => Math.max(0.8, z - 0.1))} className="p-1.5 hover:bg-slate-700 text-slate-400 active:bg-slate-600"><ZoomOut className="w-4 h-4" /></button>
-                    <div className="w-px h-4 bg-slate-700"></div>
-                    <button onClick={() => setZoomLevel(z => Math.min(1.6, z + 0.1))} className="p-1.5 hover:bg-slate-700 text-slate-400 active:bg-slate-600"><ZoomIn className="w-4 h-4" /></button>
-                </div>
-
-                <button onClick={toggleFullScreen} className="p-2 hover:bg-slate-800 text-slate-400 rounded-lg transition-colors shrink-0" aria-label="Toggle fullscreen">
-                    {isFullScreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
-                </button>
-
-                <button
-                    onClick={() => setIsNavOpen(true)}
-                    className="p-2 hover:bg-slate-800 rounded-lg transition-colors text-white shrink-0"
-                >
-                    <Menu className="w-6 h-6" />
-                </button>
-            </div>
-        </div>
+    const selectedAnswer = answers[activeQuestion.id];
+    const isCurrentMarked = markedForReview.includes(activeQuestion.id);
+    const activePaletteStatus = resolveQuestionPaletteStatus(activeQuestion.id, attemptState);
+    const hasHindiContent = Boolean(
+        activeQuestion.question_hi ||
+            (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean))
     );
-
-    const footer = (
-        <div className="p-4 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center gap-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
-            <div className="flex gap-2 items-center">
-                <Button variant="outline" onClick={handlePrev} disabled={currentIndex === 0} className="px-3">
-                    <ChevronLeft className="w-5 h-5" />
-                </Button>
-                <button
-                    onClick={toggleReview}
-                    className={cn(
-                        "p-2.5 rounded-lg border flex items-center justify-center transition-colors",
-                        markedForReview.includes(questions[currentIndex].id)
-                            ? "bg-purple-100 border-purple-300 text-purple-700"
-                            : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:bg-gray-900"
-                    )}
-                    title="Mark for Review"
-                 aria-label="Toggle review panel">
-                    <Flag className="w-5 h-5 fill-current" />
-                </button>
-
-                {isAnswered && (
-                    <button
-                        onClick={handleClearResponse}
-                        className="px-3 py-2 rounded-lg border border-transparent text-red-600 hover:bg-red-50 text-sm font-bold transition-colors flex items-center gap-1"
-                        title="Clear Response"
-                    >
-                        <Eraser className="w-4 h-4" /> Clear
-                    </button>
-                )}
-            </div>
-
-            <div className="flex gap-2">
-                <Button
-                    onClick={() => {
-                        if (currentIndex === questions.length - 1) {
-                            setShowConfirmModal(true);
-                        } else {
-                            handleNext();
-                        }
-                    }}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 shadow-lg shadow-indigo-200"
-                >
-                    {currentIndex === questions.length - 1 ? "Submit Test" : "Save & Next"}
-                    {currentIndex !== questions.length - 1 && <ChevronRight className="w-4 h-4 ml-2" />}
-                </Button>
-            </div>
-        </div>
+    const studentName = String(
+        profile?.full_name ||
+            user?.user_metadata?.full_name ||
+            user?.email?.split('@')[0] ||
+            'Student'
     );
+    const studentId = profile?.student_id ?? null;
 
     return (
-        <>
-            <ActiveQuizLayout
-                header={header}
-                footer={footer}
-                overlays={
-                    <>
-                        <QuizNavigationPanel
-                            isOpen={isNavOpen}
-                            onClose={() => setIsNavOpen(false)}
-                            questions={questions}
-                            userAnswers={answers}
-                            currentQuestionIndex={currentIndex}
-                            onJumpToQuestion={handleJump}
-                            markedForReview={markedForReview}
-                            bookmarks={[]}
-                            onSubmitAndReview={() => setShowConfirmModal(true)}
-                            mode="mock"
-                            onReorderQuestions={reorderActiveQuestions}
-                        />
-                        <NativeDialog
-                            isOpen={showConfirmModal}
-                            onClose={() => setShowConfirmModal(false)}
-                            role="alertdialog"
-                            ariaLabelledBy="mock-submit-title"
-                            className="max-w-sm"
-                            panelClassName="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full p-6 text-center"
-                        >
-                            <div className={cn(
-                                "w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4",
-                                questions.length - attemptedCount > 0 ? "bg-amber-100 text-amber-600" : "bg-green-100 text-green-600"
-                            )}>
-                                {questions.length - attemptedCount > 0 ? <AlertTriangle className="w-8 h-8" /> : <CheckCircle className="w-8 h-8" />}
-                            </div>
-
-                            <h2 id="mock-submit-title" className="text-xl font-bold text-gray-900 dark:text-white mb-2">Submit Test?</h2>
-
-                            <div className="text-gray-600 dark:text-gray-300 mb-6 space-y-1">
-                                <p>You have attempted <span className="font-bold text-indigo-600">{attemptedCount}</span> out of <span className="font-bold">{questions.length}</span> questions.</p>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <Button variant="outline" className="min-h-[44px]" onClick={() => setShowConfirmModal(false)}>Keep Playing</Button>
-                                <Button className="min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white" onClick={finishSession}>Submit</Button>
-                            </div>
-                        </NativeDialog>
-                    </>
-                }
-            >
-                <div className="pb-8 pt-2">
-                    <div className="flex justify-between items-center mb-4">
-                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Question {currentIndex + 1} of {questions.length}</span>
-                        {markedForReview.includes(activeQuestion.id) && (
-                            <span className="flex items-center gap-1 text-xs font-bold text-purple-600 bg-purple-50 px-2 py-1 rounded-full">
-                                <Flag className="w-3 h-3 fill-current" /> Review Later
-                            </span>
-                        )}
-                    </div>
-
-                    <QuizQuestionDisplay
-                        question={activeQuestion}
-                        selectedAnswer={answers[activeQuestion.id]}
-                        onAnswerSelect={handleAnswer}
-                        zoomLevel={zoomLevel}
-                        isMockMode={true}
-                    />
-                </div>
-            </ActiveQuizLayout>
-        </>
+        <BpscDefaultExamShell
+            test={syntheticTest}
+            questions={questions}
+            attemptState={attemptState}
+            currentIndex={currentIndex}
+            activeQuestion={activeQuestion}
+            selectedAnswer={selectedAnswer}
+            isCurrentMarked={isCurrentMarked}
+            isInstantAnswerMode={false}
+            activePaletteStatus={activePaletteStatus}
+            paletteCounts={paletteCounts}
+            filteredPaletteItems={filteredPaletteItems}
+            paletteFilter={paletteFilter}
+            setPaletteFilter={setPaletteFilter}
+            sections={sections}
+            languageMode={languageMode}
+            onCycleLanguage={handleCycleLanguage}
+            setLanguageMode={setLanguageMode}
+            hasHindiContent={hasHindiContent}
+            zoomScale={zoomScale}
+            setZoomScale={setZoomScale}
+            studentName={studentName}
+            studentId={studentId}
+            isOfflineMode={isOfflineMode}
+            isSubmitting={isSubmitting}
+            isPaletteDrawerOpen={isPaletteDrawerOpen}
+            setIsPaletteDrawerOpen={setIsPaletteDrawerOpen}
+            isExitDialogOpen={isExitDialogOpen}
+            setIsExitDialogOpen={setIsExitDialogOpen}
+            isSubmitDialogOpen={isSubmitDialogOpen}
+            setIsSubmitDialogOpen={setIsSubmitDialogOpen}
+            formatCountdown={formatMockCountdown}
+            onSelectOption={handleSelectOption}
+            onToggleMarkForReview={handleToggleMarkForReview}
+            onClearResponse={handleClearResponse}
+            onSaveAndNext={handleSaveAndNext}
+            onPrevious={handlePrevious}
+            onJumpToIndex={handleJumpToIndex}
+            onConfirmPauseAndExit={handleConfirmPauseAndExit}
+            onConfirmSubmit={() => finishSession()}
+        />
     );
 };

@@ -125,7 +125,8 @@ export const QuizOption: React.FC<QuizOptionProps> = ({
         <button
             type="button"
             onClick={!isHidden ? onClick : undefined}
-            disabled={isHidden}
+            disabled={isHidden || (!isMockMode && isAnswered)}
+            aria-pressed={isSelected}
             className={cn(
                 "w-full min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3.5 sm:gap-4 group",
                 containerClass,

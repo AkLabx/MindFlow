@@ -141,14 +141,6 @@ export const resolveDefaultExamCbtSkin = (test: any): Exclude<CbtInterfaceSkin, 
 };
 
 export const getAvailableCbtSkinOptions = (test: any): CbtSkinOptionItem[] => {
-    const mindFlowNativeOption: CbtSkinOptionItem = {
-        id: 'mindflow_quiz',
-        title: 'MindFlow Quiz (App Native)',
-        shortTitle: 'MindFlow Quiz',
-        desc: 'Clean MindFlow native custom-quiz interface with smooth progress bar, spacious option cards & distraction-free dark/light comfort',
-        badge: 'App Native',
-    };
-
     if (isSscCglContext(test)) {
         return [
             {
@@ -163,7 +155,6 @@ export const getAvailableCbtSkinOptions = (test: any): CbtSkinOptionItem[] => {
                 shortTitle: 'Old Pattern (TCS iON)',
                 desc: 'Classic navy header, collapsible right 5-symbol palette & top section tabs',
             },
-            mindFlowNativeOption,
         ];
     }
 
@@ -175,7 +166,6 @@ export const getAvailableCbtSkinOptions = (test: any): CbtSkinOptionItem[] => {
             desc: 'Official exam-style bilingual CBT workspace with right-side 5-symbol Question Palette & crash-safe sync',
             badge: 'Default',
         },
-        mindFlowNativeOption,
     ];
 };
 
@@ -183,9 +173,6 @@ export const resolveExamCbtSkin = (params: {
     test: any;
     requestedSkin?: unknown;
 }): CbtInterfaceSkin => {
-    if (params.requestedSkin === 'mindflow_quiz') {
-        return 'mindflow_quiz';
-    }
     if (!isSscCglContext(params.test)) {
         return 'bpsc_default';
     }

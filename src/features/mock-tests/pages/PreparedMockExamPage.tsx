@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BookOpen, Lock } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Lock, PauseCircle, Send } from 'lucide-react';
 import { DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { useBookmarkStore } from '@/features/quiz/stores/useBookmarkStore';
+import { LearningSession } from '@/features/quiz/learning/LearningSession';
+import { NativeDialog } from '@/components/ui/NativeDialog';
+import { syncService } from '@/lib/syncService';
 import type { Question } from '@/types/models';
 import { useNotification } from '@/hooks/useNotification';
 import { triggerHaptic } from '@/lib/haptics';
@@ -39,7 +43,6 @@ import { EmptyState } from '../components/EmptyState';
 import { HeroSkeleton } from '../components/Skeletons';
 import { BpscDefaultExamShell } from '../components/cbt/BpscDefaultExamShell';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
-import { MindFlowQuizExamShell } from '../components/cbt/MindFlowQuizExamShell';
 import { TcsIonExamShell } from '../components/cbt/TcsIonExamShell';
 import {
     buildCbtSections,
@@ -174,6 +177,11 @@ export const PreparedMockExamPage: React.FC = () => {
     const [isExitDialogOpen, setIsExitDialogOpen] = useState<boolean>(false);
     const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState<boolean>(false);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+    const [hiddenOptions, setHiddenOptions] = useState<Record<string, string[]>>({});
+    const [learningRemainingTimes, setLearningRemainingTimes] = useState<Record<string, number>>({});
+    const [timedOutQuestionIds, setTimedOutQuestionIds] = useState<Record<string, boolean>>({});
+    const bookmarks = useBookmarkStore((s) => s.bookmarks);
+    const toggleBookmark = useBookmarkStore((s) => s.toggleBookmark);
 
     const isMountedRef = useRef<boolean>(true);
     const hydrationSeqRef = useRef<number>(0);
@@ -590,11 +598,13 @@ export const PreparedMockExamPage: React.FC = () => {
             if (deltaSecs <= 0) return;
 
             lastTickAtMsRef.current += deltaSecs * 1000;
-            const nextRemaining = Math.max(0, current.remainingSeconds - deltaSecs);
-            const nextElapsed = Math.min(
-                current.totalDurationSeconds,
-                current.elapsedSeconds + deltaSecs
-            );
+            const isInstantAttempt = current.attemptMode === 'instant';
+            const nextRemaining = isInstantAttempt
+                ? current.remainingSeconds
+                : Math.max(0, current.remainingSeconds - deltaSecs);
+            const nextElapsed = isInstantAttempt
+                ? current.elapsedSeconds + deltaSecs
+                : Math.min(current.totalDurationSeconds, current.elapsedSeconds + deltaSecs);
 
             const updated: PreparedMockActiveAttemptState = {
                 ...current,
@@ -608,7 +618,7 @@ export const PreparedMockExamPage: React.FC = () => {
             secondsSinceLocalSaveRef.current += deltaSecs;
             secondsSinceRemoteSyncRef.current += deltaSecs;
 
-            if (nextRemaining <= 0) {
+            if (!isInstantAttempt && nextRemaining <= 0) {
                 handleConfirmSubmitRef.current(true);
                 return;
             }
@@ -698,9 +708,9 @@ export const PreparedMockExamPage: React.FC = () => {
         []
     );
 
-    const handleSelectOption = (option: string) => {
+    const handleSelectOption = useCallback((option: string) => {
         const current = attemptStateRef.current;
-        const activeQ = current ? questions[current.currentIndex] : undefined;
+        const activeQ = current ? questionsRef.current[current.currentIndex] : undefined;
         if (!current || !activeQ) return;
         if (current.attemptMode === 'instant' && current.answers[activeQ.id]) {
             return;
@@ -725,7 +735,7 @@ export const PreparedMockExamPage: React.FC = () => {
             },
             { syncRemote: true }
         );
-    };
+    }, [commitAttemptMutation]);
 
     const handleClearResponse = () => {
         const current = attemptStateRef.current;
@@ -876,6 +886,58 @@ export const PreparedMockExamPage: React.FC = () => {
         if (!attemptState || questions.length === 0) return [];
         return buildCbtSections(questions, attemptState, resolveQuestionPaletteStatus);
     }, [questions, attemptState]);
+
+    const learningDisplayAnswers = useMemo(() => {
+        if (!attemptState) return {};
+        const merged: Record<string, string> = { ...attemptState.answers };
+        for (const [qId, timedOut] of Object.entries(timedOutQuestionIds)) {
+            if (timedOut && !merged[qId]) {
+                merged[qId] = 'TIME_UP';
+            }
+        }
+        return merged;
+    }, [attemptState, timedOutQuestionIds]);
+
+    const learningTimeTakenMs = useMemo(() => {
+        const result: Record<string, number> = {};
+        if (!attemptState?.timeSpentByQuestion) return result;
+        for (const [qId, secs] of Object.entries(attemptState.timeSpentByQuestion)) {
+            if (Number.isFinite(secs) && secs > 0) {
+                result[qId] = secs * 1000;
+            }
+        }
+        return result;
+    }, [attemptState?.timeSpentByQuestion]);
+
+    const handleLearningToggleBookmark = useCallback(
+        (questionId: string) => {
+            const qObj = questions.find((q) => q.id === questionId);
+            if (!qObj) return;
+            const wasSaved =
+                bookmarks.includes(qObj.id) || (qObj.v1_id ? bookmarks.includes(qObj.v1_id) : false);
+            toggleBookmark(qObj);
+            if (
+                wasSaved &&
+                userId &&
+                (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+                typeof syncService?.removeBookmark === 'function'
+            ) {
+                syncService.removeBookmark(userId, qObj.id, qObj.v1_id).catch(() => {});
+            }
+        },
+        [bookmarks, questions, toggleBookmark, userId]
+    );
+
+    const handleLearningAnswer = useCallback(
+        (questionId: string, option: string) => {
+            if (option === 'TIME_UP') {
+                setTimedOutQuestionIds((prev) => ({ ...prev, [questionId]: true }));
+                return;
+            }
+            handleSelectOption(option);
+        },
+        [handleSelectOption]
+    );
 
     if (loading) {
         return (
@@ -1079,8 +1141,171 @@ export const PreparedMockExamPage: React.FC = () => {
         onConfirmSubmit: handleConfirmSubmit,
     };
 
-    if (cbtSkin === 'mindflow_quiz') {
-        return <MindFlowQuizExamShell {...skinProps} />;
+    if (isInstantAnswerMode) {
+        const learningLang =
+            languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
+        const answeredCount = Object.keys(attemptState.answers).length;
+        const unansweredCount = Math.max(0, questions.length - answeredCount);
+
+        return (
+            <>
+                <LearningSession
+                    questions={questions}
+                    filters={{} as any}
+                    remainingTimes={learningRemainingTimes}
+                    isPaused={false}
+                    quizName={test.name}
+                    currentIndex={currentIndex}
+                    answers={learningDisplayAnswers}
+                    bookmarks={bookmarks}
+                    timeTaken={learningTimeTakenMs}
+                    hiddenOptions={hiddenOptions}
+                    onAnswer={handleLearningAnswer}
+                    onNext={() => {
+                        if (currentIndex < questions.length - 1) {
+                            handleJumpToIndex(currentIndex + 1);
+                        }
+                    }}
+                    onPrev={handlePrevious}
+                    onJump={handleJumpToIndex}
+                    onToggleBookmark={handleLearningToggleBookmark}
+                    onFiftyFifty={(qId, opts) =>
+                        setHiddenOptions((prev) => ({ ...prev, [qId]: opts }))
+                    }
+                    onComplete={() => setIsSubmitDialogOpen(true)}
+                    onGoHome={() => setIsExitDialogOpen(true)}
+                    onPause={() => setIsExitDialogOpen(true)}
+                    onResume={() => setIsExitDialogOpen(false)}
+                    onSaveTimer={(qId, secs) =>
+                        setLearningRemainingTimes((prev) => ({ ...prev, [qId]: secs }))
+                    }
+                    modeBadgeLabel="Learning Mode"
+                    pauseBehavior="custom_callback"
+                    finishButtonLabel="Finish & View Result"
+                    initialLanguageMode={learningLang}
+                    showAdminControls={false}
+                />
+
+                <NativeDialog
+                    isOpen={isExitDialogOpen}
+                    onClose={() => setIsExitDialogOpen(false)}
+                    variant="center"
+                    ariaLabelledBy="learning-exam-exit-title"
+                    className="max-w-md"
+                    panelClassName="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
+                >
+                    <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                            <PauseCircle className="w-6 h-6" aria-hidden="true" />
+                        </div>
+                        <div>
+                            <h2
+                                id="learning-exam-exit-title"
+                                className="text-lg font-black text-slate-900 dark:text-white"
+                            >
+                                Pause Learning Session?
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                Your answers are saved locally and synced. You can resume anytime from where you left off.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                        <button
+                            type="button"
+                            onClick={() => setIsExitDialogOpen(false)}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            Continue Learning
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleConfirmPauseAndExit}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            Pause &amp; Exit
+                        </button>
+                    </div>
+                </NativeDialog>
+
+                <NativeDialog
+                    isOpen={isSubmitDialogOpen}
+                    onClose={() => {
+                        if (!isSubmitting) setIsSubmitDialogOpen(false);
+                    }}
+                    variant="center"
+                    ariaLabelledBy="learning-exam-submit-title"
+                    className="max-w-md"
+                    panelClassName="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-5"
+                >
+                    <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                            <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+                        </div>
+                        <div>
+                            <h2
+                                id="learning-exam-submit-title"
+                                className="text-lg font-black text-slate-900 dark:text-white"
+                            >
+                                Finish Learning Session?
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                Review your performance summary, speed vs accuracy analysis, and solutions.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 text-center">
+                        <div className="rounded-xl p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/50">
+                            <p className="text-lg font-black text-emerald-700 dark:text-emerald-300">
+                                {answeredCount}
+                            </p>
+                            <p className="text-[11px] font-bold text-emerald-800/80 dark:text-emerald-300/80">
+                                Answered
+                            </p>
+                        </div>
+                        <div className="rounded-xl p-2.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                            <p className="text-lg font-black text-slate-700 dark:text-slate-200">
+                                {unansweredCount}
+                            </p>
+                            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                Unattempted
+                            </p>
+                        </div>
+                    </div>
+
+                    {unansweredCount > 0 && (
+                        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 px-3 py-2 flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>
+                                {unansweredCount} question{unansweredCount > 1 ? 's are' : ' is'} still unattempted.
+                            </span>
+                        </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                        <button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => setIsSubmitDialogOpen(false)}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60"
+                        >
+                            Keep Practicing
+                        </button>
+                        <button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => handleConfirmSubmit(false)}
+                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60"
+                        >
+                            <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{isSubmitting ? 'Submitting...' : 'Confirm Finish'}</span>
+                        </button>
+                    </div>
+                </NativeDialog>
+            </>
+        );
     }
 
     if (cbtSkin === 'ssc_cgl_tcs_ion') {
