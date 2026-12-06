@@ -243,18 +243,20 @@ describe('v1.0.386.1 Quiz/Mock UX, Durable Instant Pause, Minimal Series Page, F
         // Default bilingual mode renders both English & Hindi stems
         expect(screen.getByText(/किस सदन को लोकसभा कहा जाता है/i)).toBeTruthy();
 
-        // Switch to English only
-        fireEvent.click(screen.getByTestId('learning-lang-en'));
+        const langCycleBtn = screen.getByTestId('learning-lang-cycle-btn');
+
+        // 1st click: Bilingual -> English only
+        fireEvent.click(langCycleBtn);
         expect(screen.getByText(/Which House is known as the House of the People/i)).toBeTruthy();
         expect(screen.queryByText(/किस सदन को लोकसभा कहा जाता है/i)).toBeNull();
 
-        // Switch to Hindi only
-        fireEvent.click(screen.getByTestId('learning-lang-hi'));
+        // 2nd click: English -> Hindi only
+        fireEvent.click(langCycleBtn);
         expect(screen.getByText(/किस सदन को लोकसभा कहा जाता है/i)).toBeTruthy();
         expect(screen.queryByText(/Which House is known as the House of the People/i)).toBeNull();
 
-        // Switch back to Bilingual
-        fireEvent.click(screen.getByTestId('learning-lang-bilingual'));
+        // 3rd click: Hindi -> back to Bilingual
+        fireEvent.click(langCycleBtn);
         expect(screen.getByText(/Which House is known as the House of the People/i)).toBeTruthy();
         expect(screen.getByText(/किस सदन को लोकसभा कहा जाता है/i)).toBeTruthy();
     });

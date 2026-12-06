@@ -24,6 +24,35 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.2] - 07 December 2026, 12:21 AM IST
+
+### ✨ Features Added
+- **Single-Row Mobile Learning Toolbar & Iconic `Bookmark` Save Icon (`DEC-0065`):**
+  - Compacted the Learning Mode secondary utility toolbar (`LearningSession.tsx`) into a single non-clipped row on `360–390px` smartphones by replacing the wide 3-button language strip with a single cycling `<Languages />` pill (`EN+हिं -> EN -> हिं`), keeping Counter, Timer, Language, Zoom, Fullscreen, and Save cleanly visible with `>=44px` touch targets.
+  - Standardized the Save Question icon from `<Star />` to `<Bookmark />` (matching Home `Saved Questions` and `UnifiedSolutionViewerView`) across `LearningSession.tsx`, `QuizNavigationPanel.tsx`, and `QuizQuestionHeader.tsx`.
+- **Tappable Top-Band Test Title Popover (`TestTitlePopover.tsx`):**
+  - Built an MWG Top-Layer `popover="auto"` component (lazy-mounted while open) wired into `LearningSession`, `BpscDefaultExamShell`, `TcsIonExamShell`, and `EduquityExamShell` so tapping truncated exam titles (`UP PSC P... ⓘ`) reveals the complete test name, mode badge, and session progress.
+- **Dual-Mode Learning Explanation Scroll & BPSC/UPPSC-Only Option Strike-Through:**
+  - Added `Auto-Scroll to Explanation` toggle inside `QuizSettingsModal` (`useQuizSettingsStore.autoScrollToExplanation`, default `true`): smoothly scrolls down to newly revealed explanations when ON, or displays a 1-tap floating `See Explanation ↓` micro-pill when OFF.
+  - Added subtle local Option Strike-Through elimination buttons strictly for pen-and-paper exams (`isPenPaperExamContext`: BPSC / UPPSC ONLY, never SSC CGL CBT) in `BpscDefaultExamShell.tsx` and `QuizOption.tsx`.
+  - Added live unanswered counts on final-question CBT submit buttons (`Review & Submit (N Left)`), auto-scroll-to-top on question switches, persisted zoom/language preferences in `useSettingsStore` (`version: 3`), and improved Assertion-Reason / Statement spacing in `questionFormatter.ts`.
+
+### 🐛 Bug Fixes
+- **Unified Haptic Feedback & Singleton Quiz Audio Engine:**
+  - Added missing `android.permission.VIBRATE` to `android/app/src/main/AndroidManifest.xml`, unified `useSettingsStore` and `useQuizSettingsStore` into a single Sound/Haptics SSOT, centrally guarded `triggerHaptic()` with reliable Android `Haptics.vibrate()` durations and crisp web patterns, upgraded `useQuizSounds.ts` to a shared first-gesture-unlocked singleton `AudioContext` awaiting `resume()` (`playTap`, `playCorrect`, `playWrong`, `playTick`, `playSubmit`), and wired audio/haptics across `LearningSession`, `MockSession`, `PreparedMockExamPage`, and `GodModeSession`.
+- **Live `ask-ai-tutor` Free-Plan Model Routing & Cooldown Fix:**
+  - Applied live Supabase migration `20261206234500_v1_0_386_2_ai_tutor_routing_cooldown.sql`: seeded `gemini-4-hydrogen` across 4 keys in `ai_model_runtime`, updated `get_execution_plan` & `report_execution_result` for immediate `429` cooldown (`>=900s`) and `19`-RPD soft cap on 20-RPD models, and reordered `ai_task_config` (`ask_ai_tutor`) to prioritize 500-RPD Lite models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) ahead of `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemma-4-31b-it`, and `gemma-4-26b-a4b-it`.
+  - Deployed `ask-ai-tutor` Edge Function v86 (`verify_jwt: false`, tight `4.5s`/`11s`/`32s` timeouts, Gemini-only `responseMimeType`, resilient JSON extraction, locale directive) and upgraded `AiExplanationButton.tsx` (instant 0ms cached open, `languageMode` -> `locale`, accurate error diagnostics).
+- **Clean Multi-Language Native TTS:**
+  - Built `ttsTextSanitizer.ts` (`prepareQuestionTextForTts`, `chunkTtsText`) to strip HTML/Markdown and convert LaTeX math to spoken phrases; rewrote `useTextToSpeech.ts` to use zero-secret Native `speechSynthesis` with `voiceschanged` wait, strict `hi-IN` vs `en-IN` voice selection, and `<=180`-char sentence chunking; enabled the `>=44x44px` Speaker button in all 3 language modes (`EN`, `हिन्दी`, `EN+हिं`).
+
+### 🔒 Security & Architecture
+- **Admin-Only `#v1_id` & Universal Question Reporting:** Gated `#v1_id` strictly behind `isAdmin` in `QuizQuestionDisplay.tsx` & `QuizQuestionHeader.tsx` and reused `<QuestionReportDialog />` (`<AlertTriangle />`) across Learning Mode and all 3 CBT shells.
+- **Client Hygiene & Input Hardening:** Removed `process.env.GOOGLE_AI_KEY` from `useTextToSpeech.ts`, stripped `console.log` payload leaks and `style` attributes from `DOMPurify` in `AiExplanationButton.tsx`, sanitized `<=500`-char control characters in `QuestionReportDialog.tsx` & `SolutionAskAiCard.tsx`, wrapped `QuizOption` in `React.memo`, and guarded `html2canvas` exports with `data-privacy-exclude`.
+- **Verification:** Passed `npx.cmd tsc --noEmit` (`0` errors), full Vitest (`74/74` files, `511/511` tests), `npx.cmd vite build` (`213` precache entries / `5174.47 KiB`, `SW_CLOSURE_BROKEN_EDGES=0`), `npx.cmd playwright test --workers=1` (`3/3`), Supabase Security Advisor (`0` new warnings), and live Chrome DevTools MCP (`0` console errors, `0px` overflow).
+
+---
+
 ## [v1.0.386.1] - 06 December 2026, 09:26 PM IST
 
 ### ✨ Features Added

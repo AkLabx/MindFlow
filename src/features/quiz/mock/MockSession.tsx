@@ -4,6 +4,7 @@ import { APP_CONFIG } from '../../../constants/config';
 import { useMockSessionTimer } from '../hooks/useMockSessionTimer';
 import { useAuth } from '@/features/auth';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
+import { useQuizSounds } from '../hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { BpscDefaultExamShell } from '@/features/mock-tests/components/cbt/BpscDefaultExamShell';
@@ -57,6 +58,11 @@ export const MockSession: React.FC<MockSessionProps> = ({
 }) => {
     const { user, profile } = useAuth();
     const isHapticEnabled = useSettingsStore((state) => state.isHapticEnabled);
+    const storedCbtZoom = useSettingsStore((state) => state.cbtZoomScale);
+    const setStoredCbtZoom = useSettingsStore((state) => state.setCbtZoomScale);
+    const storedLangMode = useSettingsStore((state) => state.preferredLanguageMode);
+    const setStoredLangMode = useSettingsStore((state) => state.setPreferredLanguageMode);
+    const { playTap, playSubmit } = useQuizSounds();
     const hydrateQuestions = useQuizSessionStore((state) => state.hydrateQuestions);
 
     const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
@@ -110,9 +116,33 @@ export const MockSession: React.FC<MockSessionProps> = ({
     );
     const [timeSpentPerQuestion, setTimeSpentPerQuestion] = useState<Record<string, number>>({});
 
-    const [languageMode, setLanguageMode] = useState<LanguageViewMode>('bilingual');
+    const [languageMode, setLanguageModeState] = useState<LanguageViewMode>(storedLangMode || 'bilingual');
+    const languageModeRef = useRef<LanguageViewMode>(languageMode);
+    languageModeRef.current = languageMode;
     const [paletteFilter, setPaletteFilter] = useState<PaletteFilterMode>('all');
-    const [zoomScale, setZoomScale] = useState<number>(1);
+    const [zoomScale, setZoomScaleState] = useState<number>(storedCbtZoom || 1);
+    const zoomScaleRef = useRef<number>(zoomScale);
+    zoomScaleRef.current = zoomScale;
+
+    const setLanguageMode = useCallback(
+        (mode: LanguageViewMode) => {
+            languageModeRef.current = mode;
+            setLanguageModeState(mode);
+            setStoredLangMode(mode);
+        },
+        [setStoredLangMode]
+    );
+
+    const setZoomScale = useCallback(
+        (updater: number | ((prev: number) => number)) => {
+            const next = typeof updater === 'function' ? updater(zoomScaleRef.current) : updater;
+            const clamped = Math.max(0.85, Math.min(1.4, Number(next.toFixed(2))));
+            zoomScaleRef.current = clamped;
+            setZoomScaleState(clamped);
+            setStoredCbtZoom(clamped);
+        },
+        [setStoredCbtZoom]
+    );
     const [isPaletteDrawerOpen, setIsPaletteDrawerOpen] = useState(false);
     const [isExitDialogOpen, setIsExitDialogOpen] = useState(false);
     const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
@@ -188,6 +218,8 @@ export const MockSession: React.FC<MockSessionProps> = ({
         if (isSubmittingRef.current || questions.length === 0) return;
         isSubmittingRef.current = true;
         setIsSubmitting(true);
+        if (isHapticEnabled) triggerHaptic('success');
+        playSubmit();
         setIsSubmitDialogOpen(false);
         setIsExitDialogOpen(false);
         setIsPaletteDrawerOpen(false);
@@ -229,40 +261,44 @@ export const MockSession: React.FC<MockSessionProps> = ({
             const q = displayQuestions[currentIndexRef.current];
             if (!q?.id) return;
             if (isHapticEnabled) triggerHaptic('light');
+            playTap();
             setAnswers((prev) => ({ ...prev, [q.id]: option }));
         },
-        [isHapticEnabled, displayQuestions]
+        [isHapticEnabled, displayQuestions, playTap]
     );
 
     const handleClearResponse = useCallback(() => {
         const q = displayQuestions[currentIndexRef.current];
         if (!q?.id) return;
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         setAnswers((prev) => {
             const next = { ...prev };
             delete next[q.id];
             return next;
         });
-    }, [isHapticEnabled, displayQuestions]);
+    }, [isHapticEnabled, displayQuestions, playTap]);
 
     const handleToggleMarkForReview = useCallback(() => {
         const q = displayQuestions[currentIndexRef.current];
         if (!q?.id) return;
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         setMarkedForReview((prev) =>
             prev.includes(q.id) ? prev.filter((id) => id !== q.id) : [...prev, q.id]
         );
-    }, [isHapticEnabled, displayQuestions]);
+    }, [isHapticEnabled, displayQuestions, playTap]);
 
     const handleJumpToIndex = useCallback(
         (targetIndex: number) => {
             if (targetIndex < 0 || targetIndex >= displayQuestions.length) return;
             if (isHapticEnabled) triggerHaptic('light');
+            playTap();
             flushCurrentQuestionTime();
             setIsPaletteDrawerOpen(false);
             setCurrentIndex(targetIndex);
         },
-        [flushCurrentQuestionTime, isHapticEnabled, displayQuestions.length]
+        [flushCurrentQuestionTime, isHapticEnabled, displayQuestions.length, playTap]
     );
 
     const handlePrevious = useCallback(() => {
@@ -283,10 +319,14 @@ export const MockSession: React.FC<MockSessionProps> = ({
 
     const handleCycleLanguage = useCallback(() => {
         if (isHapticEnabled) triggerHaptic('light');
-        setLanguageMode((prev) =>
-            prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual'
-        );
-    }, [isHapticEnabled]);
+        playTap();
+        const prev = languageModeRef.current;
+        const next: LanguageViewMode =
+            prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual';
+        languageModeRef.current = next;
+        setLanguageModeState(next);
+        setStoredLangMode(next);
+    }, [isHapticEnabled, playTap, setStoredLangMode]);
 
     const syntheticTest = useMemo(
         () => ({

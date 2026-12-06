@@ -8,6 +8,8 @@ import { QuizNavigationPanel } from '../components/QuizNavigationPanel';
 import { Button } from '../../../components/Button/Button';
 import { ActiveQuizLayout } from '../layouts/ActiveQuizLayout';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
+import { useQuizSounds } from '../hooks/useQuizSounds';
+import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '../../../utils/cn';
 import { APP_CONFIG } from '../../../constants/config';
 import { useGodSessionTimer } from '../hooks/useGodSessionTimer';
@@ -41,6 +43,12 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [zoomLevel, setZoomLevel] = useState(1);
     const [isFullScreen, setIsFullScreen] = useState(false);
+    const scrollContainerRef = useRef<HTMLElement | null>(null);
+    const { playTap, playSubmit } = useQuizSounds();
+
+    useEffect(() => {
+        scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+    }, [currentIndex]);
 
     // Track time per question for analytics (approximate)
     const [timeSpentPerQuestion, setTimeSpentPerQuestion] = useState<Record<string, number>>({});
@@ -78,6 +86,8 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
 
         const finishSession = () => {
         saveCurrentQuestionTime(); // Save last question time
+        triggerHaptic('success');
+        playSubmit();
 
         // Calculate score
         let score = 0;
@@ -112,11 +122,14 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
 
 
     const handleAnswer = (option: string) => {
-        if (isHapticEnabled && window.navigator && window.navigator.vibrate) window.navigator.vibrate(50);
+        triggerHaptic('light');
+        playTap();
         setAnswers(prev => ({ ...prev, [questions[currentIndex].id]: option }));
     };
 
     const handleClearResponse = () => {
+        triggerHaptic('light');
+        playTap();
         setAnswers(prev => {
             const next = { ...prev };
             delete next[questions[currentIndex].id];
@@ -125,6 +138,8 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     };
 
     const handleNext = () => {
+        triggerHaptic('light');
+        playTap();
         saveCurrentQuestionTime();
         if (currentIndex < questions.length - 1) {
             setCurrentIndex(prev => prev + 1);
@@ -132,6 +147,8 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     };
 
     const handlePrev = () => {
+        triggerHaptic('light');
+        playTap();
         saveCurrentQuestionTime();
         if (currentIndex > 0) {
             setCurrentIndex(prev => prev - 1);
@@ -139,12 +156,16 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     };
 
     const handleJump = (index: number) => {
+        triggerHaptic('light');
+        playTap();
         saveCurrentQuestionTime();
         setCurrentIndex(index);
         setIsNavOpen(false);
     };
 
     const toggleReview = () => {
+        triggerHaptic('light');
+        playTap();
         const qId = questions[currentIndex].id;
         setMarkedForReview(prev => {
             if (prev.includes(qId)) return prev.filter(id => id !== qId);
@@ -287,6 +308,7 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
             <ActiveQuizLayout
                 header={header}
                 footer={footer}
+                scrollContainerRef={scrollContainerRef}
                 overlays={
                     <>
                         <QuizNavigationPanel

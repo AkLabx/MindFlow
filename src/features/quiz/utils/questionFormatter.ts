@@ -1,10 +1,10 @@
 /**
  * Question Text Formatter & Sanitizer
- * 
- * Performs proactive cleanup of question strings to ensure perfect rendering in Quiz UI:
+ *
+ * Performs proactive cleanup of question strings to ensure clean, legible rendering in Quiz UI:
  * 1. Corrects OCR-generated Roman numeral artifacts (e.g., 'List 11' -> 'List II', 'List 111' -> 'List III').
  * 2. Cleans up common option OCR typos (e.g., 'D-l' -> 'D-1').
- * 3. Gracefully preserves linebreaks for structured matching lists.
+ * 3. Injects clear line breaks for squashed Assertion-Reason, Statement I/II, and Match-List items.
  */
 
 export function formatQuestionText(text?: string | null): string {
@@ -25,10 +25,17 @@ export function formatQuestionText(text?: string | null): string {
         .replace(/\bसूची-11\b/gi, 'सूची-II')
         .replace(/\bसूची-111\b/gi, 'सूची-III');
 
-    // 2. If the text contains matching sections squashed without newlines, inject formatting
+    // 2. If the text contains structured exam sections squashed on a single line, inject clear paragraph breaks
     if (!formatted.includes('|') && !formatted.includes('\n')) {
-        // Break List I / List II into clear sections if flattened
+        // Assertion-Reason & Statement I/II formatting (English & Hindi)
         formatted = formatted
+            .replace(/\s+(Assertion\s*\(?A\)?\s*:)/gi, '\n\n**$1**')
+            .replace(/\s+(Reason\s*\(?R\)?\s*:)/gi, '\n\n**$1**')
+            .replace(/\s+(Statement\s+(?:I|II|III|IV|1|2|3|4)\s*:)/gi, '\n\n**$1**')
+            .replace(/\s+(अभिकथन\s*\(?A\)?\s*:)/g, '\n\n**$1**')
+            .replace(/\s+(कथन\s*(?:\(?A\)?|I|II|III|1|2|3)?\s*:)/g, '\n\n**$1**')
+            .replace(/\s+(कारण\s*\(?R\)?\s*:)/g, '\n\n**$1**')
+            // Break List I / List II into clear sections if flattened
             .replace(/\s+(List\s+[I|1|II|2|A|B])/gi, '\n\n$1')
             .replace(/\s+(Column\s+[I|1|II|2|A|B])/gi, '\n\n$1')
             .replace(/\s+(सूची\s+[I|1|II|2|A|B])/gi, '\n\n$1')

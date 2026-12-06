@@ -1,8 +1,9 @@
 import React from 'react';
-import { Star, Calendar, Clock, Hash } from 'lucide-react';
+import { Bookmark, Calendar, Clock, Hash } from 'lucide-react';
 import { Question } from '../types';
 import { cn } from '../../../utils/cn';
 import { Badge } from '../../../components/ui/Badge';
+import { useAuth } from '../../auth/context/AuthContext';
 
 /**
  * Header component for the individual question view.
@@ -38,6 +39,7 @@ export function QuizQuestionHeader({
     onToggleBookmark: () => void,
     elapsedTime?: number
 }) {
+  const { isAdmin } = useAuth();
   // Helper to format stopwatch time as MM:SS
   const formatStopwatch = (seconds: number = 0) => {
       const m = Math.floor(seconds / 60);
@@ -60,21 +62,24 @@ export function QuizQuestionHeader({
         )}
         
         <button 
+            type="button"
             onClick={onToggleBookmark}
             className={cn(
-                "p-1.5 rounded-md transition-colors flex items-center gap-1.5 text-xs font-medium border",
+                "min-h-[44px] px-2.5 rounded-xl transition-colors flex items-center gap-1.5 text-xs font-medium border active:scale-95 touch-manipulation cursor-pointer",
                 isBookmarked 
                     ? "bg-amber-50 text-amber-600 border-amber-200 hover:bg-amber-100" 
                     : "bg-white dark:bg-gray-800 text-gray-400 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:bg-gray-900 hover:text-gray-600 dark:text-gray-300"
             )}
         >
-            <Star className={cn("w-3.5 h-3.5", isBookmarked ? "fill-current" : "")} />
+            <Bookmark className={cn("w-3.5 h-3.5", isBookmarked ? "fill-current" : "")} />
             <span className="hidden xs:inline">{isBookmarked ? "Saved" : "Save"}</span>
         </button>
 
-        <span className="text-xs text-gray-300 font-mono hidden sm:flex items-center gap-1">
-            <Hash className="w-3 h-3" /> {question.v1_id || question.id}
-        </span>
+        {isAdmin && (
+            <span className="text-xs text-gray-300 font-mono hidden sm:flex items-center gap-1">
+                <Hash className="w-3 h-3" /> {question.v1_id || question.id}
+            </span>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2 text-xs items-center justify-end">

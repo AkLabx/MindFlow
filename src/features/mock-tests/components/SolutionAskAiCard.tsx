@@ -133,7 +133,11 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
     };
 
     const submitPrompt = async (promptText: string) => {
-        const trimmed = promptText.trim();
+        // Strip control characters and enforce <=500 char ceiling (#28)
+        const trimmed = promptText
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+            .trim()
+            .slice(0, 500);
         if (!trimmed) return;
 
         triggerHaptic('light');
@@ -324,6 +328,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                 <input
                     type="text"
                     value={customDoubt}
+                    maxLength={500}
                     onChange={(e) => setCustomDoubt(e.target.value)}
                     placeholder="Ask your own doubt..."
                     aria-label="Ask your own doubt"

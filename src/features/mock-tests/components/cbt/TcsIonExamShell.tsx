@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -24,6 +24,8 @@ import {
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
+import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
+import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import {
     resolveQuestionPaletteStatus,
@@ -101,9 +103,20 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     adminSortSlot,
 }) => {
     const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
+    const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
+    const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
+    const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
+
+    // Auto-scroll question stage to top on question switch (#3)
+    useEffect(() => {
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+    }, [activeQuestion.id]);
 
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
+    const unansweredCount = Math.max(0, questions.length - totalAnsweredCount);
     const totalMarks = Number(test.total_marks ?? questions.length);
     const negativeMarks = Math.abs(Number(test.negative_marks ?? 0));
     const marksPerQuestion =
@@ -355,14 +368,18 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
 
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 min-w-0">
-                                <h1 className="text-sm sm:text-base font-black text-white truncate">
-                                    {test.name}
-                                </h1>
+                                <TestTitlePopover
+                                    title={String(test.name ?? 'SSC CGL CBT')}
+                                    badge="TCS iON Pattern"
+                                    subtitle={`${studentName}${studentId ? ` • ID ${studentId}` : ''}`}
+                                    variant="navy"
+                                    titleClassName="text-sm sm:text-base font-black text-white"
+                                />
                                 <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded bg-sky-500/25 border border-sky-300/30 text-[10px] font-black uppercase tracking-wider text-sky-100 shrink-0">
                                     TCS iON Pattern
                                 </span>
                             </div>
-                            <p className="text-[11px] font-bold text-sky-100/80 truncate">
+                            <p className="text-[11px] font-bold text-sky-100/80 truncate -mt-1.5">
                                 {studentName}
                                 {studentId ? ` • ID ${studentId}` : ''}
                             </p>
@@ -546,6 +563,29 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
                             >
                                 <ZoomIn className="w-4 h-4" aria-hidden="true" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setIsReportDialogOpen(true);
+                                }}
+                                aria-label={isCurrentReported ? 'Question issue reported' : 'Report an issue with this question'}
+                                title={isCurrentReported ? 'Reported — tap to update' : 'Report Question Issue'}
+                                data-testid="quiz-report-question-btn"
+                                className={`relative min-h-[44px] min-w-[44px] rounded-lg border inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer ${
+                                    isCurrentReported
+                                        ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'
+                                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-amber-400 hover:text-amber-600'
+                                }`}
+                            >
+                                <AlertTriangle className="w-4 h-4" aria-hidden="true" />
+                                {isCurrentReported && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500"
+                                    />
+                                )}
                             </button>
                         </div>
                     </div>
@@ -738,7 +778,13 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                         data-testid="cbt-save-next-btn"
                         className="min-h-[44px] min-w-[44px] px-4 sm:px-6 py-2.5 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-sm"
                     >
-                        <span>{isLastQuestion ? 'Review & Submit' : 'Save & Next'}</span>
+                        <span>
+                            {isLastQuestion
+                                ? unansweredCount > 0
+                                    ? `Review & Submit (${unansweredCount} Left)`
+                                    : 'Review & Submit'
+                                : 'Save & Next'}
+                        </span>
                         {!isLastQuestion && <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
                     </button>
                 </div>
@@ -880,6 +926,19 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </button>
                 </div>
             </NativeDialog>
+
+            <QuestionReportDialog
+                isOpen={isReportDialogOpen}
+                onClose={() => setIsReportDialogOpen(false)}
+                question={activeQuestion}
+                questionNumber={currentIndex + 1}
+                testId={test?.id ? String(test.id) : null}
+                attemptId={attemptState?.attemptId ?? null}
+                alreadyReported={isCurrentReported}
+                onSubmitted={(res) => {
+                    setReportedIds((prev) => ({ ...prev, [res.questionId]: true }));
+                }}
+            />
         </div>
     );
 };

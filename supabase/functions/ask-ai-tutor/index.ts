@@ -1,15 +1,25 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 
-const GROUNDING_TIMEOUT_MS = 12000;
-const GENERATION_TIMEOUT_MS = 25000;
+const GROUNDING_TIMEOUT_MS = 4500;
+const GENERATION_TIMEOUT_MS = 11000;
+const TOTAL_BUDGET_MS = 32000;
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-async function reportExecution(supabaseAdmin: any, model: string, apiKeyName: string, statusCode: number, latencyMs: number, errorClassification: string | null = null, providerMessage: string | null = null) {
+async function reportExecution(
+  supabaseAdmin: any,
+  model: string,
+  apiKeyName: string,
+  statusCode: number,
+  latencyMs: number,
+  errorClassification: string | null = null,
+  providerMessage: string | null = null,
+  retryAfterSeconds = 60
+) {
   try {
     await supabaseAdmin.rpc('report_execution_result', {
       p_model: model,
@@ -17,7 +27,8 @@ async function reportExecution(supabaseAdmin: any, model: string, apiKeyName: st
       p_status_code: statusCode,
       p_latency_ms: latencyMs,
       p_error_classification: errorClassification,
-      p_provider_message: providerMessage
+      p_provider_message: providerMessage,
+      p_retry_after_seconds: retryAfterSeconds,
     });
   } catch (error) {
     console.error('Failed to report execution result:', error);
@@ -30,18 +41,46 @@ async function getExecutionPlan(supabaseAdmin: any, taskName: string) {
   return data;
 }
 
+function extractJsonObject(rawOutput: string): Record<string, any> | null {
+  let clean = rawOutput.trim();
+  if (clean.startsWith('```json')) {
+    clean = clean.slice(7);
+  } else if (clean.startsWith('```')) {
+    clean = clean.slice(3);
+  }
+  if (clean.endsWith('```')) {
+    clean = clean.slice(0, -3);
+  }
+  clean = clean.trim();
+
+  try {
+    const parsed = JSON.parse(clean);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {
+    // Attempt resilient brace extraction if prose surrounded the JSON
+    const firstBrace = clean.indexOf('{');
+    const lastBrace = clean.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        const sliced = clean.slice(firstBrace, lastBrace + 1);
+        const parsed = JSON.parse(sliced);
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
 
-  try {
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-      { global: { headers: { Authorization: req.headers.get('Authorization')! } } }
-    );
+  const requestStartMs = Date.now();
 
+  try {
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
@@ -49,31 +88,48 @@ serve(async (req) => {
 
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'Unauthorized (No header)' }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 });
+      return new Response(
+        JSON.stringify({ success: false, error: 'unauthorized', message: 'Authorization header required' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+      );
     }
-    const token = authHeader.replace('Bearer ', '');
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
     const { data: { user } } = await supabaseAdmin.auth.getUser(token);
 
     if (!user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized (Invalid Token)' }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 });
+      return new Response(
+        JSON.stringify({ success: false, error: 'unauthorized', message: 'Invalid session token' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+      );
     }
 
-    const { questionId, locale = 'en' } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const questionId = typeof body?.questionId === 'string' ? body.questionId.trim() : '';
+    const rawLocale = typeof body?.locale === 'string' ? body.locale.trim().toLowerCase() : 'en';
+    const locale = rawLocale === 'hi' || rawLocale === 'bilingual' ? rawLocale : 'en';
 
-    // Fetch the question including the ask_ai_explanation cache column
+    if (!questionId) {
+      return new Response(
+        JSON.stringify({ success: false, error: 'invalid_request', message: 'questionId is required' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+      );
+    }
+
     const { data: dbQuestion, error: qError } = await supabaseAdmin
       .from('questions')
-      .select('question, options, correct, ask_ai_explanation')
+      .select('question, question_hi, options, options_hi, correct, ask_ai_explanation')
       .eq('id', questionId)
       .single();
 
     if (qError || !dbQuestion) {
-      return new Response(JSON.stringify({ error: 'Question not found' }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 404 });
+      return new Response(
+        JSON.stringify({ success: false, error: 'question_not_found', message: 'Question not found' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 404 }
+      );
     }
 
-    // --- CACHE CHECK ---
-    // If the database already has the AI explanation saved, return it immediately!
-    if (dbQuestion.ask_ai_explanation) {
+    // Serve cached English explanation immediately when locale is English (or default)
+    if (locale === 'en' && dbQuestion.ask_ai_explanation) {
       return new Response(JSON.stringify(dbQuestion.ask_ai_explanation), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 200,
@@ -84,9 +140,8 @@ serve(async (req) => {
     const options = dbQuestion.options;
     const correctAnswer = dbQuestion.correct;
 
-    // --- STAGE 1: GROUNDING LAYER ---
-    let recentNewsContext = "No recent news available.";
-
+    // --- STAGE 1: FAST OPTIONAL GROUNDING LAYER (capped at 4.5s) ---
+    let recentNewsContext = 'No recent news available.';
     const groundingApiKey = Deno.env.get('GROUNDING_API_KEY');
     const groundingModel = Deno.env.get('GROUNDING_MODEL');
 
@@ -94,165 +149,195 @@ serve(async (req) => {
       const groundingController = new AbortController();
       const groundingTimer = setTimeout(() => groundingController.abort(), GROUNDING_TIMEOUT_MS);
       try {
-        const maskedKey = groundingApiKey.substring(0, 4) + "..." + groundingApiKey.substring(groundingApiKey.length - 4);
         const groundingUrl = `https://generativelanguage.googleapis.com/v1beta/models/${groundingModel}:generateContent?key=${groundingApiKey}`;
-        const groundingPrompt = `Provide a very short summary (2-3 sentences) of the most recent news related to this topic if applicable: "${questionText}". Today is ${new Date().toISOString().split('T')[0]}. If no significant news exists, say exactly "No recent news available."`;
-
-        const startTimeGrounding = Date.now();
+        const groundingPrompt = `Provide a very short summary (1-2 sentences) of any recent news related to: "${questionText}". Today is ${new Date().toISOString().split('T')[0]}. If none, reply exactly "No recent news available."`;
         const groundingResponse = await fetch(groundingUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: groundingPrompt }] }],
-            tools: [{ googleSearch: {} }]
+            tools: [{ googleSearch: {} }],
           }),
-          signal: groundingController.signal
+          signal: groundingController.signal,
         });
-        const latencyGrounding = Date.now() - startTimeGrounding;
-
-        let groundingData = null;
-        let responseText = '';
-        try {
-          responseText = await groundingResponse.text();
-          groundingData = JSON.parse(responseText);
-        } catch (_e) {
-          // Ignore parse errors, handle in status checks
-        }
-
-        console.log(`[STAGE 1] Execution Details:\n- GROUNDING_MODEL: ${groundingModel}\n- GROUNDING_API_KEY: ${maskedKey}\n- HTTP Status: ${groundingResponse.status}\n- Latency: ${latencyGrounding}ms\n- Token Usage: ${JSON.stringify(groundingData?.usageMetadata || 'N/A')}`);
-
-        if (groundingResponse.ok && groundingData) {
-          if (groundingData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-            recentNewsContext = groundingData.candidates[0].content.parts[0].text.trim();
-            console.log(`[STAGE 1] Success. Extracted context.`);
-          } else {
-            console.warn(`[STAGE 1] Grounding succeeded but returned empty candidate/invalid JSON. Using fallback.`);
+        if (groundingResponse.ok) {
+          const groundingData = await groundingResponse.json().catch(() => null);
+          const extracted = groundingData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+          if (extracted) {
+            recentNewsContext = extracted;
           }
-        } else {
-          console.warn(`[STAGE 1] Grounding Failed! Status: ${groundingResponse.status}`);
         }
-      } catch (e: any) {
-        console.error("[STAGE 1] Grounding Exception during network fetch:", e?.message || e);
+      } catch {
+        // Fast-skip grounding on timeout/network failure so generation never stalls
       } finally {
         clearTimeout(groundingTimer);
       }
-    } else {
-      console.warn("[STAGE 1] GROUNDING_API_KEY or GROUNDING_MODEL is not set in secrets. Bypassing Grounding layer entirely.");
     }
 
-    // --- STAGE 2: GENERATION LAYER ---
-    let executionPlan;
+    // --- STAGE 2: EXECUTION PLAN + RESILIENT CANDIDATE FALLBACK ---
+    let candidates: Array<{ model: string; api_key_name: string; provider?: string }> = [];
     try {
-      executionPlan = await getExecutionPlan(supabaseAdmin, 'ask_ai_tutor');
-      if (!executionPlan || !executionPlan.models || executionPlan.models.length === 0) {
-        throw new Error("No healthy models available for Ask AI Tutor");
+      const executionPlan = await getExecutionPlan(supabaseAdmin, 'ask_ai_tutor');
+      if (executionPlan?.models && Array.isArray(executionPlan.models)) {
+        candidates = executionPlan.models;
       }
-    } catch (e: any) {
-      return new Response(JSON.stringify({ success: false, error: e.message }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 500,
-      });
+    } catch (e) {
+      console.warn('[ask-ai-tutor] get_execution_plan error, falling back to default key:', e);
+    }
+
+    // Ensure direct fallback if all DB runtime candidates are cooling down or empty
+    if (candidates.length === 0) {
+      candidates = [
+        { model: 'gemini-3.5-flash-lite', api_key_name: 'GEMINI_API_KEY', provider: 'google' },
+        { model: 'gemini-3.1-flash-lite', api_key_name: 'GEMINI_API_KEY', provider: 'google' },
+        { model: 'gemma-4-31b-it', api_key_name: 'GEMINI_API_KEY', provider: 'google' },
+      ];
     }
 
     const todayDate = new Date().toISOString().split('T')[0];
+    const localeDirective =
+      locale === 'hi'
+        ? 'Respond primarily in clear, crisp Hindi (Devanagari) with English technical terms in brackets where helpful.'
+        : locale === 'bilingual'
+          ? 'Respond clearly in English with concise Hindi key explanations where helpful for Indian competitive exam students.'
+          : 'Respond clearly in concise English for Indian competitive exam students.';
 
     const promptInstruction = `
-You are an expert, highly reliable educational tutor. Analyze this multiple-choice question and provide a detailed explanation (locale: ${locale}).
-You MUST preserve educational correctness over creativity.
-CRITICAL HALLUCINATION RULES:
-- NEVER fabricate exam facts or PYQ references.
-- DO NOT invent recent news. Use the provided context.
-- If you cannot verify facts for an array, return an empty array []. Safe emptiness is always preferred over fabricated confidence.
-- Output ONLY strictly valid, parseable JSON. Do NOT output markdown code fences or conversational text outside the JSON object.
+You are an expert, reliable Indian competitive-exam tutor. Analyze this multiple-choice question.
+${localeDirective}
+CRITICAL RULES:
+- Preserve educational correctness over creativity. NEVER fabricate exam facts or recent news.
+- If you cannot verify facts for an array, return [].
+- Output ONLY a strictly valid, parseable JSON object matching this exact schema (no markdown fences):
 
 Question: "${questionText}"
+${dbQuestion.question_hi ? `Hindi Question: "${dbQuestion.question_hi}"` : ''}
 Options: ${JSON.stringify(options)}
 Correct Answer: "${correctAnswer}"
+Recent News Context (${todayDate}): ${recentNewsContext}
 
-Context regarding recent news for this topic (Date: ${todayDate}):
-${recentNewsContext}
-
-JSON Schema (Version v1):
+JSON Schema:
 {
   "correct_answer": "The exact correct answer text",
-  "reasoning": "Detailed explanation of why the answer is correct and why others are wrong. Use markdown for formatting (bullet points, bold, math equations if any).",
-  "exam_facts": ["PYQ Fact 1 based on SSC CGL/UPSC/NDA/CDS etc.", "Fact 2", "Fact 3", "Fact 4", "Fact 5", "Fact 6"],
-  "recent_news": "A short summary of recent news related to the topic, based strictly on the provided context.",
-  "interesting_facts": ["Fact 1", "Fact 2"],
-  "fun_fact": "A short fun fact related to the topic"
-}`;
+  "reasoning": "Clear explanation of why the answer is right and why key distractors are wrong (markdown supported).",
+  "exam_facts": ["Verified exam fact 1", "Verified exam fact 2"],
+  "recent_news": "Short summary from context or empty string",
+  "interesting_facts": ["Useful revision point"],
+  "fun_fact": "Short memorable fact or empty string"
+}`.trim();
 
-    let lastError = null;
-    let finalResult = null;
+    let lastErrorMessage = 'All AI models are currently busy. Please retry shortly.';
+    let lastErrorCode = 'provider_error';
+    let finalResult: Record<string, any> | null = null;
 
-    for (const modelConfig of executionPlan.models) {
-      const apiKey = Deno.env.get(modelConfig.api_key_name);
+    // Track models tried so we don't burn budget looping 4 keys of a dead/exhausted model
+    const modelFailureCounts = new Map<string, number>();
+    const defaultFallbackKey = Deno.env.get('GEMINI_API_KEY') ?? '';
+
+    for (const modelConfig of candidates) {
+      if (Date.now() - requestStartMs >= TOTAL_BUDGET_MS) {
+        lastErrorCode = 'timeout';
+        lastErrorMessage = 'AI Tutor budget reached while switching models. Please try again.';
+        break;
+      }
+
+      const priorModelFails = modelFailureCounts.get(modelConfig.model) ?? 0;
+      if (priorModelFails >= 2) {
+        // After 2 failures on the same model across keys, move on quickly to the next model family
+        continue;
+      }
+
+      const apiKey = Deno.env.get(modelConfig.api_key_name) || defaultFallbackKey;
       if (!apiKey) continue;
+
+      const isGemmaModel = modelConfig.model.toLowerCase().startsWith('gemma');
+      const remainingBudget = Math.max(3000, TOTAL_BUDGET_MS - (Date.now() - requestStartMs));
+      const perCallTimeout = Math.min(GENERATION_TIMEOUT_MS, remainingBudget);
 
       const startTime = Date.now();
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), perCallTimeout);
+
       try {
         const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelConfig.model}:generateContent?key=${apiKey}`;
+        const requestBody: Record<string, any> = {
+          contents: [{ parts: [{ text: promptInstruction }] }],
+        };
+        if (!isGemmaModel) {
+          requestBody.generationConfig = {
+            responseMimeType: 'application/json',
+          };
+        }
+
         const response = await fetch(geminiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: promptInstruction }] }]
-          }),
-          signal: controller.signal
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
         });
 
         const latency = Date.now() - startTime;
         const status = response.status;
-
+        const responseText = await response.text().catch(() => '');
         let responseJson: any = null;
-        let responseText = '';
-
         try {
-          responseText = await response.text();
           responseJson = JSON.parse(responseText);
-        } catch (_e) {}
+        } catch {
+          responseJson = null;
+        }
 
         if (!response.ok) {
-          const errorMsg = responseJson?.error?.message || responseText || 'Unknown error';
-          const errorStatus = responseJson?.error?.status || 'UNKNOWN';
-          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, status, latency, errorStatus, errorMsg);
-          lastError = new Error(`API Error ${status}: ${errorMsg}`);
+          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+          const errorMsg = responseJson?.error?.message || responseText || `HTTP ${status}`;
+          const errorStatus = status === 429 ? 'RESOURCE_EXHAUSTED' : (responseJson?.error?.status || 'HTTP_ERROR');
+          const retryAfterHeader = Number(response.headers.get('retry-after') ?? 60);
+          await reportExecution(
+            supabaseAdmin,
+            modelConfig.model,
+            modelConfig.api_key_name,
+            status,
+            latency,
+            errorStatus,
+            errorMsg,
+            Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? Math.round(retryAfterHeader) : 60
+          );
+          if (status === 429) {
+            lastErrorCode = 'provider_rate_limited';
+            lastErrorMessage = 'AI models are temporarily rate-limited. Please retry in a few seconds.';
+          } else {
+            lastErrorCode = 'provider_error';
+            lastErrorMessage = `AI model error (${status}). Trying fallback...`;
+          }
+          continue;
+        }
+
+        const rawOutput = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawOutput) {
+          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'EMPTY_OUTPUT', 'Empty candidate text');
+          continue;
+        }
+
+        const parsed = extractJsonObject(rawOutput);
+        if (!parsed || !parsed.correct_answer || !parsed.reasoning) {
+          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'INVALID_JSON', 'Model output failed JSON schema check');
           continue;
         }
 
         await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 200, latency);
+        finalResult = parsed;
 
-        const rawOutput = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!rawOutput) {
-          throw new Error("Invalid response format from Gemini");
-        }
-
-        let cleanJsonStr = rawOutput.trim();
-        if (cleanJsonStr.startsWith('```json')) {
-          cleanJsonStr = cleanJsonStr.substring(7);
-        } else if (cleanJsonStr.startsWith('```')) {
-          cleanJsonStr = cleanJsonStr.substring(3);
-        }
-        if (cleanJsonStr.endsWith('```')) {
-          cleanJsonStr = cleanJsonStr.substring(0, cleanJsonStr.length - 3);
-        }
-
-        finalResult = JSON.parse(cleanJsonStr.trim());
-
-        try {
+        if (locale === 'en') {
           await supabaseAdmin
             .from('questions')
             .update({ ask_ai_explanation: finalResult, ask_ai_generated_at: new Date().toISOString() })
-            .eq('id', questionId);
-        } catch (e) {
-          console.error("Failed to cache AI Tutor response:", e);
+            .eq('id', questionId)
+            .catch(() => {});
         }
-
         break;
-
       } catch (e: any) {
+        modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
         const latency = Date.now() - startTime;
         const isTimeout = e?.name === 'AbortError';
         await reportExecution(
@@ -262,30 +347,30 @@ JSON Schema (Version v1):
           isTimeout ? 504 : 500,
           latency,
           isTimeout ? 'TIMEOUT' : 'EXCEPTION',
-          isTimeout ? `Gemini request timed out after ${GENERATION_TIMEOUT_MS}ms` : e.message
+          isTimeout ? `Timed out after ${perCallTimeout}ms` : String(e?.message || e)
         );
-        lastError = isTimeout ? new Error(`Model ${modelConfig.model} timeout`) : e;
+        lastErrorCode = isTimeout ? 'timeout' : 'provider_error';
+        lastErrorMessage = isTimeout ? 'AI Tutor timed out while generating response.' : 'AI Tutor temporarily unavailable.';
       } finally {
         clearTimeout(timeoutId);
       }
     }
 
     if (!finalResult) {
-      return new Response(JSON.stringify({ success: false, error: lastError?.message || 'All models failed' }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 500,
-      });
+      return new Response(
+        JSON.stringify({ success: false, error: lastErrorCode, message: lastErrorMessage }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 503 }
+      );
     }
 
     return new Response(JSON.stringify(finalResult), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       status: 200,
     });
-
   } catch (error: any) {
-    return new Response(JSON.stringify({ success: false, error: error.message }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      status: 500,
-    });
+    return new Response(
+      JSON.stringify({ success: false, error: 'provider_error', message: String(error?.message || 'Unexpected server error') }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+    );
   }
 });

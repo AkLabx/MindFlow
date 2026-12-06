@@ -5,13 +5,15 @@ interface ActiveQuizLayoutProps {
   children: React.ReactNode;
   footer: React.ReactNode;
   overlays?: React.ReactNode;
+  scrollContainerRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
   header,
   children,
   footer,
-  overlays
+  overlays,
+  scrollContainerRef,
 }) => {
   return (
     <div className="fixed inset-0 z-50 bg-white dark:bg-gray-900 flex flex-col animate-in fade-in duration-200 overflow-x-hidden w-full max-w-[100vw] select-none">
@@ -23,7 +25,10 @@ export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
       )}
 
       {/* Main Scrollable Question & Explanation Canvas */}
-      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y w-full max-w-[100vw] bg-white dark:bg-gray-900 relative scroll-smooth">
+      <main
+        ref={scrollContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y w-full max-w-[100vw] bg-white dark:bg-gray-900 relative scroll-smooth"
+      >
         <div className="max-w-3xl mx-auto p-4 md:p-6 pb-24">
           {children}
         </div>

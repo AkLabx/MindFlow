@@ -1,22 +1,41 @@
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 
-import React, { useState, useEffect, useCallback, useContext } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { triggerHaptic } from '@/lib/haptics';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
-import { useAnalyticsStore } from '../stores/useAnalyticsStore';
-import { useBookmarkStore } from '../stores/useBookmarkStore';
-import { quizEngine } from '../engine';
-import { ArrowRight, Star, Settings, Menu, ZoomIn, ZoomOut, Maximize2, Minimize2, Clock, ChevronLeft, Home, AlertCircle, X, Pause, Play, Percent, ChevronDown, ChevronUp, Languages } from 'lucide-react';
+import {
+    ArrowRight,
+    Bookmark,
+    Settings,
+    Menu,
+    ZoomIn,
+    ZoomOut,
+    Maximize2,
+    Minimize2,
+    Clock,
+    ChevronLeft,
+    Home,
+    AlertCircle,
+    X,
+    Pause,
+    Play,
+    ChevronDown,
+    ChevronUp,
+    Languages,
+    ArrowDown,
+} from 'lucide-react';
 import { Question, InitialFilters } from '../types';
 import { QuizQuestionDisplay } from '../components/QuizQuestionDisplay';
 import { QuizExplanation } from '../components/QuizExplanation';
 import { QuizBreadcrumbs } from '../components/QuizBreadcrumbs';
+import { TestTitlePopover } from '../components/TestTitlePopover';
 import { SolutionAskAiCard } from '@/features/mock-tests/components/SolutionAskAiCard';
+import { isPenPaperExamContext } from '@/features/mock-tests/components/cbt/types';
 import { Button } from '../../../components/Button/Button';
 import { Badge } from '../../../components/ui/Badge';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
-import { useQuizSounds } from '@/features/quiz';
+import { useQuizSounds } from '../hooks/useQuizSounds';
 import { ActiveQuizLayout } from '../layouts/ActiveQuizLayout';
 import { QuizSettingsModal } from '../components/ui/QuizSettingsModal';
 import { useQuizSettingsStore } from '../stores/useQuizSettingsStore';
@@ -38,12 +57,15 @@ interface LearningSessionProps {
     remainingTimes: Record<string, number>;
     isPaused: boolean;
     quizName?: string;
+    testId?: string | null;
+    attemptId?: string | null;
+    examContext?: any;
 
     // State from Parent
     currentIndex: number;
     answers: Record<string, string>;
     bookmarks: string[];
-    timeTaken: Record<string, number>; // Add this if needed for completion
+    timeTaken: Record<string, number>;
     hiddenOptions: Record<string, string[]>;
 
     // Actions
@@ -54,7 +76,12 @@ interface LearningSessionProps {
     onToggleBookmark: (questionId: string) => void;
     onFiftyFifty: (questionId: string, hiddenOptions: string[]) => void;
 
-    onComplete: (results: { answers: Record<string, string>, timeTaken: Record<string, number>, score: number, bookmarks: string[] }) => void;
+    onComplete: (results: {
+        answers: Record<string, string>;
+        timeTaken: Record<string, number>;
+        score: number;
+        bookmarks: string[];
+    }) => void;
     onGoHome: () => void;
     onPause: (questionId?: string, timeLeft?: number) => void | Promise<void>;
     onResume: () => void;
@@ -88,6 +115,9 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     remainingTimes,
     isPaused,
     quizName,
+    testId = null,
+    attemptId = null,
+    examContext,
     currentIndex,
     answers,
     bookmarks,
@@ -107,23 +137,42 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     modeBadgeLabel,
     pauseBehavior = 'navigate_dashboard',
     finishButtonLabel,
-    initialLanguageMode = 'bilingual',
+    initialLanguageMode,
     showAdminControls = true,
     onReorderQuestions,
     adminSortSlot,
 }) => {
     const navigate = useNavigate();
-    const analyticsStore = useAnalyticsStore();
-    const bookmarkStore = useBookmarkStore();
+
+    // Global persisted user preferences (SSOT)
+    const isSoundEnabled = useSettingsStore((s) => s.isSoundEnabled);
+    const isHapticEnabled = useSettingsStore((s) => s.isHapticEnabled);
+    const storedLearningZoom = useSettingsStore((s) => s.learningZoomLevel);
+    const setStoredLearningZoom = useSettingsStore((s) => s.setLearningZoomLevel);
+    const storedLanguageMode = useSettingsStore((s) => s.preferredLanguageMode);
+    const setStoredLanguageMode = useSettingsStore((s) => s.setPreferredLanguageMode);
+
+    // Gameplay settings
+    const isExplanationEnabled = useQuizSettingsStore((s) => s.isExplanationEnabled);
+    const isTimerEnabled = useQuizSettingsStore((s) => s.isTimerEnabled);
+    const autoScrollToExplanation = useQuizSettingsStore((s) => s.autoScrollToExplanation);
+
+    // Synthesized Sounds (singleton AudioContext)
+    const { playTap, playCorrect, playWrong, playTick, playSubmit } = useQuizSounds(isSoundEnabled);
+
     // UI State (Local)
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
-    const storeReorderActiveQuestions = useQuizSessionStore(s => s.reorderActiveQuestions);
-    const hydrateQuestions = useQuizSessionStore(s => s.hydrateQuestions);
+    const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
+    const hydrateQuestions = useQuizSessionStore((s) => s.hydrateQuestions);
     const effectiveReorderQuestions = onReorderQuestions ?? storeReorderActiveQuestions;
     const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
         DEFAULT_ADMIN_SORT_CONFIG
     );
+
+    const scrollContainerRef = useRef<HTMLElement | null>(null);
+    const explanationSectionRef = useRef<HTMLDivElement | null>(null);
+    const [showJumpToExplanationPill, setShowJumpToExplanationPill] = useState(false);
 
     const handleHydratePlaceholders = useCallback(
         async (ids: string[]): Promise<Question[]> => {
@@ -154,25 +203,142 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         },
         [effectiveReorderQuestions, onJump]
     );
-    const isToolbarExpanded = useQuizSessionStore(s => s.isToolbarExpanded);
-    const toggleToolbar = useQuizSessionStore(s => s.toggleToolbar);
-    const [zoomLevel, setZoomLevel] = useState(DEFAULT_LEARNING_ZOOM_REM);
+
+    const isToolbarExpanded = useQuizSessionStore((s) => s.isToolbarExpanded);
+    const toggleToolbar = useQuizSessionStore((s) => s.toggleToolbar);
+    const [zoomLevel, setZoomLevelState] = useState<number>(
+        storedLearningZoom || DEFAULT_LEARNING_ZOOM_REM
+    );
+    const zoomLevelRef = useRef<number>(zoomLevel);
+    zoomLevelRef.current = zoomLevel;
     const [isFullScreen, setIsFullScreen] = useState(false);
     const [isExitingOnPause, setIsExitingOnPause] = useState(false);
-    const [languageMode, setLanguageMode] = useState<LearningLanguageMode>(() =>
-        mapInitialLanguageToViewMode(initialLanguageMode)
+    const [languageMode, setLanguageModeState] = useState<LearningLanguageMode>(() =>
+        initialLanguageMode
+            ? mapInitialLanguageToViewMode(initialLanguageMode)
+            : storedLanguageMode || 'bilingual'
+    );
+    const languageModeRef = useRef<LearningLanguageMode>(languageMode);
+    languageModeRef.current = languageMode;
+
+    const setZoomLevel = useCallback(
+        (updater: number | ((prev: number) => number)) => {
+            const raw = typeof updater === 'function' ? updater(zoomLevelRef.current) : updater;
+            const clamped = Math.max(
+                MIN_LEARNING_ZOOM_REM,
+                Math.min(MAX_LEARNING_ZOOM_REM, Number(raw.toFixed(2)))
+            );
+            zoomLevelRef.current = clamped;
+            setZoomLevelState(clamped);
+            setStoredLearningZoom(clamped);
+        },
+        [setStoredLearningZoom]
+    );
+
+    const setLanguageMode = useCallback(
+        (updater: LearningLanguageMode | ((prev: LearningLanguageMode) => LearningLanguageMode)) => {
+            const next =
+                typeof updater === 'function' ? updater(languageModeRef.current) : updater;
+            languageModeRef.current = next;
+            setLanguageModeState(next);
+            setStoredLanguageMode(next);
+        },
+        [setStoredLanguageMode]
     );
 
     useEffect(() => {
-        setLanguageMode(mapInitialLanguageToViewMode(initialLanguageMode));
+        if (initialLanguageMode) {
+            setLanguageModeState(mapInitialLanguageToViewMode(initialLanguageMode));
+        }
     }, [initialLanguageMode]);
 
     // Pop-up state for timer expiry
     const [showTimeUpModal, setShowTimeUpModal] = useState(false);
 
     const currentQuestion = questions[currentIndex];
+    const currentQuestionId = currentQuestion?.id ?? '';
 
-    // Safety check: if question is undefined, we shouldn't attempt to render
+    const userAnswer = currentQuestionId ? answers[currentQuestionId] : undefined;
+    const isAnswered = !!userAnswer;
+    const isTimeOut = userAnswer === 'TIME_UP';
+    const currentHiddenOptions = currentQuestionId ? hiddenOptions[currentQuestionId] || [] : [];
+    const isFiftyFiftyUsed = currentHiddenOptions.length > 0;
+
+    const questionMountTimeRef = useRef(Date.now());
+    const prevAnsweredQuestionRef = useRef<{ qId: string; answered: boolean }>({
+        qId: currentQuestionId,
+        answered: isAnswered,
+    });
+
+    // Auto-scroll question pane to top on question switch (#3) and reset explanation pill
+    useEffect(() => {
+        if (!currentQuestionId) return;
+        questionMountTimeRef.current = Date.now();
+        setShowJumpToExplanationPill(false);
+        prevAnsweredQuestionRef.current = { qId: currentQuestionId, answered: isAnswered };
+        if (typeof scrollContainerRef.current?.scrollTo === 'function') {
+            scrollContainerRef.current.scrollTo({ top: 0, behavior: 'auto' });
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currentQuestionId]);
+
+    // Dual-mode Explanation Reveal Scroll (#4):
+    // When user answers a question freshly and explanations are enabled:
+    // - autoScrollToExplanation === true  -> smoothly scroll to revealed explanation
+    // - autoScrollToExplanation === false -> show 1-tap floating "See Explanation ↓" micro-pill
+    useEffect(() => {
+        const prev = prevAnsweredQuestionRef.current;
+        const justAnsweredThisQuestion =
+            prev.qId === currentQuestionId && !prev.answered && isAnswered;
+        prevAnsweredQuestionRef.current = { qId: currentQuestionId, answered: isAnswered };
+
+        if (!justAnsweredThisQuestion || !isExplanationEnabled) return;
+
+        if (autoScrollToExplanation) {
+            setShowJumpToExplanationPill(false);
+            const timer = window.setTimeout(() => {
+                if (typeof explanationSectionRef.current?.scrollIntoView === 'function') {
+                    explanationSectionRef.current.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                    });
+                }
+            }, 90);
+            return () => window.clearTimeout(timer);
+        } else {
+            setShowJumpToExplanationPill(true);
+        }
+    }, [autoScrollToExplanation, currentQuestionId, isAnswered, isExplanationEnabled]);
+
+    // Hide the "See Explanation ↓" pill automatically if user manually scrolls explanation into view
+    useEffect(() => {
+        if (!showJumpToExplanationPill) return;
+        const scroller = scrollContainerRef.current;
+        const target = explanationSectionRef.current;
+        if (!scroller || !target) return;
+
+        const handleScroll = () => {
+            const scrollerRect = scroller.getBoundingClientRect();
+            const targetRect = target.getBoundingClientRect();
+            if (targetRect.top <= scrollerRect.bottom - 60) {
+                setShowJumpToExplanationPill(false);
+            }
+        };
+
+        scroller.addEventListener('scroll', handleScroll, { passive: true });
+        return () => scroller.removeEventListener('scroll', handleScroll);
+    }, [showJumpToExplanationPill]);
+
+    const handleJumpToExplanation = useCallback(() => {
+        triggerHaptic('selection');
+        playTap();
+        setShowJumpToExplanationPill(false);
+        if (typeof explanationSectionRef.current?.scrollIntoView === 'function') {
+            explanationSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }, [playTap]);
+
+    // Safety check: if question is undefined, show loader
     if (!currentQuestion) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-6 select-none">
@@ -181,18 +347,6 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         );
     }
 
-    const userAnswer = answers[currentQuestion.id];
-    const questionMountTimeRef = React.useRef(Date.now());
-
-    React.useEffect(() => {
-        questionMountTimeRef.current = Date.now();
-    }, [currentQuestion.id]);
-
-    // Check if question is conceptually "done"
-    const isAnswered = !!userAnswer;
-    const isTimeOut = userAnswer === 'TIME_UP';
-    const currentHiddenOptions = hiddenOptions[currentQuestion.id] || [];
-    const isFiftyFiftyUsed = currentHiddenOptions.length > 0;
     const resolvedExplanationLanguage: 'bilingual' | 'english' | 'hindi' =
         languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
     const hasHindiContent = Boolean(
@@ -205,40 +359,40 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     );
     const correctOptionNumber = correctIdx >= 0 ? correctIdx + 1 : null;
 
-    const progress = ((currentIndex + 1) / questions.length) * 100;
-
-    // New Synthesized Sounds
-    const isSoundEnabledLocal = useQuizSettingsStore(state => state.isSoundEnabled);
-    const { playCorrect, playWrong, playTick } = useQuizSounds(isSoundEnabledLocal);
-    const isHapticEnabled = useQuizSettingsStore(state => state.isHapticEnabled);
-    const isSoundEnabled = useQuizSettingsStore(state => state.isSoundEnabled);
-    const isExplanationEnabled = useQuizSettingsStore(state => state.isExplanationEnabled);
-    const isTimerEnabled = useQuizSettingsStore(state => state.isTimerEnabled);
+    const allowStrikeThrough = isPenPaperExamContext(
+        examContext ?? {
+            name: quizName,
+            examName: filters?.examName ?? currentQuestion.examName,
+        }
+    );
 
     const handleCycleLanguage = useCallback(() => {
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         setLanguageMode((prev) => {
             if (!hasHindiContent) return prev === 'en' ? 'bilingual' : 'en';
             return prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual';
         });
-    }, [isHapticEnabled, hasHindiContent]);
-
+    }, [isHapticEnabled, hasHindiContent, playTap, setLanguageMode]);
 
     const finishSession = () => {
         let score = 0;
-        questions.forEach(q => {
+        questions.forEach((q) => {
             if (answers[q.id] === q.correct) score++;
         });
 
+        if (isHapticEnabled) triggerHaptic('success');
+        playSubmit();
+
         if (document.fullscreenElement && document.exitFullscreen) {
-            document.exitFullscreen().catch(() => { });
+            document.exitFullscreen().catch(() => {});
         }
 
         onComplete({
             answers,
             timeTaken: timeTaken || {},
             score,
-            bookmarks
+            bookmarks,
         });
     };
 
@@ -267,13 +421,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         isPaused: isPaused || isAnswered || !isTimerEnabled,
         onTimeUp: handleTimeUp,
         onTick: (time) => {
-            // Play tick sound in last 5 seconds
             if (time <= 5 && time > 0) playTick();
-        }
+        },
     });
 
-    // Save timer when unmounting or changing questions (ref avoids infinite loop if parent passes inline callback)
-    const onSaveTimerRef = React.useRef(onSaveTimer);
+    // Save timer when unmounting or changing questions
+    const onSaveTimerRef = useRef(onSaveTimer);
     onSaveTimerRef.current = onSaveTimer;
     useEffect(() => {
         return () => {
@@ -285,12 +438,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const handlePause = async () => {
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         if (pauseBehavior === 'custom_callback') {
             await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
             return;
         }
-        // Durable instant pause: await ONLY fast local IndexedDB durability (~2-8ms)
-        // + optimistic cache update inside onPause, then exit immediately without blocking on cloud sync
         setIsExitingOnPause(true);
         await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
         navigate('/dashboard');
@@ -298,24 +450,20 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const handleResume = () => {
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         onResume();
     };
 
     const handleFiftyFifty = () => {
-        // Local timeout check to prevent clicking right as it times out
         if (isAnswered || isTimeOut || isFiftyFiftyUsed || timeLeft === 0) return;
         if (isHapticEnabled) triggerHaptic('medium');
+        playTap();
 
-        // Identify incorrect options
-        const incorrectOptions = currentQuestion.options.filter(opt => opt !== currentQuestion.correct);
-
-        // Shuffle incorrect options
+        const incorrectOptions = currentQuestion.options.filter(
+            (opt) => opt !== currentQuestion.correct
+        );
         const shuffled = [...incorrectOptions].sort(() => 0.5 - Math.random());
-
-        // Determine how many to hide (half of total options)
         const countToHide = Math.floor(currentQuestion.options.length / 2);
-
-        // Select options to hide
         const optionsToHide = shuffled.slice(0, countToHide);
 
         onFiftyFifty(currentQuestion.id, optionsToHide);
@@ -324,9 +472,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const handleAnswerSelect = (option: string) => {
         if (isAnswered) return;
 
-        // Calculate exact ms time spent on this question
         const exactSpentMs = Date.now() - questionMountTimeRef.current;
-
         onAnswer(currentQuestion.id, option, exactSpentMs);
 
         if (option === currentQuestion.correct) {
@@ -340,6 +486,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const handleNextClick = () => {
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         setShowTimeUpModal(false);
         if (currentIndex < questions.length - 1) {
             onNext();
@@ -350,6 +497,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const handlePrevClick = () => {
         if (isHapticEnabled) triggerHaptic('light');
+        playTap();
         setShowTimeUpModal(false);
         if (currentIndex > 0) {
             onPrev();
@@ -358,50 +506,61 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const toggleFullScreen = () => {
         if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen().catch(err => {
-                console.error(`Error attempting to enable full-screen mode: ${err.message}`);
-            });
+            document.documentElement.requestFullscreen().catch(() => {});
             setIsFullScreen(true);
-        } else {
-            if (document.exitFullscreen) {
-                document.exitFullscreen();
-                setIsFullScreen(false);
-            }
+        } else if (document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+            setIsFullScreen(false);
         }
     };
 
+    const isCurrentBookmarked = bookmarks.includes(currentQuestion.id);
+    const compactLangLabel =
+        languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं';
+    const compactModePill =
+        modeBadgeLabel?.toLowerCase() === 'learning mode' ? 'Learning' : modeBadgeLabel;
+
     // --- RENDER ---
 
-    
     const header = (
         <div className="w-full relative z-20 flex flex-col select-none">
             {/* Primary Quiz Title Bar */}
-            <div className="relative flex items-center justify-between px-3 sm:px-4 py-2.5 bg-indigo-600 dark:bg-indigo-900 text-white w-full pt-[max(0.75rem,env(safe-area-inset-top))]">
-                <div className="flex items-center gap-2 overflow-hidden flex-1">
+            <div className="relative flex items-center justify-between gap-1.5 px-2.5 sm:px-4 py-2 bg-indigo-600 dark:bg-indigo-900 text-white w-full pt-[max(0.65rem,env(safe-area-inset-top))]">
+                <div className="flex items-center gap-1.5 sm:gap-2 overflow-hidden flex-1 min-w-0">
                     <button
+                        type="button"
                         onClick={() => {
                             if (isHapticEnabled) triggerHaptic('light');
+                            playTap();
                             onGoHome();
                         }}
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-90 touch-manipulation shrink-0"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-90 touch-manipulation shrink-0 cursor-pointer"
                         title="Go Home"
+                        aria-label="Go Home"
                     >
-                        <Home className="w-5 h-5 text-white" />
+                        <Home className="w-5 h-5 text-white" aria-hidden="true" />
                     </button>
-                    <h1 className="font-semibold text-white truncate pr-2 text-base md:text-lg">
-                        {quizName || 'Learning Session'}
-                    </h1>
+
+                    <TestTitlePopover
+                        title={quizName || 'Learning Session'}
+                        badge={modeBadgeLabel || 'Learning Mode'}
+                        subtitle={`Question ${currentIndex + 1} of ${questions.length}`}
+                        variant="indigo"
+                        titleClassName="font-semibold text-white text-sm sm:text-base md:text-lg"
+                    />
+
                     {modeBadgeLabel && (
                         <span
                             data-testid="cbt-instant-mode-badge"
                             className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-100 border border-emerald-300/40 shrink-0"
                         >
-                            {modeBadgeLabel}
+                            <span className="sm:hidden">{compactModePill}</span>
+                            <span className="hidden sm:inline">{modeBadgeLabel}</span>
                         </span>
                     )}
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                     {adminSortSlot ?? (
                         <AdminQuestionSortControl
                             questions={questions}
@@ -423,168 +582,199 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             title="Switch Language"
                         >
                             <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं'}</span>
+                            <span>{compactLangLabel}</span>
                         </button>
                     )}
                     <button
                         type="button"
                         onClick={() => {
                             if (isHapticEnabled) triggerHaptic('light');
+                            playTap();
                             toggleToolbar();
                         }}
                         className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
                         title={isToolbarExpanded ? 'Collapse Tools' : 'Expand Tools'}
+                        aria-label={isToolbarExpanded ? 'Collapse Tools' : 'Expand Tools'}
                     >
-                        {isToolbarExpanded ? <ChevronUp className="w-5 h-5 text-white" /> : <ChevronDown className="w-5 h-5 text-white" />}
+                        {isToolbarExpanded ? (
+                            <ChevronUp className="w-5 h-5 text-white" aria-hidden="true" />
+                        ) : (
+                            <ChevronDown className="w-5 h-5 text-white" aria-hidden="true" />
+                        )}
                     </button>
                     <button
                         type="button"
                         onClick={handlePause}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation ml-0.5 cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
                         title="Pause Quiz"
+                        aria-label="Pause Quiz"
                         data-testid="pause-button"
                     >
-                        <Pause className="w-5 h-5 fill-current text-white" />
+                        <Pause className="w-5 h-5 fill-current text-white" aria-hidden="true" />
                     </button>
                 </div>
-                
+
                 {/* Embedded Timer / Progress Bar */}
                 <div className="absolute bottom-0 left-0 w-full h-[3px] bg-black/10 dark:bg-black/20">
                     {isTimerEnabled ? (
                         <div
                             className={cn(
-                                "h-full transition-all duration-1000 ease-linear",
-                                timeLeft <= 5 ? "bg-red-400" :
-                                timeLeft <= 15 ? "bg-amber-400" :
-                                "bg-white/90"
+                                'h-full transition-all duration-1000 ease-linear',
+                                timeLeft <= 5
+                                    ? 'bg-red-400'
+                                    : timeLeft <= 15
+                                      ? 'bg-amber-400'
+                                      : 'bg-white/90'
                             )}
-                            style={{ width: `${(timeLeft / APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT) * 100}%` }}
+                            style={{
+                                width: `${(timeLeft / APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT) * 100}%`,
+                            }}
                         />
                     ) : (
-                        <div className="h-full bg-white/90 transition-all duration-1000 ease-linear" style={{ width: '100%' }} />
+                        <div
+                            className="h-full bg-white/90 transition-all duration-1000 ease-linear"
+                            style={{ width: '100%' }}
+                        />
                     )}
                 </div>
             </div>
 
-            {/* Secondary Utility Row (Collapsible) */}
-            <div className={cn(
-                "w-full bg-white dark:bg-gray-800 transition-all duration-300 ease-in-out origin-top border-b border-gray-100 dark:border-gray-800",
-                isToolbarExpanded ? "max-h-28 opacity-100 p-2.5 sm:p-3.5" : "max-h-0 opacity-0 overflow-hidden py-0 border-transparent"
-            )}>
-                <div className="flex items-center justify-between w-full">
-                    <div className="flex-1 flex flex-col">
-                        <div className="flex items-center justify-between">
-                            {/* Desktop Breadcrumbs (if filters exist, or just placeholder to keep layout) */}
-                            <div className="hidden sm:block">
-                                {filters && (filters.subject?.length > 0 || filters.examName) ? <QuizBreadcrumbs filters={filters} onGoHome={onGoHome} /> : <div />}
-                            </div>
+            {/* Secondary Single-Row Compact Utility Toolbar (Collapsible, Zero Clipping on 360-390px) */}
+            <div
+                data-testid="learning-utility-toolbar"
+                className={cn(
+                    'w-full bg-white dark:bg-gray-800 transition-all duration-300 ease-in-out origin-top border-b border-gray-100 dark:border-gray-800',
+                    isToolbarExpanded
+                        ? 'max-h-24 opacity-100 px-2.5 py-1.5 sm:px-4 sm:py-2.5'
+                        : 'max-h-0 opacity-0 overflow-hidden py-0 border-transparent'
+                )}
+            >
+                <div className="flex items-center justify-between gap-2 w-full">
+                    {/* Desktop Breadcrumbs */}
+                    <div className="hidden sm:block min-w-0 truncate">
+                        {filters && (filters.subject?.length > 0 || filters.examName) ? (
+                            <QuizBreadcrumbs filters={filters} onGoHome={onGoHome} />
+                        ) : (
+                            <div />
+                        )}
+                    </div>
 
-                            {/* Tools Group */}
-                            <div className="flex items-center gap-2 ml-auto sm:ml-0 overflow-x-auto no-scrollbar flex-nowrap w-full sm:w-auto">
-                                {/* Question Counter */}
-                                <span className="text-xs font-bold text-gray-500 dark:text-gray-400 min-w-[3rem] shrink-0 mr-1">{currentIndex + 1} / {questions.length}</span>
-                                {/* Timer Badge */}
-                                {isTimerEnabled && (
-                                    <Badge
-                                        variant="neutral"
-                                        icon={<Clock className="w-3.5 h-3.5" />}
-                                        className={cn(
-                                            "font-mono font-bold tabular-nums min-w-[4rem] justify-center transition-colors shrink-0",
-                                            timeLeft <= 5 ? "bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50 animate-pulse" :
-                                            timeLeft <= 15 ? "bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/50" :
-                                            "bg-gray-50 dark:bg-gray-900"
-                                        )}
-                                    >
-                                        {formatTime(timeLeft)}
-                                    </Badge>
-                                )}
+                    {/* Single-Row Compact Tools Group — fits 360–390px smartphones cleanly without cutting icons */}
+                    <div className="flex items-center justify-between sm:justify-end gap-1 sm:gap-2 overflow-x-auto no-scrollbar flex-nowrap w-full sm:w-auto">
+                        {/* Left pair: Question Counter + Timer */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                                data-testid="learning-question-counter"
+                                className="text-xs font-bold text-gray-600 dark:text-gray-300 tabular-nums whitespace-nowrap shrink-0"
+                            >
+                                {currentIndex + 1}/{questions.length}
+                            </span>
 
-                                {/* Language Toggle (TCS iON / Eduquity parity) */}
-                                <div
-                                    role="group"
-                                    aria-label="Display language"
-                                    data-testid="learning-lang-toggle"
-                                    className="inline-flex items-center rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0"
+                            {isTimerEnabled && (
+                                <Badge
+                                    variant="neutral"
+                                    icon={<Clock className="w-3 h-3" />}
+                                    className={cn(
+                                        'font-mono text-[11px] font-bold tabular-nums px-1.5 py-0.5 justify-center transition-colors shrink-0',
+                                        timeLeft <= 5
+                                            ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50 animate-pulse'
+                                            : timeLeft <= 15
+                                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/50'
+                                              : 'bg-gray-50 dark:bg-gray-900'
+                                    )}
                                 >
-                                    {(['en', 'hi', 'bilingual'] as const).map((mode) => (
-                                        <button
-                                            key={mode}
-                                            type="button"
-                                            aria-pressed={languageMode === mode}
-                                            data-testid={`learning-lang-${mode}`}
-                                            disabled={mode === 'hi' && !hasHindiContent}
-                                            onClick={() => {
-                                                if (isHapticEnabled) triggerHaptic('light');
-                                                setLanguageMode(mode);
-                                            }}
-                                            className={cn(
-                                                'min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold inline-flex items-center justify-center transition-colors active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
-                                                languageMode === mode
-                                                    ? 'bg-indigo-600 text-white'
-                                                    : 'text-gray-700 dark:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-gray-800'
-                                            )}
-                                        >
-                                            {mode === 'en' ? 'EN' : mode === 'hi' ? 'हिन्दी' : 'EN+हिं'}
-                                        </button>
-                                    ))}
-                                </div>
+                                    {formatTime(timeLeft)}
+                                </Badge>
+                            )}
+                        </div>
 
-                                {/* Zoom Controls */}
-                                <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0">
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (isHapticEnabled) triggerHaptic('light');
-                                            setZoomLevel(z => Math.max(MIN_LEARNING_ZOOM_REM, Number((z - 0.1).toFixed(2))));
-                                        }}
-                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-95 touch-manipulation cursor-pointer"
-                                        aria-label="Zoom out"
-                                    >
-                                        <ZoomOut className="w-4 h-4" />
-                                    </button>
-                                    <div className="w-px h-4 bg-gray-200 dark:bg-gray-700"></div>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (isHapticEnabled) triggerHaptic('light');
-                                            setZoomLevel(z => Math.min(MAX_LEARNING_ZOOM_REM, Number((z + 0.1).toFixed(2))));
-                                        }}
-                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-95 touch-manipulation cursor-pointer"
-                                        aria-label="Zoom in"
-                                    >
-                                        <ZoomIn className="w-4 h-4" />
-                                    </button>
-                                </div>
+                        {/* Right tools: Single Cycling Language Button + Zoom + Fullscreen + Bookmark */}
+                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                            {/* Single-Button Language Cycler (EN+हिं -> EN -> हिं) */}
+                            <button
+                                type="button"
+                                onClick={handleCycleLanguage}
+                                aria-label={`Switch display language (current: ${languageMode})`}
+                                data-testid="learning-lang-cycle-btn"
+                                title="Tap to switch language (EN+हिं / EN / हिन्दी)"
+                                className="min-h-[44px] min-w-[44px] px-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                            >
+                                <Languages className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span className="whitespace-nowrap">{compactLangLabel}</span>
+                            </button>
 
-                                {/* Fullscreen Toggle */}
+                            {/* Compact Zoom Controls */}
+                            <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0">
                                 <button
+                                    type="button"
                                     onClick={() => {
                                         if (isHapticEnabled) triggerHaptic('light');
-                                        toggleFullScreen();
+                                        playTap();
+                                        setZoomLevel((z) => z - 0.1);
                                     }}
-                                    className="min-w-[38px] min-h-[38px] items-center justify-center rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 flex shrink-0 active:scale-90 touch-manipulation"
-                                    aria-label="Toggle fullscreen"
+                                    className="min-w-[40px] sm:min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
+                                    aria-label="Zoom out"
                                 >
-                                    {isFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                                    <ZoomOut className="w-4 h-4" aria-hidden="true" />
                                 </button>
-
-                                {/* Bookmark */}
+                                <div className="w-px h-4 bg-gray-200 dark:bg-gray-700" />
                                 <button
+                                    type="button"
                                     onClick={() => {
-                                        if (isHapticEnabled) triggerHaptic('medium');
-                                        onToggleBookmark(currentQuestion.id);
+                                        if (isHapticEnabled) triggerHaptic('light');
+                                        playTap();
+                                        setZoomLevel((z) => z + 0.1);
                                     }}
-                                    className={cn(
-                                        "min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl border transition-all shrink-0 ml-1 active:scale-90 touch-manipulation",
-                                        bookmarks.includes(currentQuestion.id)
-                                            ? "bg-amber-100 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-500"
-                                            : "bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
-                                    )}
-                                    aria-label="Toggle bookmark"
+                                    className="min-w-[40px] sm:min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
+                                    aria-label="Zoom in"
                                 >
-                                    <Star className={cn("w-4 h-4", bookmarks.includes(currentQuestion.id) && "fill-current")} />
+                                    <ZoomIn className="w-4 h-4" aria-hidden="true" />
                                 </button>
                             </div>
+
+                            {/* Fullscreen Toggle */}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (isHapticEnabled) triggerHaptic('light');
+                                    playTap();
+                                    toggleFullScreen();
+                                }}
+                                data-testid="learning-fullscreen-btn"
+                                className="min-w-[44px] min-h-[44px] items-center justify-center rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 flex shrink-0 active:scale-95 touch-manipulation cursor-pointer"
+                                aria-label="Toggle fullscreen"
+                            >
+                                {isFullScreen ? (
+                                    <Minimize2 className="w-4 h-4" aria-hidden="true" />
+                                ) : (
+                                    <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                                )}
+                            </button>
+
+                            {/* Iconic Save Question (Bookmark) */}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (isHapticEnabled) triggerHaptic('medium');
+                                    playTap();
+                                    onToggleBookmark(currentQuestion.id);
+                                }}
+                                data-testid="learning-bookmark-btn"
+                                aria-pressed={isCurrentBookmarked}
+                                className={cn(
+                                    'min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border transition-all shrink-0 active:scale-95 touch-manipulation cursor-pointer',
+                                    isCurrentBookmarked
+                                        ? 'bg-amber-100 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-500'
+                                        : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                                )}
+                                aria-label={isCurrentBookmarked ? 'Remove saved question' : 'Save question'}
+                                title={isCurrentBookmarked ? 'Saved Question' : 'Save Question'}
+                            >
+                                <Bookmark
+                                    className={cn('w-4 h-4', isCurrentBookmarked && 'fill-current')}
+                                    aria-hidden="true"
+                                />
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -595,52 +785,60 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const footer = (
         <div className="px-2.5 py-2.5 sm:px-4 sm:py-3.5 bg-white dark:bg-gray-800 border-t border-gray-100 dark:border-gray-800 w-full shadow-[0_-8px_30px_rgba(0,0,0,0.04)] dark:shadow-[0_-8px_30px_rgba(0,0,0,0.2)] select-none">
             <div className="max-w-md mx-auto flex items-center justify-between gap-1.5 sm:gap-2">
-
                 {/* Settings */}
                 <button
+                    type="button"
                     onClick={() => {
                         if (isHapticEnabled) triggerHaptic('light');
+                        playTap();
                         setIsSettingsOpen(true);
                     }}
-                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center"
+                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center cursor-pointer"
                     title="Settings"
+                    aria-label="Quiz Settings"
                 >
-                    <Settings className="w-5 h-5" />
+                    <Settings className="w-5 h-5" aria-hidden="true" />
                 </button>
 
                 {/* Menu */}
                 <button
+                    type="button"
                     onClick={() => {
                         if (isHapticEnabled) triggerHaptic('light');
+                        playTap();
                         setIsNavOpen(true);
                     }}
-                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 flex items-center justify-center shrink-0"
+                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 flex items-center justify-center shrink-0 cursor-pointer"
                     title="Side Panel"
+                    aria-label="Question Navigation Map"
                 >
-                    <Menu className="w-5 h-5" strokeWidth={2.5} />
+                    <Menu className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />
                 </button>
 
-                <div className="w-px h-8 bg-gray-200 dark:bg-gray-700 mx-0.5 shrink-0 hidden sm:block"></div>
+                <div className="w-px h-8 bg-gray-200 dark:bg-gray-700 mx-0.5 shrink-0 hidden sm:block" />
 
                 {/* Previous */}
                 <button
+                    type="button"
                     onClick={handlePrevClick}
                     disabled={currentIndex === 0}
-                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center"
+                    className="min-w-[44px] min-h-[44px] rounded-xl bg-gray-50 dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 disabled:opacity-40 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation border border-gray-200 dark:border-gray-700 shrink-0 flex items-center justify-center cursor-pointer"
                     title="Previous Question"
+                    aria-label="Previous Question"
                 >
-                    <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={2.5} />
+                    <ChevronLeft className="w-5 h-5 sm:w-6 sm:h-6" strokeWidth={2.5} aria-hidden="true" />
                 </button>
 
                 {/* 50:50 Lifeline Button (Pill) */}
                 <button
+                    type="button"
                     onClick={handleFiftyFifty}
                     disabled={isAnswered || isTimeOut || isFiftyFiftyUsed}
                     className={cn(
-                        "flex-1 min-w-[3.75rem] sm:min-w-[4.5rem] max-w-[5.5rem] min-h-[44px] px-2 sm:px-3 rounded-full font-bold text-xs sm:text-sm text-center transition-all flex items-center justify-center border touch-manipulation",
-                        (isAnswered || isTimeOut || isFiftyFiftyUsed)
-                            ? "bg-gray-50 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-700 cursor-not-allowed"
-                            : "bg-amber-400 hover:bg-amber-500 text-amber-950 border-amber-500/20 shadow-[0_2px_10px_rgba(251,191,36,0.2)] active:scale-95"
+                        'flex-1 min-w-[3.75rem] sm:min-w-[4.5rem] max-w-[5.5rem] min-h-[44px] px-2 sm:px-3 rounded-full font-bold text-xs sm:text-sm text-center transition-all flex items-center justify-center border touch-manipulation cursor-pointer',
+                        isAnswered || isTimeOut || isFiftyFiftyUsed
+                            ? 'bg-gray-50 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-700 cursor-not-allowed'
+                            : 'bg-amber-400 hover:bg-amber-500 text-amber-950 border-amber-500/20 shadow-[0_2px_10px_rgba(251,191,36,0.2)] active:scale-95'
                     )}
                     title="50:50 Lifeline"
                 >
@@ -649,17 +847,18 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
                 {/* Next */}
                 <button
+                    type="button"
                     onClick={handleNextClick}
                     disabled={!isAnswered}
                     className={cn(
-                        "flex-[2] min-w-[6rem] sm:min-w-[7.5rem] min-h-[44px] px-3 sm:px-4 rounded-xl transition-all font-bold flex items-center justify-center text-sm sm:text-base whitespace-nowrap touch-manipulation",
+                        'flex-[2] min-w-[6rem] sm:min-w-[7.5rem] min-h-[44px] px-3 sm:px-4 rounded-xl transition-all font-bold flex items-center justify-center text-sm sm:text-base whitespace-nowrap touch-manipulation cursor-pointer',
                         !isAnswered
-                            ? "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 cursor-not-allowed opacity-70"
-                            : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-[0_4px_14px_rgba(79,70,229,0.3)] dark:shadow-[0_4px_14px_rgba(79,70,229,0.2)] active:scale-95"
+                            ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 cursor-not-allowed opacity-70'
+                            : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-[0_4px_14px_rgba(79,70,229,0.3)] dark:shadow-[0_4px_14px_rgba(79,70,229,0.2)] active:scale-95'
                     )}
                 >
-                    {currentIndex === questions.length - 1 ? (finishButtonLabel || 'Finish') : 'Next'}
-                    <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-1.5 sm:ml-2" strokeWidth={2.5} />
+                    {currentIndex === questions.length - 1 ? finishButtonLabel || 'Finish' : 'Next'}
+                    <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5 ml-1.5 sm:ml-2" strokeWidth={2.5} aria-hidden="true" />
                 </button>
             </div>
         </div>
@@ -681,17 +880,33 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 markedForReview={[]}
                 bookmarks={bookmarks}
                 onSubmitAndReview={finishSession}
-                mode='learning'
+                mode="learning"
                 onReorderQuestions={effectiveReorderQuestions}
             />
+
+            {/* Floating "See Explanation ↓" micro-pill when Auto-Scroll is OFF */}
+            {showJumpToExplanationPill && isAnswered && isExplanationEnabled && (
+                <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-40 flex justify-center pointer-events-none px-4">
+                    <button
+                        type="button"
+                        onClick={handleJumpToExplanation}
+                        data-testid="learning-jump-explanation-pill"
+                        className="pointer-events-auto min-h-[44px] px-4 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-lg shadow-indigo-600/30 inline-flex items-center gap-1.5 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                    >
+                        <span>See Explanation</span>
+                        <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                </div>
+            )}
 
             {isFullScreen && (
                 <div className="fixed top-4 right-4 z-50">
                     <button
+                        type="button"
                         onClick={toggleFullScreen}
-                        className="bg-black/50 hover:bg-black/70 text-white px-4 py-2 rounded-full text-sm font-bold backdrop-blur-sm flex items-center gap-2 transition-all"
+                        className="min-h-[44px] bg-black/60 hover:bg-black/75 text-white px-4 py-2 rounded-full text-sm font-bold backdrop-blur-sm flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
                     >
-                        <Minimize2 className="w-4 h-4" /> Exit Full Screen
+                        <Minimize2 className="w-4 h-4" aria-hidden="true" /> Exit Full Screen
                     </button>
                 </div>
             )}
@@ -704,25 +919,27 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 >
                     <div className="bg-white dark:bg-gray-800 border border-red-100 shadow-2xl rounded-2xl p-4 flex items-center gap-4 animate-in slide-in-from-bottom-10 pointer-events-auto max-w-sm w-full mx-auto">
                         <div className="bg-red-100 p-3 rounded-full text-red-600">
-                            <AlertCircle className="w-6 h-6" />
+                            <AlertCircle className="w-6 h-6" aria-hidden="true" />
                         </div>
                         <div>
                             <h3 className="font-bold text-gray-900 dark:text-white">Time's Up!</h3>
-                            <p className="text-xs text-gray-500 dark:text-gray-400">Revealing answer & explanation.</p>
+                            <p className="text-xs text-gray-500 dark:text-gray-400">
+                                Revealing answer &amp; explanation.
+                            </p>
                         </div>
                         <button
                             type="button"
                             onClick={() => setShowTimeUpModal(false)}
                             aria-label="Dismiss time up notification"
-                            className="ml-auto min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                            className="ml-auto min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer"
                         >
-                            <X className="w-5 h-5" />
+                            <X className="w-5 h-5" aria-hidden="true" />
                         </button>
                     </div>
                 </div>
             )}
 
-            {/* Pause Overlay - Top Layer Modal (hidden when immediately exiting on Pause) */}
+            {/* Pause Overlay - Top Layer Modal */}
             <NativeDialog
                 isOpen={isPaused && !isExitingOnPause}
                 onClose={handleResume}
@@ -733,17 +950,24 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 dataTestId="session-paused-overlay"
             >
                 <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <Pause className="w-8 h-8 fill-current" />
+                    <Pause className="w-8 h-8 fill-current" aria-hidden="true" />
                 </div>
-                <h2 id="learning-paused-title" className="text-2xl font-bold text-gray-900 dark:text-white mb-2">Quiz Paused</h2>
-                <p className="text-gray-500 dark:text-gray-400 mb-6">Take a break! Your progress is saved.</p>
+                <h2
+                    id="learning-paused-title"
+                    className="text-2xl font-bold text-gray-900 dark:text-white mb-2"
+                >
+                    Quiz Paused
+                </h2>
+                <p className="text-gray-500 dark:text-gray-400 mb-6">
+                    Take a break! Your progress is saved.
+                </p>
 
                 <Button
                     onClick={handleResume}
                     size="lg"
                     className="w-full min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200"
                 >
-                    <Play className="w-5 h-5 mr-2 fill-current" /> Resume Quiz
+                    <Play className="w-5 h-5 mr-2 fill-current" aria-hidden="true" /> Resume Quiz
                 </Button>
             </NativeDialog>
         </>
@@ -754,11 +978,17 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             header={isFullScreen ? null : header}
             footer={footer}
             overlays={overlays}
+            scrollContainerRef={scrollContainerRef}
         >
             <div
                 id="quiz-card-container"
                 data-testid="learning-session-shell"
-                className={cn("pb-8", isPaused && !isExitingOnPause && "filter blur-lg transition-all duration-300 select-none pointer-events-none")}
+                className={cn(
+                    'pb-8',
+                    isPaused &&
+                        !isExitingOnPause &&
+                        'filter blur-lg transition-all duration-300 select-none pointer-events-none'
+                )}
             >
                 <QuizQuestionDisplay
                     question={currentQuestion}
@@ -769,10 +999,18 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     isMockMode={false}
                     showAdminControls={showAdminControls}
                     languageMode={languageMode}
+                    questionNumber={currentIndex + 1}
+                    testId={testId}
+                    attemptId={attemptId}
+                    allowStrikeThrough={allowStrikeThrough}
                 />
 
                 {isAnswered && isExplanationEnabled && (
-                    <div data-testid="instant-answer-reveal-panel" className="space-y-4">
+                    <div
+                        ref={explanationSectionRef}
+                        data-testid="instant-answer-reveal-panel"
+                        className="space-y-4 scroll-mt-4"
+                    >
                         <QuizExplanation
                             explanation={currentQuestion.explanation}
                             zoomLevel={zoomLevel}

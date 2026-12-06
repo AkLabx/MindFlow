@@ -17,6 +17,8 @@ import { NativeDialog } from '@/components/ui/NativeDialog';
 import { syncService } from '@/lib/syncService';
 import type { Question } from '@/types/models';
 import { useNotification } from '@/hooks/useNotification';
+import { useSettingsStore } from '@/stores/useSettingsStore';
+import { useQuizSounds } from '@/features/quiz/hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import {
@@ -127,6 +129,11 @@ export const PreparedMockExamPage: React.FC = () => {
     const { testId } = useParams<{ testId: string }>();
     const { user, profile } = useAuth();
     const { showToast } = useNotification();
+    const storedCbtZoom = useSettingsStore((s) => s.cbtZoomScale);
+    const setStoredCbtZoom = useSettingsStore((s) => s.setCbtZoomScale);
+    const storedLanguageMode = useSettingsStore((s) => s.preferredLanguageMode);
+    const setStoredLanguageMode = useSettingsStore((s) => s.setPreferredLanguageMode);
+    const { playTap, playSubmit } = useQuizSounds();
     const userId = user?.id ?? null;
 
     const routeStateObj = location.state as {
@@ -236,9 +243,20 @@ export const PreparedMockExamPage: React.FC = () => {
         rawInitialLanguage === 'hi' ||
         rawInitialLanguage === 'bilingual'
             ? rawInitialLanguage
-            : 'bilingual';
+            : storedLanguageMode || 'bilingual';
 
-    const [languageMode, setLanguageMode] = useState<LanguageViewMode>(resolvedInitialLanguage);
+    const [languageMode, setLanguageModeState] = useState<LanguageViewMode>(resolvedInitialLanguage);
+    const languageModeRef = useRef<LanguageViewMode>(languageMode);
+    languageModeRef.current = languageMode;
+
+    const setLanguageMode = useCallback(
+        (mode: LanguageViewMode) => {
+            languageModeRef.current = mode;
+            setLanguageModeState(mode);
+            setStoredLanguageMode(mode);
+        },
+        [setStoredLanguageMode]
+    );
 
     useEffect(() => {
         if (
@@ -246,11 +264,25 @@ export const PreparedMockExamPage: React.FC = () => {
             rawInitialLanguage === 'hi' ||
             rawInitialLanguage === 'bilingual'
         ) {
-            setLanguageMode(rawInitialLanguage);
+            languageModeRef.current = rawInitialLanguage;
+            setLanguageModeState(rawInitialLanguage);
         }
     }, [testId, rawInitialLanguage]);
     const [paletteFilter, setPaletteFilter] = useState<PaletteFilterMode>('all');
-    const [zoomScale, setZoomScale] = useState<number>(1);
+    const [zoomScale, setZoomScaleState] = useState<number>(storedCbtZoom || 1);
+    const zoomScaleRef = useRef<number>(zoomScale);
+    zoomScaleRef.current = zoomScale;
+
+    const setZoomScale = useCallback(
+        (updater: number | ((prev: number) => number)) => {
+            const next = typeof updater === 'function' ? updater(zoomScaleRef.current) : updater;
+            const clamped = Math.max(0.85, Math.min(1.4, Number(next.toFixed(2))));
+            zoomScaleRef.current = clamped;
+            setZoomScaleState(clamped);
+            setStoredCbtZoom(clamped);
+        },
+        [setStoredCbtZoom]
+    );
     const [isPaletteDrawerOpen, setIsPaletteDrawerOpen] = useState<boolean>(false);
     const [isExitDialogOpen, setIsExitDialogOpen] = useState<boolean>(false);
     const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState<boolean>(false);
@@ -722,6 +754,8 @@ export const PreparedMockExamPage: React.FC = () => {
 
             isSubmittingRef.current = true;
             setIsSubmitting(true);
+            triggerHaptic('success');
+            playSubmit();
             setIsSubmitDialogOpen(false);
             setIsExitDialogOpen(false);
             setIsPaletteDrawerOpen(false);
@@ -910,7 +944,10 @@ export const PreparedMockExamPage: React.FC = () => {
             return;
         }
 
-        triggerHaptic('light');
+        if (current.attemptMode !== 'instant') {
+            triggerHaptic('light');
+            playTap();
+        }
         commitAttemptMutation(
             (prev) => {
                 if (prev.attemptMode === 'instant' && prev.answers[activeQ.id]) {
@@ -938,6 +975,7 @@ export const PreparedMockExamPage: React.FC = () => {
         if (current.attemptMode === 'instant') return;
 
         triggerHaptic('light');
+        playTap();
         commitAttemptMutation(
             (prev) => {
                 const nextAnswers = { ...prev.answers };
@@ -957,6 +995,7 @@ export const PreparedMockExamPage: React.FC = () => {
         if (!current || !activeQ) return;
 
         triggerHaptic('light');
+        playTap();
         commitAttemptMutation(
             (prev) => {
                 const isAlreadyMarked = prev.markedForReview.includes(activeQ.id);
@@ -977,6 +1016,7 @@ export const PreparedMockExamPage: React.FC = () => {
         if (!targetQ) return;
 
         triggerHaptic('light');
+        playTap();
         setIsPaletteDrawerOpen(false);
         commitAttemptMutation(
             (prev) => {
@@ -1109,9 +1149,13 @@ export const PreparedMockExamPage: React.FC = () => {
 
     const handleCycleLanguage = () => {
         triggerHaptic('light');
-        setLanguageMode((prev) =>
-            prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual'
-        );
+        playTap();
+        const prev = languageModeRef.current;
+        const next: LanguageViewMode =
+            prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual';
+        languageModeRef.current = next;
+        setLanguageModeState(next);
+        setStoredLanguageMode(next);
     };
 
     const paletteCounts = useMemo(() => {
@@ -1470,6 +1514,9 @@ export const PreparedMockExamPage: React.FC = () => {
                     remainingTimes={learningRemainingTimes}
                     isPaused={false}
                     quizName={test.name}
+                    testId={String(test.id ?? '')}
+                    attemptId={attemptState.attemptId}
+                    examContext={test}
                     currentIndex={currentIndex}
                     answers={learningDisplayAnswers}
                     bookmarks={bookmarks}
