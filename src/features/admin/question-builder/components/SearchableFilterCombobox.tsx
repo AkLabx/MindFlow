@@ -10,6 +10,7 @@ export interface SearchableFilterComboboxProps {
     disabled?: boolean;
     placeholder?: string;
     maxVisible?: number;
+    counts?: Record<string, number>;
 }
 
 export const SearchableFilterCombobox: React.FC<SearchableFilterComboboxProps> = ({
@@ -21,9 +22,11 @@ export const SearchableFilterCombobox: React.FC<SearchableFilterComboboxProps> =
     disabled = false,
     placeholder,
     maxVisible = 50,
+    counts,
 }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState('');
+    const [showAll, setShowAll] = useState(false);
 
     const listboxId = useId();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -33,6 +36,7 @@ export const SearchableFilterCombobox: React.FC<SearchableFilterComboboxProps> =
     const closePanel = (restoreFocus = false) => {
         setIsOpen(false);
         setQuery('');
+        setShowAll(false);
         if (restoreFocus) {
             triggerRef.current?.focus();
         }
@@ -84,9 +88,9 @@ export const SearchableFilterCombobox: React.FC<SearchableFilterComboboxProps> =
 
         return {
             filtered: matches,
-            visibleOptions: matches.slice(0, maxVisible),
+            visibleOptions: showAll ? matches : matches.slice(0, maxVisible),
         };
-    }, [options, query, maxVisible]);
+    }, [options, query, maxVisible, showAll]);
 
     return (
         <div ref={containerRef} className="relative inline-block">
@@ -179,35 +183,56 @@ export const SearchableFilterCombobox: React.FC<SearchableFilterComboboxProps> =
                         ) : (
                             visibleOptions.map(opt => {
                                 const isSelected = opt === value;
+                                const optionCount = counts?.[opt];
                                 return (
                                     <button
                                         key={opt}
                                         type="button"
                                         role="option"
+                                        aria-label={opt}
                                         aria-selected={isSelected}
                                         onClick={() => handleSelect(opt)}
                                         className={`w-full min-h-[44px] px-3 py-2 text-left text-sm rounded-lg flex items-center justify-between gap-2 transition-colors active:scale-[0.99] ${
                                             isSelected
                                                 ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 font-medium'
-                                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                                : optionCount === 0
+                                                  ? 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                                         }`}
                                     >
                                         <span className="truncate">{opt}</span>
-                                        {isSelected && (
-                                            <Check
-                                                className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400"
-                                                aria-hidden="true"
-                                            />
-                                        )}
+                                        <span className="flex items-center gap-1.5 shrink-0">
+                                            {typeof optionCount === 'number' && optionCount > 0 && (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                                >
+                                                    {optionCount}
+                                                </span>
+                                            )}
+                                            {isSelected && (
+                                                <Check
+                                                    className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
+                                        </span>
                                     </button>
                                 );
                             })
                         )}
                     </div>
 
-                    {filtered.length > maxVisible && (
-                        <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400">
-                            {`Showing ${maxVisible} of ${filtered.length} matches — type to narrow results`}
+                    {!showAll && filtered.length > maxVisible && (
+                        <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                            <span>{`Showing ${maxVisible} of ${filtered.length} matches — type to narrow results`}</span>
+                            <button
+                                type="button"
+                                onClick={() => setShowAll(true)}
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-500 transition-colors shrink-0"
+                            >
+                                Show all ({filtered.length})
+                            </button>
                         </div>
                     )}
                 </div>

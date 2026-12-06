@@ -42,9 +42,14 @@ export interface QuestionRecord {
 export interface FetchQuestionsParams {
   search?: string;
   subject?: string;
+  topic?: string;
   difficulty?: string;
   sourceFilter?: 'all' | 'PYQ' | 'EXPERT';
+  examName?: string;
   examYear?: number;
+  examDateShift?: string;
+  status?: string;
+  tag?: string;
   page?: number;
   pageSize?: number;
   sortBy?: 'created_at' | 'id' | 'difficulty' | 'subject';
@@ -58,34 +63,49 @@ const CHUNK_SIZE = 100;
 const QUESTION_SELECT_COLUMNS =
   'id, created_at, updated_at, v1_id, subject, topic, subTopic, examName, examYear, examDateShift, difficulty, questionType, question, question_hi, options, options_hi, correct, tags, explanation, question_image_url, explanation_image_url, question_source, status, deleted_at';
 
-/**
- * Fetch paginated questions with flexible filtering
- */
-export const fetchQuestions = async ({
-  search = '',
-  subject = 'all',
-  difficulty = 'all',
-  sourceFilter = 'all',
-  page = 1,
-  pageSize = 25,
-  sortBy = 'created_at',
-  sortOrder = 'desc'
-}: FetchQuestionsParams) => {
-  let query = supabase
-    .from(DB_TABLES.BANK.QUESTIONS)
-    .select(QUESTION_SELECT_COLUMNS, { count: 'exact' })
-    .is('deleted_at', null);
+const applyAdminQuestionFilters = (
+  baseQuery: any,
+  {
+    search = '',
+    subject = 'all',
+    topic = 'all',
+    difficulty = 'all',
+    sourceFilter = 'all',
+    examName = 'all',
+    examYear,
+    examDateShift = '',
+    status = 'all',
+    tag = '',
+  }: FetchQuestionsParams
+) => {
+  let query = baseQuery;
 
-  if (subject !== 'all') {
+  if (subject && subject !== 'all') {
     query = query.eq('subject', subject);
   }
-
-  if (difficulty !== 'all') {
+  if (topic && topic !== 'all') {
+    query = query.eq('topic', topic);
+  }
+  if (difficulty && difficulty !== 'all') {
     query = query.eq('difficulty', difficulty);
   }
-
   if (sourceFilter === 'PYQ' || sourceFilter === 'EXPERT') {
     query = query.eq('question_source', sourceFilter);
+  }
+  if (examName && examName !== 'all') {
+    query = query.eq('examName', examName);
+  }
+  if (typeof examYear === 'number' && Number.isFinite(examYear) && examYear > 0) {
+    query = query.eq('examYear', examYear);
+  }
+  if (examDateShift && examDateShift.trim()) {
+    query = query.eq('examDateShift', examDateShift.trim());
+  }
+  if (status && status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (tag && tag.trim() && typeof query.contains === 'function') {
+    query = query.contains('tags', [tag.trim()]);
   }
 
   if (search.trim()) {
@@ -96,10 +116,35 @@ export const fetchQuestions = async ({
     }
   }
 
+  return query;
+};
+
+/**
+ * Fetch paginated questions with flexible filtering and deterministic ID tie-breaking.
+ */
+export const fetchQuestions = async (params: FetchQuestionsParams) => {
+  const {
+    page = 1,
+    pageSize = 25,
+    sortBy = 'created_at',
+    sortOrder = 'desc',
+  } = params;
+
+  const baseQuery = supabase
+    .from(DB_TABLES.BANK.QUESTIONS)
+    .select(QUESTION_SELECT_COLUMNS, { count: 'exact' })
+    .is('deleted_at', null);
+
+  let query = applyAdminQuestionFilters(baseQuery, params);
+
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
-  query = query.order(sortBy, { ascending: sortOrder === 'asc' }).range(from, to);
+  query = query.order(sortBy, { ascending: sortOrder === 'asc' });
+  if (sortBy !== 'id' && typeof query?.order === 'function') {
+    query = query.order('id', { ascending: false });
+  }
+  query = query.range(from, to);
 
   const { data, count, error } = await query;
   if (error) throw error;
@@ -109,8 +154,52 @@ export const fetchQuestions = async ({
     total: count || 0,
     page,
     pageSize,
-    totalPages: Math.ceil((count || 0) / pageSize)
+    totalPages: Math.ceil((count || 0) / pageSize),
   };
+};
+
+/**
+ * Fetch all active question UUIDs matching current admin filters deterministically.
+ */
+export const fetchAllMatchingQuestionIds = async (
+  params: FetchQuestionsParams,
+  maxLimit: number = 1000
+): Promise<string[]> => {
+  const safeCap = Math.max(1, Math.min(2000, Math.trunc(maxLimit || 1000)));
+  const seen = new Set<string>();
+  const collected: string[] = [];
+  let offset = 0;
+  const chunkSize = 250;
+
+  while (collected.length < safeCap) {
+    const fetchLen = Math.min(chunkSize, safeCap - collected.length);
+    const baseQuery = supabase
+      .from(DB_TABLES.BANK.QUESTIONS)
+      .select('id')
+      .is('deleted_at', null);
+
+    let query = applyAdminQuestionFilters(baseQuery, params);
+    query = query
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(offset, offset + fetchLen - 1);
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const rows = data || [];
+    for (const row of rows as Array<{ id?: string }>) {
+      if (row?.id && !seen.has(row.id)) {
+        seen.add(row.id);
+        collected.push(row.id);
+      }
+    }
+
+    if (rows.length < fetchLen) break;
+    offset += rows.length;
+  }
+
+  return collected;
 };
 
 /**
@@ -227,6 +316,41 @@ export const bulkSoftDeleteQuestions = async (ids: string[]) => {
   }
 
   await invalidateQuestionBankCaches({ deletedIds: cleanIds, action: 'bulk_soft_delete' });
+  return true;
+};
+
+/**
+ * Bulk update metadata fields (difficulty, status, examDateShift) on selected question UUIDs.
+ */
+export const bulkUpdateQuestionsMetadata = async (
+  ids: string[],
+  patch: {
+    difficulty?: string;
+    status?: string;
+    examDateShift?: string;
+  }
+) => {
+  const cleanIds = Array.from(new Set(ids.map((id) => String(id ?? '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return true;
+
+  const updateFields: Record<string, any> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.difficulty !== undefined) updateFields.difficulty = patch.difficulty;
+  if (patch.status !== undefined) updateFields.status = patch.status;
+  if (patch.examDateShift !== undefined) updateFields.examDateShift = patch.examDateShift;
+
+  for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+    const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+    const { error } = await supabase
+      .from(DB_TABLES.BANK.QUESTIONS)
+      .update(updateFields)
+      .in('id', chunk);
+
+    if (error) throw error;
+  }
+
+  await invalidateQuestionBankCaches({ questionIds: cleanIds, action: 'save' });
   return true;
 };
 

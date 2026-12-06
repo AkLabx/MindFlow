@@ -360,6 +360,43 @@ export const AdminTestBuilderPage: React.FC = () => {
         [showToast]
     );
 
+    const [pendingSessionDraft, setPendingSessionDraft] = useState<TestFormState | null>(null);
+    const draftStorageKey = `mindflow_test_builder_draft_${testId ?? 'new'}`;
+
+    useEffect(() => {
+        if (hydratingTest || notFoundError) return;
+        try {
+            const raw = sessionStorage.getItem(draftStorageKey);
+            if (!raw) return;
+            const parsed = JSON.parse(raw) as { savedAt?: number; formData?: TestFormState };
+            if (
+                parsed?.formData &&
+                typeof parsed.savedAt === 'number' &&
+                Date.now() - parsed.savedAt < 24 * 60 * 60 * 1000 &&
+                JSON.stringify(parsed.formData) !== JSON.stringify(initialData)
+            ) {
+                setPendingSessionDraft(parsed.formData);
+            }
+        } catch {
+            // Safe ignore storage errors
+        }
+    }, [hydratingTest, notFoundError, draftStorageKey, initialData]);
+
+    useEffect(() => {
+        if (hydratingTest || notFoundError || !isDirty) return;
+        const timer = window.setTimeout(() => {
+            try {
+                sessionStorage.setItem(
+                    draftStorageKey,
+                    JSON.stringify({ savedAt: Date.now(), formData })
+                );
+            } catch {
+                // Safe ignore quota/private mode errors
+            }
+        }, 400);
+        return () => window.clearTimeout(timer);
+    }, [hydratingTest, notFoundError, isDirty, draftStorageKey, formData]);
+
     const validation = useMemo(
         () => computeTestBuilderValidation(formData, missingQuestionIds.length),
         [formData, missingQuestionIds.length]
@@ -382,9 +419,14 @@ export const AdminTestBuilderPage: React.FC = () => {
     }, [isDirty, navigateToBackList]);
 
     const confirmLeave = useCallback(() => {
+        try {
+            sessionStorage.removeItem(draftStorageKey);
+        } catch {
+            // Safe ignore
+        }
         setShowLeaveDialog(false);
         navigateToBackList();
-    }, [navigateToBackList]);
+    }, [navigateToBackList, draftStorageKey]);
 
     const focusFieldOnStep = useCallback(
         (key: FieldKey, targetStep: StepNumber) => {
@@ -505,6 +547,7 @@ export const AdminTestBuilderPage: React.FC = () => {
                 return;
             }
 
+            const isInstantOnly = formData.attempt_mode === 'instant_only';
             const payload: TestMutationPayload = {
                 series_id: formData.series_id,
                 name: formData.name.trim(),
@@ -513,7 +556,7 @@ export const AdminTestBuilderPage: React.FC = () => {
                 attempt_mode: formData.attempt_mode,
                 shift_slot: formData.shift_slot || null,
                 shift_timing: formData.shift_timing.trim() || null,
-                duration_minutes: Math.round(validation.parsed.durationMinutes),
+                duration_minutes: isInstantOnly ? 0 : Math.round(validation.parsed.durationMinutes),
                 total_marks: validation.parsed.totalMarks,
                 passing_marks: validation.parsed.passingMarks,
                 negative_marks: validation.parsed.negativeMarks,
@@ -546,6 +589,11 @@ export const AdminTestBuilderPage: React.FC = () => {
                     message: `"${saved?.name || payload.name}" saved successfully.`,
                     variant: 'success',
                 });
+                try {
+                    sessionStorage.removeItem(draftStorageKey);
+                } catch {
+                    // Safe ignore
+                }
                 navigate(`${ROUTES.ADMIN.TEST_SERIES}?tab=tests`);
             } catch (error: any) {
                 const errMsg = error?.message || 'Failed to save mock test. Please try again.';
@@ -723,6 +771,51 @@ export const AdminTestBuilderPage: React.FC = () => {
                     </p>
                 </div>
 
+                {pendingSessionDraft && (
+                    <div
+                        role="status"
+                        data-testid="session-draft-recovery-banner"
+                        className="p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                        <div className="min-w-0">
+                            <p className="font-bold text-indigo-950 dark:text-indigo-100">
+                                Unsaved changes found from your earlier session
+                            </p>
+                            <p className="text-indigo-700 dark:text-indigo-300 mt-0.5">
+                                {pendingSessionDraft.question_ids?.length || 0} question(s) selected ·{' '}
+                                {pendingSessionDraft.name?.trim() || 'Untitled Draft'}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setFormData(pendingSessionDraft);
+                                    setBuilderSessionKey(k => k + 1);
+                                    setPendingSessionDraft(null);
+                                }}
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition-all active:scale-95"
+                            >
+                                Restore Draft
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setPendingSessionDraft(null);
+                                    try {
+                                        sessionStorage.removeItem(draftStorageKey);
+                                    } catch {
+                                        // Safe ignore
+                                    }
+                                }}
+                                className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-200 font-semibold transition-all active:scale-95"
+                            >
+                                Discard
+                            </button>
+                        </div>
+                    </div>
+                )}
+
                 {/* Accessible 4-Step Stepper */}
                 <nav aria-label="Mock test creation steps">
                     <ol className="grid grid-cols-2 lg:grid-cols-4 gap-2">
@@ -762,7 +855,9 @@ export const AdminTestBuilderPage: React.FC = () => {
                                                 {step.number}
                                             </span>
                                             <span className="text-xs sm:text-sm font-semibold truncate">
-                                                {step.label}
+                                                {step.number === 2 && formData.attempt_mode === 'instant_only'
+                                                    ? 'Scoring & Schedule'
+                                                    : step.label}
                                             </span>
                                         </span>
                                         {step.number === 3 && (
@@ -826,6 +921,12 @@ export const AdminTestBuilderPage: React.FC = () => {
                         stepHeadingRef={stepHeadingRef}
                         missingQuestionsBanner={renderMissingQuestionsBanner()}
                         onQuestionIdsChange={handleQuestionIdsChange}
+                        onSyncTotalMarksToCount={(count) =>
+                            setFormData(prev => ({
+                                ...prev,
+                                total_marks: String(count),
+                            }))
+                        }
                     />
                 )}
 
@@ -846,7 +947,11 @@ export const AdminTestBuilderPage: React.FC = () => {
             </main>
 
             {/* Sticky Bottom Action Bar */}
-            <footer className="sticky bottom-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6 pt-3 pb-[calc(1rem_+_env(safe-area-inset-bottom))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <footer
+                className={`${
+                    currentStep === 3 ? 'relative mt-4 z-10 rounded-xl' : 'sticky bottom-0 z-20 -mx-4 md:-mx-6 px-4 md:px-6'
+                } px-4 pt-3 pb-[calc(1rem_+_env(safe-area-inset-bottom))] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3`}
+            >
                 <div>
                     {currentStep === 1 ? (
                         <button
@@ -891,7 +996,12 @@ export const AdminTestBuilderPage: React.FC = () => {
                             onClick={handleNextStep}
                             className="min-h-[44px] px-5 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm shadow-indigo-600/20 inline-flex items-center gap-2 transition-all active:scale-95 touch-manipulation scroll-mb-28"
                         >
-                            <span>Next: {activeStepMeta.nextLabel}</span>
+                            <span>
+                                Next:{' '}
+                                {currentStep === 1 && formData.attempt_mode === 'instant_only'
+                                    ? 'Scoring & Schedule'
+                                    : activeStepMeta.nextLabel}
+                            </span>
                             <ArrowRight className="w-4 h-4" />
                         </button>
                     ) : (

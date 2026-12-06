@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.4.1] - 06 December 2026, 11:31 AM IST
+
+### ✨ Features Added
+- **Admin Test Builder Step 3 & Master Question Bank Filter Parity Overhaul (`DEC-0061`):**
+  - Added cascading student-parity filter indexing (`questionBuilderFilterEngine.ts`), live facet counts, `MultiSelectFacetPopover` (`Tags`, `Source`, `Type`, `Status`), deterministic `.order('id', desc)` pagination tie-breaking (resolving the `118` vs `120` matching disparity), `"Select All Matching (N)"` (`fetchAllMatchingQuestions`), page-size selector (`25|50|100`) + `"Load More"`, Fullscreen + collapsible filter tray workbench, `Compact | Detailed` + `EN | HI | Bi` cards with correct option highlight & cross-test usage badge, `"Move to #N"` jump in `SelectedQuestionsPanel`, Step 3 `"Set Total Marks = N"` helper, and `sessionStorage` unsaved draft recovery.
+  - Upgraded `/admin/questions` (`AdminQuestionsPage` & `adminQuestionsService`) with Exam/Year/Date-Shift (`SearchableFilterCombobox`)/Topic/Source/Status filters, `"Select Matching (N)"`, Bulk Edit Metadata (Difficulty, Status, Exam Shift), and `"Show all (N)"` combobox expansion.
+- **Untimed Instant Answer Mode Cleanup (`attempt_mode === 'instant_only'`):**
+  - Automatically zeroes `duration_minutes`, `passing_marks`, and `negative_marks` on `Instant Answer Mode Only` selection, removes Duration/Exam Presets on Step 2 (`Scoring & Schedule`), collapses optional cutoff/penalty fields behind an opt-in toggle, updates validation (`duration_minutes = 0` permitted for `instant_only`), and propagates `Untimed Learning` badges across Admin `TestCard`, Step 3/4 summaries, Student `MockTestListCard`, `ExamCategoriesPage` Live Test modal, and `TestDetailPage` share sheets.
+
+### 🐛 Bug Fixes & 🔒 Security & Architecture
+- **Admin Command Center Hardening (`adminSecurityUtils.ts`):** Neutralized CSV formula injection (`sanitizeCsvCell` + `downloadCsvSafe` across Users/Financials), sanitized PostgREST `search` inputs + UUID format (`adminUsersService`, `adminAnalyticsService`), masked User Directory PII emails/phones/tokens by default with opt-in `Reveal Emails`, replaced native `window.confirm` + guarded self-demotion in `UserDetailsDrawer`/`AdminNotifications`, filtered soft-deleted questions + added Retry UI on `AdminOverviewPage`, paused 15s enrichment polling on `document.hidden`, wired live Reports/DLQ status into `AdminHeader`, and added live Mock Tests/Series lookup to `AdminCommandPalette`.
+- **Step 3 Viewport & Mobile Touch Polish:** Changed Step 3 footer to non-sticky (`relative mt-4 z-10`) inside a taller `lg:h-[max(760px,calc(100dvh-10rem))]` workbench so sticky controls never occlude `Select All Matching (N)`, and raised mobile filter chips, density/language toggles, and card expand buttons to `>= 44px`.
+
+### ⚡ Verification
+- Passed `npx.cmd tsc --noEmit` (`0` errors), full Vitest (`70/70` files, `488/488` tests), `npx.cmd vite build` (`5574` modules, `208` precache entries / `5104.72 KiB`), `DEC-0058` transitive SW precache closure audit (`brokenClosureCount: 0`), and Chrome DevTools MCP (`1280x800` & `390x844` across `/admin/test-series/tests/new`, existing `EXPERT CURATED` `2026` `01-15 Nov 2026 • Current Affairs` `120`-question draft, `/admin/questions`, and `/admin/users`: `0` console errors, `0px` horizontal overflow, `0` sub-`44px` mobile controls).
+
+---
+
 ## [v1.0.385.8.4] - 06 December 2026, 09:38 AM IST
 
 ### ✨ Features

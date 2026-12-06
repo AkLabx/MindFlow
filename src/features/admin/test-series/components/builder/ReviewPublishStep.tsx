@@ -124,11 +124,13 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                 </dl>
             </div>
 
-            {/* Card 2: Timing & Schedule */}
+            {/* Card 2: Timing / Scoring & Schedule */}
             <div className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Timing &amp; Schedule
+                        {formData.attempt_mode === 'instant_only'
+                            ? 'Scoring & Schedule'
+                            : 'Timing & Schedule'}
                     </h3>
                     <button
                         type="button"
@@ -140,32 +142,50 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                 </div>
                 <dl className="text-xs space-y-2 text-slate-600 dark:text-slate-300">
                     <div className="grid grid-cols-2 gap-2">
-                        <div>
-                            <dt className="text-slate-400">Duration</dt>
-                            <dd className="font-semibold text-slate-900 dark:text-white">
-                                {formData.duration_minutes} mins
-                            </dd>
-                        </div>
+                        {formData.attempt_mode === 'instant_only' ? (
+                            <div>
+                                <dt className="text-slate-400">Session Pace</dt>
+                                <dd
+                                    data-testid="review-untimed-learning-label"
+                                    className="font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                    Untimed (Instant Learning)
+                                </dd>
+                            </div>
+                        ) : (
+                            <div>
+                                <dt className="text-slate-400">Duration</dt>
+                                <dd className="font-semibold text-slate-900 dark:text-white">
+                                    {formData.duration_minutes} mins
+                                </dd>
+                            </div>
+                        )}
                         <div>
                             <dt className="text-slate-400">Total Marks</dt>
                             <dd className="font-semibold text-slate-900 dark:text-white">
                                 {formData.total_marks}
                             </dd>
                         </div>
-                        <div>
-                            <dt className="text-slate-400">Passing Marks</dt>
-                            <dd className="font-semibold text-slate-900 dark:text-white">
-                                {formData.passing_marks}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className="text-slate-400">Negative Marks</dt>
-                            <dd className="font-semibold text-slate-900 dark:text-white">
-                                {Number(formData.negative_marks) > 0
-                                    ? `-${formData.negative_marks}`
-                                    : '0 (None)'}
-                            </dd>
-                        </div>
+                        {(formData.attempt_mode !== 'instant_only' || Number(formData.passing_marks) > 0) && (
+                            <div>
+                                <dt className="text-slate-400">Passing Marks</dt>
+                                <dd className="font-semibold text-slate-900 dark:text-white">
+                                    {Number(formData.passing_marks) > 0
+                                        ? formData.passing_marks
+                                        : '0 (Off)'}
+                                </dd>
+                            </div>
+                        )}
+                        {(formData.attempt_mode !== 'instant_only' || Number(formData.negative_marks) > 0) && (
+                            <div>
+                                <dt className="text-slate-400">Negative Marks</dt>
+                                <dd className="font-semibold text-slate-900 dark:text-white">
+                                    {Number(formData.negative_marks) > 0
+                                        ? `-${formData.negative_marks}`
+                                        : '0 (None)'}
+                                </dd>
+                            </div>
+                        )}
                     </div>
                     <div>
                         <dt className="text-slate-400">Release Window</dt>
@@ -244,11 +264,13 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                                 <XCircle className="w-4 h-4 text-red-500 shrink-0" />
                             )}
                             <span>
-                                Duration (
-                                {Number.isFinite(validation.parsed.durationMinutes)
-                                    ? `${validation.parsed.durationMinutes}m`
-                                    : '—'}
-                                )
+                                {formData.attempt_mode === 'instant_only'
+                                    ? 'Session Mode (Untimed Instant Learning)'
+                                    : `Duration (${
+                                          Number.isFinite(validation.parsed.durationMinutes)
+                                              ? `${validation.parsed.durationMinutes}m`
+                                              : '—'
+                                      })`}
                             </span>
                         </div>
                     </div>

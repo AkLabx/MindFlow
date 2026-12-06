@@ -13,6 +13,7 @@ export interface QuestionSelectionStepProps {
     stepHeadingRef: React.RefObject<HTMLHeadingElement | null>;
     missingQuestionsBanner: React.ReactNode;
     onQuestionIdsChange: (newIds: string[]) => void;
+    onSyncTotalMarksToCount?: (count: number) => void;
 }
 
 /**
@@ -27,6 +28,7 @@ export const QuestionSelectionStep: React.FC<QuestionSelectionStepProps> = ({
     stepHeadingRef,
     missingQuestionsBanner,
     onQuestionIdsChange,
+    onSyncTotalMarksToCount,
 }) => (
     <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 sm:px-6 shadow-sm">
@@ -57,18 +59,33 @@ export const QuestionSelectionStep: React.FC<QuestionSelectionStepProps> = ({
                     {formData.question_ids.length} / {MAX_PREPARED_MOCK_QUESTIONS} Selected
                 </span>
                 <span className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                    {formData.duration_minutes || '—'}m · {formData.total_marks || '—'} Marks
+                    {formData.attempt_mode === 'instant_only'
+                        ? `Untimed Learning · ${formData.total_marks || '—'} Marks`
+                        : `${formData.duration_minutes || '—'}m · ${formData.total_marks || '—'} Marks`}
                 </span>
+                {onSyncTotalMarksToCount &&
+                    formData.question_ids.length > 0 &&
+                    Math.round(Number(formData.total_marks)) !== formData.question_ids.length && (
+                        <button
+                            type="button"
+                            onClick={() => onSyncTotalMarksToCount(formData.question_ids.length)}
+                            data-testid="sync-total-marks-btn"
+                            className="min-h-[44px] px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-bold transition-all active:scale-95"
+                        >
+                            Set Total Marks = {formData.question_ids.length} (1/Q)
+                        </button>
+                    )}
             </div>
         </div>
 
         {missingQuestionsBanner}
 
-        <div className="min-h-[620px]">
+        <div className="min-h-[calc(100dvh-12rem)]">
             <QuestionBuilder
                 key={`${testId ?? 'new'}-${builderSessionKey}`}
                 initialQuestionIds={formData.question_ids}
                 onChange={onQuestionIdsChange}
+                currentTestId={testId}
             />
         </div>
     </section>

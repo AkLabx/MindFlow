@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { invalidateCoursePurchaseCaches } from '@/features/mock-tests/api/mockTestsApi';
+import { downloadCsvSafe, sanitizeCsvCell } from '../../utils/adminSecurityUtils';
 
 export interface PaymentTransaction {
     id: string;
@@ -299,16 +300,9 @@ export const exportPaymentsToCSV = (payments: PaymentTransaction[]) => {
     ]);
 
     const csvContent = [
-        headers.join(','),
-        ...rows.map(r => r.map(field => `"${String(field).replace(/"/g, '""')}"`).join(','))
+        headers.map(h => sanitizeCsvCell(h)).join(','),
+        ...rows.map(r => r.map(field => sanitizeCsvCell(field)).join(','))
     ].join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `mindflow_payments_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvSafe(`mindflow_payments_${new Date().toISOString().split('T')[0]}.csv`, csvContent);
 };

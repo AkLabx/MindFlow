@@ -10,13 +10,21 @@ import {
   CheckSquare,
   Square,
   Eye,
+  ListPlus,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   QuestionRecord,
   fetchQuestions,
+  fetchAllMatchingQuestionIds,
   bulkSoftDeleteQuestions,
+  bulkUpdateQuestionsMetadata,
   fetchDistinctSubjects,
 } from '../services/adminQuestionsService';
+import { fetchFilterOptions } from '../../question-builder/api/questionBuilderApi';
+import { SearchableFilterCombobox } from '../../question-builder/components/SearchableFilterCombobox';
+import type { FilterOptions } from '../../question-builder/types/questionBuilder.types';
 import { QuestionInspectorDrawer } from '../components/QuestionInspectorDrawer';
 import { UniversalContentImporter } from '../../components/UniversalContentImporter';
 import { useNotification } from '@/stores/useNotificationStore';
@@ -38,8 +46,28 @@ export const AdminQuestionsPage: React.FC = () => {
   // Filters
   const [search, setSearch] = useState('');
   const [subject, setSubject] = useState('all');
+  const [topic, setTopic] = useState('all');
   const [difficulty, setDifficulty] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'PYQ' | 'EXPERT'>('all');
+  const [examName, setExamName] = useState('all');
+  const [examYear, setExamYear] = useState<string>('');
+  const [examDateShift, setExamDateShift] = useState<string | undefined>(undefined);
+  const [statusFilter, setStatusFilter] = useState('all');
   const [availableSubjects, setAvailableSubjects] = useState<string[]>([]);
+  const [filterCatalog, setFilterCatalog] = useState<FilterOptions>({
+    subjects: [],
+    difficulties: [],
+    examNames: [],
+    examYears: [],
+    topics: [],
+    subTopics: [],
+    examDateShifts: [],
+  });
+  const [isSelectingAllMatching, setIsSelectingAllMatching] = useState(false);
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+  const [bulkDifficulty, setBulkDifficulty] = useState('');
+  const [bulkStatus, setBulkStatus] = useState('');
+  const [bulkShiftDraft, setBulkShiftDraft] = useState('');
 
   // Selection & Drawers
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -63,16 +91,38 @@ export const AdminQuestionsPage: React.FC = () => {
     fetchDistinctSubjects().then((subjs) => {
       if (isMountedRef.current) setAvailableSubjects(subjs);
     });
+    fetchFilterOptions()
+      .then((opts) => {
+        if (isMountedRef.current) {
+          setFilterCatalog(opts);
+        }
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
   }, []);
+
+  const currentFilterParams = useCallback(
+    () => ({
+      search,
+      subject,
+      topic,
+      difficulty,
+      sourceFilter,
+      examName,
+      examYear: examYear ? Number(examYear) : undefined,
+      examDateShift,
+      status: statusFilter,
+    }),
+    [search, subject, topic, difficulty, sourceFilter, examName, examYear, examDateShift, statusFilter]
+  );
 
   const loadQuestions = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     setIsLoading(true);
     try {
       const data = await fetchQuestions({
-        search,
-        subject,
-        difficulty,
+        ...currentFilterParams(),
         page,
         pageSize,
       });
@@ -93,7 +143,7 @@ export const AdminQuestionsPage: React.FC = () => {
         setIsLoading(false);
       }
     }
-  }, [search, subject, difficulty, page, pageSize, showToast]);
+  }, [currentFilterParams, page, pageSize, showToast]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -115,6 +165,70 @@ export const AdminQuestionsPage: React.FC = () => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
+  };
+
+  const handleSelectAllMatching = async () => {
+    if (isSelectingAllMatching || totalCount === 0) return;
+    setIsSelectingAllMatching(true);
+    try {
+      const ids = await fetchAllMatchingQuestionIds(currentFilterParams(), Math.min(totalCount, 1000));
+      if (!isMountedRef.current) return;
+      setSelectedIds(ids);
+      showToast({
+        title: 'All Matching Selected',
+        message: `Selected ${ids.length} matching question(s)${totalCount > 1000 ? ' (capped at 1,000 per batch)' : ''}.`,
+        variant: 'success',
+      });
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      showToast({
+        title: 'Selection Failed',
+        message: err?.message || 'Could not select all matching questions.',
+        variant: 'error',
+      });
+    } finally {
+      if (isMountedRef.current) setIsSelectingAllMatching(false);
+    }
+  };
+
+  const handleBulkApplyMetadata = async () => {
+    if (selectedIds.length === 0 || isBulkUpdating) return;
+    const patch: { difficulty?: string; status?: string; examDateShift?: string } = {};
+    if (bulkDifficulty) patch.difficulty = bulkDifficulty;
+    if (bulkStatus) patch.status = bulkStatus;
+    if (bulkShiftDraft.trim()) patch.examDateShift = bulkShiftDraft.trim();
+    if (Object.keys(patch).length === 0) {
+      showToast({
+        title: 'No Changes Chosen',
+        message: 'Choose a Difficulty, Status, or Shift to apply in bulk.',
+        variant: 'info',
+      });
+      return;
+    }
+
+    setIsBulkUpdating(true);
+    try {
+      await bulkUpdateQuestionsMetadata(selectedIds, patch);
+      if (!isMountedRef.current) return;
+      showToast({
+        title: 'Bulk Metadata Updated',
+        message: `Updated ${selectedIds.length} question(s) and synced caches.`,
+        variant: 'success',
+      });
+      setBulkDifficulty('');
+      setBulkStatus('');
+      setBulkShiftDraft('');
+      loadQuestions();
+    } catch (err: any) {
+      if (!isMountedRef.current) return;
+      showToast({
+        title: 'Bulk Update Failed',
+        message: err?.message || 'Could not update selected questions.',
+        variant: 'error',
+      });
+    } finally {
+      if (isMountedRef.current) setIsBulkUpdating(false);
+    }
   };
 
   const confirmBulkDelete = async () => {
@@ -244,6 +358,143 @@ export const AdminQuestionsPage: React.FC = () => {
             <option value="Hard">Hard</option>
           </select>
 
+          <select
+            aria-label="Filter by exam"
+            value={examName}
+            onChange={(e) => {
+              setExamName(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-[44px] max-w-[200px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            <option value="all">All Exams</option>
+            {filterCatalog.examNames.map((ex) => (
+              <option key={ex} value={ex}>
+                {ex}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by year"
+            value={examYear}
+            onChange={(e) => {
+              setExamYear(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            <option value="">All Years</option>
+            {filterCatalog.examYears.map((yr) => (
+              <option key={yr} value={String(yr)}>
+                {yr}
+              </option>
+            ))}
+          </select>
+
+          <SearchableFilterCombobox
+            label="Date / Shift"
+            ariaLabel="Filter by Exam Date / Shift"
+            options={filterCatalog.examDateShifts}
+            value={examDateShift}
+            onChange={(val) => {
+              setExamDateShift(val);
+              setPage(1);
+            }}
+            placeholder="Search shift..."
+          />
+
+          <select
+            aria-label="Filter by topic"
+            value={topic}
+            onChange={(e) => {
+              setTopic(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-[44px] max-w-[180px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            <option value="all">All Topics</option>
+            {filterCatalog.topics.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by source"
+            value={sourceFilter}
+            onChange={(e) => {
+              setSourceFilter(e.target.value as 'all' | 'PYQ' | 'EXPERT');
+              setPage(1);
+            }}
+            className="min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            <option value="all">All Sources</option>
+            <option value="EXPERT">EXPERT</option>
+            <option value="PYQ">PYQ</option>
+          </select>
+
+          <select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+          >
+            <option value="all">All Statuses</option>
+            <option value="ENRICHED">ENRICHED</option>
+            <option value="PENDING">PENDING</option>
+          </select>
+
+          {(subject !== 'all' ||
+            topic !== 'all' ||
+            difficulty !== 'all' ||
+            sourceFilter !== 'all' ||
+            examName !== 'all' ||
+            examYear !== '' ||
+            examDateShift ||
+            statusFilter !== 'all' ||
+            search.trim() !== '') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setSubject('all');
+                setTopic('all');
+                setDifficulty('all');
+                setSourceFilter('all');
+                setExamName('all');
+                setExamYear('');
+                setExamDateShift(undefined);
+                setStatusFilter('all');
+                setPage(1);
+              }}
+              className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+          )}
+
+          {totalCount > 0 && (
+            <button
+              type="button"
+              onClick={handleSelectAllMatching}
+              disabled={isSelectingAllMatching || isLoading}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 inline-flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+            >
+              {isSelectingAllMatching ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ListPlus className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>Select Matching ({totalCount.toLocaleString()})</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={loadQuestions}
@@ -262,13 +513,55 @@ export const AdminQuestionsPage: React.FC = () => {
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-2xl flex flex-wrap items-center justify-between gap-2">
+        <div className="p-3 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-2xl flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
             <CheckSquare className="w-4 h-4 text-indigo-600" aria-hidden="true" />
             <span>{selectedIds.length} question(s) selected</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Bulk assign difficulty"
+              value={bulkDifficulty}
+              onChange={(e) => setBulkDifficulty(e.target.value)}
+              className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              <option value="">Set Difficulty...</option>
+              <option value="Easy">Easy</option>
+              <option value="Medium">Medium</option>
+              <option value="Hard">Hard</option>
+            </select>
+
+            <select
+              aria-label="Bulk assign status"
+              value={bulkStatus}
+              onChange={(e) => setBulkStatus(e.target.value)}
+              className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              <option value="">Set Status...</option>
+              <option value="ENRICHED">ENRICHED</option>
+              <option value="PENDING">PENDING</option>
+            </select>
+
+            <input
+              type="text"
+              aria-label="Bulk assign Exam Shift"
+              placeholder="Set Exam Shift..."
+              value={bulkShiftDraft}
+              onChange={(e) => setBulkShiftDraft(e.target.value)}
+              className="min-h-[40px] w-40 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400"
+            />
+
+            <button
+              type="button"
+              onClick={handleBulkApplyMetadata}
+              disabled={isBulkUpdating}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-all active:scale-95"
+            >
+              {isBulkUpdating && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+              <span>Apply to Selected</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setSelectedIds([])}

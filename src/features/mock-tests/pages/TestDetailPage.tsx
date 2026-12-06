@@ -631,7 +631,9 @@ export const TestDetailPage: React.FC = () => {
             : typeof window !== 'undefined'
               ? window.location.href
               : `${PRODUCTION_TEST_BASE_URL}/${test.id}`;
-        const shareText = `Practice "${test.name}" on MindFlow (${durationMinutes} mins, ${questionCount} Qs).`;
+        const shareText = isLearningFlow
+            ? `Practice "${test.name}" on MindFlow (${questionCount} Qs, Instant Answer Mode).`
+            : `Practice "${test.name}" on MindFlow (${durationMinutes} mins, ${questionCount} Qs).`;
 
         try {
             if (Capacitor.isNativePlatform()) {

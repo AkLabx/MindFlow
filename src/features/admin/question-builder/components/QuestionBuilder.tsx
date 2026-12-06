@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { QuestionLightweight, FilterOptions } from '../types/questionBuilder.types';
-import { fetchFilterOptions, fetchQuestionsByUUIDs, getCachedFilterOptions } from '../api/questionBuilderApi';
+import {
+    clearFilterOptionsCache,
+    fetchFilterOptions,
+    fetchQuestionTestUsageMap,
+    fetchQuestionsByUUIDs,
+    getCachedFilterOptions,
+    type QuestionTestUsageRef,
+} from '../api/questionBuilderApi';
+import { loadCatalogMetadataSafe } from '../utils/questionBuilderFilterEngine';
+import type { Question } from '@/types/models';
 import { QuestionSearchPanel } from './QuestionSearchPanel';
 import { SelectedQuestionsPanel } from './SelectedQuestionsPanel';
 import { QuestionPreviewDrawer } from './QuestionPreviewDrawer';
@@ -21,14 +30,19 @@ const EMPTY_FILTER_OPTIONS: FilterOptions = {
 interface Props {
     initialQuestionIds: string[];
     onChange: (questionIds: string[]) => void;
+    currentTestId?: string;
 }
 
-export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange }) => {
+export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange, currentTestId }) => {
     const { showToast } = useNotification();
 
     const [filterOptions, setFilterOptions] = useState<FilterOptions>(
         () => getCachedFilterOptions() ?? EMPTY_FILTER_OPTIONS
     );
+    const [catalogQuestions, setCatalogQuestions] = useState<Question[]>([]);
+    const [isSyncingCatalog, setIsSyncingCatalog] = useState(false);
+    const [usageMap, setUsageMap] = useState<Record<string, QuestionTestUsageRef[]>>({});
+    const [isFullscreen, setIsFullscreen] = useState(false);
 
     const [selectedQuestions, setSelectedQuestions] = useState<QuestionLightweight[]>([]);
     const [loadingInitial, setLoadingInitial] = useState(true);
@@ -60,6 +74,65 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange 
             cancelled = true;
         };
     }, []);
+
+    // Load IndexedDB question catalog for live cascading counts + cross-test usage badges
+    useEffect(() => {
+        let cancelled = false;
+        loadCatalogMetadataSafe(false).then(rows => {
+            if (!cancelled && rows.length > 0) {
+                setCatalogQuestions(rows);
+            }
+        });
+        fetchQuestionTestUsageMap(currentTestId).then(map => {
+            if (!cancelled && Object.keys(map).length > 0) {
+                setUsageMap(map);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [currentTestId]);
+
+    useEffect(() => {
+        if (!isFullscreen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setIsFullscreen(false);
+            }
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [isFullscreen]);
+
+    const handleRefreshCatalog = useCallback(async () => {
+        if (isSyncingCatalog) return;
+        setIsSyncingCatalog(true);
+        try {
+            clearFilterOptionsCache();
+            const [opts, catalogRows, nextUsage] = await Promise.all([
+                fetchFilterOptions(),
+                loadCatalogMetadataSafe(true),
+                fetchQuestionTestUsageMap(currentTestId),
+            ]);
+            setFilterOptions(opts);
+            setCatalogQuestions(catalogRows);
+            setUsageMap(nextUsage);
+            setSearchRefreshKey(k => k + 1);
+            showToast({
+                title: 'Bank Synced',
+                message: 'Refreshed question counts, filters, and results.',
+                variant: 'success',
+            });
+        } catch (err: any) {
+            showToast({
+                title: 'Sync Failed',
+                message: err?.message || 'Unable to sync question bank metadata.',
+                variant: 'error',
+            });
+        } finally {
+            setIsSyncingCatalog(false);
+        }
+    }, [isSyncingCatalog, currentTestId, showToast]);
 
     const commitSelection = useCallback(
         (nextSelected: QuestionLightweight[], options?: { saveHistory?: boolean }) => {
@@ -376,7 +449,14 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange 
     }
 
     return (
-        <div className="flex flex-col lg:flex-row min-h-[580px] lg:h-[680px] border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50 dark:bg-slate-900 shadow-sm relative">
+        <div
+            data-testid="question-builder-workbench"
+            className={
+                isFullscreen
+                    ? 'fixed inset-0 z-50 flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden'
+                    : 'flex flex-col lg:flex-row min-h-[600px] lg:h-[max(760px,calc(100dvh-10rem))] border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50 dark:bg-slate-900 shadow-sm relative'
+            }
+        >
             {/* Mobile Native-Style 2-Tab Switcher */}
             <div
                 role="tablist"
@@ -419,6 +499,12 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange 
             >
                 <QuestionSearchPanel
                     filterOptions={filterOptions}
+                    catalogQuestions={catalogQuestions}
+                    usageMap={usageMap}
+                    isSyncingCatalog={isSyncingCatalog}
+                    onRefreshCatalog={handleRefreshCatalog}
+                    isFullscreen={isFullscreen}
+                    onToggleFullscreen={() => setIsFullscreen(v => !v)}
                     selectedIds={selectedIds}
                     onPreview={setPreviewId}
                     onSelectObj={handleToggleSelectObj}

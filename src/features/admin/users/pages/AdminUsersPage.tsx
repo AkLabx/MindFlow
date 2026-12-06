@@ -10,7 +10,9 @@ import {
   MoreVertical,
   Flag,
   Calendar,
-  ExternalLink
+  ExternalLink,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { PresenceAvatar } from '@/components/ui/PresenceAvatar';
 import { UserRoleBadge } from '../components/UserRoleBadge';
@@ -18,6 +20,11 @@ import { UserFilterBar } from '../components/UserFilterBar';
 import { UserDetailsDrawer } from '../components/UserDetailsDrawer';
 import { fetchUsersList, UserSummary } from '../services/adminUsersService';
 import { useNotificationStore } from '@/stores/useNotificationStore';
+import {
+  downloadCsvSafe,
+  maskEmail,
+  sanitizeCsvCell
+} from '../../utils/adminSecurityUtils';
 
 export const AdminUsersPage: React.FC = () => {
   const showToast = useNotificationStore((state) => state.showToast);
@@ -29,6 +36,7 @@ export const AdminUsersPage: React.FC = () => {
   const [sortBy, setSortBy] = useState<'created_at' | 'xp' | 'study_streak'>('created_at');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [showUnmaskedPii, setShowUnmaskedPii] = useState(false);
 
   const loadUsers = async () => {
     setIsLoading(true);
@@ -48,17 +56,15 @@ export const AdminUsersPage: React.FC = () => {
     }
   };
 
+  // Single debounced loader prevents redundant double-fetch on mount
   useEffect(() => {
-    loadUsers();
-  }, [roleFilter, sortBy]);
-
-  // Debounced search on enter or when search is cleared
-  useEffect(() => {
+    const delay = search.trim() ? 300 : 0;
     const timer = setTimeout(() => {
       loadUsers();
-    }, 300);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [search]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roleFilter, sortBy, search]);
 
   // Aggregate KPI metrics
   const stats = useMemo(() => {
@@ -79,27 +85,28 @@ export const AdminUsersPage: React.FC = () => {
 
     const headers = ['User ID', 'Full Name', 'Username', 'Email', 'Roles', 'XP', 'Streak', 'Status', 'Registered Date'];
     const rows = users.map((u) => [
-      `"${u.id}"`,
-      `"${u.full_name || ''}"`,
-      `"${u.username || ''}"`,
-      `"${u.email || ''}"`,
-      `"${u.roles.join(', ') || 'user'}"`,
-      u.xp,
-      u.study_streak,
-      `"${u.status || 'active'}"`,
-      `"${u.created_at || ''}"`
+      sanitizeCsvCell(u.id),
+      sanitizeCsvCell(u.full_name || ''),
+      sanitizeCsvCell(u.username || ''),
+      sanitizeCsvCell(showUnmaskedPii ? u.email || '' : maskEmail(u.email)),
+      sanitizeCsvCell(u.roles.join(', ') || 'user'),
+      sanitizeCsvCell(u.xp),
+      sanitizeCsvCell(u.study_streak),
+      sanitizeCsvCell(u.status || 'active'),
+      sanitizeCsvCell(u.created_at || ''),
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `mindflow_users_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const csvContent = [
+      headers.map((h) => sanitizeCsvCell(h)).join(','),
+      ...rows.map((r) => r.join(',')),
+    ].join('\n');
 
-    showToast({ title: 'CSV Exported', message: `Exported ${users.length} learner records.`, variant: 'success' });
+    downloadCsvSafe(`mindflow_users_${new Date().toISOString().slice(0, 10)}.csv`, csvContent);
+    showToast({
+      title: 'CSV Exported',
+      message: `Exported ${users.length} learner records (${showUnmaskedPii ? 'full emails' : 'masked PII'}).`,
+      variant: 'success',
+    });
   };
 
   return (
@@ -116,7 +123,16 @@ export const AdminUsersPage: React.FC = () => {
         </div>
 
         {/* Quick KPI Stat Pills */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowUnmaskedPii((v) => !v)}
+            aria-pressed={showUnmaskedPii}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:border-indigo-400 transition-all active:scale-95"
+          >
+            {showUnmaskedPii ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span>{showUnmaskedPii ? 'Mask Emails' : 'Reveal Emails'}</span>
+          </button>
           <div className="px-3 py-1.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs font-semibold text-purple-700 dark:text-purple-300">
             {stats.superAdmins} Super Admins
           </div>
@@ -198,7 +214,11 @@ export const AdminUsersPage: React.FC = () => {
                             {user.full_name || user.username || 'Anonymous Learner'}
                           </span>
                           <span className="text-[11px] text-slate-400 truncate max-w-[180px]">
-                            {user.email || user.username || user.id}
+                            {showUnmaskedPii
+                              ? user.email || user.username || user.id
+                              : user.email
+                                ? maskEmail(user.email)
+                                : user.username || user.id}
                           </span>
                         </div>
                       </div>

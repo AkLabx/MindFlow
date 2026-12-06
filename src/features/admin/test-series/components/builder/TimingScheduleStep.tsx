@@ -1,11 +1,12 @@
-import React from 'react';
-import { AlertCircle, Calendar, Clock, Sparkles } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, BookOpen, Calendar, ChevronDown, Clock, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import {
     ERROR_BORDER_CLASS,
     EXAM_PRESETS,
     INPUT_BASE_CLASS,
     VALID_BORDER_CLASS,
+    isInstantOnlyAttemptMode,
     type ExamPreset,
     type FieldKey,
     type StepNumber,
@@ -35,301 +36,427 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
     fieldRefs,
     onApplyPreset,
     onNextStep,
-}) => (
-    <section className="max-w-4xl mx-auto bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-8 shadow-sm space-y-6">
-        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
-            <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-            <h2
-                ref={stepHeadingRef}
-                tabIndex={-1}
-                className="text-xl font-bold text-slate-900 dark:text-white outline-none"
-            >
-                2. Timing, Marking &amp; Schedule
-            </h2>
-        </div>
+}) => {
+    const isInstantOnly = isInstantOnlyAttemptMode(formData.attempt_mode);
+    const isBothModes = formData.attempt_mode === 'both';
+    const [showOptionalInstantRules, setShowOptionalInstantRules] = useState(
+        () => Number(formData.passing_marks) > 0 || Number(formData.negative_marks) > 0
+    );
 
-        <form
-            id="step-2-form"
-            noValidate
-            onSubmit={e => {
-                e.preventDefault();
-                onNextStep();
-            }}
-            className="space-y-8"
-        >
-            {/* Preset Bar */}
-            <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1 mr-1">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-500" /> Exam Presets:
-                    <InfoHintPopover
-                        title="Exam Presets"
-                        purpose="One-tap fills Duration, Total Marks, Passing Marks, and Negative Marking to match standard exam blueprints."
-                        example="Tap BPSC Prelims for 120m · 150M · Pass 95 · -0.33."
-                        align="start"
-                    />
-                </span>
-                {EXAM_PRESETS.map(preset => (
-                    <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => onApplyPreset(preset)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/60 dark:hover:bg-indigo-900/20 text-left transition-all active:scale-95 touch-manipulation scroll-mb-28"
+    return (
+        <section className="max-w-4xl mx-auto bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl p-5 sm:p-8 shadow-sm space-y-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+                <div className="flex items-center gap-2">
+                    {isInstantOnly ? (
+                        <BookOpen className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                        <Clock className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                    )}
+                    <h2
+                        ref={stepHeadingRef}
+                        tabIndex={-1}
+                        className="text-xl font-bold text-slate-900 dark:text-white outline-none"
                     >
-                        <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
-                            {preset.label}
-                        </span>
-                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                            {preset.summary}
-                        </span>
-                    </button>
-                ))}
+                        {isInstantOnly
+                            ? '2. Scoring & Schedule (Instant Learning)'
+                            : '2. Timing, Marking & Schedule'}
+                    </h2>
+                </div>
+                {isInstantOnly && (
+                    <span
+                        data-testid="instant-mode-untimed-pill"
+                        className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
+                    >
+                        Untimed Self-Paced
+                    </span>
+                )}
             </div>
 
-            <fieldset className="space-y-4">
-                <legend className="text-base font-bold text-slate-800 dark:text-slate-200 pb-1">
-                    Timing &amp; Marking Scheme
-                </legend>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div>
-                        <div className="flex items-center gap-1 mb-1">
-                            <label
-                                htmlFor="test-duration"
-                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            <form
+                id="step-2-form"
+                noValidate
+                onSubmit={e => {
+                    e.preventDefault();
+                    onNextStep();
+                }}
+                className="space-y-8"
+            >
+                {isInstantOnly ? (
+                    <div
+                        data-testid="instant-mode-timing-banner"
+                        className="rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 p-4 space-y-3"
+                    >
+                        <div className="flex items-start justify-between gap-3 flex-wrap">
+                            <div className="space-y-1">
+                                <p className="text-sm font-bold text-emerald-950 dark:text-emerald-100">
+                                    Untimed Instant Learning Mode Active
+                                </p>
+                                <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                                    Countdown timer, timed exam presets, negative penalty, and passing cutoff are turned off by default so learners can check solutions calmly question-by-question.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowOptionalInstantRules(v => !v)}
+                                aria-expanded={showOptionalInstantRules}
+                                data-testid="toggle-optional-instant-rules"
+                                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-xs font-bold text-emerald-800 dark:text-emerald-200 inline-flex items-center gap-1.5 hover:bg-emerald-100/50 dark:hover:bg-emerald-900/40 transition-all active:scale-95 shrink-0"
                             >
-                                Duration (mins) *
-                            </label>
-                            <InfoHintPopover
-                                title="Duration (Minutes)"
-                                purpose="Total countdown time allowed for the CBT exam runner before auto-submission."
-                                studentVisibility="Shown on test instructions and the live CBT countdown timer."
-                                example="120 for a 2-hour BPSC full mock."
-                                align="start"
-                            />
+                                <SlidersHorizontal className="w-3.5 h-3.5" />
+                                <span>
+                                    {showOptionalInstantRules
+                                        ? 'Hide Optional Cutoff / Penalty'
+                                        : 'Customize Cutoff / Penalty (Optional)'}
+                                </span>
+                                <ChevronDown
+                                    className={`w-3.5 h-3.5 transition-transform ${
+                                        showOptionalInstantRules ? 'rotate-180' : ''
+                                    }`}
+                                />
+                            </button>
                         </div>
-                        <input
-                            ref={el => {
-                                fieldRefs.current.duration_minutes = el;
-                            }}
-                            id="test-duration"
-                            name="duration_minutes"
-                            type="number"
-                            inputMode="numeric"
-                            min="1"
-                            step="1"
-                            required
-                            value={formData.duration_minutes}
-                            onChange={e =>
-                                setFormData(prev => ({
-                                    ...prev,
-                                    duration_minutes: e.target.value,
-                                }))
-                            }
-                            onBlur={() => markTouched('duration_minutes')}
-                            aria-invalid={
-                                showFieldError('duration_minutes', 2) ? 'true' : 'false'
-                            }
-                            aria-describedby={
-                                showFieldError('duration_minutes', 2)
-                                    ? 'test-duration-error'
-                                    : undefined
-                            }
-                            className={`${INPUT_BASE_CLASS} ${
-                                showFieldError('duration_minutes', 2)
-                                    ? ERROR_BORDER_CLASS
-                                    : VALID_BORDER_CLASS
-                            }`}
-                        />
-                        {showFieldError('duration_minutes', 2) && (
-                            <p
-                                id="test-duration-error"
-                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                    </div>
+                ) : (
+                    <>
+                        {isBothModes && (
+                            <div
+                                data-testid="both-modes-timing-note"
+                                className="rounded-xl bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-800/60 px-4 py-3 text-xs text-violet-900 dark:text-violet-200 font-medium"
                             >
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span>{validation.fieldErrors.duration_minutes}</span>
-                            </p>
+                                <strong>Both Modes Selected:</strong> Duration countdown, passing cutoff, and negative marking apply only when students choose <strong>Timed Mock Mode</strong>. Instant Answer Mode remains untimed.
+                            </div>
+                        )}
+                        {/* Preset Bar */}
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1 mr-1">
+                                <Sparkles className="w-3.5 h-3.5 text-indigo-500" /> Exam Presets:
+                                <InfoHintPopover
+                                    title="Exam Presets"
+                                    purpose="One-tap fills Duration, Total Marks, Passing Marks, and Negative Marking to match standard exam blueprints."
+                                    example="Tap BPSC Prelims for 120m · 150M · Pass 95 · -0.33."
+                                    align="start"
+                                />
+                            </span>
+                            {EXAM_PRESETS.map(preset => (
+                                <button
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() => onApplyPreset(preset)}
+                                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/60 dark:hover:bg-indigo-900/20 text-left transition-all active:scale-95 touch-manipulation scroll-mb-28"
+                                >
+                                    <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                                        {preset.label}
+                                    </span>
+                                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                                        {preset.summary}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </>
+                )}
+
+                <fieldset className="space-y-4">
+                    <legend className="text-base font-bold text-slate-800 dark:text-slate-200 pb-1">
+                        {isInstantOnly ? 'Scoring Configuration' : 'Timing & Marking Scheme'}
+                    </legend>
+
+                    <div
+                        className={`grid grid-cols-1 gap-4 ${
+                            isInstantOnly
+                                ? showOptionalInstantRules
+                                    ? 'sm:grid-cols-3'
+                                    : 'sm:grid-cols-2 max-w-2xl'
+                                : 'sm:grid-cols-2 lg:grid-cols-4'
+                        }`}
+                    >
+                        {!isInstantOnly && (
+                            <div>
+                                <div className="flex items-center gap-1 mb-1">
+                                    <label
+                                        htmlFor="test-duration"
+                                        className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                    >
+                                        Duration (mins) *
+                                    </label>
+                                    <InfoHintPopover
+                                        title="Duration (Minutes)"
+                                        purpose="Total countdown time allowed for the CBT exam runner before auto-submission."
+                                        studentVisibility="Shown on test instructions and the live CBT countdown timer."
+                                        example="120 for a 2-hour BPSC full mock."
+                                        align="start"
+                                    />
+                                </div>
+                                <input
+                                    ref={el => {
+                                        fieldRefs.current.duration_minutes = el;
+                                    }}
+                                    id="test-duration"
+                                    name="duration_minutes"
+                                    type="number"
+                                    inputMode="numeric"
+                                    min="1"
+                                    step="1"
+                                    required
+                                    value={formData.duration_minutes}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            duration_minutes: e.target.value,
+                                        }))
+                                    }
+                                    onBlur={() => markTouched('duration_minutes')}
+                                    aria-invalid={
+                                        showFieldError('duration_minutes', 2) ? 'true' : 'false'
+                                    }
+                                    aria-describedby={
+                                        showFieldError('duration_minutes', 2)
+                                            ? 'test-duration-error'
+                                            : undefined
+                                    }
+                                    className={`${INPUT_BASE_CLASS} ${
+                                        showFieldError('duration_minutes', 2)
+                                            ? ERROR_BORDER_CLASS
+                                            : VALID_BORDER_CLASS
+                                    }`}
+                                />
+                                {showFieldError('duration_minutes', 2) && (
+                                    <p
+                                        id="test-duration-error"
+                                        className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                    >
+                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{validation.fieldErrors.duration_minutes}</span>
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        <div>
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                                <div className="flex items-center gap-1">
+                                    <label
+                                        htmlFor="test-total-marks"
+                                        className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                    >
+                                        Total Marks *
+                                    </label>
+                                    <InfoHintPopover
+                                        title="Total Marks"
+                                        purpose="Maximum possible score for the test. Marks per question = Total Marks ÷ Question Count."
+                                        studentVisibility="Shown on test card, instructions, and final Scorecard."
+                                        example="150 marks for 150 questions (1 mark each)."
+                                        align="start"
+                                    />
+                                </div>
+                                {formData.question_ids.length > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setFormData(prev => ({
+                                                ...prev,
+                                                total_marks: String(prev.question_ids.length),
+                                            }))
+                                        }
+                                        className="min-h-[44px] px-2 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95"
+                                    >
+                                        Match {formData.question_ids.length} Qs
+                                    </button>
+                                )}
+                            </div>
+                            <input
+                                ref={el => {
+                                    fieldRefs.current.total_marks = el;
+                                }}
+                                id="test-total-marks"
+                                name="total_marks"
+                                type="number"
+                                inputMode="decimal"
+                                min="0.01"
+                                step="any"
+                                required
+                                value={formData.total_marks}
+                                onChange={e =>
+                                    setFormData(prev => ({
+                                        ...prev,
+                                        total_marks: e.target.value,
+                                    }))
+                                }
+                                onBlur={() => markTouched('total_marks')}
+                                aria-invalid={showFieldError('total_marks', 2) ? 'true' : 'false'}
+                                aria-describedby={
+                                    showFieldError('total_marks', 2)
+                                        ? 'test-total-marks-error'
+                                        : undefined
+                                }
+                                className={`${INPUT_BASE_CLASS} ${
+                                    showFieldError('total_marks', 2)
+                                        ? ERROR_BORDER_CLASS
+                                        : VALID_BORDER_CLASS
+                                }`}
+                            />
+                            {showFieldError('total_marks', 2) && (
+                                <p
+                                    id="test-total-marks-error"
+                                    className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                >
+                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{validation.fieldErrors.total_marks}</span>
+                                </p>
+                            )}
+                        </div>
+
+                        {(!isInstantOnly || showOptionalInstantRules) && (
+                            <>
+                                <div>
+                                    <div className="flex items-center justify-between gap-1 mb-1">
+                                        <div className="flex items-center gap-1">
+                                            <label
+                                                htmlFor="test-passing-marks"
+                                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                            >
+                                                Passing Marks {!isInstantOnly && '*'}
+                                            </label>
+                                            <InfoHintPopover
+                                                title="Passing Marks"
+                                                purpose="Cutoff score (between 0 and Total Marks) used to mark Pass/Fail status on student scorecards. Set 0 to disable cutoff."
+                                                studentVisibility="Displayed on the test overview and result verdict."
+                                                example="95 out of 150 for BPSC Prelims."
+                                                align="center"
+                                            />
+                                        </div>
+                                        {Number(formData.passing_marks) > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setFormData(prev => ({ ...prev, passing_marks: '0' }))
+                                                }
+                                                className="min-h-[44px] px-2 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                            >
+                                                Off (0)
+                                            </button>
+                                        )}
+                                    </div>
+                                    <input
+                                        ref={el => {
+                                            fieldRefs.current.passing_marks = el;
+                                        }}
+                                        id="test-passing-marks"
+                                        name="passing_marks"
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="0"
+                                        step="any"
+                                        required={!isInstantOnly}
+                                        value={formData.passing_marks}
+                                        onChange={e =>
+                                            setFormData(prev => ({
+                                                ...prev,
+                                                passing_marks: e.target.value,
+                                            }))
+                                        }
+                                        onBlur={() => markTouched('passing_marks')}
+                                        aria-invalid={
+                                            showFieldError('passing_marks', 2) ? 'true' : 'false'
+                                        }
+                                        aria-describedby={
+                                            showFieldError('passing_marks', 2)
+                                                ? 'test-passing-marks-error'
+                                                : undefined
+                                        }
+                                        className={`${INPUT_BASE_CLASS} ${
+                                            showFieldError('passing_marks', 2)
+                                                ? ERROR_BORDER_CLASS
+                                                : VALID_BORDER_CLASS
+                                        }`}
+                                    />
+                                    {showFieldError('passing_marks', 2) && (
+                                        <p
+                                            id="test-passing-marks-error"
+                                            className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                        >
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                            <span>{validation.fieldErrors.passing_marks}</span>
+                                        </p>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <div className="flex items-center justify-between gap-1 mb-1">
+                                        <div className="flex items-center gap-1">
+                                            <label
+                                                htmlFor="test-negative-marks"
+                                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                            >
+                                                Negative Marks {!isInstantOnly && '*'}
+                                            </label>
+                                            <InfoHintPopover
+                                                title="Negative Marking"
+                                                purpose="Marks deducted per wrong answer (set 0 for no negative marking)."
+                                                studentVisibility="Displayed on test details and deducted automatically during scoring."
+                                                example="0.33 for 1/3rd penalty or 0.25 for 1/4th penalty."
+                                                align="end"
+                                            />
+                                        </div>
+                                        {Number(formData.negative_marks) > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setFormData(prev => ({ ...prev, negative_marks: '0' }))
+                                                }
+                                                className="min-h-[44px] px-2 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                            >
+                                                None (0)
+                                            </button>
+                                        )}
+                                    </div>
+                                    <input
+                                        ref={el => {
+                                            fieldRefs.current.negative_marks = el;
+                                        }}
+                                        id="test-negative-marks"
+                                        name="negative_marks"
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="0"
+                                        step="0.01"
+                                        required={!isInstantOnly}
+                                        value={formData.negative_marks}
+                                        onChange={e =>
+                                            setFormData(prev => ({
+                                                ...prev,
+                                                negative_marks: e.target.value,
+                                            }))
+                                        }
+                                        onBlur={() => markTouched('negative_marks')}
+                                        aria-invalid={
+                                            showFieldError('negative_marks', 2) ? 'true' : 'false'
+                                        }
+                                        aria-describedby={
+                                            showFieldError('negative_marks', 2)
+                                                ? 'test-negative-marks-error'
+                                                : undefined
+                                        }
+                                        className={`${INPUT_BASE_CLASS} ${
+                                            showFieldError('negative_marks', 2)
+                                                ? ERROR_BORDER_CLASS
+                                                : VALID_BORDER_CLASS
+                                        }`}
+                                    />
+                                    {showFieldError('negative_marks', 2) && (
+                                        <p
+                                            id="test-negative-marks-error"
+                                            className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                        >
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                            <span>{validation.fieldErrors.negative_marks}</span>
+                                        </p>
+                                    )}
+                                </div>
+                            </>
                         )}
                     </div>
-
-                    <div>
-                        <div className="flex items-center gap-1 mb-1">
-                            <label
-                                htmlFor="test-total-marks"
-                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-                            >
-                                Total Marks *
-                            </label>
-                            <InfoHintPopover
-                                title="Total Marks"
-                                purpose="Maximum possible score for the test. Marks per question = Total Marks ÷ Question Count."
-                                studentVisibility="Shown on test card, instructions, and final Scorecard."
-                                example="150 marks for 150 questions (1 mark each)."
-                                align="start"
-                            />
-                        </div>
-                        <input
-                            ref={el => {
-                                fieldRefs.current.total_marks = el;
-                            }}
-                            id="test-total-marks"
-                            name="total_marks"
-                            type="number"
-                            inputMode="decimal"
-                            min="0.01"
-                            step="any"
-                            required
-                            value={formData.total_marks}
-                            onChange={e =>
-                                setFormData(prev => ({
-                                    ...prev,
-                                    total_marks: e.target.value,
-                                }))
-                            }
-                            onBlur={() => markTouched('total_marks')}
-                            aria-invalid={showFieldError('total_marks', 2) ? 'true' : 'false'}
-                            aria-describedby={
-                                showFieldError('total_marks', 2)
-                                    ? 'test-total-marks-error'
-                                    : undefined
-                            }
-                            className={`${INPUT_BASE_CLASS} ${
-                                showFieldError('total_marks', 2)
-                                    ? ERROR_BORDER_CLASS
-                                    : VALID_BORDER_CLASS
-                            }`}
-                        />
-                        {showFieldError('total_marks', 2) && (
-                            <p
-                                id="test-total-marks-error"
-                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
-                            >
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span>{validation.fieldErrors.total_marks}</span>
-                            </p>
-                        )}
-                    </div>
-
-                    <div>
-                        <div className="flex items-center gap-1 mb-1">
-                            <label
-                                htmlFor="test-passing-marks"
-                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-                            >
-                                Passing Marks *
-                            </label>
-                            <InfoHintPopover
-                                title="Passing Marks"
-                                purpose="Cutoff score (between 0 and Total Marks) used to mark Pass/Fail status on student scorecards."
-                                studentVisibility="Displayed on the test overview and result verdict."
-                                example="95 out of 150 for BPSC Prelims."
-                                align="center"
-                            />
-                        </div>
-                        <input
-                            ref={el => {
-                                fieldRefs.current.passing_marks = el;
-                            }}
-                            id="test-passing-marks"
-                            name="passing_marks"
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            step="any"
-                            required
-                            value={formData.passing_marks}
-                            onChange={e =>
-                                setFormData(prev => ({
-                                    ...prev,
-                                    passing_marks: e.target.value,
-                                }))
-                            }
-                            onBlur={() => markTouched('passing_marks')}
-                            aria-invalid={
-                                showFieldError('passing_marks', 2) ? 'true' : 'false'
-                            }
-                            aria-describedby={
-                                showFieldError('passing_marks', 2)
-                                    ? 'test-passing-marks-error'
-                                    : undefined
-                            }
-                            className={`${INPUT_BASE_CLASS} ${
-                                showFieldError('passing_marks', 2)
-                                    ? ERROR_BORDER_CLASS
-                                    : VALID_BORDER_CLASS
-                            }`}
-                        />
-                        {showFieldError('passing_marks', 2) && (
-                            <p
-                                id="test-passing-marks-error"
-                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
-                            >
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span>{validation.fieldErrors.passing_marks}</span>
-                            </p>
-                        )}
-                    </div>
-
-                    <div>
-                        <div className="flex items-center gap-1 mb-1">
-                            <label
-                                htmlFor="test-negative-marks"
-                                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-                            >
-                                Negative Marks *
-                            </label>
-                            <InfoHintPopover
-                                title="Negative Marking"
-                                purpose="Marks deducted per wrong answer (set 0 for no negative marking)."
-                                studentVisibility="Displayed on test details and deducted automatically during scoring."
-                                example="0.33 for 1/3rd penalty or 0.25 for 1/4th penalty."
-                                align="end"
-                            />
-                        </div>
-                        <input
-                            ref={el => {
-                                fieldRefs.current.negative_marks = el;
-                            }}
-                            id="test-negative-marks"
-                            name="negative_marks"
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            step="0.01"
-                            required
-                            value={formData.negative_marks}
-                            onChange={e =>
-                                setFormData(prev => ({
-                                    ...prev,
-                                    negative_marks: e.target.value,
-                                }))
-                            }
-                            onBlur={() => markTouched('negative_marks')}
-                            aria-invalid={
-                                showFieldError('negative_marks', 2) ? 'true' : 'false'
-                            }
-                            aria-describedby={
-                                showFieldError('negative_marks', 2)
-                                    ? 'test-negative-marks-error'
-                                    : undefined
-                            }
-                            className={`${INPUT_BASE_CLASS} ${
-                                showFieldError('negative_marks', 2)
-                                    ? ERROR_BORDER_CLASS
-                                    : VALID_BORDER_CLASS
-                            }`}
-                        />
-                        {showFieldError('negative_marks', 2) && (
-                            <p
-                                id="test-negative-marks-error"
-                                className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
-                            >
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span>{validation.fieldErrors.negative_marks}</span>
-                            </p>
-                        )}
-                    </div>
-                </div>
-            </fieldset>
+                </fieldset>
 
             <fieldset className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-700">
                 <legend className="text-base font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
@@ -601,4 +728,5 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
             </fieldset>
         </form>
     </section>
-);
+    );
+};

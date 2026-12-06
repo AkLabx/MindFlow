@@ -55,14 +55,16 @@ export const AdminOverviewPage: React.FC = () => {
     telemetryCount: null as number | null
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
 
   const fetchMetrics = async () => {
     setIsLoading(true);
+    setMetricsError(null);
     try {
       const [
-        { count: qCount },
-        { count: uCount },
+        { count: qCount, error: qErr },
+        { count: uCount, error: uErr },
         { count: tCount },
         { count: rCount },
         { count: dlqCount },
@@ -72,7 +74,7 @@ export const AdminOverviewPage: React.FC = () => {
         { count: owsCount },
         { count: telemCount }
       ] = await Promise.all([
-        supabase.from(DB_TABLES.BANK.QUESTIONS).select('id', { count: 'exact', head: true }),
+        supabase.from(DB_TABLES.BANK.QUESTIONS).select('id', { count: 'exact', head: true }).is('deleted_at', null),
         supabase.from('profiles').select('id', { count: 'exact', head: true }),
         supabase.from(DB_TABLES.MOCK.TESTS).select('id', { count: 'exact', head: true }),
         supabase.from('reports').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
@@ -83,6 +85,10 @@ export const AdminOverviewPage: React.FC = () => {
         supabase.from('ows').select('id', { count: 'exact', head: true }),
         supabase.from('analytics_events').select('id', { count: 'exact', head: true })
       ]);
+
+      if (qErr || uErr) {
+        throw qErr || uErr;
+      }
 
       setMetrics({
         questionsCount: qCount ?? 0,
@@ -97,8 +103,9 @@ export const AdminOverviewPage: React.FC = () => {
         telemetryCount: telemCount ?? 0
       });
       setLastRefreshed(new Date());
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load admin overview metrics:', err);
+      setMetricsError(err?.message || 'Unable to load live platform telemetry counts.');
     } finally {
       setIsLoading(false);
     }
@@ -284,6 +291,23 @@ export const AdminOverviewPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {metricsError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-800 dark:text-rose-200"
+        >
+          <span className="font-semibold">{metricsError}</span>
+          <button
+            type="button"
+            onClick={fetchMetrics}
+            disabled={isLoading}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 font-bold hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-all active:scale-95"
+          >
+            Retry Telemetry
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">

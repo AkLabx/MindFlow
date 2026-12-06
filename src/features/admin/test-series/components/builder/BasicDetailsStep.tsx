@@ -345,14 +345,14 @@ export const BasicDetailsStep: React.FC<BasicDetailsStepProps> = ({
                                 {
                                     value: 'instant_only',
                                     label: 'Instant Answer Mode Only',
-                                    hint: 'Immediate answer check & explanation per question',
+                                    hint: 'Untimed learning quiz · instant answer check & explanation',
                                     activeClasses:
                                         'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
                                 },
                                 {
                                     value: 'both',
                                     label: 'Both Modes (Student Chooses)',
-                                    hint: 'Student picks Mock or Instant before launching',
+                                    hint: 'Student picks Timed Mock or Untimed Instant before launching',
                                     activeClasses:
                                         'bg-violet-600 text-white border-violet-600 shadow-sm shadow-violet-600/20',
                                 },
@@ -367,10 +367,37 @@ export const BasicDetailsStep: React.FC<BasicDetailsStepProps> = ({
                                     aria-checked={isSelected}
                                     data-testid={`admin-attempt-mode-${opt.value}`}
                                     onClick={() =>
-                                        setFormData(prev => ({
-                                            ...prev,
-                                            attempt_mode: opt.value,
-                                        }))
+                                        setFormData(prev => {
+                                            const nextMode = opt.value;
+                                            if (nextMode === 'instant_only') {
+                                                return {
+                                                    ...prev,
+                                                    attempt_mode: nextMode,
+                                                    duration_minutes: '0',
+                                                    passing_marks: '0',
+                                                    negative_marks: '0',
+                                                };
+                                            }
+                                            return {
+                                                ...prev,
+                                                attempt_mode: nextMode,
+                                                duration_minutes:
+                                                    !prev.duration_minutes ||
+                                                    Number(prev.duration_minutes) <= 0
+                                                        ? '60'
+                                                        : prev.duration_minutes,
+                                                passing_marks:
+                                                    prev.attempt_mode === 'instant_only' &&
+                                                    Number(prev.passing_marks) === 0
+                                                        ? '33'
+                                                        : prev.passing_marks,
+                                                negative_marks:
+                                                    prev.attempt_mode === 'instant_only' &&
+                                                    Number(prev.negative_marks) === 0
+                                                        ? '0.25'
+                                                        : prev.negative_marks,
+                                            };
+                                        })
                                     }
                                     className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left transition-all active:scale-95 touch-manipulation scroll-mb-28 flex flex-col justify-center ${
                                         isSelected
