@@ -21,6 +21,7 @@ import { useSyncStore, type SyncEvent } from "@/features/quiz/stores/useSyncStor
 import { telemetry } from "./telemetry";
 import {
   invalidatePreparedMockPostReplayCaches,
+  isTestAttemptLocallyCompleted,
   reconcileCourseEntitlementsOnReconnect,
   sanitizeTimeSpentMap,
 } from "@/features/mock-tests/api/mockTestsApi";
@@ -65,6 +66,15 @@ function collapseCoalescableQueueEvents(
       const attemptId = String(event.payload.id).trim();
       const attemptUserId = String(event.payload?.user_id ?? '').trim();
       if (attemptId) return `attempt:${attemptUserId}:${attemptId}`;
+    }
+    if (event.type === 'mock_test_attempt_progress' && event.payload?.id) {
+      const attemptId = String(event.payload.id).trim();
+      const attemptUserId = String(event.payload?.user_id ?? '').trim();
+      if (attemptId) return `attempt_progress:${attemptUserId}:${attemptId}`;
+    }
+    if (event.type === 'quiz_progress_saved' && event.payload?.quizId) {
+      const quizId = String(event.payload.quizId).trim();
+      if (quizId) return `quiz_progress:${quizId}`;
     }
     if (event.type === 'bookmark_toggled' && event.payload?.questionId) {
       const qId = String(event.payload.questionId).trim();
@@ -602,6 +612,78 @@ export const syncService = {
                 const { error } = await supabase.rpc(DB_RPCS.SUBMIT_QUIZ_SESSION, event.payload);
                 if (error) throw error;
                 hasQuizChanges = true;
+                break;
+              }
+
+              case 'quiz_progress_saved': {
+                const quizId = String(event.payload?.quizId ?? '').trim();
+                const statePayload = event.payload?.state;
+                if (!quizId || !statePayload) break;
+                const { error } = await supabase
+                  .from(DB_TABLES.QUIZ.SESSIONS)
+                  .update({ state: statePayload })
+                  .eq('id', quizId)
+                  .eq('user_id', userId)
+                  .neq('status', 'result');
+                if (error) throw error;
+                hasQuizChanges = true;
+                break;
+              }
+
+              case 'mock_test_attempt_progress': {
+                if (event.payload?.user_id && event.payload.user_id !== userId) {
+                  console.warn('[SyncService] Skipping mock_test_attempt_progress for mismatched user:', event.id);
+                  return null;
+                }
+                const attemptId = String(event.payload?.id ?? '').trim();
+                const testId = String(event.payload?.test_id ?? '').trim();
+                if (!attemptId || !testId) break;
+                // DEC-0023: never resurrect or overwrite a completed attempt
+                if (isTestAttemptLocallyCompleted(testId, attemptId, userId)) {
+                  break;
+                }
+                if (event.payload?.remotePersisted) {
+                  const { error } = await supabase
+                    .from(DB_TABLES.MOCK.ATTEMPTS)
+                    .update({
+                      time_taken_seconds: Number(event.payload?.time_taken_seconds ?? 0),
+                      status: 'in_progress',
+                      answers: event.payload?.answers ?? {},
+                    })
+                    .eq('id', attemptId)
+                    .eq('user_id', userId)
+                    .eq('status', 'in_progress');
+                  if (error) throw error;
+                } else {
+                  const { data: existingRow } = await supabase
+                    .from(DB_TABLES.MOCK.ATTEMPTS)
+                    .select('id, status')
+                    .eq('id', attemptId)
+                    .eq('user_id', userId)
+                    .maybeSingle();
+                  if (existingRow && existingRow.status !== 'in_progress') {
+                    break;
+                  }
+                  const { error } = await supabase
+                    .from(DB_TABLES.MOCK.ATTEMPTS)
+                    .upsert(
+                      {
+                        id: attemptId,
+                        user_id: userId,
+                        test_id: testId,
+                        start_time: event.payload?.start_time ?? new Date().toISOString(),
+                        time_taken_seconds: Number(event.payload?.time_taken_seconds ?? 0),
+                        score: 0,
+                        accuracy: 0,
+                        status: 'in_progress',
+                        attempt_mode: event.payload?.attempt_mode === 'instant' ? 'instant' : 'mock',
+                        answers: event.payload?.answers ?? {},
+                      },
+                      { onConflict: 'id' }
+                    );
+                  if (error) throw error;
+                }
+                hasMockAttemptChanges = true;
                 break;
               }
 

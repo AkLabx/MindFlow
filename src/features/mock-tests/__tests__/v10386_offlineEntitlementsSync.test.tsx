@@ -736,7 +736,11 @@ describe('v1.0.386 Step 6 — Offline Mock Caching, 3-Tier Entitlement SWR, Lock
         Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
 
         render(
-            <MemoryRouter initialEntries={[`/exam/${paidTest.id}`]}>
+            <MemoryRouter
+                initialEntries={[
+                    { pathname: `/exam/${paidTest.id}`, state: { skipOnboarding: true } },
+                ]}
+            >
                 <Routes>
                     <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 </Routes>

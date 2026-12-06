@@ -324,20 +324,12 @@ export const useHardwareBackButton = () => {
                 }
 
                 // --- 4. CRITICAL WORKFLOW PROTECTION (Quiz, etc) ---
-                // Wait for syncs to avoid corruption
+                // Never block back/pause navigation on background cloud sync (`syncStatus === 'syncing'`)
                 const quizStore = useQuizSessionStore.getState();
-                if (quizStore.syncStatus === 'syncing') {
-                    useNotificationStore.getState().showToast({
-                        title: 'Syncing',
-                        message: 'Please wait, saving progress...',
-                        variant: 'info'
-                    });
-                    return;
-                }
 
                 if (currentPath.startsWith('/quiz/session/')) {
                     if (quizStore.status === 'quiz' && !quizStore.isPaused) {
-                        quizStore.pauseQuiz();
+                        void quizStore.pauseQuizLocalDurable();
                         useNotificationStore.getState().showToast({
                             title: 'Quiz Paused',
                             message: 'Quiz paused. Press back again to exit.',

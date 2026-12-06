@@ -556,16 +556,16 @@ test('BPSC Prepared Mock Test student E2E smoke flow', async ({ page }) => {
   await allTab.click();
   await expect(allTab).toHaveAttribute('aria-selected', 'true');
 
-  // 2. Navigate to TestDetailPage and complete 2-step onboarding
+  // 2. Click Start Test -> launches directly into /exam/:testId with fullscreen non-URL MockOnboardingOverlay
   await page.getByRole('button', { name: /Start Test.*70th BPSC Full-Length Mock #1/i }).click();
-  await expect(page).toHaveURL(new RegExp(`#/mcqs/test-series/test/${TEST_ID}$`));
+  await expect(page).toHaveURL(new RegExp(`#/exam/${TEST_ID}$`));
+  await expect(page.getByTestId('mock-onboarding-overlay')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: '70th BPSC Full-Length Mock #1' })).toBeVisible();
 
-  await page.getByTestId('onboarding-next-btn').click();
   await page.getByTestId('onboarding-lang-bilingual').click();
   await page.getByTestId('onboarding-declaration-checkbox').check();
-  await page.getByTestId('test-detail-primary-cta').click();
-  await expect(page).toHaveURL(new RegExp(`#/exam/${TEST_ID}$`));
+  await page.getByTestId('mock-onboarding-start-btn').click();
+  await expect(page.getByTestId('mock-onboarding-overlay')).toHaveCount(0);
 
   // 3. CBT Runner: answer Q1 with Option A, advance to Q2, mark Q2 for review, verify palette, submit
   await expect(page.getByText('Question 1 of 2')).toBeVisible({ timeout: 45_000 });

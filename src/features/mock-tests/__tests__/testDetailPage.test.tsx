@@ -222,7 +222,6 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         expect(screen.getByText('150')).toBeTruthy();
         expect(screen.getByText('95')).toBeTruthy();
         expect(screen.getByText('-0.33')).toBeTruthy();
-        expect(screen.getByText(/Negative marking applies: -0.33 marks/i)).toBeTruthy();
 
         cleanup();
         clearPreparedMockTestsCache();
@@ -239,7 +238,6 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
             expect(screen.getByText('None')).toBeTruthy();
         });
         expect(screen.getByText('N/A')).toBeTruthy();
-        expect(screen.getByText(/no negative marking/i)).toBeTruthy();
     });
 
     it('routes <ArrowLeft /> logically via returnTo, rejects unsafe //evil.com, falls back to series, and handles not-found without navigate(-1)', async () => {
@@ -294,32 +292,27 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         });
     });
 
-    it('renders real DB_TABLES.MOCK.ATTEMPTS stats, Pass/Below Cutoff badges, Show all (>5), and 2-step onboarding CTAs', async () => {
-        // Case A: 0 attempts -> Step 1 "Next" -> Step 2 language + declaration gate -> "I am ready to begin"
+    it('renders real DB_TABLES.MOCK.ATTEMPTS stats, Pass/Below Cutoff badges, Show all (>5), and direct Start/Resume CTAs without URL onboarding', async () => {
+        // Case A: 0 attempts -> direct "Start Test" launches /exam/:testId with startFresh: true
         setupSupabaseMocks({
             test: buildMockTest(),
             attempts: [],
         });
         renderTestDetail();
         await waitFor(() => {
-            expect(screen.getByTestId('onboarding-next-btn')).toBeTruthy();
+            expect(screen.getByTestId('test-detail-primary-cta')).toBeTruthy();
         });
         expect(screen.getByText(/haven't attempted this test yet/i)).toBeTruthy();
+        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        expect(screen.queryByTestId('onboarding-declaration-checkbox')).toBeNull();
 
-        fireEvent.click(screen.getByTestId('onboarding-next-btn'));
-        await waitFor(() => {
-            expect(screen.getByTestId('onboarding-step-2')).toBeTruthy();
-        });
-        const beginBtn = screen.getByTestId('test-detail-primary-cta') as HTMLButtonElement;
-        expect(beginBtn.disabled).toBe(true);
-        fireEvent.click(screen.getByTestId('onboarding-lang-en'));
-        expect(beginBtn.disabled).toBe(true);
-        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
-        expect(beginBtn.disabled).toBe(false);
-        fireEvent.click(beginBtn);
+        const startBtn = screen.getByTestId('test-detail-primary-cta') as HTMLButtonElement;
+        expect(startBtn.disabled).toBe(false);
+        expect(startBtn.textContent).toContain('Start Test');
+        fireEvent.click(startBtn);
         await waitFor(() => {
             expect(screen.getByTestId('location-display').textContent).toContain('/exam/test-bpsc-69|');
-            expect(screen.getByTestId('location-display').textContent).toContain('"initialLanguage":"en"');
+            expect(screen.getByTestId('location-display').textContent).toContain('"startFresh":true');
         });
 
         cleanup();
@@ -411,7 +404,7 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         fireEvent.click(screen.getByRole('button', { name: /Show all \(6\)/i }));
         expect(screen.getByText('Attempt #1')).toBeTruthy();
 
-        const resumeBtn = screen.getByRole('button', { name: /Resume Attempt/i });
+        const resumeBtn = screen.getAllByRole('button', { name: /Resume Attempt/i })[0];
         fireEvent.click(resumeBtn);
         await waitFor(() => {
             expect(screen.getByTestId('location-display').textContent).toContain(
@@ -424,7 +417,7 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         clearPreparedMockTestsCache();
         window.localStorage.clear();
 
-        // Case C: Completed attempts only -> View Latest Result banner + Step 1 "Next" to retake
+        // Case C: Completed attempts only -> View Latest Result banner + Re-attempt Test CTA
         setupSupabaseMocks({
             test: buildMockTest(),
             attempts: [attempts[1]],
@@ -432,7 +425,7 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         renderTestDetail();
         await waitFor(() => {
             expect(screen.getByRole('button', { name: /View Latest Result/i })).toBeTruthy();
-            expect(screen.getByTestId('onboarding-next-btn')).toBeTruthy();
+            expect(screen.getByTestId('test-detail-primary-cta').textContent).toContain('Re-attempt Test');
         });
     });
 
@@ -585,7 +578,7 @@ describe('v1.0.372 Student TestDetailPage Bug Fixes, Attempt History & Save/Shar
         const h2s = container.querySelectorAll('h2');
         const h3s = container.querySelectorAll('h3');
         expect(h1s.length).toBe(1);
-        expect(h2s.length).toBe(3);
+        expect(h2s.length).toBe(2);
         expect(h3s.length).toBe(0);
 
         const thumb = render(<BrandedThumbnail title="BPSC Prelims" type="series" />);

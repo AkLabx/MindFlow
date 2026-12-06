@@ -19,6 +19,7 @@ import { MockTestListCard } from '../components/MockTestListCard';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
 import { PurchasedCoursesPage } from '../pages/PurchasedCoursesPage';
 import { TestDetailPage } from '../pages/TestDetailPage';
+import { MockOnboardingOverlay } from '../components/MockOnboardingOverlay';
 import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
 
 const {
@@ -485,57 +486,56 @@ describe('v1.0.384 Bundles, Shift Badges, 2-Step Onboarding, Eduquity Legend & 3
         expect(onUnlock).toHaveBeenCalledTimes(1);
     });
 
-    it('walks SSC CGL Step 0 Pattern Popup -> Step 1 -> Step 2 (Eduquity legend, All the Best!, language, declaration gate) and BPSC direct Step 1 -> Step 2', async () => {
+    it('renders concise fullscreen MockOnboardingOverlay (SSC CGL inline Eduquity/TCS selector, legend, language, 1-line declaration) and keeps TestDetailPage clean', async () => {
+        const sscTest = {
+            id: 'test-ssc-onboard',
+            series_id: 'ser-ssc-free',
+            name: 'SSC CGL 2024 Tier 1 Shift 1',
+            test_type: 'PYQ',
+            shift_slot: 'morning',
+            shift_timing: '09:00 AM - 10:00 AM',
+            duration_minutes: 60,
+            total_marks: 200,
+            passing_marks: 130,
+            negative_marks: 0.5,
+            question_ids: ['q1', 'q2'],
+            is_published: true,
+            mock_series: {
+                id: 'ser-ssc-free',
+                name: 'SSC CGL PYQ Pack',
+                is_premium: false,
+                price_inr: 0,
+                is_published: true,
+                mock_categories: { id: 'cat-ssc', name: 'SSC CGL', is_active: true },
+            },
+        };
+        const bpscTest = {
+            id: 'test-bpsc-onboard',
+            series_id: 'ser-bpsc-free',
+            name: '71st BPSC Prelims Mock 1',
+            test_type: 'MOCK',
+            duration_minutes: 120,
+            total_marks: 150,
+            passing_marks: 95,
+            negative_marks: 0.33,
+            question_ids: ['q1'],
+            is_published: true,
+            mock_series: {
+                id: 'ser-bpsc-free',
+                name: 'BPSC Prelims Series',
+                is_premium: false,
+                price_inr: 0,
+                is_published: true,
+                mock_categories: { id: 'cat-bpsc', name: 'BPSC', is_active: true },
+            },
+        };
         setupSupabaseTables({
-            tests: [
-                {
-                    id: 'test-ssc-onboard',
-                    series_id: 'ser-ssc-free',
-                    name: 'SSC CGL 2024 Tier 1 Shift 1',
-                    test_type: 'PYQ',
-                    shift_slot: 'morning',
-                    shift_timing: '09:00 AM - 10:00 AM',
-                    duration_minutes: 60,
-                    total_marks: 200,
-                    passing_marks: 130,
-                    negative_marks: 0.5,
-                    question_ids: ['q1', 'q2'],
-                    is_published: true,
-                    mock_series: {
-                        id: 'ser-ssc-free',
-                        name: 'SSC CGL PYQ Pack',
-                        is_premium: false,
-                        price_inr: 0,
-                        is_published: true,
-                        mock_categories: { id: 'cat-ssc', name: 'SSC CGL', is_active: true },
-                    },
-                },
-                {
-                    id: 'test-bpsc-onboard',
-                    series_id: 'ser-bpsc-free',
-                    name: '71st BPSC Prelims Mock 1',
-                    test_type: 'MOCK',
-                    duration_minutes: 120,
-                    total_marks: 150,
-                    passing_marks: 95,
-                    negative_marks: 0.33,
-                    question_ids: ['q1'],
-                    is_published: true,
-                    mock_series: {
-                        id: 'ser-bpsc-free',
-                        name: 'BPSC Prelims Series',
-                        is_premium: false,
-                        price_inr: 0,
-                        is_published: true,
-                        mock_categories: { id: 'cat-bpsc', name: 'BPSC', is_active: true },
-                    },
-                },
-            ],
+            tests: [sscTest, bpscTest],
             attempts: [],
             entitlements: [],
         });
 
-        // 1. SSC CGL flow: Step 0 pattern dialog auto-opens -> select Eduquity -> Step 1 -> Step 2 -> /exam/:testId
+        // 1. Clean TestDetailPage shows shift badge & Student ID without auto-opening SSC popup or 2-step onboarding
         const { unmount } = render(
             <MemoryRouter initialEntries={['/mcqs/test-series/test/test-ssc-onboard']}>
                 <Routes>
@@ -546,73 +546,66 @@ describe('v1.0.384 Bundles, Shift Badges, 2-Step Onboarding, Eduquity Legend & 3
         );
 
         await waitFor(() => {
-            expect(screen.getByTestId('ssc-cgl-cbt-skin-dialog')).toBeTruthy();
+            expect(screen.getByTestId('test-detail-shift-badge').textContent).toContain('Morning');
         });
-        expect(screen.getByText('New Pattern (Eduquity)')).toBeTruthy();
-        expect(screen.getByText('Old Pattern (TCS iON)')).toBeTruthy();
-
-        fireEvent.click(screen.getByTestId('cbt-skin-option-ssc_cgl_eduquity'));
-        fireEvent.click(screen.getByTestId('confirm-cbt-pattern-btn'));
-
-        await waitFor(() => {
-            expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
-        });
-        expect(screen.getByTestId('test-detail-shift-badge').textContent).toContain('Morning');
         expect(screen.getByTestId('test-detail-student-id').textContent).toBe('MIND-100084');
-
-        // Advance Step 1 -> Step 2
-        fireEvent.click(screen.getByTestId('onboarding-next-btn'));
-        await waitFor(() => {
-            expect(screen.getByTestId('onboarding-step-2')).toBeTruthy();
-        });
-
-        const step2 = screen.getByTestId('onboarding-step-2');
-        expect(within(step2).getByText('All the Best!')).toBeTruthy();
-        expect(within(step2).getByText(/Select Test Language/i)).toBeTruthy();
-        expect(within(step2).getByText(EXAM_INTEGRITY_DECLARATION)).toBeTruthy();
-        // Eduquity legend colors present
-        expect(step2.innerHTML).toContain('bg-emerald-600');
-        expect(step2.innerHTML).toContain('bg-rose-600');
-        expect(step2.innerHTML).toContain('bg-blue-600');
-        expect(step2.innerHTML).toContain('bg-slate-200');
-
-        const ctaBtn = screen.getByTestId('test-detail-primary-cta') as HTMLButtonElement;
-        expect(ctaBtn.disabled).toBe(true);
-
-        // Select language only -> still disabled until declaration checked
-        fireEvent.click(screen.getByTestId('onboarding-lang-hi'));
-        expect(ctaBtn.disabled).toBe(true);
-
-        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
-        expect(ctaBtn.disabled).toBe(false);
-
-        fireEvent.click(ctaBtn);
-        await waitFor(() => {
-            expect(screen.getByTestId('location-display').textContent).toContain('/exam/test-ssc-onboard|');
-            expect(screen.getByTestId('location-display').textContent).toContain('"initialLanguage":"hi"');
-            expect(screen.getByTestId('location-display').textContent).toContain('"cbtSkin":"ssc_cgl_eduquity"');
-        });
+        expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
+        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
         unmount();
 
-        // 2. BPSC flow: skips Step 0 popup, goes directly Step 1 -> Step 2
-        render(
-            <MemoryRouter initialEntries={['/mcqs/test-series/test/test-bpsc-onboard']}>
-                <Routes>
-                    <Route path="/mcqs/test-series/test/:testId" element={<TestDetailPage />} />
-                    <Route path="/exam/:testId" element={<LocationDisplay />} />
-                </Routes>
-            </MemoryRouter>
+        // 2. Fullscreen MockOnboardingOverlay handles SSC CGL inline pattern choice, language & 1-line declaration
+        const onStartSsc = vi.fn();
+        const { unmount: unmountSscOverlay } = render(
+            <MockOnboardingOverlay
+                isOpen
+                test={sscTest}
+                isQuestionsReady
+                studentId="MIND-100084"
+                onStart={onStartSsc}
+                onCancel={vi.fn()}
+            />
         );
 
-        await waitFor(() => {
-            expect(screen.getByRole('heading', { level: 1, name: '71st BPSC Prelims Mock 1' })).toBeTruthy();
+        const overlay = screen.getByTestId('mock-onboarding-overlay');
+        expect(overlay.tagName).toBe('DIALOG');
+        expect(screen.getByTestId('cbt-skin-option-ssc_cgl_eduquity')).toBeTruthy();
+        expect(screen.getByTestId('cbt-skin-option-ssc_cgl_tcs_ion')).toBeTruthy();
+
+        fireEvent.click(screen.getByTestId('cbt-skin-option-ssc_cgl_eduquity'));
+        // Eduquity legend colors present
+        expect(overlay.innerHTML).toContain('bg-emerald-600');
+        expect(overlay.innerHTML).toContain('bg-rose-600');
+        expect(overlay.innerHTML).toContain('bg-blue-600');
+
+        const startBtn = screen.getByTestId('mock-onboarding-start-btn') as HTMLButtonElement;
+        expect(startBtn.disabled).toBe(true);
+
+        fireEvent.click(screen.getByTestId('onboarding-lang-hi'));
+        expect(startBtn.disabled).toBe(true);
+
+        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
+        expect(startBtn.disabled).toBe(false);
+
+        fireEvent.click(startBtn);
+        expect(onStartSsc).toHaveBeenCalledWith({
+            attemptMode: 'mock',
+            cbtSkin: 'ssc_cgl_eduquity',
+            languageMode: 'hi',
         });
-        expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
-        fireEvent.click(screen.getByTestId('onboarding-next-btn'));
-        await waitFor(() => {
-            expect(screen.getByTestId('onboarding-step-2')).toBeTruthy();
-        });
-        expect(screen.getByText(/BPSC \/ Standard CBT Interface/i)).toBeTruthy();
+        unmountSscOverlay();
+
+        // 3. BPSC fullscreen overlay omits SSC pattern selector cleanly
+        render(
+            <MockOnboardingOverlay
+                isOpen
+                test={bpscTest}
+                isQuestionsReady
+                onStart={vi.fn()}
+                onCancel={vi.fn()}
+            />
+        );
+        expect(screen.queryByTestId('ssc-cgl-cbt-skin-selector')).toBeNull();
+        expect(screen.getByTestId('onboarding-declaration-checkbox')).toBeTruthy();
     });
 
     it('renders EduquityExamShell Green/Red/Blue/Gray palette tiles and Mark for Review / Unmark Review toggle', () => {

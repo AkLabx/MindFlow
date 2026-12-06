@@ -306,6 +306,7 @@ export const useQuiz = () => {
     toggleReview: state.toggleReview,
     useFiftyFifty: state.useFiftyFifty,
     pauseQuiz: state.pauseQuiz,
+    pauseQuizLocalDurable: state.pauseQuizLocalDurable,
     resumeQuiz: state.resumeQuiz,
     finishQuiz: state.finishQuiz,
     restartQuiz: state.restartQuiz,

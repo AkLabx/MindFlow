@@ -369,23 +369,17 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             </MemoryRouter>
         );
 
-        await screen.findByTestId('onboarding-next-btn');
+        const startBtn = await screen.findByTestId('test-detail-primary-cta');
         expect(screen.queryByTestId('change-cbt-pattern-btn')).toBeNull();
         expect(screen.queryByTestId('ssc-cgl-cbt-skin-dialog')).toBeNull();
+        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
         expect(localStorage.getItem(SSC_CGL_CBT_SKIN_STORAGE_KEY)).toBeNull();
 
-        // Step 1 -> Step 2 -> Select Language + Declaration -> Begin Exam
-        fireEvent.click(screen.getByTestId('onboarding-next-btn'));
-        await waitFor(() => {
-            expect(screen.getByTestId('onboarding-declaration-checkbox')).toBeTruthy();
-        });
-        fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
-        fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
-        fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
+        fireEvent.click(startBtn);
 
         await waitFor(() => {
             expect(screen.getByTestId('location-display').textContent).toContain(
-                '"cbtSkin":"bpsc_default"'
+                `"startFresh":true`
             );
         });
     });

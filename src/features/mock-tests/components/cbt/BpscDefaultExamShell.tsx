@@ -89,6 +89,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
+    adminSortSlot,
 }) => {
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
@@ -262,6 +263,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                        {adminSortSlot}
                         <div
                             role="timer"
                             aria-label="Time remaining"

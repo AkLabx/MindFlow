@@ -3,9 +3,16 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Lock, PauseCircle, Send } from 'lucide-react';
 import { DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
+import { queryClient } from '@/lib/queryClient';
 import { useAuth } from '@/features/auth';
 import { useBookmarkStore } from '@/features/quiz/stores/useBookmarkStore';
 import { LearningSession } from '@/features/quiz/learning/LearningSession';
+import { AdminQuestionSortControl } from '@/features/quiz/components/AdminQuestionSortControl';
+import {
+    DEFAULT_ADMIN_SORT_CONFIG,
+    sortQuestionsLocally,
+    type AdminQuestionSortConfig,
+} from '@/features/quiz/utils/questionSortUtils';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { syncService } from '@/lib/syncService';
 import type { Question } from '@/types/models';
@@ -14,7 +21,9 @@ import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import {
     MOCK_CACHE_INVALIDATED_EVENT,
+    ContinueLearningItem,
     PreparedMockActiveAttemptState,
+    StudentAttemptMode,
     fetchPreparedMockTestQuestions,
     fetchPublishedTests,
     fetchTestDetails,
@@ -25,6 +34,7 @@ import {
     getCachedTestDetailsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
     isMockSeriesPaid,
+    normalizeMockTestAttemptMode,
     purgeLockedTestQuestionPayload,
     readActivePreparedMockAttemptIndexedDB,
     readPreparedTestQuestionsIndexedDBCache,
@@ -42,6 +52,10 @@ import {
     type CourseCheckoutSeriesInfo,
 } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
+import {
+    MockOnboardingOverlay,
+    type MockOnboardingStartPayload,
+} from '../components/MockOnboardingOverlay';
 import { HeroSkeleton } from '../components/Skeletons';
 import { BpscDefaultExamShell } from '../components/cbt/BpscDefaultExamShell';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
@@ -49,13 +63,15 @@ import { TcsIonExamShell } from '../components/cbt/TcsIonExamShell';
 import {
     buildCbtSections,
     resolveExamCbtSkin,
+    type CbtInterfaceSkin,
     type LanguageViewMode,
     type PaletteFilterMode,
 } from '../components/cbt/types';
 
 export const resolvePreparedExamBackTarget = (
     locationState: unknown,
-    testId?: string | null
+    testId?: string | null,
+    test?: any
 ): string => {
     const candidate =
         (locationState as { returnTo?: unknown; from?: unknown } | null)?.returnTo ??
@@ -63,6 +79,17 @@ export const resolvePreparedExamBackTarget = (
 
     if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
         return candidate;
+    }
+
+    const seriesId = String(
+        test?.series_id ??
+            test?.[DB_TABLES.MOCK.SERIES]?.id ??
+            test?.mock_series?.id ??
+            test?.test_series?.id ??
+            ''
+    ).trim();
+    if (seriesId) {
+        return ROUTES.TEST_SERIES.SERIES(seriesId);
     }
 
     const trimmedTestId = String(testId ?? '').trim();
@@ -105,15 +132,26 @@ export const PreparedMockExamPage: React.FC = () => {
     const routeStateObj = location.state as {
         resumeAttemptId?: unknown;
         attemptMode?: unknown;
+        startFresh?: unknown;
+        skipOnboarding?: unknown;
+        cbtSkin?: unknown;
+        initialLanguage?: unknown;
     } | null;
     const resumeAttemptId =
         typeof routeStateObj?.resumeAttemptId === 'string'
             ? (routeStateObj.resumeAttemptId ?? null)
             : null;
-    const requestedAttemptMode =
+    const requestedAttemptMode: StudentAttemptMode | null =
         routeStateObj?.attemptMode === 'instant' || routeStateObj?.attemptMode === 'mock'
             ? routeStateObj.attemptMode
             : null;
+    const isFreshLaunchRequested = routeStateObj?.startFresh === true;
+    const shouldSkipOnboardingFlag =
+        routeStateObj?.skipOnboarding === true || Boolean(resumeAttemptId);
+    const requestedSkinFromRoute =
+        typeof routeStateObj?.cbtSkin === 'string'
+            ? (routeStateObj.cbtSkin as CbtInterfaceSkin)
+            : undefined;
 
     const initialCachedTest = testId ? getCachedTestDetailsSnapshot(testId) : null;
     const initialCachedSeries =
@@ -136,22 +174,51 @@ export const PreparedMockExamPage: React.FC = () => {
             ? getCachedPreparedTestQuestionsSnapshot(testId, initialCachedTest?.question_ids) ?? []
             : [];
     const initialCachedAttempt =
-        testId && userId && initialSyncAccessUnlocked
+        testId && userId && initialSyncAccessUnlocked && !isFreshLaunchRequested
             ? getCachedActivePreparedMockAttempt(testId, userId, resumeAttemptId)
             : null;
+    const initialNeedsOnboarding = Boolean(
+        !shouldSkipOnboardingFlag &&
+            requestedAttemptMode !== 'instant' &&
+            initialCachedTest &&
+            initialSyncAccessUnlocked &&
+            normalizeMockTestAttemptMode(initialCachedTest?.attempt_mode) !== 'instant_only' &&
+            (isFreshLaunchRequested || !initialCachedAttempt)
+    );
 
     const [test, setTest] = useState<any>(initialCachedTest);
     const [questions, setQuestions] = useState<Question[]>(initialCachedQuestions);
-    const [attemptState, setAttemptState] = useState<PreparedMockActiveAttemptState | null>(
-        initialCachedAttempt
+    const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
+        DEFAULT_ADMIN_SORT_CONFIG
     );
+    const baseQuestionsRef = useRef<Question[]>(initialCachedQuestions);
+    const adminSortConfigRef = useRef<AdminQuestionSortConfig>(adminSortConfig);
+    adminSortConfigRef.current = adminSortConfig;
+
+    const applyIncomingBaseQuestions = useCallback((incoming: Question[]) => {
+        baseQuestionsRef.current = incoming;
+        const activeSort = adminSortConfigRef.current;
+        setQuestions(
+            activeSort.field === 'original'
+                ? incoming
+                : sortQuestionsLocally(incoming, activeSort)
+        );
+    }, []);
+    const [attemptState, setAttemptState] = useState<PreparedMockActiveAttemptState | null>(
+        initialNeedsOnboarding ? null : initialCachedAttempt
+    );
+    const [showOnboarding, setShowOnboarding] = useState<boolean>(initialNeedsOnboarding);
+    const [isStartingFromOnboarding, setIsStartingFromOnboarding] = useState<boolean>(false);
+    const [selectedCbtSkinOverride, setSelectedCbtSkinOverride] = useState<
+        CbtInterfaceSkin | undefined
+    >(requestedSkinFromRoute);
     const [loading, setLoading] = useState<boolean>(
         Boolean(
             testId &&
                 (!initialCachedTest ||
                     !initialSyncAccessUnlocked ||
-                    initialCachedQuestions.length === 0 ||
-                    !initialCachedAttempt)
+                    (!initialNeedsOnboarding &&
+                        (initialCachedQuestions.length === 0 || !initialCachedAttempt)))
         )
     );
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -264,16 +331,38 @@ export const PreparedMockExamPage: React.FC = () => {
                 ? getCachedPreparedTestQuestionsSnapshot(testId, syncTest.question_ids)
                 : null;
         const syncAttempt =
-            userId && syncAccessUnlocked
+            userId && syncAccessUnlocked && !isFreshLaunchRequested
                 ? getCachedActivePreparedMockAttempt(testId, userId, resumeAttemptId)
                 : null;
+        const syncPolicy = syncTest
+            ? normalizeMockTestAttemptMode(syncTest?.attempt_mode)
+            : null;
+        const syncNeedsOnboarding = Boolean(
+            !shouldSkipOnboardingFlag &&
+                requestedAttemptMode !== 'instant' &&
+                syncTest &&
+                syncAccessUnlocked &&
+                syncPolicy !== 'instant_only' &&
+                (isFreshLaunchRequested || !syncAttempt)
+        );
 
         if (syncTest) setTest(syncTest);
-        if (syncQuestions && syncQuestions.length > 0) setQuestions(syncQuestions);
-        if (syncAttempt) setAttemptState(syncAttempt);
-
-        if (!syncTest || !syncAccessUnlocked || !syncQuestions || syncQuestions.length === 0 || !syncAttempt) {
-            setLoading(true);
+        if (syncQuestions && syncQuestions.length > 0) applyIncomingBaseQuestions(syncQuestions);
+        if (syncNeedsOnboarding) {
+            setShowOnboarding(true);
+            setAttemptState(null);
+            setLoading(false);
+        } else {
+            if (syncAttempt) setAttemptState(syncAttempt);
+            if (
+                !syncTest ||
+                !syncAccessUnlocked ||
+                !syncQuestions ||
+                syncQuestions.length === 0 ||
+                !syncAttempt
+            ) {
+                setLoading(true);
+            }
         }
 
         // 1. Hydrate test metadata (IDB fallback -> live Supabase with DEC-0017 schedule check)
@@ -401,6 +490,34 @@ export const PreparedMockExamPage: React.FC = () => {
             }
         }
 
+        // 1c. Determine whether fullscreen non-URL onboarding should open while questions pre-hydrate
+        const effectiveUserId = userId || 'offline-student';
+        const resolvedPolicy = normalizeMockTestAttemptMode(resolvedTest?.attempt_mode);
+        const existingActiveAttempt =
+            !isFreshLaunchRequested
+                ? syncAttempt ??
+                  (await readActivePreparedMockAttemptIndexedDB(
+                      testId,
+                      effectiveUserId,
+                      resumeAttemptId
+                  ))
+                : null;
+
+        if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+
+        const shouldShowFullscreenOnboarding = Boolean(
+            !shouldSkipOnboardingFlag &&
+                requestedAttemptMode !== 'instant' &&
+                resolvedPolicy !== 'instant_only' &&
+                (isFreshLaunchRequested || !existingActiveAttempt)
+        );
+
+        if (shouldShowFullscreenOnboarding) {
+            setShowOnboarding(true);
+            setAttemptState(null);
+            setLoading(false);
+        }
+
         // 2. Hydrate ordered questions (>100-UUID chunking + 0ms IDB fallback)
         const expectedIds: string[] = Array.isArray(resolvedTest.question_ids)
             ? resolvedTest.question_ids
@@ -412,7 +529,7 @@ export const PreparedMockExamPage: React.FC = () => {
         if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
 
         if (resolvedQuestions && resolvedQuestions.length > 0) {
-            setQuestions(resolvedQuestions);
+            applyIncomingBaseQuestions(resolvedQuestions);
         }
 
         if (
@@ -422,9 +539,10 @@ export const PreparedMockExamPage: React.FC = () => {
             try {
                 resolvedQuestions = await fetchPreparedMockTestQuestions(testId, expectedIds);
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
-                setQuestions(resolvedQuestions);
+                applyIncomingBaseQuestions(resolvedQuestions);
             } catch (err: any) {
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+                setShowOnboarding(false);
                 setLoading(false);
                 setLoadError(err?.message || 'Unable to load mock test questions.');
                 return;
@@ -437,30 +555,28 @@ export const PreparedMockExamPage: React.FC = () => {
             fetchPreparedMockTestQuestions(testId, expectedIds)
                 .then((fresh) => {
                     if (isMountedRef.current && hydrationSeqRef.current === seq && fresh.length > 0) {
-                        setQuestions(fresh);
+                        applyIncomingBaseQuestions(fresh);
                     }
                 })
                 .catch(() => {});
         }
 
         if (!resolvedQuestions || resolvedQuestions.length === 0) {
+            setShowOnboarding(false);
             setQuestions([]);
             setLoading(false);
             setLoadError('This mock test does not have any active questions assigned yet.');
             return;
         }
 
-        // 3. Start or restore crash-safe in_progress attempt
-        const effectiveUserId = userId || 'offline-student';
-        const cachedAttempt =
-            syncAttempt ??
-            (await readActivePreparedMockAttemptIndexedDB(
-                testId,
-                effectiveUserId,
-                resumeAttemptId
-            ));
+        // Wait for student to confirm fullscreen onboarding before creating/starting attempt & timer
+        if (shouldShowFullscreenOnboarding) {
+            setLoading(false);
+            return;
+        }
 
-        if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+        // 3. Start or restore crash-safe in_progress attempt
+        const cachedAttempt = existingActiveAttempt;
 
         if (cachedAttempt) {
             setAttemptState(cachedAttempt);
@@ -502,7 +618,65 @@ export const PreparedMockExamPage: React.FC = () => {
             }
             setLoading(false);
         }
-    }, [testId, userId, resumeAttemptId, requestedAttemptMode]);
+    }, [
+        testId,
+        userId,
+        resumeAttemptId,
+        requestedAttemptMode,
+        isFreshLaunchRequested,
+        shouldSkipOnboardingFlag,
+    ]);
+
+    const handleCancelOnboarding = useCallback(() => {
+        setShowOnboarding(false);
+        navigate(resolvePreparedExamBackTarget(location.state, testId, testRef.current), {
+            replace: true,
+        });
+    }, [location.state, navigate, testId]);
+
+    const handleCompleteOnboarding = useCallback(
+        async (payload: MockOnboardingStartPayload) => {
+            const currentTest = testRef.current;
+            const currentQuestions = questionsRef.current;
+            if (!currentTest || currentQuestions.length === 0) return;
+
+            setIsStartingFromOnboarding(true);
+            setLanguageMode(payload.languageMode);
+            setSelectedCbtSkinOverride(payload.cbtSkin);
+
+            const effectiveUserId = userId || 'offline-student';
+            try {
+                const initializedAttempt = await startOrResumePreparedMockAttempt({
+                    test: currentTest,
+                    questions: currentQuestions,
+                    userId: effectiveUserId,
+                    resumeAttemptId: null,
+                    preferredAttemptMode: payload.attemptMode,
+                });
+                if (!isMountedRef.current) return;
+                attemptStateRef.current = initializedAttempt;
+                setAttemptState(initializedAttempt);
+                lastTickAtMsRef.current = Date.now();
+                questionEnteredAtMsRef.current = Date.now();
+                setShowOnboarding(false);
+                setIsStartingFromOnboarding(false);
+                telemetry.emit('quiz_session_started', {
+                    examId: currentTest.name,
+                    mode: initializedAttempt.attemptMode === 'instant' ? 'instant' : 'mock',
+                    count: currentQuestions.length,
+                });
+            } catch (err: any) {
+                if (!isMountedRef.current) return;
+                setIsStartingFromOnboarding(false);
+                showToast({
+                    variant: 'error',
+                    title: 'Could Not Start Test',
+                    message: err?.message || 'Please try starting again.',
+                });
+            }
+        },
+        [showToast, userId]
+    );
 
     useEffect(() => {
         loadExamSession();
@@ -576,8 +750,14 @@ export const PreparedMockExamPage: React.FC = () => {
                 });
 
                 const targetResultRoute = ROUTES.TEST_SERIES.RESULT(currentTest.id, result.attempt.id);
+                const exitTarget = resolvePreparedExamBackTarget(
+                    location.state,
+                    currentTest.id,
+                    currentTest
+                );
                 navigate(targetResultRoute, {
                     replace: true,
+                    state: { returnTo: exitTarget },
                 });
             } catch (err: any) {
                 isSubmittingRef.current = false;
@@ -596,7 +776,7 @@ export const PreparedMockExamPage: React.FC = () => {
     handleConfirmSubmitRef.current = handleConfirmSubmit;
 
     // Monotonic wall-clock countdown timer + visibilitychange reconciliation + crash-safe auto-save
-    const hasActiveExam = Boolean(test && questions.length > 0 && attemptState);
+    const hasActiveExam = Boolean(!showOnboarding && test && questions.length > 0 && attemptState);
 
     useEffect(() => {
         if (!hasActiveExam) return;
@@ -832,9 +1012,65 @@ export const PreparedMockExamPage: React.FC = () => {
     const handleConfirmPauseAndExit = async () => {
         triggerHaptic('light');
         const current = attemptStateRef.current;
+        const currentTest = testRef.current;
+        const currentQuestions = questionsRef.current;
         if (current) {
             const flushed = withCurrentQuestionTimeFlushed(current);
-            await savePreparedMockAttemptProgress(flushed, { syncRemote: true }).catch(() => {});
+            attemptStateRef.current = flushed;
+            // Rule 1 & 3: Await ONLY local durability (localStorage + IndexedDB ~2-8ms),
+            // never block UI exit on Supabase network sync; failed/offline background sync
+            // is automatically queued in useSyncStore for reconnect retry.
+            const persisted = await savePreparedMockAttemptProgress(flushed, {
+                syncRemote: true,
+                backgroundRemoteSync: true,
+            });
+
+            // Rule 2: Optimistically update Dashboard React Query cache before exiting
+            if (userId && currentTest) {
+                const resolvedSeries =
+                    currentTest[DB_TABLES.MOCK.SERIES] ??
+                    currentTest.mock_series ??
+                    currentTest.test_series ??
+                    null;
+                const resolvedCategory =
+                    resolvedSeries?.[DB_TABLES.MOCK.CATEGORIES] ??
+                    resolvedSeries?.mock_categories ??
+                    resolvedSeries?.exam_categories ??
+                    null;
+                const optimisticContinueItem: ContinueLearningItem = {
+                    attemptId: persisted.attemptId,
+                    testId: String(currentTest.id ?? persisted.testId),
+                    seriesId: currentTest.series_id ?? resolvedSeries?.id ?? null,
+                    categoryId: resolvedSeries?.category_id ?? resolvedCategory?.id ?? null,
+                    testName: String(currentTest.name ?? 'Mock Test'),
+                    seriesName: String(resolvedSeries?.name ?? 'Test Series'),
+                    categoryName: String(resolvedCategory?.name ?? 'Mock Tests'),
+                    status: 'in_progress',
+                    answeredCount: Object.keys(persisted.answers || {}).length,
+                    totalQuestions: Math.max(
+                        currentQuestions.length,
+                        Array.isArray(currentTest.question_ids) ? currentTest.question_ids.length : 0
+                    ),
+                    attemptMode: persisted.attemptMode,
+                    remainingSeconds: persisted.remainingSeconds,
+                    durationMinutes: Number(currentTest.duration_minutes ?? 60),
+                    score: 0,
+                    totalMarks: Number(currentTest.total_marks ?? currentQuestions.length),
+                    passingMarks: Number(currentTest.passing_marks ?? 0),
+                    accuracy: 0,
+                    timeTakenSeconds: persisted.elapsedSeconds,
+                    activityAt: persisted.updatedAt,
+                    release_date: currentTest.release_date ?? null,
+                    expiry_date: currentTest.expiry_date ?? null,
+                    is_published: currentTest.is_published !== false,
+                    series_is_published: resolvedSeries?.is_published !== false,
+                    category_is_active: resolvedCategory?.is_active !== false,
+                };
+                queryClient.setQueryData(
+                    ['latest-paused-mock-attempt', userId],
+                    optimisticContinueItem
+                );
+            }
         }
         setIsExitDialogOpen(false);
         showToast({
@@ -843,8 +1079,33 @@ export const PreparedMockExamPage: React.FC = () => {
             message: 'Your mock test progress is safely saved. Resume anytime.',
             duration: 3500,
         });
-        navigate(resolvePreparedExamBackTarget(location.state, testId), { replace: true });
+        navigate(resolvePreparedExamBackTarget(location.state, testId, currentTest), {
+            replace: true,
+        });
     };
+
+    const handleAdminSortChange = useCallback(
+        (nextConfig: AdminQuestionSortConfig, sorted: Question[]) => {
+            adminSortConfigRef.current = nextConfig;
+            setAdminSortConfig(nextConfig);
+            questionsRef.current = sorted;
+            setQuestions(sorted);
+            // Jump cleanly to index 0 so Admin immediately sees the sorted first question
+            if (sorted.length > 0) {
+                commitAttemptMutation(
+                    (prev) => ({
+                        ...withCurrentQuestionTimeFlushed(prev),
+                        currentIndex: 0,
+                        visitedQuestionIds: prev.visitedQuestionIds.includes(sorted[0].id)
+                            ? prev.visitedQuestionIds
+                            : [...prev.visitedQuestionIds, sorted[0].id],
+                    }),
+                    { syncRemote: false }
+                );
+            }
+        },
+        [commitAttemptMutation, withCurrentQuestionTimeFlushed]
+    );
 
     const handleCycleLanguage = () => {
         triggerHaptic('light');
@@ -941,6 +1202,12 @@ export const PreparedMockExamPage: React.FC = () => {
         },
         [bookmarks, questions, toggleBookmark, userId]
     );
+
+    const handleLearningSaveTimer = useCallback((qId: string, secs: number) => {
+        setLearningRemainingTimes((prev) =>
+            prev[qId] === secs ? prev : { ...prev, [qId]: secs }
+        );
+    }, []);
 
     const handleLearningAnswer = useCallback(
         (questionId: string, option: string) => {
@@ -1043,8 +1310,25 @@ export const PreparedMockExamPage: React.FC = () => {
         );
     }
 
+    if (showOnboarding && test && !blockedCourseSeries && !loadError) {
+        return (
+            <MockOnboardingOverlay
+                isOpen={showOnboarding}
+                test={test}
+                isQuestionsReady={questions.length > 0}
+                isStarting={isStartingFromOnboarding}
+                initialLanguage={languageMode}
+                initialCbtSkin={selectedCbtSkinOverride}
+                initialAttemptMode={requestedAttemptMode}
+                studentId={profile?.student_id ?? null}
+                onStart={handleCompleteOnboarding}
+                onCancel={handleCancelOnboarding}
+            />
+        );
+    }
+
     if (!test || questions.length === 0 || !attemptState) {
-        const backTarget = resolvePreparedExamBackTarget(location.state, testId);
+        const backTarget = resolvePreparedExamBackTarget(location.state, testId, test);
         return (
             <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
                 <div className="max-w-4xl mx-auto">
@@ -1102,8 +1386,24 @@ export const PreparedMockExamPage: React.FC = () => {
             (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean))
     );
 
-    const requestedSkin = (location.state as { cbtSkin?: unknown } | null)?.cbtSkin;
+    const requestedSkin =
+        selectedCbtSkinOverride ?? (location.state as { cbtSkin?: unknown } | null)?.cbtSkin;
     const cbtSkin = resolveExamCbtSkin({ test, requestedSkin });
+    const adminSortSlot = (
+        <AdminQuestionSortControl
+            questions={questions}
+            originalQuestions={baseQuestionsRef.current}
+            sortConfig={adminSortConfig}
+            onSortChange={handleAdminSortChange}
+            variant={
+                isInstantAnswerMode
+                    ? 'indigo'
+                    : cbtSkin === 'ssc_cgl_tcs_ion'
+                      ? 'tcs'
+                      : 'default'
+            }
+        />
+    );
     const studentName = String(
         profile?.full_name ||
             user?.user_metadata?.full_name ||
@@ -1153,6 +1453,7 @@ export const PreparedMockExamPage: React.FC = () => {
         onJumpToIndex: handleJumpToIndex,
         onConfirmPauseAndExit: handleConfirmPauseAndExit,
         onConfirmSubmit: handleConfirmSubmit,
+        adminSortSlot,
     };
 
     if (isInstantAnswerMode) {
@@ -1190,14 +1491,17 @@ export const PreparedMockExamPage: React.FC = () => {
                     onGoHome={() => setIsExitDialogOpen(true)}
                     onPause={() => setIsExitDialogOpen(true)}
                     onResume={() => setIsExitDialogOpen(false)}
-                    onSaveTimer={(qId, secs) =>
-                        setLearningRemainingTimes((prev) => ({ ...prev, [qId]: secs }))
-                    }
+                    onSaveTimer={handleLearningSaveTimer}
                     modeBadgeLabel="Learning Mode"
                     pauseBehavior="custom_callback"
                     finishButtonLabel="Finish & View Result"
                     initialLanguageMode={learningLang}
                     showAdminControls={false}
+                    adminSortSlot={adminSortSlot}
+                    onReorderQuestions={(nextOrder) => {
+                        questionsRef.current = nextOrder;
+                        setQuestions(nextOrder);
+                    }}
                 />
 
                 <NativeDialog

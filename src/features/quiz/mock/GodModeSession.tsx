@@ -13,6 +13,12 @@ import { APP_CONFIG } from '../../../constants/config';
 import { useGodSessionTimer } from '../hooks/useGodSessionTimer';
 import { useAntiCheat } from '../hooks/useAntiCheat';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { AdminQuestionSortControl } from '../components/AdminQuestionSortControl';
+import {
+    DEFAULT_ADMIN_SORT_CONFIG,
+    type AdminQuestionSortConfig,
+} from '../utils/questionSortUtils';
+import { fetchQuestionsByIds } from '../services/questionService';
 
 interface GodModeSessionProps {
     questions: Question[];
@@ -28,6 +34,10 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     const [markedForReview, setMarkedForReview] = useState<string[]>([]);
     const [isNavOpen, setIsNavOpen] = useState(false);
     const reorderActiveQuestions = useQuizSessionStore(s => s.reorderActiveQuestions);
+    const hydrateQuestions = useQuizSessionStore(s => s.hydrateQuestions);
+    const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
+        DEFAULT_ADMIN_SORT_CONFIG
+    );
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [zoomLevel, setZoomLevel] = useState(1);
     const [isFullScreen, setIsFullScreen] = useState(false);
@@ -185,6 +195,25 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
                 </button>
 
                 {/* Zoom Controls (Dark Theme) */}
+                <AdminQuestionSortControl
+                    questions={questions}
+                    sortConfig={adminSortConfig}
+                    onSortChange={(nextConfig, sorted) => {
+                        setAdminSortConfig(nextConfig);
+                        reorderActiveQuestions(sorted);
+                        setCurrentIndex(0);
+                    }}
+                    onHydratePlaceholders={async (ids) => {
+                        const hydratedAll: Question[] = [];
+                        for (let i = 0; i < ids.length; i += 100) {
+                            const fetched = await fetchQuestionsByIds(ids.slice(i, i + 100));
+                            if (fetched.length > 0) hydratedAll.push(...fetched);
+                        }
+                        if (hydratedAll.length > 0) hydrateQuestions(hydratedAll);
+                        return hydratedAll;
+                    }}
+                    variant="dark"
+                />
                 <div className="flex items-center border border-slate-700 rounded-lg overflow-hidden bg-slate-800 mr-2 shrink-0">
                     <button onClick={() => setZoomLevel(z => Math.max(0.8, z - 0.1))} className="p-1.5 hover:bg-slate-700 text-slate-400 active:bg-slate-600"><ZoomOut className="w-4 h-4" /></button>
                     <div className="w-px h-4 bg-slate-700"></div>

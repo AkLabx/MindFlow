@@ -3,7 +3,16 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 
 export interface SyncEvent {
   id: string;
-  type: 'flashcard_reviewed' | 'bookmark_toggled' | 'quiz_deleted' | 'quiz_renamed' | 'quiz_created' | 'quiz_submitted' | 'mock_test_attempt_submit';
+  type:
+    | 'flashcard_reviewed'
+    | 'bookmark_toggled'
+    | 'quiz_deleted'
+    | 'quiz_renamed'
+    | 'quiz_created'
+    | 'quiz_submitted'
+    | 'quiz_progress_saved'
+    | 'mock_test_attempt_submit'
+    | 'mock_test_attempt_progress';
   payload: any;
   timestamp: number;
 }
@@ -30,9 +39,69 @@ export const useSyncStore = create<SyncState>()(
             baseQueue = state.queue.filter(
               (existing) =>
                 !(
-                  existing.type === 'mock_test_attempt_submit' &&
+                  (existing.type === 'mock_test_attempt_submit' ||
+                    existing.type === 'mock_test_attempt_progress') &&
                   String(existing.payload?.id ?? '').trim() === attemptId &&
                   String(existing.payload?.user_id ?? '').trim() === attemptUserId
+                )
+            );
+          }
+        } else if (event.type === 'mock_test_attempt_progress' && event.payload?.id) {
+          const attemptId = String(event.payload.id).trim();
+          const attemptUserId = String(event.payload?.user_id ?? '').trim();
+          if (attemptId) {
+            const hasSubmitQueued = state.queue.some(
+              (existing) =>
+                existing.type === 'mock_test_attempt_submit' &&
+                String(existing.payload?.id ?? '').trim() === attemptId &&
+                String(existing.payload?.user_id ?? '').trim() === attemptUserId
+            );
+            if (hasSubmitQueued) {
+              return { queue: state.queue };
+            }
+            baseQueue = state.queue.filter(
+              (existing) =>
+                !(
+                  existing.type === 'mock_test_attempt_progress' &&
+                  String(existing.payload?.id ?? '').trim() === attemptId &&
+                  String(existing.payload?.user_id ?? '').trim() === attemptUserId
+                )
+            );
+          }
+        } else if (event.type === 'quiz_progress_saved' && event.payload?.quizId) {
+          const quizId = String(event.payload.quizId).trim();
+          if (quizId) {
+            const hasTerminalQueued = state.queue.some(
+              (existing) =>
+                (existing.type === 'quiz_submitted' &&
+                  String(existing.payload?.p_quiz_id ?? '').trim() === quizId) ||
+                (existing.type === 'quiz_deleted' &&
+                  String(existing.payload?.quizId ?? '').trim() === quizId)
+            );
+            if (hasTerminalQueued) {
+              return { queue: state.queue };
+            }
+            baseQueue = state.queue.filter(
+              (existing) =>
+                !(
+                  existing.type === 'quiz_progress_saved' &&
+                  String(existing.payload?.quizId ?? '').trim() === quizId
+                )
+            );
+          }
+        } else if (
+          (event.type === 'quiz_submitted' && event.payload?.p_quiz_id) ||
+          (event.type === 'quiz_deleted' && event.payload?.quizId)
+        ) {
+          const quizId = String(
+            event.type === 'quiz_submitted' ? event.payload.p_quiz_id : event.payload.quizId
+          ).trim();
+          if (quizId) {
+            baseQueue = state.queue.filter(
+              (existing) =>
+                !(
+                  existing.type === 'quiz_progress_saved' &&
+                  String(existing.payload?.quizId ?? '').trim() === quizId
                 )
             );
           }

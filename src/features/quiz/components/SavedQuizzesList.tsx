@@ -115,16 +115,25 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
             }
 
             try {
-                const { data, error: fetchError } = await supabase
-                    .from(DB_TABLES.QUIZ.SESSIONS)
-                    .select(`id, name, created_at, mode, status, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
-                    .eq('user_id', user.id)
-                    .neq('status', 'result')
-                    .is('deleted_at', null)
-                    .order('created_at', { ascending: false });
+                const [localSavedList, remoteResult] = await Promise.all([
+                    getLocalSaved(),
+                    supabase
+                        .from(DB_TABLES.QUIZ.SESSIONS)
+                        .select(`id, name, created_at, mode, status, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
+                        .eq('user_id', user.id)
+                        .neq('status', 'result')
+                        .is('deleted_at', null)
+                        .order('created_at', { ascending: false }),
+                ]);
 
+                const { data, error: fetchError } = remoteResult;
                 if (fetchError) throw fetchError;
-                if (!data || data.length === 0) return [];
+                if (!data || data.length === 0) return localSavedList;
+
+                const localById = new Map<string, SavedQuiz>();
+                for (const lq of localSavedList) {
+                    if (lq?.id) localById.set(lq.id, lq);
+                }
 
                 return data
                     .filter(rq => !pendingDeletes.has(rq.id))
@@ -139,6 +148,16 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
                         } catch (e) {
                             console.error("Failed to parse state jsonb for quiz", rq.id, e);
                         }
+
+                        const localMatch = localById.get(rq.id);
+                        const localUpdatedAt = Number((localMatch?.state as any)?.last_updated ?? 0);
+                        const remoteUpdatedAt = Number(parsedState?.last_updated ?? 0);
+                        const resolvedState =
+                            localMatch?.state &&
+                            localMatch.state.status !== 'result' &&
+                            localUpdatedAt > remoteUpdatedAt
+                                ? localMatch.state
+                                : parsedState;
 
                         let parsedFilters: any = {};
                         try {
@@ -155,7 +174,7 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
                             mode: rq.mode,
                             questions: questions,
                             state: {
-                                ...parsedState,
+                                ...resolvedState,
                                 activeQuestions: questions
                             }
                         } as SavedQuiz;

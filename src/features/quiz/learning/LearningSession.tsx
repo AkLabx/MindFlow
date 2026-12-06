@@ -7,7 +7,7 @@ import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { useAnalyticsStore } from '../stores/useAnalyticsStore';
 import { useBookmarkStore } from '../stores/useBookmarkStore';
 import { quizEngine } from '../engine';
-import { ArrowRight, Star, Settings, Menu, ZoomIn, ZoomOut, Maximize2, Minimize2, Clock, ChevronLeft, Home, AlertCircle, X, Pause, Play, Percent, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowRight, Star, Settings, Menu, ZoomIn, ZoomOut, Maximize2, Minimize2, Clock, ChevronLeft, Home, AlertCircle, X, Pause, Play, Percent, ChevronDown, ChevronUp, Languages } from 'lucide-react';
 import { Question, InitialFilters } from '../types';
 import { QuizQuestionDisplay } from '../components/QuizQuestionDisplay';
 import { QuizExplanation } from '../components/QuizExplanation';
@@ -25,6 +25,12 @@ import { QuizNavigationPanel } from '../components/QuizNavigationPanel';
 import { APP_CONFIG } from '../../../constants/config';
 import { useLearningTimer } from '../hooks/useLearningTimer';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { AdminQuestionSortControl } from '../components/AdminQuestionSortControl';
+import {
+    DEFAULT_ADMIN_SORT_CONFIG,
+    type AdminQuestionSortConfig,
+} from '../utils/questionSortUtils';
+import { fetchQuestionsByIds } from '../services/questionService';
 
 interface LearningSessionProps {
     questions: Question[];
@@ -50,7 +56,7 @@ interface LearningSessionProps {
 
     onComplete: (results: { answers: Record<string, string>, timeTaken: Record<string, number>, score: number, bookmarks: string[] }) => void;
     onGoHome: () => void;
-    onPause: (questionId?: string, timeLeft?: number) => void;
+    onPause: (questionId?: string, timeLeft?: number) => void | Promise<void>;
     onResume: () => void;
     onSaveTimer: (questionId: string, time: number) => void;
     modeBadgeLabel?: string;
@@ -58,7 +64,23 @@ interface LearningSessionProps {
     finishButtonLabel?: string;
     initialLanguageMode?: 'bilingual' | 'english' | 'hindi';
     showAdminControls?: boolean;
+    onReorderQuestions?: (newOrder: Question[]) => void;
+    adminSortSlot?: React.ReactNode;
 }
+
+const DEFAULT_LEARNING_ZOOM_REM = 0.8;
+const MIN_LEARNING_ZOOM_REM = 0.6;
+const MAX_LEARNING_ZOOM_REM = 1.4;
+
+type LearningLanguageMode = 'bilingual' | 'en' | 'hi';
+
+const mapInitialLanguageToViewMode = (
+    mode?: 'bilingual' | 'english' | 'hindi'
+): LearningLanguageMode => {
+    if (mode === 'english') return 'en';
+    if (mode === 'hindi') return 'hi';
+    return 'bilingual';
+};
 
 export const LearningSession: React.FC<LearningSessionProps> = ({
     questions,
@@ -87,6 +109,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     finishButtonLabel,
     initialLanguageMode = 'bilingual',
     showAdminControls = true,
+    onReorderQuestions,
+    adminSortSlot,
 }) => {
     const navigate = useNavigate();
     const analyticsStore = useAnalyticsStore();
@@ -94,11 +118,54 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     // UI State (Local)
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
-    const reorderActiveQuestions = useQuizSessionStore(s => s.reorderActiveQuestions);
+    const storeReorderActiveQuestions = useQuizSessionStore(s => s.reorderActiveQuestions);
+    const hydrateQuestions = useQuizSessionStore(s => s.hydrateQuestions);
+    const effectiveReorderQuestions = onReorderQuestions ?? storeReorderActiveQuestions;
+    const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
+        DEFAULT_ADMIN_SORT_CONFIG
+    );
+
+    const handleHydratePlaceholders = useCallback(
+        async (ids: string[]): Promise<Question[]> => {
+            const hydratedAll: Question[] = [];
+            const CHUNK_SIZE = 100;
+            for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+                const chunk = ids.slice(i, i + CHUNK_SIZE);
+                const fetched = await fetchQuestionsByIds(chunk);
+                if (fetched.length > 0) {
+                    hydratedAll.push(...fetched);
+                }
+            }
+            if (hydratedAll.length > 0) {
+                hydrateQuestions(hydratedAll);
+            }
+            return hydratedAll;
+        },
+        [hydrateQuestions]
+    );
+
+    const handleLocalAdminSort = useCallback(
+        (nextConfig: AdminQuestionSortConfig, sorted: Question[]) => {
+            setAdminSortConfig(nextConfig);
+            effectiveReorderQuestions(sorted);
+            if (sorted.length > 0) {
+                onJump(0);
+            }
+        },
+        [effectiveReorderQuestions, onJump]
+    );
     const isToolbarExpanded = useQuizSessionStore(s => s.isToolbarExpanded);
     const toggleToolbar = useQuizSessionStore(s => s.toggleToolbar);
-    const [zoomLevel, setZoomLevel] = useState(1);
+    const [zoomLevel, setZoomLevel] = useState(DEFAULT_LEARNING_ZOOM_REM);
     const [isFullScreen, setIsFullScreen] = useState(false);
+    const [isExitingOnPause, setIsExitingOnPause] = useState(false);
+    const [languageMode, setLanguageMode] = useState<LearningLanguageMode>(() =>
+        mapInitialLanguageToViewMode(initialLanguageMode)
+    );
+
+    useEffect(() => {
+        setLanguageMode(mapInitialLanguageToViewMode(initialLanguageMode));
+    }, [initialLanguageMode]);
 
     // Pop-up state for timer expiry
     const [showTimeUpModal, setShowTimeUpModal] = useState(false);
@@ -126,7 +193,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const isTimeOut = userAnswer === 'TIME_UP';
     const currentHiddenOptions = hiddenOptions[currentQuestion.id] || [];
     const isFiftyFiftyUsed = currentHiddenOptions.length > 0;
-    const resolvedExplanationLanguage = initialLanguageMode;
+    const resolvedExplanationLanguage: 'bilingual' | 'english' | 'hindi' =
+        languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
+    const hasHindiContent = Boolean(
+        currentQuestion.question_hi ||
+            (Array.isArray(currentQuestion.options_hi) && currentQuestion.options_hi.some(Boolean))
+    );
     const correctNorm = String(currentQuestion.correct ?? '').trim().toLowerCase();
     const correctIdx = (currentQuestion.options ?? []).findIndex(
         (opt) => String(opt ?? '').trim().toLowerCase() === correctNorm
@@ -142,6 +214,14 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const isSoundEnabled = useQuizSettingsStore(state => state.isSoundEnabled);
     const isExplanationEnabled = useQuizSettingsStore(state => state.isExplanationEnabled);
     const isTimerEnabled = useQuizSettingsStore(state => state.isTimerEnabled);
+
+    const handleCycleLanguage = useCallback(() => {
+        if (isHapticEnabled) triggerHaptic('light');
+        setLanguageMode((prev) => {
+            if (!hasHindiContent) return prev === 'en' ? 'bilingual' : 'en';
+            return prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual';
+        });
+    }, [isHapticEnabled, hasHindiContent]);
 
 
     const finishSession = () => {
@@ -192,25 +272,28 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         }
     });
 
-    // Save timer when unmounting or changing questions
+    // Save timer when unmounting or changing questions (ref avoids infinite loop if parent passes inline callback)
+    const onSaveTimerRef = React.useRef(onSaveTimer);
+    onSaveTimerRef.current = onSaveTimer;
     useEffect(() => {
         return () => {
             if (!isAnswered && !isPaused) {
-                onSaveTimer(currentQuestion.id, timeLeftRef.current);
+                onSaveTimerRef.current(currentQuestion.id, timeLeftRef.current);
             }
         };
-    }, [currentQuestion.id, isAnswered, isPaused, onSaveTimer]);
+    }, [currentQuestion.id, isAnswered, isPaused]);
 
-    const handlePause = () => {
+    const handlePause = async () => {
         if (isHapticEnabled) triggerHaptic('light');
-        onPause(currentQuestion.id, timeLeftRef.current);
-        if (pauseBehavior !== 'custom_callback') {
-            // Small delay to allow the immediate DB save in useQuiz to trigger before we navigate away
-            // and potentially load the old state from DB in SavedQuizzes
-            setTimeout(() => {
-                navigate('/dashboard');
-            }, 100);
+        if (pauseBehavior === 'custom_callback') {
+            await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
+            return;
         }
+        // Durable instant pause: await ONLY fast local IndexedDB durability (~2-8ms)
+        // + optimistic cache update inside onPause, then exit immediately without blocking on cloud sync
+        setIsExitingOnPause(true);
+        await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
+        navigate('/dashboard');
     };
 
     const handleResume = () => {
@@ -319,19 +402,45 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                    {adminSortSlot ?? (
+                        <AdminQuestionSortControl
+                            questions={questions}
+                            sortConfig={adminSortConfig}
+                            onSortChange={handleLocalAdminSort}
+                            onHydratePlaceholders={
+                                onReorderQuestions ? undefined : handleHydratePlaceholders
+                            }
+                            variant="indigo"
+                        />
+                    )}
+                    {!isToolbarExpanded && (
+                        <button
+                            type="button"
+                            onClick={handleCycleLanguage}
+                            aria-label={`Switch display language (current: ${languageMode})`}
+                            data-testid="learning-header-lang-btn"
+                            className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation text-xs font-bold text-white cursor-pointer"
+                            title="Switch Language"
+                        >
+                            <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं'}</span>
+                        </button>
+                    )}
                     <button
+                        type="button"
                         onClick={() => {
                             if (isHapticEnabled) triggerHaptic('light');
                             toggleToolbar();
                         }}
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-90 touch-manipulation"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
                         title={isToolbarExpanded ? 'Collapse Tools' : 'Expand Tools'}
                     >
                         {isToolbarExpanded ? <ChevronUp className="w-5 h-5 text-white" /> : <ChevronDown className="w-5 h-5 text-white" />}
                     </button>
                     <button
+                        type="button"
                         onClick={handlePause}
-                        className="min-w-[40px] min-h-[40px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-90 touch-manipulation ml-0.5"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation ml-0.5 cursor-pointer"
                         title="Pause Quiz"
                         data-testid="pause-button"
                     >
@@ -390,25 +499,57 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                     </Badge>
                                 )}
 
+                                {/* Language Toggle (TCS iON / Eduquity parity) */}
+                                <div
+                                    role="group"
+                                    aria-label="Display language"
+                                    data-testid="learning-lang-toggle"
+                                    className="inline-flex items-center rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0"
+                                >
+                                    {(['en', 'hi', 'bilingual'] as const).map((mode) => (
+                                        <button
+                                            key={mode}
+                                            type="button"
+                                            aria-pressed={languageMode === mode}
+                                            data-testid={`learning-lang-${mode}`}
+                                            disabled={mode === 'hi' && !hasHindiContent}
+                                            onClick={() => {
+                                                if (isHapticEnabled) triggerHaptic('light');
+                                                setLanguageMode(mode);
+                                            }}
+                                            className={cn(
+                                                'min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold inline-flex items-center justify-center transition-colors active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
+                                                languageMode === mode
+                                                    ? 'bg-indigo-600 text-white'
+                                                    : 'text-gray-700 dark:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-gray-800'
+                                            )}
+                                        >
+                                            {mode === 'en' ? 'EN' : mode === 'hi' ? 'हिन्दी' : 'EN+हिं'}
+                                        </button>
+                                    ))}
+                                </div>
+
                                 {/* Zoom Controls */}
                                 <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0">
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             if (isHapticEnabled) triggerHaptic('light');
-                                            setZoomLevel(z => Math.max(0.8, z - 0.1));
+                                            setZoomLevel(z => Math.max(MIN_LEARNING_ZOOM_REM, Number((z - 0.1).toFixed(2))));
                                         }}
-                                        className="min-w-[38px] min-h-[38px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-90 touch-manipulation"
+                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-95 touch-manipulation cursor-pointer"
                                         aria-label="Zoom out"
                                     >
                                         <ZoomOut className="w-4 h-4" />
                                     </button>
                                     <div className="w-px h-4 bg-gray-200 dark:bg-gray-700"></div>
                                     <button
+                                        type="button"
                                         onClick={() => {
                                             if (isHapticEnabled) triggerHaptic('light');
-                                            setZoomLevel(z => Math.min(1.6, z + 0.1));
+                                            setZoomLevel(z => Math.min(MAX_LEARNING_ZOOM_REM, Number((z + 0.1).toFixed(2))));
                                         }}
-                                        className="min-w-[38px] min-h-[38px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-90 touch-manipulation"
+                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-500 dark:text-gray-400 active:scale-95 touch-manipulation cursor-pointer"
                                         aria-label="Zoom in"
                                     >
                                         <ZoomIn className="w-4 h-4" />
@@ -541,7 +682,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 bookmarks={bookmarks}
                 onSubmitAndReview={finishSession}
                 mode='learning'
-                onReorderQuestions={reorderActiveQuestions}
+                onReorderQuestions={effectiveReorderQuestions}
             />
 
             {isFullScreen && (
@@ -581,9 +722,9 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 </div>
             )}
 
-            {/* Pause Overlay - Top Layer Modal */}
+            {/* Pause Overlay - Top Layer Modal (hidden when immediately exiting on Pause) */}
             <NativeDialog
-                isOpen={isPaused}
+                isOpen={isPaused && !isExitingOnPause}
                 onClose={handleResume}
                 dismissible={false}
                 ariaLabelledBy="learning-paused-title"
@@ -617,7 +758,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             <div
                 id="quiz-card-container"
                 data-testid="learning-session-shell"
-                className={cn("pb-8", isPaused && "filter blur-lg transition-all duration-300 select-none pointer-events-none")}
+                className={cn("pb-8", isPaused && !isExitingOnPause && "filter blur-lg transition-all duration-300 select-none pointer-events-none")}
             >
                 <QuizQuestionDisplay
                     question={currentQuestion}
@@ -627,6 +768,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     zoomLevel={zoomLevel}
                     isMockMode={false}
                     showAdminControls={showAdminControls}
+                    languageMode={languageMode}
                 />
 
                 {isAnswered && isExplanationEnabled && (

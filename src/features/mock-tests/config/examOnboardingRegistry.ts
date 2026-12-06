@@ -3,6 +3,9 @@ import { resolveExamCbtSkin, type CbtInterfaceSkin } from '../components/cbt/typ
 export const EXAM_INTEGRITY_DECLARATION =
   "I have read all the instructions carefully and understood them. I agree not to cheat or use unfair means in this examination. I understand that using unfair means of any sort for my own or somebody else's advantage will lead to my immediate disqualification. The decision of MindFlow will be final in the matter and cannot be appealed.";
 
+export const SHORT_EXAM_DECLARATION =
+  'I have read the exam rules and agree to attempt fairly.';
+
 export interface ExamSymbolLegendItem {
   id: string;
   label: string;
@@ -24,9 +27,11 @@ export interface ExamOnboardingConfig {
   patternLabel: string;
   subtitle: string;
   rules: string[];
+  compactRules: string[];
   symbolLegend: ExamSymbolLegendItem[];
   actionButtons: ExamActionButtonLegendItem[];
   declarationText: string;
+  shortDeclarationText: string;
 }
 
 const formatTestMetricsSummary = (test: any): {
@@ -58,22 +63,23 @@ export const resolveExamOnboardingConfig = (
 
   const negativeRule =
     negativeMarks > 0
-      ? `Negative marking applies: -${negativeMarks} marks will be deducted for each wrong response.`
-      : 'There is no negative marking for incorrect answers in this examination.';
+      ? `Negative marking: -${negativeMarks} per wrong answer.`
+      : 'No negative marking for wrong answers.';
+
+  const compactRules = [
+    `${durationMinutes} mins · ${questionCount} questions · ${totalMarks} marks.`,
+    negativeRule,
+    'Answered & Marked questions count toward your final score.',
+    'Progress auto-saves offline; paper auto-submits at 00:00.',
+  ];
 
   if (skin === 'mindflow_quiz') {
     return {
       skin,
       patternLabel: 'MindFlow Quiz (App Native)',
       subtitle: 'Distraction-free MindFlow native quiz interface with progress bar, swipe navigation & clean option cards',
-      rules: [
-        `Total examination duration is ${durationMinutes} minutes covering ${questionCount} questions carrying ${totalMarks} total marks.`,
-        negativeRule,
-        'Tap any option card to record your response, or swipe left/right on mobile to step smoothly across questions.',
-        'Open the MindFlow Navigator drawer from the top-right menu button anytime to jump directly to any question or section.',
-        'Questions marked as Answered & Review are included in final evaluation unless you tap Clear before submitting.',
-        'Answers auto-save locally in 0ms and the paper auto-submits when the countdown timer reaches 00:00.',
-      ],
+      rules: compactRules,
+      compactRules,
       symbolLegend: [
         {
           id: 'answered',
@@ -139,6 +145,7 @@ export const resolveExamOnboardingConfig = (
         },
       ],
       declarationText: EXAM_INTEGRITY_DECLARATION,
+      shortDeclarationText: SHORT_EXAM_DECLARATION,
     };
   }
 
@@ -147,14 +154,8 @@ export const resolveExamOnboardingConfig = (
       skin,
       patternLabel: 'SSC New Pattern (Eduquity)',
       subtitle: 'Modern SSC CGL CBT workspace with left-docked navigator & accessibility zoom bar',
-      rules: [
-        `Total examination duration is ${durationMinutes} minutes covering ${questionCount} objective questions for ${totalMarks} marks.`,
-        negativeRule,
-        'The Question Navigator stays docked on the left (or opens via the top drawer button on mobile) and updates status in real time.',
-        'Use A- / A+ accessibility zoom controls and the EN/HI language selector anytime without losing your progress.',
-        'Questions marked as Answered & Marked for Review ARE considered for final evaluation unless cleared before submission.',
-        'Answers auto-save locally and sync securely; the exam auto-submits when the countdown timer reaches 00:00.',
-      ],
+      rules: compactRules,
+      compactRules,
       symbolLegend: [
         {
           id: 'answered',
@@ -226,6 +227,7 @@ export const resolveExamOnboardingConfig = (
         },
       ],
       declarationText: EXAM_INTEGRITY_DECLARATION,
+      shortDeclarationText: SHORT_EXAM_DECLARATION,
     };
   }
 
@@ -234,14 +236,8 @@ export const resolveExamOnboardingConfig = (
       skin,
       patternLabel: 'SSC Old Pattern (TCS iON)',
       subtitle: 'Classic TCS iON CBT interface with section tabs & collapsible right 5-symbol palette',
-      rules: [
-        `Total examination duration is ${durationMinutes} minutes across ${questionCount} questions carrying ${totalMarks} total marks.`,
-        negativeRule,
-        'Switch between exam sections anytime using the top Section Tabs bar; each tab displays live attempted counts.',
-        'Use the right-side Question Palette (collapsible on desktop or drawer on mobile) to jump directly to any question.',
-        'Questions marked as Answered & Marked for Review will be evaluated in final scoring unless you click Clear Response.',
-        'Your responses are saved continuously and the paper auto-submits automatically when the timer expires.',
-      ],
+      rules: compactRules,
+      compactRules,
       symbolLegend: [
         {
           id: 'answered',
@@ -313,6 +309,7 @@ export const resolveExamOnboardingConfig = (
         },
       ],
       declarationText: EXAM_INTEGRITY_DECLARATION,
+      shortDeclarationText: SHORT_EXAM_DECLARATION,
     };
   }
 
@@ -320,14 +317,8 @@ export const resolveExamOnboardingConfig = (
     skin,
     patternLabel: 'BPSC / Standard CBT Interface',
     subtitle: 'Standard bilingual CBT layout with right-side Question Palette and crash-safe sync',
-    rules: [
-      `Total test duration is ${durationMinutes} minutes across ${questionCount} questions for ${totalMarks} maximum marks.`,
-      negativeRule,
-      'Select an option and tap Save & Next to record your answer and advance cleanly.',
-      'Use the right-side Question Palette (or Palette button on mobile) to filter All, Unanswered, or Marked questions.',
-      'Answered & Marked questions are saved and evaluated unless cleared before final submission.',
-      'Responses persist offline in real time and the test auto-submits when the countdown reaches zero.',
-    ],
+    rules: compactRules,
+    compactRules,
     symbolLegend: [
       {
         id: 'answered',
@@ -393,5 +384,6 @@ export const resolveExamOnboardingConfig = (
       },
     ],
     declarationText: EXAM_INTEGRITY_DECLARATION,
+    shortDeclarationText: SHORT_EXAM_DECLARATION,
   };
 };

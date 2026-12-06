@@ -113,6 +113,29 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
 
       const rq = data[0];
       const bridgeData = (rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions ?? [];
+      const parsedRemoteState = typeof rq.state === 'string'
+        ? (() => { try { return JSON.parse(rq.state); } catch { return {}; } })()
+        : (rq.state || {});
+      const remoteUpdatedAt = Number((parsedRemoteState as any)?.last_updated ?? 0);
+
+      let mergedState = parsedRemoteState;
+      let shouldOverwriteLocal = true;
+      try {
+        const localQuiz = await db.getQuiz(rq.id);
+        const localUpdatedAt = Number((localQuiz?.state as any)?.last_updated ?? 0);
+        if (
+          localQuiz &&
+          localQuiz.state &&
+          localQuiz.state.status !== 'result' &&
+          localUpdatedAt > remoteUpdatedAt
+        ) {
+          mergedState = localQuiz.state;
+          shouldOverwriteLocal = false;
+        }
+      } catch {
+        // Ignore IndexedDB lookup failure
+      }
+
       const remoteQuiz: SavedQuiz = {
         id: rq.id,
         name: rq.name,
@@ -122,9 +145,11 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
         questions: bridgeData
           .sort((a: any, b: any) => a.sort_order - b.sort_order)
           .map((b: any) => ({ id: b.question_id })),
-        state: rq.state
+        state: mergedState
       };
-      db.saveQuiz(remoteQuiz, { skipRemotePush: true }).catch(console.error);
+      if (shouldOverwriteLocal) {
+        db.saveQuiz(remoteQuiz, { skipRemotePush: true }).catch(console.error);
+      }
       return remoteQuiz;
     }
   });
@@ -140,9 +165,34 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
     },
   });
 
-  const activeLatestQuiz = latestQuiz !== undefined ? latestQuiz : localLatestQuiz;
-  const activeLatestMockAttempt =
-    remoteLatestMockAttempt !== undefined ? remoteLatestMockAttempt : localLatestMockAttempt;
+  const activeLatestQuiz = (() => {
+    if (latestQuiz === undefined) return localLatestQuiz;
+    if (!latestQuiz) return localLatestQuiz;
+    if (localLatestQuiz && localLatestQuiz.id === latestQuiz.id) {
+      const localTs = Number((localLatestQuiz.state as any)?.last_updated ?? 0);
+      const remoteTs = Number((latestQuiz.state as any)?.last_updated ?? 0);
+      if (localTs > remoteTs) {
+        return localLatestQuiz;
+      }
+    }
+    return latestQuiz;
+  })();
+  const activeLatestMockAttempt = (() => {
+    if (remoteLatestMockAttempt === undefined) return localLatestMockAttempt;
+    if (!remoteLatestMockAttempt) return localLatestMockAttempt;
+    if (localLatestMockAttempt) {
+      const localTs = Date.parse(localLatestMockAttempt.activityAt || '') || 0;
+      const remoteTs = Date.parse(remoteLatestMockAttempt.activityAt || '') || 0;
+      if (
+        localTs > remoteTs ||
+        (localLatestMockAttempt.attemptId === remoteLatestMockAttempt.attemptId &&
+          localLatestMockAttempt.answeredCount > remoteLatestMockAttempt.answeredCount)
+      ) {
+        return localLatestMockAttempt;
+      }
+    }
+    return remoteLatestMockAttempt;
+  })();
 
   const handleResumeQuiz = (quiz: SavedQuiz) => {
     triggerHaptic('light');

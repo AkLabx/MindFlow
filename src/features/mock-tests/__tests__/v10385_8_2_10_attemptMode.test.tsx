@@ -19,6 +19,7 @@ import {
 import { cloneTest } from '@/features/admin/test-series/api/adminTestSeriesApi';
 import { AdminTestBuilderPage } from '@/features/admin/test-series/pages/AdminTestBuilderPage';
 import { TestDetailPage } from '../pages/TestDetailPage';
+import { MockOnboardingOverlay } from '../components/MockOnboardingOverlay';
 import { PreparedMockExamPage } from '../pages/PreparedMockExamPage';
 import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
 
@@ -325,7 +326,7 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
         expect(insertedTests[0].attempt_mode).toBe('instant_only');
     });
 
-    it('3. TestDetailPage enforces instant_only directly and provides Mock vs Instant chooser for both-mode tests', async () => {
+    it('3. MockOnboardingOverlay provides Mock vs Instant chooser for both-mode tests and TestDetailPage launches instant_only cleanly', async () => {
         const makeTestRow = (attemptMode: 'mock_only' | 'instant_only' | 'both') => ({
             id: TEST_UUID,
             series_id: SERIES_UUID,
@@ -355,44 +356,33 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
             },
         });
 
-        fromMock.mockImplementation((table: string) => {
-            if (table === DB_TABLES.MOCK.TESTS) {
-                return createQueryChain([makeTestRow('both')]);
-            }
-            if (table === DB_TABLES.MOCK.ATTEMPTS) {
-                return createQueryChain([]);
-            }
-            return createQueryChain([]);
-        });
-
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        // 1. Both-mode chooser lives inside fullscreen MockOnboardingOverlay
+        const onStartBoth = vi.fn();
         render(
-            <QueryClientProvider client={qc}>
-                <MemoryRouter initialEntries={[`/mcqs/test-series/test/${TEST_UUID}`]}>
-                    <Routes>
-                        <Route path="/mcqs/test-series/test/:testId" element={<TestDetailPage />} />
-                        <Route path="/exam/:testId" element={<LocationDisplay />} />
-                    </Routes>
-                </MemoryRouter>
-            </QueryClientProvider>
+            <MockOnboardingOverlay
+                isOpen
+                test={makeTestRow('both')}
+                isQuestionsReady
+                onStart={onStartBoth}
+                onCancel={vi.fn()}
+            />
         );
 
-        const mockChoice = await screen.findByTestId('student-attempt-mode-mock');
-        const instantChoice = await screen.findByTestId('student-attempt-mode-instant');
+        const mockChoice = screen.getByTestId('student-attempt-mode-mock');
+        const instantChoice = screen.getByTestId('student-attempt-mode-instant');
         expect(mockChoice.getAttribute('aria-checked')).toBe('true');
-        expect(screen.getByTestId('onboarding-next-btn')).toBeTruthy();
         fireEvent.click(instantChoice);
         expect(instantChoice.getAttribute('aria-checked')).toBe('true');
 
-        // Choosing Learning Mode streamlines onboarding to 1 step (no Step 2 CBT declaration)
-        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        // Choosing Learning Mode hides CBT declaration and enables instant launch
         expect(screen.getByTestId('student-instant-only-banner')).toBeTruthy();
+        expect(screen.queryByTestId('onboarding-declaration-checkbox')).toBeNull();
         fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
-        fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
+        fireEvent.click(screen.getByTestId('mock-onboarding-start-btn'));
 
-        const locationEl = await screen.findByTestId('location-display');
-        expect(locationEl.textContent).toContain(`/exam/${TEST_UUID}`);
-        expect(locationEl.textContent).toContain('"attemptMode":"instant"');
+        expect(onStartBoth).toHaveBeenCalledWith(
+            expect.objectContaining({ attemptMode: 'instant', languageMode: 'bilingual' })
+        );
 
         cleanup();
         localStorage.clear();
@@ -419,15 +409,13 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
             </QueryClientProvider>
         );
 
-        expect(await screen.findByTestId('student-instant-only-banner')).toBeTruthy();
-        expect(screen.queryByTestId('student-attempt-mode-mock')).toBeNull();
-        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        const instantCta = await screen.findByTestId('test-detail-primary-cta');
+        expect(instantCta.textContent).toContain('Start Learning Mode');
         expect(screen.queryByTestId('onboarding-declaration-checkbox')).toBeNull();
-        fireEvent.click(screen.getByTestId('onboarding-lang-bilingual'));
-        fireEvent.click(screen.getByTestId('test-detail-primary-cta'));
+        fireEvent.click(instantCta);
 
         const instantLocationEl = await screen.findByTestId('location-display');
-        expect(instantLocationEl.textContent).toContain('"attemptMode":"instant"');
+        expect(instantLocationEl.textContent).toContain(`/exam/${INSTANT_TEST_UUID}`);
     });
 
     it('4. PreparedMockExamPage mounts enhanced LearningSession in instant mode, locks option, reveals explanation + inline AI card, and preserves instant mode on reload', async () => {

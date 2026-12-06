@@ -123,6 +123,16 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
             });
             return;
         }
+        if (testId) {
+            triggerHaptic('medium');
+            navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(testId), {
+                state: {
+                    returnTo,
+                    startFresh: true,
+                },
+            });
+            return;
+        }
         handleOpenDetails();
     };
 

@@ -98,6 +98,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
+    adminSortSlot,
 }) => {
     const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
 
@@ -369,6 +370,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                        {adminSortSlot}
                         <div
                             role="timer"
                             aria-label="Time remaining"
