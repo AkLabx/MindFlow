@@ -147,6 +147,7 @@ export {
 export {
     fetchPreparedMockAttemptById,
     isQuestionOvertime,
+    resolvePaceSmileyStatus,
     classifyQuestionPace,
     getCachedMockTestQuestionStatsSnapshot,
     readMockTestQuestionStatsIndexedDBCache,

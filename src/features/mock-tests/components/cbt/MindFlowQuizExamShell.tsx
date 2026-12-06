@@ -122,9 +122,14 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
         if (e.touches.length !== 1) return;
         const target = e.target as HTMLElement | null;
-        const shouldIgnore = Boolean(
-            target?.closest('[data-h-rail="true"], .katex-display, pre, table, button, a, input')
+        const hContainer = target?.closest(
+            '[data-h-rail="true"], .katex-display, pre, table'
+        ) as HTMLElement | null;
+        const hasHorizontalOverflow = Boolean(
+            hContainer && hContainer.scrollWidth > hContainer.clientWidth + 2
         );
+        const isInteractiveControl = Boolean(target?.closest('button, a, input, textarea, select'));
+        const shouldIgnore = hasHorizontalOverflow || isInteractiveControl;
         touchRef.current = {
             startX: e.touches[0].clientX,
             startY: e.touches[0].clientY,
@@ -158,6 +163,10 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onPrevious();
             }
         }
+    };
+
+    const handleTouchCancel = () => {
+        touchRef.current = null;
     };
 
     const renderPaletteBody = (headingId?: string) => (
@@ -305,8 +314,8 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                             <span className="hidden sm:inline">Pause</span>
                         </button>
 
-                        <div className="min-w-0 hidden xs:block">
-                            <div className="flex items-center gap-1.5">
+                        <div className="min-w-0 flex-1 sm:flex-initial">
+                            <div className="flex items-center gap-1.5 min-w-0">
                                 <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
                                 <h1 className="text-xs sm:text-sm font-black truncate text-white">
                                     {test.name}
@@ -341,7 +350,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 type="button"
                                 onClick={onCycleLanguage}
                                 aria-label={`Switch display language (current: ${languageMode})`}
-                                className="min-h-[44px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-95 touch-manipulation cursor-pointer"
                             >
                                 <Languages className="w-4 h-4 shrink-0 text-indigo-400" aria-hidden="true" />
                                 <span className="hidden md:inline">
@@ -434,7 +443,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     key={sec.id}
                                     type="button"
                                     onClick={() => onJumpToIndex(sec.startIndex)}
-                                    className={`min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer border ${
+                                    className={`min-h-[44px] px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all active:scale-95 touch-manipulation cursor-pointer border ${
                                         isActiveSection
                                             ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
                                             : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -453,6 +462,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
+                onTouchCancel={handleTouchCancel}
                 className="flex-1 w-full max-w-3xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-32 scroll-mb-32"
             >
                 <article
@@ -653,7 +663,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                             className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1 hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                             <ChevronLeft className="w-5 h-5 shrink-0" aria-hidden="true" />
-                            <span className="hidden xs:inline">Prev</span>
+                            <span className="hidden sm:inline">Prev</span>
                         </button>
 
                         <button

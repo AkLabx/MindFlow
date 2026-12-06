@@ -52,6 +52,7 @@ import {
     isQuestionOvertime,
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
+    resolvePaceSmileyStatus,
 } from '../api/mockTestsApi';
 import type { Question } from '@/types/models';
 
@@ -422,6 +423,13 @@ export const PreparedMockResultPage: React.FC = () => {
     const userTimes = useMemo(
         () => attempt?.time_spent_by_question ?? {},
         [attempt?.time_spent_by_question]
+    );
+    const hasPeerTimingBaseline = useMemo(
+        () =>
+            Object.values(peerStatsByQId).some(
+                (stat) => stat?.avg_time_seconds != null && Number(stat.avg_time_seconds) > 0
+            ),
+        [peerStatsByQId]
     );
 
     const openDedicatedSolution = useCallback(
@@ -919,7 +927,7 @@ export const PreparedMockResultPage: React.FC = () => {
                                             <button
                                                 type="button"
                                                 onClick={() => openDedicatedSolution(firstInSubject.id, 'all')}
-                                                className="min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center gap-0.5 active:scale-95 cursor-pointer"
+                                                className="min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center justify-center gap-0.5 active:scale-95 touch-manipulation cursor-pointer"
                                             >
                                                 <span>Review</span>
                                                 <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -947,7 +955,7 @@ export const PreparedMockResultPage: React.FC = () => {
                         <button
                             type="button"
                             onClick={() => openDedicatedSolution(undefined, 'overtime')}
-                            className="min-h-[36px] px-3 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-extrabold inline-flex items-center gap-1 active:scale-95 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-1.5 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation cursor-pointer"
                         >
                             <span>Review {filterCounts.overtime} Overtime</span>
                             <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1159,18 +1167,21 @@ export const PreparedMockResultPage: React.FC = () => {
                         const isSaved = isQuestionSaved(q);
                         const qTimeSecs = userTimes[q.id];
                         const peerStat = peerStatsByQId[q.id];
-                        const overtime = isQuestionOvertime(qTimeSecs, peerStat?.avg_time_seconds);
                         const hasValidTime =
                             qTimeSecs !== null &&
                             qTimeSecs !== undefined &&
                             Number.isFinite(Number(qTimeSecs)) &&
                             Number(qTimeSecs) > 0 &&
                             isAnswered;
-                        const paceStatus: 'fast' | 'slow' | 'neutral' = hasValidTime
-                            ? overtime
-                                ? 'slow'
-                                : 'fast'
-                            : 'neutral';
+                        const paceStatus = resolvePaceSmileyStatus({
+                            userSeconds: qTimeSecs,
+                            avgSeconds: peerStat?.avg_time_seconds,
+                            isAnswered,
+                        });
+                        const paceLabel =
+                            hasValidTime && peerStat?.avg_time_seconds == null
+                                ? 'Peer pace baseline collecting'
+                                : undefined;
 
                         const qBadgeClass = isCorrect
                             ? 'bg-emerald-500 text-white'
@@ -1202,7 +1213,7 @@ export const PreparedMockResultPage: React.FC = () => {
                                         >
                                             {globalNumber}
                                         </span>
-                                        <PaceSmileyBadge status={paceStatus} size={20} />
+                                        <PaceSmileyBadge status={paceStatus} size={20} label={paceLabel} />
                                         <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
                                             {hasValidTime ? formatCompactClock(qTimeSecs) : '--:--'}
                                         </span>
@@ -1277,7 +1288,9 @@ export const PreparedMockResultPage: React.FC = () => {
                         {filterMode === 'saved'
                             ? 'No saved questions in this mock test yet. Tap Save on any question to revise it later.'
                             : filterMode === 'overtime'
-                              ? 'Great speed! Zero overtime questions detected in this attempt.'
+                              ? hasPeerTimingBaseline
+                                  ? 'Great speed! Zero overtime questions detected in this attempt.'
+                                  : 'Peer average timing is still collecting for this test. Overtime detection will appear once peer benchmarks are ready.'
                               : filterMode === 'unanswered'
                                 ? 'Great! You attempted every question in this mock test.'
                                 : filterMode === 'incorrect'
@@ -1414,9 +1427,9 @@ export const PreparedMockResultPage: React.FC = () => {
                 onClose={() => setIsPaletteOpen(false)}
                 variant="drawer-right"
                 ariaLabelledBy="quick-jump-palette-title"
-                panelClassName="h-full w-full bg-white dark:bg-slate-900 p-5 flex flex-col"
+                panelClassName="h-full w-full bg-white dark:bg-slate-900 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col"
             >
-                <div className="p-4 space-y-4">
+                <div className="space-y-4">
                     <div className="space-y-2 pb-3 border-b border-slate-100 dark:border-slate-800">
                         <div className="flex items-center justify-between gap-2">
                             <h2
@@ -1463,7 +1476,7 @@ export const PreparedMockResultPage: React.FC = () => {
                             const isAnswered = Boolean(ans && String(ans).trim() !== '');
                             const isCorrect =
                                 isAnswered &&
-                                String(ans).trim() === String(q.correct ?? '').trim();
+                                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
                             const qSaved = isQuestionSaved(q);
 
                             let btnStyle =

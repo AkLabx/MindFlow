@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.3] - 06 December 2026, 08:20 AM IST
+
+**Executive Summary:** Completed **Step 5Q (`v1.0.385.8.3`)**—a full code, UX, performance, accessibility, offline-sync, and security audit & polish across `PreparedMockSolutionPage`, `PreparedMockResultPage`, `MindFlowQuizExamShell`, `SolutionAskAiCard`, `SolutionFiltersSheet`, `QuestionMapDrawer`, offline `question_times` sync replay, and `AdminReportsQueue`—paired with Android Capacitor sync & debug APK verification (`versionCode 33` / `"1.33"`, `DEC-0059`, `OLD-044`).
+
+### 🐛 Bug Fixes & UX Polish
+- **Accurate Pace Telemetry (`solutionsAndReports.ts`, `PreparedMockResultPage.tsx`, `PreparedMockSolutionPage.tsx`):** Added `resolvePaceSmileyStatus` so missing/null peer `avg_time_seconds` renders a neutral slate face instead of a false green "fast" smiley, and added accurate peer-baseline collecting copy in the `Overtime` empty state and `SolutionFiltersSheet`.
+- **Dedicated Solution Viewer & AI Tutor (`PreparedMockSolutionPage.tsx`, `SolutionAskAiCard.tsx`, `QuestionMapDrawer.tsx`):** Rendered options through `<MarkdownRenderer content={formatOptionText(...)} />` with Hindi fallback parity, overflow-gated KaTeX/table swipe arbitration + `onTouchCancel` snap-back, deferred heavy neighbor-slide KaTeX mounts, `O(1)` status lookup, vote-error rollback, `>=44x44px` Q# strip pills / `Filters` / AI chips / Send / Retry / `Stop` stream abort, upfront offline guard, trailing SSE buffer flush, WCAG 2.1 AA light/dark contrast, and accessible `<h2>` drawer/lightbox headings.
+- **`MindFlowQuizExamShell`, Offline `question_times` Sync, HW Back & Admin Moderation:** Replaced undefined `xs:` classes in `MindFlowQuizExamShell.tsx` (`min-w-[44px]` on language toggle), flushed active question timers on `visibilitychange`/`pagehide` in `PreparedMockExamPage.tsx`, added defensive `__cbt_meta`/`sanitizeTimeSpentMap` sanitization in `syncService.ts` + 0-row `.upsert()` fallback in `examQuestionsAndAttempts.ts`, preserved `{ initialTab: 'solutions', returnTo: resultReturnTo }` in `useHardwareBackButton.ts`, and upgraded `AdminReportsQueue.tsx` with single-DOM responsive Question Issues cards/grid (`0px` overflow on `390px`), `Copy ID`, and error `Retry` recovery.
+
+### 📱 Cross-Platform & Verification
+- **Android APK (`versionCode 33` / `"1.33"`):** Verified `npx.cmd cap sync android` (`10` plugins) and `gradlew.bat assembleDebug` (`BUILD SUCCESSFUL`, `16,063,858` bytes).
+
+**Impacted Scope:** `src/features/mock-tests/{api/*,pages/*,components/*}`, `src/features/admin/components/AdminReportsQueue.tsx`, `src/lib/syncService.ts`, `src/hooks/useHardwareBackButton.ts`, `android/app/build.gradle`, `package.json`, `package-lock.json`, and release governance docs.
+
+---
+
 ## [v1.0.385.8.2.13] - 06 December 2026, 07:12 AM IST
 
 **Executive Summary:** Decomposed MindFlow's three largest interactive UI page monoliths (`AuthPage.tsx`, `AdminTestBuilderPage.tsx`, and `ActiveChatRoom.tsx`) into 16 clean feature submodules (`CB#1`, `CB#5`) and trimmed the Workbox PWA precache payload by **33.7%** (`7705.25 KiB` $\rightarrow$ `5108.41 KiB`, `228` $\rightarrow$ `205` entries) with zero broken static offline dependency edges (`DEC-0058`, `OLD-043`).

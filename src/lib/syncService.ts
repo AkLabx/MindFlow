@@ -19,7 +19,7 @@ import { Question, SavedQuiz, QuizHistoryRecord } from "../features/quiz/types";
  */
 import { useSyncStore } from "../features/quiz/stores/useSyncStore";
 import { telemetry } from "./telemetry";
-import { invalidatePreparedMockPostReplayCaches } from "@/features/mock-tests/api/mockTestsApi";
+import { invalidatePreparedMockPostReplayCaches, sanitizeTimeSpentMap } from "@/features/mock-tests/api/mockTestsApi";
 
 export function parseCreatedAtMs(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw)) {
@@ -507,9 +507,25 @@ export const syncService = {
                   console.warn('[SyncService] Skipping mock_test_attempt_submit for mismatched user:', event.id);
                   return null;
                 }
+                const rawAnswers =
+                  event.payload?.answers && typeof event.payload.answers === 'object'
+                    ? event.payload.answers
+                    : {};
+                const cleanAnswers: Record<string, string> = {};
+                for (const [qId, opt] of Object.entries(rawAnswers)) {
+                  if (qId !== '__cbt_meta' && typeof opt === 'string' && opt.trim() !== '') {
+                    cleanAnswers[qId] = opt;
+                  }
+                }
+                const sanitizedQuestionTimes = sanitizeTimeSpentMap(event.payload?.question_times) ?? {};
+                const sanitizedPayload = {
+                  ...event.payload,
+                  answers: cleanAnswers,
+                  question_times: sanitizedQuestionTimes,
+                };
                 const { error } = await supabase
                   .from(DB_TABLES.MOCK.ATTEMPTS)
-                  .upsert(event.payload, { onConflict: 'id' });
+                  .upsert(sanitizedPayload, { onConflict: 'id' });
                 if (error) throw error;
                 hasMockAttemptChanges = true;
                 break;
