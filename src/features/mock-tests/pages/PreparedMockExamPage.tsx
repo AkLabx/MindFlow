@@ -25,8 +25,10 @@ import {
     getCachedTestDetailsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
     isMockSeriesPaid,
+    purgeLockedTestQuestionPayload,
     readActivePreparedMockAttemptIndexedDB,
     readPreparedTestQuestionsIndexedDBCache,
+    readSeriesBundleIndexedDBCache,
     readTestDetailsIndexedDBCache,
     readUserCourseEntitlementsIndexedDBCache,
     resolveMockTestAccess,
@@ -81,6 +83,15 @@ export const formatExamCountdown = (totalSeconds: number): string => {
         return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
     }
     return `${pad(mins)}:${pad(secs)}`;
+};
+
+const isTestFromPaidCourse = (testObj: any, seriesObj: any): boolean => {
+    if (seriesObj) return isMockSeriesPaid(seriesObj);
+    if (testObj?.series_is_premium !== undefined || testObj?.series_price_inr !== undefined) {
+        return Boolean(testObj?.series_is_premium) || Number(testObj?.series_price_inr ?? 0) > 0;
+    }
+    if (testObj?.is_free !== undefined) return !Boolean(testObj?.is_free);
+    return true;
 };
 
 export const PreparedMockExamPage: React.FC = () => {
@@ -327,21 +338,23 @@ export const PreparedMockExamPage: React.FC = () => {
             resolvedTest.test_series ??
             null;
         const seriesId = String(resolvedTest.series_id ?? resolvedSeries?.id ?? '').trim();
-        if (isMockSeriesPaid(resolvedSeries)) {
+        if (isTestFromPaidCourse(resolvedTest, resolvedSeries)) {
             let entitlements = userId
                 ? getCachedUserCourseEntitlementsSnapshot(userId) ??
                   (await readUserCourseEntitlementsIndexedDBCache(userId))
                 : [];
             if (userId && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
                 try {
-                    entitlements = await fetchUserCourseEntitlements(userId);
+                    entitlements = await fetchUserCourseEntitlements(userId, { forceRefresh: true });
                 } catch {
                     // Preserve cached entitlement snapshot on network error
                 }
             }
 
             let orderedSeriesTests = seriesId
-                ? getCachedSeriesBundleSnapshot(seriesId)?.tests ?? null
+                ? getCachedSeriesBundleSnapshot(seriesId)?.tests ??
+                  (await readSeriesBundleIndexedDBCache(seriesId))?.tests ??
+                  null
                 : null;
             if (
                 !orderedSeriesTests &&
@@ -367,6 +380,7 @@ export const PreparedMockExamPage: React.FC = () => {
             });
 
             if (!access.unlocked) {
+                purgeLockedTestQuestionPayload(testId);
                 setQuestions([]);
                 setAttemptState(null);
                 setBlockedCourseSeries({

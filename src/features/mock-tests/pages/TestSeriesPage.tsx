@@ -88,7 +88,15 @@ export const TestSeriesPage: React.FC = () => {
     }, [categoryId, loadCategoryData]);
 
     useEffect(() => {
-        const handleInvalidate = () => {
+        const handleInvalidate = (e: Event) => {
+            const scope = (e as CustomEvent<{ scope?: string }>)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (userId) {
+                    const cachedEnt = getCachedUserCourseEntitlementsSnapshot(userId);
+                    if (cachedEnt) setEntitlements(cachedEnt);
+                }
+                return;
+            }
             if (categoryId) {
                 void loadCategoryData(categoryId, true);
             }
@@ -97,7 +105,7 @@ export const TestSeriesPage: React.FC = () => {
         return () => {
             window.removeEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleInvalidate);
         };
-    }, [categoryId, loadCategoryData]);
+    }, [categoryId, loadCategoryData, userId]);
 
     const filteredSeries = useMemo(() => {
         return series.filter((s) => {

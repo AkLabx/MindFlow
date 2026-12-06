@@ -440,14 +440,22 @@ export const TestDetailPage: React.FC = () => {
     }, [testId, userId, loadTestData]);
 
     useEffect(() => {
-        const handleCacheInvalidated = () => {
+        const handleCacheInvalidated = (e: Event) => {
+            const scope = (e as CustomEvent<{ scope?: string }>)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (userId) {
+                    const cachedEnt = getCachedUserCourseEntitlementsSnapshot(userId);
+                    if (cachedEnt) setEntitlements(cachedEnt);
+                }
+                return;
+            }
             void loadTestData(true);
         };
         window.addEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
         return () => {
             window.removeEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
         };
-    }, [loadTestData]);
+    }, [loadTestData, userId]);
 
     const series = test?.mock_series ?? test?.test_series;
     const category = series?.mock_categories ?? series?.exam_categories;

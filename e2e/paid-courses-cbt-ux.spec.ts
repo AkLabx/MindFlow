@@ -205,11 +205,23 @@ async function fulfillPostgrest(route: Route, rows: any[], status = 200) {
   await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(rows) });
 }
 
-async function setupMockBackend(page: Page, options: { withPurchase?: boolean } = {}) {
+async function setupMockBackend(
+  page: Page,
+  options: { withPurchase?: boolean; expiredPurchase?: boolean } = {}
+) {
   let questionsFetchCount = 0;
+  let paymentsFetchCount = 0;
+  let entitlementsFetchCount = 0;
+  const attemptPostCalls: any[] = [];
+  let currentWithPurchase = Boolean(options.withPurchase);
+  let currentExpiredPurchase = Boolean(options.expiredPurchase);
 
   await page.addInitScript(
     ({ user, userId }) => {
+      Object.defineProperty(navigator, 'onLine', {
+        configurable: true,
+        get: () => sessionStorage.getItem('__e2e_offline') !== '1',
+      });
       localStorage.setItem(
         'sb-sjcfagpjstbfxuiwhlps-auth-token',
         JSON.stringify({
@@ -326,6 +338,27 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
     }
 
     if (pathname.endsWith('/rest/v1/mock_test_attempts')) {
+      const method = route.request().method();
+      if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+        let bodyPayload: any = {};
+        try {
+          bodyPayload = route.request().postDataJSON() ?? {};
+        } catch {
+          bodyPayload = {};
+        }
+        attemptPostCalls.push(bodyPayload);
+        const accept = route.request().headers()['accept'] ?? '';
+        const respBody = accept.includes('application/vnd.pgrst.object+json')
+          ? bodyPayload
+          : [bodyPayload];
+        await route.fulfill({
+          status: method === 'POST' ? 201 : 200,
+          contentType: 'application/json',
+          body: JSON.stringify(respBody),
+        });
+        return;
+      }
+
       const idFilter = parseEq(url.searchParams.get('id'));
       if (idFilter === 'att-e2e-385') {
         await fulfillPostgrest(route, [
@@ -345,7 +378,10 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
         ]);
         return;
       }
-      await fulfillPostgrest(route, []);
+      const matchedPosted = idFilter
+        ? attemptPostCalls.filter((p) => p && p.id === idFilter)
+        : [];
+      await fulfillPostgrest(route, matchedPosted);
       return;
     }
 
@@ -357,8 +393,11 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
     }
 
     if (pathname.endsWith('/rest/v1/payments')) {
-      if (options.withPurchase) {
-        const future = new Date(Date.now() + 90 * 86_400_000).toISOString();
+      paymentsFetchCount += 1;
+      if (currentWithPurchase) {
+        const validUntil = currentExpiredPurchase
+          ? '2025-01-01T00:00:00Z'
+          : new Date(Date.now() + 90 * 86_400_000).toISOString();
         await fulfillPostgrest(route, [
           {
             id: 'pay-e2e-1',
@@ -372,7 +411,7 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
             course_type: 'mock_series',
             target_route: `/mcqs/test-series/series/${SER_SSC_PAID_ID}`,
             validity_days: 365,
-            valid_until: future,
+            valid_until: validUntil,
             payment_method: 'upi_manual',
             upi_reference: 'UTR44556677',
             student_id_snapshot: STUDENT_ID,
@@ -387,8 +426,11 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
     }
 
     if (pathname.endsWith('/rest/v1/user_course_entitlements')) {
-      if (options.withPurchase) {
-        const future = new Date(Date.now() + 90 * 86_400_000).toISOString();
+      entitlementsFetchCount += 1;
+      if (currentWithPurchase) {
+        const validUntil = currentExpiredPurchase
+          ? '2025-01-01T00:00:00Z'
+          : new Date(Date.now() + 90 * 86_400_000).toISOString();
         await fulfillPostgrest(route, [
           {
             id: 'ent-e2e-1',
@@ -400,10 +442,10 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
             target_route: `/mcqs/test-series/series/${SER_SSC_PAID_ID}`,
             payment_id: 'pay-e2e-1',
             status: 'active',
-            starts_at: '2026-11-25T10:00:00Z',
-            valid_until: future,
-            created_at: '2026-11-25T10:00:00Z',
-            updated_at: '2026-11-25T10:00:00Z',
+            starts_at: '2025-01-01T00:00:00Z',
+            valid_until: validUntil,
+            created_at: '2025-01-01T00:00:00Z',
+            updated_at: '2025-01-01T00:00:00Z',
             mock_series: { id: SER_SSC_PAID_ID, name: 'SSC CGL Tier 1 Pro Batch' },
           },
         ]);
@@ -438,8 +480,22 @@ async function setupMockBackend(page: Page, options: { withPurchase?: boolean } 
 
   return {
     getQuestionsFetchCount: () => questionsFetchCount,
+    getPaymentsFetchCount: () => paymentsFetchCount,
+    getEntitlementsFetchCount: () => entitlementsFetchCount,
+    getAttemptPostCalls: () => attemptPostCalls,
+    setPurchaseState: (next: { withPurchase?: boolean; expiredPurchase?: boolean }) => {
+      if (typeof next.withPurchase === 'boolean') currentWithPurchase = next.withPurchase;
+      if (typeof next.expiredPurchase === 'boolean') currentExpiredPurchase = next.expiredPurchase;
+    },
     resetQuestionsFetchCount: () => {
       questionsFetchCount = 0;
+    },
+    resetBillingFetchCounts: () => {
+      paymentsFetchCount = 0;
+      entitlementsFetchCount = 0;
+    },
+    resetAttemptPostCalls: () => {
+      attemptPostCalls.length = 0;
     },
   };
 }
@@ -617,6 +673,116 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
 
   await desktopCtx.close();
 
+  expect(pageErrors, `Uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+  expect(consoleErrors, `Console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
+});
+
+test('v1.0.386 offline reload, expired entitlement locked-payload purge & duplicate-free reconnect replay', async ({ browser }) => {
+  test.setTimeout(150_000);
+
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await ctx.newPage();
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  page.on('pageerror', (e) => pageErrors.push(e.message));
+
+  const mockControls = await setupMockBackend(page, { withPurchase: true, expiredPurchase: false });
+
+  // 1. Online initial hydration seeds My Purchase + paid mock exam payload into localStorage & MindFlowDB
+  await gotoHydrated(page, '/#/purchased');
+  await expect(page.getByTestId('purchase-receipt-card').first()).toBeVisible();
+  await expect(page.getByTestId('purchase-receipt-card').first()).toContainText('remaining');
+
+  await gotoHydrated(page, `/#/exam/${TEST_SSC_LOCKED_ID}`);
+  await expect(page.getByText(/If x \+ 1\/x = 5/i)).toBeVisible({ timeout: 35_000 });
+  expect(mockControls.getQuestionsFetchCount()).toBe(1);
+
+  // 2. Simulate offline reload: My Purchase & Paid Mock render cleanly from cache with 0 network question fetches
+  await page.evaluate(() => {
+    sessionStorage.setItem('__e2e_offline', '1');
+    window.dispatchEvent(new Event('offline'));
+  });
+  mockControls.resetQuestionsFetchCount();
+  mockControls.resetBillingFetchCounts();
+  mockControls.resetAttemptPostCalls();
+
+  await gotoHydrated(page, '/#/purchased');
+  await expect(page.getByTestId('purchases-offline-banner')).toBeVisible();
+  await expect(page.getByTestId('purchase-receipt-card').first()).toContainText('SSC CGL Tier 1 Pro Batch');
+  expect(mockControls.getPaymentsFetchCount()).toBe(0);
+  expect(mockControls.getEntitlementsFetchCount()).toBe(0);
+
+  await gotoHydrated(page, `/#/exam/${TEST_SSC_LOCKED_ID}`);
+  await expect(page.getByText(/If x \+ 1\/x = 5/i)).toBeVisible();
+  await expect(page.getByTestId('cbt-paid-lock-screen')).toHaveCount(0);
+  expect(mockControls.getQuestionsFetchCount()).toBe(0);
+
+  // 3. Submit attempt offline -> queued once in mindflow-sync-queue without __cbt_meta
+  await page.getByRole('radio', { name: /23/ }).first().click();
+  await page.getByTestId('cbt-save-next-btn').click();
+  await page.getByTestId('cbt-save-next-btn').click();
+  await page.getByTestId('cbt-confirm-submit-btn').click();
+
+  await expect(page).toHaveURL(new RegExp(`#/mcqs/test-series/test/${TEST_SSC_LOCKED_ID}/result/`));
+  expect(mockControls.getAttemptPostCalls()).toHaveLength(0);
+
+  const queuedLenOffline = await page.evaluate(() => {
+    const raw = localStorage.getItem('mindflow-sync-queue');
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.state?.queue) ? parsed.state.queue.length : 0;
+  });
+  expect(queuedLenOffline).toBe(1);
+
+  // 4. Reconnect -> replays exactly 1 submission & clears queue
+  await page.evaluate(() => {
+    sessionStorage.setItem('__e2e_offline', '0');
+    window.dispatchEvent(new Event('online'));
+  });
+
+  await expect.poll(() => mockControls.getAttemptPostCalls().length, { timeout: 15_000 }).toBe(1);
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const raw = localStorage.getItem('mindflow-sync-queue');
+          if (!raw) return 0;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed?.state?.queue) ? parsed.state.queue.length : 0;
+        }),
+      { timeout: 15_000 }
+    )
+    .toBe(0);
+
+  const replayedPayload = mockControls.getAttemptPostCalls()[0];
+  expect(replayedPayload?.status).toBe('completed');
+  expect(replayedPayload?.answers?.__cbt_meta).toBeUndefined();
+
+  // 5. Expired entitlement online -> lock screen blocks access, purges cached question payload, 0 question fetches
+  mockControls.setPurchaseState({ withPurchase: true, expiredPurchase: true });
+  mockControls.resetQuestionsFetchCount();
+
+  await gotoHydrated(page, `/#/exam/${TEST_SSC_LOCKED_ID}`);
+  await expect(page.getByTestId('cbt-paid-lock-screen')).toBeVisible();
+  expect(mockControls.getQuestionsFetchCount()).toBe(0);
+
+  const cachedQuestionsAfterLock = await page.evaluate(
+    (id) => localStorage.getItem(`mindflow_mock_test_questions_v1_${id}`),
+    TEST_SSC_LOCKED_ID
+  );
+  expect(cachedQuestionsAfterLock).toBeNull();
+
+  const overflowPx = await page.evaluate(() =>
+    Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  );
+  expect(overflowPx).toBe(0);
+
+  await ctx.close();
   expect(pageErrors, `Uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   expect(consoleErrors, `Console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
 });

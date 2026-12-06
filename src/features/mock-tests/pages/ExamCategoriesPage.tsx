@@ -239,7 +239,15 @@ export const ExamCategoriesPage: React.FC = () => {
         isMountedRef.current = true;
         void loadCatalog(false);
 
-        const handleInvalidate = () => {
+        const handleInvalidate = (ev?: Event) => {
+            const scope = (ev as CustomEvent<{ scope?: string }> | undefined)?.detail?.scope;
+            if (scope === 'entitlements') {
+                if (userId) {
+                    const cachedEnt = getCachedUserCourseEntitlementsSnapshot(userId);
+                    if (cachedEnt) setEntitlements(cachedEnt);
+                }
+                return;
+            }
             void loadCatalog(true);
         };
         const handleStorage = (e: StorageEvent) => {
@@ -269,7 +277,7 @@ export const ExamCategoriesPage: React.FC = () => {
                 channel.close();
             }
         };
-    }, [loadCatalog]);
+    }, [loadCatalog, userId]);
 
     useEffect(() => {
         if (

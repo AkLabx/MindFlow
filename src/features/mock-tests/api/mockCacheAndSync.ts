@@ -514,6 +514,7 @@ export const memoryReceiptsCache = new Map<
     string,
     { receipts: UserPaymentReceiptItem[]; fetchedAt: number }
 >();
+export const lastEntitlementReconcileAt = new Map<string, number>();
 export const memoryAttemptDetailCache = new Map<
     string,
     { detail: PreparedMockCompletedAttemptDetail; fetchedAt: number }
@@ -798,6 +799,7 @@ export const emitMockCacheInvalidatedEvent = (detail?: {
     scope?: string;
     testId?: string;
     seriesId?: string;
+    userId?: string;
 }): void => {
     const epoch = String(Date.now());
     try {
@@ -1191,6 +1193,83 @@ export const readCatalogFromSyncCache = (): MockCatalogCachePayload | null => {
         return stored;
     }
     return null;
+};
+
+export const readCachedBundleItemsMapSnapshot = (): Record<string, string[]> => {
+    const seriesCatalog =
+        mockMemoryCacheState.seriesCatalog ??
+        safeReadLocalStorage<MockCatalogCachePayload>(MOCK_SERIES_CATALOG_STORAGE_KEY);
+    if (seriesCatalog?.bundleItemsBySeries && typeof seriesCatalog.bundleItemsBySeries === 'object') {
+        return seriesCatalog.bundleItemsBySeries;
+    }
+    const mainCatalog = readCatalogFromSyncCache();
+    if (mainCatalog?.bundleItemsBySeries && typeof mainCatalog.bundleItemsBySeries === 'object') {
+        return mainCatalog.bundleItemsBySeries;
+    }
+    return {};
+};
+
+export const getCachedUserCourseEntitlementsMeta = (
+    userId?: string | null
+): { entitlements: UserCourseEntitlementItem[]; fetchedAt: number } | null => {
+    const trimmed = userId ? String(userId).trim() : '';
+    if (!trimmed) return null;
+
+    const mem = memoryEntitlementsCache.get(trimmed);
+    if (mem && Array.isArray(mem.entitlements)) return mem;
+
+    const stored = safeReadLocalStorage<{
+        entitlements: UserCourseEntitlementItem[];
+        fetchedAt: number;
+    }>(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmed}`);
+    if (stored && Array.isArray(stored.entitlements)) {
+        const normalized = {
+            entitlements: stored.entitlements,
+            fetchedAt: typeof stored.fetchedAt === 'number' ? stored.fetchedAt : 0,
+        };
+        memoryEntitlementsCache.set(trimmed, normalized);
+        return normalized;
+    }
+    return null;
+};
+
+export const getCachedUserPurchaseReceiptsMeta = (
+    userId?: string | null
+): { receipts: UserPaymentReceiptItem[]; fetchedAt: number } | null => {
+    const trimmed = userId ? String(userId).trim() : '';
+    if (!trimmed) return null;
+
+    const mem = memoryReceiptsCache.get(trimmed);
+    if (mem && Array.isArray(mem.receipts)) return mem;
+
+    const stored = safeReadLocalStorage<{
+        receipts: UserPaymentReceiptItem[];
+        fetchedAt: number;
+    }>(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmed}`);
+    if (stored && Array.isArray(stored.receipts)) {
+        const normalized = {
+            receipts: stored.receipts,
+            fetchedAt: typeof stored.fetchedAt === 'number' ? stored.fetchedAt : 0,
+        };
+        memoryReceiptsCache.set(trimmed, normalized);
+        return normalized;
+    }
+    return null;
+};
+
+/**
+ * Evicts cached question payloads for a locked/unentitled mock test across Memory, `localStorage`,
+ * and `MindFlowDB.sync_metadata`, without touching `mock_active_attempt_*` (`DEC-0026`/`DEC-0027`).
+ */
+export const purgeLockedTestQuestionPayload = (testId?: string | null): void => {
+    const trimmedTestId = testId ? String(testId).trim() : '';
+    if (!trimmedTestId) return;
+
+    memoryTestQuestionsCache.delete(trimmedTestId);
+    safeRemoveLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`);
+    db.deleteCacheEntriesByPrefix?.([`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`])?.catch(
+        () => {}
+    );
 };
 
 export const writeCatalogToCache = (payload: MockCatalogCachePayload): void => {
@@ -2076,6 +2155,7 @@ export const invalidateCoursePurchaseCaches = (userId?: string | null): void => 
     if (trimmedUserId) {
         memoryEntitlementsCache.delete(trimmedUserId);
         memoryReceiptsCache.delete(trimmedUserId);
+        lastEntitlementReconcileAt.delete(trimmedUserId);
         safeRemoveLocalStorage(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmedUserId}`);
         safeRemoveLocalStorage(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmedUserId}`);
         db.deleteCacheEntriesByPrefix?.([
@@ -2085,6 +2165,7 @@ export const invalidateCoursePurchaseCaches = (userId?: string | null): void => 
     } else {
         memoryEntitlementsCache.clear();
         memoryReceiptsCache.clear();
+        lastEntitlementReconcileAt.clear();
         removeLocalStorageKeysByPrefixes([
             MOCK_ENTITLEMENTS_STORAGE_PREFIX,
             MOCK_RECEIPTS_STORAGE_PREFIX,
@@ -2120,6 +2201,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
         memoryContinueLearningCache.delete(trimmedUserId);
         safeRemoveLocalStorage(`${MOCK_CONTINUE_LEARNING_STORAGE_PREFIX}${trimmedUserId}`);
         memoryEntitlementsCache.delete(trimmedUserId);
+        lastEntitlementReconcileAt.delete(trimmedUserId);
         safeRemoveLocalStorage(`${MOCK_ENTITLEMENTS_STORAGE_PREFIX}${trimmedUserId}`);
         memoryReceiptsCache.delete(trimmedUserId);
         safeRemoveLocalStorage(`${MOCK_RECEIPTS_STORAGE_PREFIX}${trimmedUserId}`);
@@ -2187,6 +2269,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
         memoryAttemptDetailCache.clear();
         memoryEntitlementsCache.clear();
         memoryReceiptsCache.clear();
+        lastEntitlementReconcileAt.clear();
         memorySolutionFeedbackCache.clear();
 
         removeLocalStorageKeysByPrefixes([
