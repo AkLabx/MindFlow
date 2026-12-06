@@ -480,7 +480,7 @@ export const PreparedMockExamPage: React.FC = () => {
             }
             setLoading(false);
         }
-    }, [testId, userId, resumeAttemptId]);
+    }, [testId, userId, resumeAttemptId, requestedAttemptMode]);
 
     useEffect(() => {
         loadExamSession();
@@ -628,7 +628,9 @@ export const PreparedMockExamPage: React.FC = () => {
             if (document.visibilityState === 'hidden') {
                 const current = attemptStateRef.current;
                 if (current && !isSubmittingRef.current) {
-                    savePreparedMockAttemptProgress(current, { syncRemote: false }).catch(() => {});
+                    const flushed = withCurrentQuestionTimeFlushed(current);
+                    attemptStateRef.current = flushed;
+                    savePreparedMockAttemptProgress(flushed, { syncRemote: false }).catch(() => {});
                 }
             } else {
                 advanceClock();
@@ -637,7 +639,9 @@ export const PreparedMockExamPage: React.FC = () => {
         const handlePageHide = () => {
             const current = attemptStateRef.current;
             if (current && !isSubmittingRef.current) {
-                savePreparedMockAttemptProgress(current, { syncRemote: false }).catch(() => {});
+                const flushed = withCurrentQuestionTimeFlushed(current);
+                attemptStateRef.current = flushed;
+                savePreparedMockAttemptProgress(flushed, { syncRemote: false }).catch(() => {});
             }
         };
 

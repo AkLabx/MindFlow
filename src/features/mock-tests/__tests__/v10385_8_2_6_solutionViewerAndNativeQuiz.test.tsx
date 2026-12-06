@@ -8,7 +8,9 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
-import { resolveHardwareBackTarget } from '@/hooks/useHardwareBackButton';
+import { resolveHardwareBackNavigationState, resolveHardwareBackTarget } from '@/hooks/useHardwareBackButton';
+import { useSyncStore } from '@/features/quiz/stores/useSyncStore';
+import { syncService } from '@/lib/syncService';
 import {
     SSC_CGL_CBT_SKIN_STORAGE_KEY,
     getAvailableCbtSkinOptions,
@@ -19,6 +21,7 @@ import { MindFlowQuizExamShell } from '../components/cbt/MindFlowQuizExamShell';
 import { TestDetailPage } from '../pages/TestDetailPage';
 import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
 import { PreparedMockSolutionPage } from '../pages/PreparedMockSolutionPage';
+import { SolutionAskAiCard } from '../components/SolutionAskAiCard';
 import { AdminReportsQueue } from '@/features/admin/components/AdminReportsQueue';
 import {
     QUESTION_REPORT_REASONS,
@@ -27,6 +30,7 @@ import {
     clearPreparedMockTestsCache,
     fetchMockTestQuestionStats,
     isQuestionOvertime,
+    resolvePaceSmileyStatus,
     submitPreparedMockAttempt,
 } from '../api/mockTestsApi';
 import type { Question } from '@/types/models';
@@ -948,5 +952,576 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
                 'qr-1'
             );
         });
+    });
+
+    it('v1.0.385.8.3 audit: neutral pace smiley & Overtime empty-state when peer avg_time_seconds is null, plus HW-back state preservation', async () => {
+        expect(resolvePaceSmileyStatus({ userSeconds: 25, avgSeconds: null, isAnswered: true })).toBe('neutral');
+        expect(resolvePaceSmileyStatus({ userSeconds: 25, avgSeconds: undefined, isAnswered: true })).toBe('neutral');
+        expect(resolvePaceSmileyStatus({ userSeconds: 25, avgSeconds: 20, isAnswered: true })).toBe('slow');
+        expect(resolvePaceSmileyStatus({ userSeconds: 15, avgSeconds: 20, isAnswered: true })).toBe('fast');
+        expect(resolvePaceSmileyStatus({ userSeconds: 15, avgSeconds: 20, isAnswered: false })).toBe('neutral');
+
+        expect(
+            resolveHardwareBackNavigationState(
+                ROUTES.TEST_SERIES.SOLUTION(TEST_UUID, ATTEMPT_UUID),
+                { resultReturnTo: '/mcqs/test-series/series/s-1' }
+            )
+        ).toEqual({
+            initialTab: 'solutions',
+            returnTo: '/mcqs/test-series/series/s-1',
+        });
+
+        const qs = buildQuestions();
+        cachePreparedMockAttemptDetail({
+            id: ATTEMPT_UUID,
+            test_id: TEST_UUID,
+            user_id: mockUser.id,
+            start_time: '2026-12-01T10:00:00Z',
+            end_time: '2026-12-01T10:05:00Z',
+            time_taken_seconds: 300,
+            score: 1,
+            accuracy: 100,
+            status: 'completed',
+            answers: { [Q1_UUID]: 'Control Unit & ALU' },
+            time_spent_by_question: { [Q1_UUID]: 18 },
+        });
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({
+                            data: {
+                                id: TEST_UUID,
+                                name: 'Null Peer Timing Test',
+                                series_name: 'TEST',
+                                duration_minutes: 20,
+                                total_marks: 3,
+                                negative_marks: 0,
+                                passing_marks: 1,
+                                question_ids: [Q1_UUID, Q2_UUID, Q3_UUID],
+                                is_published: true,
+                            },
+                            error: null,
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({
+                            data: {
+                                id: ATTEMPT_UUID,
+                                test_id: TEST_UUID,
+                                user_id: mockUser.id,
+                                score: 1,
+                                accuracy: 100,
+                                time_taken_seconds: 300,
+                                status: 'completed',
+                                answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                                question_times: { [Q1_UUID]: 18 },
+                                created_at: '2026-12-01T10:00:00Z',
+                            },
+                            error: null,
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.BANK.QUESTIONS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        in: vi.fn().mockReturnValue({
+                            is: vi.fn().mockResolvedValue({ data: qs, error: null }),
+                        }),
+                    }),
+                };
+            }
+            return {
+                select: vi.fn().mockReturnThis(),
+                eq: vi.fn().mockReturnThis(),
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+            };
+        });
+
+        rpcMock.mockResolvedValue({
+            data: [
+                {
+                    question_id: Q1_UUID,
+                    total_participants: 1,
+                    answered_count: 1,
+                    correct_count: 1,
+                    correct_percentage: 100,
+                    avg_time_seconds: null,
+                },
+            ],
+            error: null,
+        });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.RESULT(TEST_UUID, ATTEMPT_UUID)]}>
+                <Routes>
+                    <Route
+                        path={ROUTES.TEST_SERIES.RESULT(':testId', ':attemptId')}
+                        element={<PreparedMockResultPage />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Null Peer Timing Test')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getByRole('tab', { name: 'Solutions' }));
+        const card1 = await screen.findByTestId('compact-solution-card-1');
+        expect(card1.querySelector('[data-pace-status="neutral"]')).toBeTruthy();
+        expect(card1.querySelector('[data-pace-status="fast"]')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: /Overtime \(0\)/i }));
+        expect(
+            screen.getByText(/Peer average timing is still collecting for this test/i)
+        ).toBeTruthy();
+    });
+
+    it('v1.0.385.8.3 audit: MindFlowQuizExamShell visible header/Prev without xs: classes & touchCancel safety', () => {
+        const qs = buildQuestions();
+        const prevMock = vi.fn();
+        render(
+            <MindFlowQuizExamShell
+                test={{ id: TEST_UUID, name: 'Visible Header Test', total_marks: 30, negative_marks: 0 }}
+                questions={qs}
+                attemptState={{
+                    attemptId: ATTEMPT_UUID,
+                    testId: TEST_UUID,
+                    userId: mockUser.id,
+                    status: 'in_progress',
+                    answers: {},
+                    markedForReview: [],
+                    visitedQuestionIds: [Q2_UUID],
+                    currentIndex: 1,
+                    totalDurationSeconds: 1800,
+                    remainingSeconds: 1700,
+                    elapsedSeconds: 100,
+                    timeSpentByQuestion: {},
+                    startedAt: '2026-12-01T10:00:00Z',
+                    updatedAt: '2026-12-01T10:01:40Z',
+                    remotePersisted: true,
+                }}
+                currentIndex={1}
+                activeQuestion={qs[1]}
+                selectedAnswer={undefined}
+                isCurrentMarked={false}
+                activePaletteStatus="not_answered"
+                paletteCounts={{ answered: 0, notAnswered: 1, markedForReview: 0, answeredAndMarked: 0, notVisited: 2 }}
+                filteredPaletteItems={[]}
+                paletteFilter="all"
+                setPaletteFilter={vi.fn()}
+                sections={[]}
+                languageMode="bilingual"
+                onCycleLanguage={vi.fn()}
+                setLanguageMode={vi.fn()}
+                hasHindiContent={false}
+                zoomScale={1}
+                setZoomScale={vi.fn()}
+                studentName="Student Tester"
+                studentId="MIND-826001"
+                isOfflineMode={false}
+                isSubmitting={false}
+                isPaletteDrawerOpen={false}
+                setIsPaletteDrawerOpen={vi.fn()}
+                isExitDialogOpen={false}
+                setIsExitDialogOpen={vi.fn()}
+                isSubmitDialogOpen={false}
+                setIsSubmitDialogOpen={vi.fn()}
+                formatCountdown={() => '28:20'}
+                onSelectOption={vi.fn()}
+                onToggleMarkForReview={vi.fn()}
+                onClearResponse={vi.fn()}
+                onSaveAndNext={vi.fn()}
+                onPrevious={prevMock}
+                onJumpToIndex={vi.fn()}
+                onConfirmPauseAndExit={vi.fn()}
+                onConfirmSubmit={vi.fn()}
+            />
+        );
+
+        const shell = screen.getByTestId('cbt-skin-mindflow-quiz');
+        const heading = within(shell).getByRole('heading', { level: 1, name: 'Visible Header Test' });
+        expect(heading.closest('.xs\\:block')).toBeNull();
+        expect(shell.innerHTML).not.toContain('xs:');
+
+        const main = shell.querySelector('main')!;
+        fireEvent.touchStart(main, { touches: [{ clientX: 220, clientY: 100 }] });
+        fireEvent.touchCancel(main);
+        fireEvent.touchEnd(main, { changedTouches: [{ clientX: 320, clientY: 100 }] });
+        expect(prevMock).not.toHaveBeenCalled();
+    });
+
+    it('v1.0.385.8.3 audit: SolutionAskAiCard handles offline guard, Stop cancellation & trailing SSE chunk flush', async () => {
+        const qs = buildQuestions();
+        const originalOnLine = navigator.onLine;
+        Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+
+        try {
+            render(
+                <SolutionAskAiCard
+                    question={qs[0]}
+                    correctOptionNumber={1}
+                    languageMode="bilingual"
+                />
+            );
+            fireEvent.click(screen.getByText('Explain step by step'));
+            expect(await screen.findByRole('alert')).toBeTruthy();
+            expect(screen.getByText(/You appear to be offline/i)).toBeTruthy();
+            expect(screen.getByTestId('solution-ai-retry-btn')).toBeTruthy();
+        } finally {
+            Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true });
+        }
+
+        const originalFetch = globalThis.fetch;
+        try {
+            // Trailing SSE buffer without trailing newline
+            globalThis.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                body: {
+                    getReader: () => {
+                        const encoder = new TextEncoder();
+                        let sent = false;
+                        return {
+                            read: async () => {
+                                if (sent) return { done: true, value: undefined };
+                                sent = true;
+                                return {
+                                    done: false,
+                                    value: encoder.encode(
+                                        'data: {"candidates":[{"content":{"parts":[{"text":"Final chunk without newline"}]}}]}'
+                                    ),
+                                };
+                            },
+                        };
+                    },
+                },
+            } as any);
+
+            fireEvent.click(screen.getByTestId('solution-ai-retry-btn'));
+            expect(await screen.findByText(/Final chunk without newline/i)).toBeTruthy();
+
+            // Stop button cancels active stream cleanly
+            globalThis.fetch = vi.fn().mockResolvedValue({
+                ok: true,
+                body: {
+                    getReader: () => ({
+                        read: () => new Promise(() => {}),
+                    }),
+                },
+            } as any);
+
+            fireEvent.click(screen.getByText('Shortcut trick'));
+            const stopBtn = await screen.findByTestId('solution-ai-stop-btn');
+            fireEvent.click(stopBtn);
+            await waitFor(() => {
+                expect(screen.queryByTestId('solution-ai-stop-btn')).toBeNull();
+            });
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+
+    it('v1.0.385.8.3 audit: syncService strips __cbt_meta/invalid question_times on replay, submit fallback upserts, and AdminReportsQueue shows Retry on error', async () => {
+        // 1. syncService defensive replay sanitization
+        const syncUpsertMock = vi.fn().mockResolvedValue({ error: null });
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return { upsert: syncUpsertMock };
+            }
+            return { select: vi.fn().mockReturnThis() };
+        });
+
+        useSyncStore.getState().clearQueue();
+        useSyncStore.getState().addEvent({
+            type: 'mock_test_attempt_submit',
+            payload: {
+                id: ATTEMPT_UUID,
+                user_id: mockUser.id,
+                test_id: TEST_UUID,
+                status: 'completed',
+                attempt_mode: 'mock',
+                answers: { [Q1_UUID]: 'Control Unit & ALU', __cbt_meta: { leaked: true } },
+                question_times: { [Q1_UUID]: 14, badKey: -5, nanKey: 'oops' },
+            },
+        });
+
+        await syncService.processEventQueue(mockUser.id);
+        expect(syncUpsertMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+                answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                question_times: { [Q1_UUID]: 14 },
+            }),
+            { onConflict: 'id' }
+        );
+        expect(syncUpsertMock.mock.calls[0][0].answers).not.toHaveProperty('__cbt_meta');
+
+        // 2. submitPreparedMockAttempt falls back to upsert when update returns 0 rows
+        const fallbackUpsertMock = vi.fn().mockResolvedValue({ error: null });
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    update: () => ({
+                        eq: () => ({
+                            eq: () => ({
+                                select: () => ({
+                                    maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+                                }),
+                            }),
+                        }),
+                    }),
+                    upsert: fallbackUpsertMock,
+                };
+            }
+            return { upsert: vi.fn().mockResolvedValue({ error: null }) };
+        });
+
+        const submitRes = await submitPreparedMockAttempt({
+            state: {
+                attemptId: ATTEMPT_UUID,
+                testId: TEST_UUID,
+                userId: mockUser.id,
+                status: 'in_progress',
+                answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                markedForReview: [],
+                visitedQuestionIds: [Q1_UUID],
+                currentIndex: 0,
+                totalDurationSeconds: 1800,
+                remainingSeconds: 1700,
+                elapsedSeconds: 100,
+                timeSpentByQuestion: { [Q1_UUID]: 12 },
+                startedAt: '2026-12-01T10:00:00Z',
+                updatedAt: '2026-12-01T10:01:40Z',
+                remotePersisted: true,
+            },
+            test: { total_marks: 30, negative_marks: 0, passing_marks: 10 },
+            questions: buildQuestions(),
+        });
+        expect(submitRes.remoteSynced).toBe(true);
+        expect(fallbackUpsertMock).toHaveBeenCalledTimes(1);
+
+        // 3. AdminReportsQueue error + Retry recovery
+        let shouldFail = true;
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.BANK.QUESTION_REPORTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        order: vi.fn().mockReturnValue({
+                            limit: vi.fn().mockImplementation(async () => {
+                                if (shouldFail) {
+                                    return { data: null, error: new Error('Temporary DB error') };
+                                }
+                                return {
+                                    data: [
+                                        {
+                                            id: 'qr-retry-1',
+                                            question_id: Q1_UUID,
+                                            reporter_id: mockUser.id,
+                                            test_id: TEST_UUID,
+                                            attempt_id: ATTEMPT_UUID,
+                                            question_number: 1,
+                                            reason: 'Formatting / Math Issue',
+                                            custom_note: null,
+                                            question_snippet: 'Recovered snippet',
+                                            subject: 'Computer',
+                                            status: 'pending',
+                                            admin_conclusion: null,
+                                            created_at: '2026-12-01T12:00:00Z',
+                                            updated_at: '2026-12-01T12:00:00Z',
+                                        },
+                                    ],
+                                    error: null,
+                                };
+                            }),
+                        }),
+                    }),
+                };
+            }
+            return { select: vi.fn().mockReturnThis(), order: vi.fn().mockResolvedValue({ data: [], error: null }) };
+        });
+
+        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={qc}>
+                <MemoryRouter>
+                    <AdminReportsQueue />
+                </MemoryRouter>
+            </QueryClientProvider>
+        );
+
+        fireEvent.click(await screen.findByTestId('queue-scope-questions'));
+        expect(await screen.findByTestId('reports-queue-error')).toBeTruthy();
+
+        shouldFail = false;
+        fireEvent.click(screen.getByTestId('reports-queue-retry-btn'));
+        expect(await screen.findByText('Recovered snippet')).toBeTruthy();
+    });
+
+    it('v1.0.385.8.3 audit: PreparedMockSolutionPage renders KaTeX/Markdown options, Hindi fallback, Diagram h2, touchCancel, & vote rollback', async () => {
+        const mathQs: Question[] = [
+            {
+                id: Q1_UUID,
+                subject: 'Mathematics',
+                question: 'Solve $x^2 = 9$ for $x > 0$.',
+                options: ['$x = 3$', '$x = -3$', '$x = 9$', '$x = 0$'],
+                options_hi: ['३', '-३', '९', '०'],
+                correct: '$x = 3$',
+                explanation: { summary: '$3^2 = 9$.' },
+                question_image_url: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+                tags: [],
+                sourceInfo: { examName: 'SSC CGL', examYear: 2025 },
+                classification: { subject: 'Mathematics', topic: 'Algebra' },
+                properties: { difficulty: 'Easy', questionType: 'MCQ' },
+            },
+            {
+                id: Q2_UUID,
+                subject: 'Mathematics',
+                question: 'Second question',
+                options: ['1', '2', '3', '4'],
+                correct: '1',
+                explanation: { summary: '1 is first.' },
+                tags: [],
+                sourceInfo: { examName: 'SSC CGL', examYear: 2025 },
+                classification: { subject: 'Mathematics', topic: 'Numbers' },
+                properties: { difficulty: 'Easy', questionType: 'MCQ' },
+            },
+        ];
+
+        cachePreparedMockAttemptDetail({
+            id: ATTEMPT_UUID,
+            test_id: TEST_UUID,
+            user_id: mockUser.id,
+            start_time: '2026-12-01T10:00:00Z',
+            end_time: '2026-12-01T10:05:00Z',
+            time_taken_seconds: 300,
+            score: 1,
+            accuracy: 100,
+            status: 'completed',
+            answers: { [Q1_UUID]: '$x = 3$' },
+            time_spent_by_question: { [Q1_UUID]: 10 },
+        });
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({
+                            data: {
+                                id: TEST_UUID,
+                                name: 'Math Audit Test',
+                                series_name: 'TEST',
+                                duration_minutes: 20,
+                                total_marks: 2,
+                                negative_marks: 0,
+                                passing_marks: 1,
+                                question_ids: [Q1_UUID, Q2_UUID],
+                                is_published: true,
+                            },
+                            error: null,
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnThis(),
+                        maybeSingle: vi.fn().mockResolvedValue({
+                            data: {
+                                id: ATTEMPT_UUID,
+                                test_id: TEST_UUID,
+                                user_id: mockUser.id,
+                                score: 1,
+                                accuracy: 100,
+                                time_taken_seconds: 300,
+                                status: 'completed',
+                                answers: { [Q1_UUID]: '$x = 3$' },
+                                question_times: { [Q1_UUID]: 10 },
+                                created_at: '2026-12-01T10:00:00Z',
+                            },
+                            error: null,
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.BANK.QUESTIONS) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        in: vi.fn().mockReturnValue({
+                            is: vi.fn().mockResolvedValue({ data: mathQs, error: null }),
+                        }),
+                    }),
+                };
+            }
+            if (table === DB_TABLES.BANK.SOLUTION_FEEDBACK) {
+                return {
+                    select: vi.fn().mockReturnValue({
+                        eq: vi.fn().mockReturnValue({
+                            in: vi.fn().mockResolvedValue({ data: [], error: null }),
+                        }),
+                    }),
+                    upsert: vi.fn().mockResolvedValue({ error: new Error('Vote failed') }),
+                };
+            }
+            return {
+                select: vi.fn().mockReturnThis(),
+                eq: vi.fn().mockReturnThis(),
+                maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+            };
+        });
+
+        rpcMock.mockResolvedValue({ data: [], error: null });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SOLUTION(TEST_UUID, ATTEMPT_UUID)]}>
+                <Routes>
+                    <Route
+                        path={ROUTES.TEST_SERIES.SOLUTION(':testId', ':attemptId')}
+                        element={<PreparedMockSolutionPage />}
+                    />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        const solPage = await screen.findByTestId('dedicated-solution-page');
+        // KaTeX rendered inside options (not raw '$x = 3$' string)
+        await waitFor(() => {
+            expect(solPage.querySelector('.katex')).toBeTruthy();
+        });
+
+        // Switch to Hindi mode -> falls back to English stem when question_hi is absent & shows Hindi option
+        fireEvent.click(screen.getByTestId('solution-language-toggle')); // bilingual -> english
+        fireEvent.click(screen.getByTestId('solution-language-toggle')); // english -> hindi
+        expect(screen.getByText('३')).toBeTruthy();
+        expect(solPage.textContent).toContain('Solve');
+
+        // Diagram Zoom Lightbox uses accessible <h2>
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom question diagram' }));
+        expect(screen.getByRole('heading', { level: 2, name: 'Diagram Preview' })).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Close diagram preview' }));
+
+        // Helpful vote error rolls back aria-pressed
+        const yesBtn = screen.getByTestId('solution-helpful-yes-btn');
+        fireEvent.click(yesBtn);
+        await waitFor(() => {
+            expect(yesBtn.getAttribute('aria-pressed')).toBe('false');
+        });
+
+        // touchCancel resets track transform cleanly
+        const swipeViewport = screen.getByTestId('solution-swipe-viewport');
+        fireEvent.touchStart(swipeViewport, { touches: [{ clientX: 280, clientY: 150 }] });
+        fireEvent.touchMove(swipeViewport, { touches: [{ clientX: 200, clientY: 150 }] });
+        fireEvent.touchCancel(swipeViewport);
+        const track = screen.getByTestId('solution-swipe-track') as HTMLDivElement;
+        expect(track.style.transform).toBe('translate3d(0px, 0px, 0px)');
     });
 });

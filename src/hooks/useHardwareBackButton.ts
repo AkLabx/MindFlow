@@ -28,6 +28,47 @@ export function resolveSafeReturnPath(locationState?: unknown): string | null {
 }
 
 /**
+ * Resolves navigation state preserved across deterministic Android hardware back transitions,
+ * keeping Solution Viewer -> Result Hub breadcrumb (`initialTab: 'solutions'` + `resultReturnTo`)
+ * and Chatroom / Profile inbox `returnTo` context intact (`DEC-0002`, `DEC-0051`).
+ */
+export function resolveHardwareBackNavigationState(
+    currentPath: string,
+    locationState?: unknown
+): Record<string, unknown> | undefined {
+    const normalized = currentPath.length > 1 ? currentPath.replace(/\/+$/, '') : currentPath;
+
+    if (/^\/mcqs\/test-series\/test\/[^/]+\/result\/[^/]+\/solution$/.test(normalized)) {
+        const resultReturnRaw = (locationState as { resultReturnTo?: unknown } | null)?.resultReturnTo;
+        const safeResultReturnTo =
+            typeof resultReturnRaw === 'string' &&
+            resultReturnRaw.startsWith('/') &&
+            !resultReturnRaw.startsWith('//')
+                ? resultReturnRaw
+                : undefined;
+
+        return {
+            initialTab: 'solutions',
+            ...(safeResultReturnTo ? { returnTo: safeResultReturnTo } : {}),
+        };
+    }
+
+    const inboxReturnCandidate = (locationState as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
+    if (
+        (normalized.startsWith('/messages/') || normalized.startsWith('/u/')) &&
+        typeof inboxReturnCandidate === 'string' &&
+        inboxReturnCandidate.startsWith('/') &&
+        !inboxReturnCandidate.startsWith('//')
+    ) {
+        return normalized.startsWith('/u/')
+            ? { inboxReturnTo: inboxReturnCandidate }
+            : { returnTo: inboxReturnCandidate };
+    }
+
+    return undefined;
+}
+
+/**
  * Resolves the deterministic hierarchical parent route for a given pathname
  * when Android hardware back is pressed (Constitution Section 4).
  */
@@ -307,17 +348,8 @@ export const useHardwareBackButton = () => {
                 // Record time for dashboard exit timeout logic and debounce
                 lastBackPress.current = currentTime;
 
-                // Preserve Inbox returnTo context when stepping back from an active chatroom or user profile
-                const inboxReturnCandidate = (location.state as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
-                const preservedState =
-                    (currentPath.startsWith('/messages/') || currentPath.startsWith('/u/')) &&
-                    typeof inboxReturnCandidate === 'string' &&
-                    inboxReturnCandidate.startsWith('/') &&
-                    !inboxReturnCandidate.startsWith('//')
-                        ? (currentPath.startsWith('/u/')
-                            ? { inboxReturnTo: inboxReturnCandidate }
-                            : { returnTo: inboxReturnCandidate })
-                        : undefined;
+                // Preserve Solution Viewer -> Result Hub & Chat/Profile Inbox returnTo context
+                const preservedState = resolveHardwareBackNavigationState(currentPath, location.state);
 
                 // Navigate hierarchically (replace prevents infinite back stacks)
                 navigate(targetPath, preservedState ? { replace: true, state: preservedState } : { replace: true });

@@ -811,50 +811,6 @@ export const submitPreparedMockAttempt = async (params: {
     const attemptMode = normalizeStudentAttemptMode(state.attemptMode);
     let remoteSynced = false;
 
-    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-        try {
-            if (state.remotePersisted) {
-                const { error } = await supabase
-                    .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .update({
-                        status: 'completed',
-                        score: summary.score,
-                        accuracy: summary.accuracy,
-                        time_taken_seconds: timeTakenSeconds,
-                        end_time: nowIso,
-                        answers: cleanAnswers,
-                        question_times: questionTimesPayload,
-                    })
-                    .eq('id', state.attemptId)
-                    .eq('user_id', state.userId);
-                if (error) throw error;
-                remoteSynced = true;
-            } else {
-                const { error } = await supabase.from(DB_TABLES.MOCK.ATTEMPTS).upsert(
-                    {
-                        id: state.attemptId,
-                        user_id: state.userId,
-                        test_id: state.testId,
-                        start_time: state.startedAt,
-                        end_time: nowIso,
-                        time_taken_seconds: timeTakenSeconds,
-                        score: summary.score,
-                        accuracy: summary.accuracy,
-                        status: 'completed',
-                        attempt_mode: attemptMode,
-                        answers: cleanAnswers,
-                        question_times: questionTimesPayload,
-                    },
-                    { onConflict: 'id' }
-                );
-                if (error) throw error;
-                remoteSynced = true;
-            }
-        } catch {
-            remoteSynced = false;
-        }
-    }
-
     const upsertPayload = {
         id: state.attemptId,
         user_id: state.userId,
@@ -869,6 +825,54 @@ export const submitPreparedMockAttempt = async (params: {
         answers: cleanAnswers,
         question_times: questionTimesPayload,
     };
+
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        try {
+            if (state.remotePersisted) {
+                const updateQuery = supabase
+                    .from(DB_TABLES.MOCK.ATTEMPTS)
+                    .update({
+                        status: 'completed',
+                        score: summary.score,
+                        accuracy: summary.accuracy,
+                        time_taken_seconds: timeTakenSeconds,
+                        end_time: nowIso,
+                        answers: cleanAnswers,
+                        question_times: questionTimesPayload,
+                    })
+                    .eq('id', state.attemptId)
+                    .eq('user_id', state.userId);
+
+                if (typeof (updateQuery as any)?.select === 'function') {
+                    const { data: updatedRow, error: updateError } = await (updateQuery as any)
+                        .select('id')
+                        .maybeSingle();
+                    if (updateError) throw updateError;
+                    if (updatedRow?.id) {
+                        remoteSynced = true;
+                    } else {
+                        const { error: upsertFallbackError } = await supabase
+                            .from(DB_TABLES.MOCK.ATTEMPTS)
+                            .upsert(upsertPayload, { onConflict: 'id' });
+                        if (upsertFallbackError) throw upsertFallbackError;
+                        remoteSynced = true;
+                    }
+                } else {
+                    const { error } = await updateQuery;
+                    if (error) throw error;
+                    remoteSynced = true;
+                }
+            } else {
+                const { error } = await supabase
+                    .from(DB_TABLES.MOCK.ATTEMPTS)
+                    .upsert(upsertPayload, { onConflict: 'id' });
+                if (error) throw error;
+                remoteSynced = true;
+            }
+        } catch {
+            remoteSynced = false;
+        }
+    }
 
     if (!remoteSynced) {
         useSyncStore.getState().addEvent({

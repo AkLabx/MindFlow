@@ -139,6 +139,32 @@ export const isQuestionOvertime = (
     return userVal > avgVal;
 };
 
+/**
+ * Resolves the compact stopwatch smiley pace indicator (`fast` | `slow` | `neutral`).
+ * Returns `'neutral'` whenever the question is unanswered, user time is missing/zero,
+ * or the peer average baseline (`avgSeconds`) is unavailable (`null`/`undefined`/<=0).
+ */
+export const resolvePaceSmileyStatus = (params: {
+    userSeconds?: number | null;
+    avgSeconds?: number | null;
+    isAnswered: boolean;
+}): 'fast' | 'slow' | 'neutral' => {
+    if (!params.isAnswered) return 'neutral';
+    const userVal = Number(params.userSeconds);
+    const avgVal = Number(params.avgSeconds);
+    if (
+        params.userSeconds === null ||
+        params.userSeconds === undefined ||
+        params.avgSeconds === null ||
+        params.avgSeconds === undefined
+    ) {
+        return 'neutral';
+    }
+    if (!Number.isFinite(userVal) || userVal <= 0) return 'neutral';
+    if (!Number.isFinite(avgVal) || avgVal <= 0) return 'neutral';
+    return userVal > avgVal ? 'slow' : 'fast';
+};
+
 export const classifyQuestionPace = (params: {
     selectedAnswer?: string | null;
     correctAnswer?: string | null;

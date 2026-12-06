@@ -29,6 +29,7 @@ interface SolutionFiltersSheetProps {
     onClose: () => void;
     activeFilter: SolutionFilterCriteria;
     counts: SolutionFilterCounts;
+    hasPeerTimingBaseline?: boolean;
     onApply: (next: SolutionFilterCriteria) => void;
 }
 
@@ -51,6 +52,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
     onClose,
     activeFilter,
     counts,
+    hasPeerTimingBaseline = true,
     onApply,
 }) => {
     const [draftStatuses, setDraftStatuses] = useState<SolutionStatusFilter[]>(
@@ -133,7 +135,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
                             aria-checked={checked}
                             data-testid={`filter-checkbox-${item.id}`}
                             onClick={() => toggleStatus(item.id)}
-                            className="w-full min-h-[50px] py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-50 dark:active:bg-slate-800/40 touch-manipulation cursor-pointer"
+                            className="w-full min-h-[50px] py-2.5 flex items-center justify-between gap-3 text-left active:bg-slate-50 dark:active:bg-slate-800/40 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg touch-manipulation cursor-pointer"
                         >
                             <span className="flex items-center gap-3.5">
                                 <span
@@ -150,7 +152,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
                                     {item.label}
                                 </span>
                             </span>
-                            <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
+                            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
                                 {countValue}
                             </span>
                         </button>
@@ -167,15 +169,22 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
                         triggerHaptic('light');
                         setDraftOnlyOvertime((prev) => !prev);
                     }}
-                    className="w-full min-h-[54px] py-3 flex items-center justify-between gap-3 text-left active:bg-slate-50 dark:active:bg-slate-800/40 touch-manipulation cursor-pointer"
+                    className="w-full min-h-[54px] py-3 flex items-center justify-between gap-3 text-left active:bg-slate-50 dark:active:bg-slate-800/40 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-lg touch-manipulation cursor-pointer"
                 >
-                    <span className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                            Show Only Overtime Questions
+                    <span className="flex flex-col gap-0.5 min-w-0">
+                        <span className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                                Show Only Overtime Questions
+                            </span>
+                            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                                ({counts.overtime})
+                            </span>
                         </span>
-                        <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
-                            ({counts.overtime})
-                        </span>
+                        {!hasPeerTimingBaseline && (
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Peer average time is still collecting
+                            </span>
+                        )}
                     </span>
                     <span
                         aria-hidden="true"
@@ -196,7 +205,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
                     type="button"
                     data-testid="filter-clear-all-btn"
                     onClick={handleClearAll}
-                    className="min-h-[44px] rounded-xl text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
+                    className="min-h-[44px] rounded-xl text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center justify-center active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 touch-manipulation cursor-pointer"
                 >
                     Clear All
                 </button>
@@ -204,7 +213,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
                     type="button"
                     data-testid="filter-apply-btn"
                     onClick={handleApply}
-                    className="min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold inline-flex items-center justify-center shadow-sm active:scale-95 touch-manipulation cursor-pointer"
+                    className="min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold inline-flex items-center justify-center shadow-sm active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 touch-manipulation cursor-pointer"
                 >
                     Apply Filter
                 </button>

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ShieldAlert, CheckCircle2, ShieldQuestion, Clock, MessageSquare, Save, X, ExternalLink, Trash2, Undo, Filter, HelpCircle } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, ShieldQuestion, Clock, MessageSquare, Save, X, ExternalLink, Trash2, Undo, Filter, HelpCircle, Copy, RotateCcw, AlertTriangle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -83,15 +83,27 @@ export const AdminReportsQueue: React.FC = () => {
         if (!user || !hasAdminAccess) {
             navigate('/dashboard', { replace: true });
         }
-    }, [user, navigate]);
+    }, [user, hasAdminAccess, navigate]);
 
-    const { data: reports, isLoading } = useQuery({
+    const {
+        data: reports,
+        isLoading,
+        isError: isReportsError,
+        error: reportsError,
+        refetch: refetchReports,
+    } = useQuery({
         queryKey: ['admin-reports'],
         queryFn: fetchAllReports,
         enabled: Boolean(user && hasAdminAccess),
     });
 
-    const { data: questionReports, isLoading: isLoadingQuestionReports } = useQuery({
+    const {
+        data: questionReports,
+        isLoading: isLoadingQuestionReports,
+        isError: isQuestionReportsError,
+        error: questionReportsError,
+        refetch: refetchQuestionReports,
+    } = useQuery({
         queryKey: ['admin-question-reports'],
         queryFn: async (): Promise<AdminQuestionReportRow[]> => {
             const { data, error } = await supabase
@@ -201,12 +213,43 @@ export const AdminReportsQueue: React.FC = () => {
         }
     };
 
+    const handleCopyQuestionId = async (questionId: string) => {
+        try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(questionId);
+            }
+            showToast({
+                title: 'Question ID Copied',
+                message: questionId,
+                variant: 'success',
+                duration: 2000,
+            });
+        } catch {
+            showToast({
+                title: 'Copy Failed',
+                message: 'Could not copy Question ID to clipboard.',
+                variant: 'error',
+            });
+        }
+    };
+
     const filteredReports = reports?.filter(r => selectedTab === 'all' || r.status === selectedTab) || [];
     const filteredQuestionReports =
         questionReports?.filter((r) => selectedTab === 'all' || r.status === selectedTab) || [];
     const activeList = queueScope === 'questions' ? (questionReports || []) : (reports || []);
     const activeIsLoading =
         queueScope === 'questions' ? isLoadingQuestionReports : isLoading;
+    const activeIsError =
+        queueScope === 'questions' ? isQuestionReportsError : isReportsError;
+    const activeErrorObj =
+        queueScope === 'questions' ? questionReportsError : reportsError;
+    const handleRetryActiveQueue = () => {
+        if (queueScope === 'questions') {
+            void refetchQuestionReports();
+        } else {
+            void refetchReports();
+        }
+    };
 
     return (
         <div className="space-y-6 pb-12">
@@ -239,10 +282,10 @@ export const AdminReportsQueue: React.FC = () => {
                     data-testid="queue-scope-community"
                     onClick={() => setQueueScope('community')}
                     className={cn(
-                        'min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer',
+                        'min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all active:scale-95 touch-manipulation cursor-pointer',
                         queueScope === 'community'
                             ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
+                            : 'text-slate-600 dark:text-slate-300'
                     )}
                 >
                     Community Reports ({reports?.length ?? 0})
@@ -252,10 +295,10 @@ export const AdminReportsQueue: React.FC = () => {
                     data-testid="queue-scope-questions"
                     onClick={() => setQueueScope('questions')}
                     className={cn(
-                        'min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all inline-flex items-center gap-1.5 cursor-pointer',
+                        'min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all inline-flex items-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer',
                         queueScope === 'questions'
                             ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
+                            : 'text-slate-600 dark:text-slate-300'
                     )}
                 >
                     <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -295,68 +338,108 @@ export const AdminReportsQueue: React.FC = () => {
                             <div key={i} className="animate-pulse bg-white dark:bg-slate-900 rounded-3xl p-6 h-24 border border-slate-200 dark:border-slate-800" />
                         ))}
                     </div>
+                ) : activeIsError ? (
+                    <div
+                        role="alert"
+                        data-testid="reports-queue-error"
+                        className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-8 border border-rose-200 dark:border-rose-900/60 shadow-sm text-center space-y-4"
+                    >
+                        <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+                            <AlertTriangle className="w-6 h-6" aria-hidden="true" />
+                        </div>
+                        <div className="space-y-1">
+                            <h2 className="text-base font-black text-slate-900 dark:text-white">
+                                Could Not Load {queueScope === 'questions' ? 'Question Issues' : 'Community Reports'}
+                            </h2>
+                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-md mx-auto">
+                                {(activeErrorObj as any)?.message || 'Please check your connection and try again.'}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            data-testid="reports-queue-retry-btn"
+                            onClick={handleRetryActiveQueue}
+                            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-2 active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                            <span>Retry</span>
+                        </button>
+                    </div>
                 ) : queueScope === 'questions' ? (
                     <div
                         data-testid="question-reports-table"
-                        className="overflow-x-auto bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm"
+                        className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden"
                     >
-                        <table className="w-full text-left text-sm">
-                            <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                                <tr>
-                                    <th className="p-4 font-medium">Date</th>
-                                    <th className="p-4 font-medium">Subject &amp; Q#</th>
-                                    <th className="p-4 font-medium">Question Snippet</th>
-                                    <th className="p-4 font-medium">Issue Reason</th>
-                                    <th className="p-4 font-medium">Status</th>
-                                    <th className="p-4 font-medium text-right">Action</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50">
+                        {/* Desktop Table Column Header */}
+                        <div className="hidden md:grid md:grid-cols-[110px_150px_minmax(0,1.4fr)_minmax(0,1fr)_130px_100px] gap-4 px-5 py-3.5 bg-slate-50 dark:bg-slate-800/50 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                            <span>Date</span>
+                            <span>Subject &amp; Q#</span>
+                            <span>Question Snippet</span>
+                            <span>Issue Reason</span>
+                            <span>Status</span>
+                            <span className="text-right">Action</span>
+                        </div>
+
+                        {filteredQuestionReports.length > 0 ? (
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
                                 {filteredQuestionReports.map((qr) => (
-                                    <tr key={qr.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                                        <td className="p-4 whitespace-nowrap text-slate-600 dark:text-slate-300">
-                                            {new Date(qr.created_at).toLocaleDateString()}
-                                        </td>
-                                        <td className="p-4 font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                    <div
+                                        key={qr.id}
+                                        data-testid={`question-report-row-${qr.id}`}
+                                        className="p-4 md:px-5 md:py-4 flex flex-col gap-3 md:grid md:grid-cols-[110px_150px_minmax(0,1.4fr)_minmax(0,1fr)_130px_100px] md:items-center md:gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                                    >
+                                        <div className="flex items-center justify-between gap-2 md:contents">
+                                            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                                {new Date(qr.created_at).toLocaleDateString()}
+                                            </span>
+                                            <span className="md:hidden">
+                                                <span className={cn('px-2.5 py-1 rounded-full text-[11px] font-bold border', getStatusStyle(qr.status))}>
+                                                    {qr.status.replace('_', ' ').toUpperCase()}
+                                                </span>
+                                            </span>
+                                        </div>
+
+                                        <div className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
                                             {qr.subject || 'General'}{' '}
                                             {qr.question_number ? `• Q${qr.question_number}` : ''}
-                                        </td>
-                                        <td className="p-4 text-slate-700 dark:text-slate-300 max-w-xs truncate">
+                                        </div>
+
+                                        <div className="text-sm text-slate-700 dark:text-slate-300 line-clamp-2 md:truncate min-w-0">
                                             {qr.question_snippet || qr.question_id}
-                                        </td>
-                                        <td className="p-4 text-amber-700 dark:text-amber-400 font-semibold">
-                                            <div>{qr.reason}</div>
+                                        </div>
+
+                                        <div className="text-amber-700 dark:text-amber-400 font-semibold text-sm min-w-0">
+                                            <div className="truncate">{qr.reason}</div>
                                             {qr.custom_note && (
-                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-normal truncate max-w-xs">
+                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-normal truncate">
                                                     {qr.custom_note}
                                                 </div>
                                             )}
-                                        </td>
-                                        <td className="p-4">
-                                            <span className={cn('px-2.5 py-1 rounded-full text-xs font-bold border', getStatusStyle(qr.status))}>
+                                        </div>
+
+                                        <div className="hidden md:block">
+                                            <span className={cn('px-2.5 py-1 rounded-full text-xs font-bold border inline-block', getStatusStyle(qr.status))}>
                                                 {qr.status.replace('_', ' ').toUpperCase()}
                                             </span>
-                                        </td>
-                                        <td className="p-4 text-right">
+                                        </div>
+
+                                        <div className="flex justify-end pt-1 md:pt-0">
                                             <button
                                                 type="button"
                                                 onClick={() => handleOpenQuestionReport(qr)}
-                                                className="min-h-[44px] px-4 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-xs cursor-pointer"
+                                                className="min-h-[44px] w-full md:w-auto px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-all active:scale-95 touch-manipulation text-xs cursor-pointer"
                                             >
                                                 Review
                                             </button>
-                                        </td>
-                                    </tr>
+                                        </div>
+                                    </div>
                                 ))}
-                                {filteredQuestionReports.length === 0 && (
-                                    <tr>
-                                        <td colSpan={6} className="p-8 text-center text-slate-500">
-                                            No question issue reports in this filter.
-                                        </td>
-                                    </tr>
-                                )}
-                            </tbody>
-                        </table>
+                            </div>
+                        ) : (
+                            <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                                No question issue reports in this filter.
+                            </div>
+                        )}
                     </div>
                 ) : (
                     <div className="overflow-x-auto bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
@@ -393,8 +476,9 @@ export const AdminReportsQueue: React.FC = () => {
                                         </td>
                                         <td className="p-4 text-right">
                                             <button
+                                                type="button"
                                                 onClick={() => handleOpenReport(report)}
-                                                className="px-4 py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-xs"
+                                                className="min-h-[44px] px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-all active:scale-95 touch-manipulation text-xs cursor-pointer"
                                             >
                                                 Review
                                             </button>
@@ -428,14 +512,14 @@ export const AdminReportsQueue: React.FC = () => {
                 {selectedQuestionReport ? (
                     <>
                         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
-                            <h3 id="admin-review-report-title" className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                            <h2 id="admin-review-report-title" className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
                                 <HelpCircle className="w-5 h-5 text-amber-500" /> Review Question Issue
-                            </h3>
+                            </h2>
                             <button
                                 type="button"
                                 onClick={() => setSelectedQuestionReport(null)}
                                 aria-label="Close question report review"
-                                className="p-2 min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-full cursor-pointer"
+                                className="p-2 min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white rounded-full active:scale-95 touch-manipulation cursor-pointer"
                             >
                                 <X className="w-5 h-5" />
                             </button>
@@ -443,15 +527,30 @@ export const AdminReportsQueue: React.FC = () => {
 
                         <div className="p-6 overflow-y-auto space-y-5">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-1">
-                                    <p className="text-xs font-bold text-slate-500 uppercase">Question Metadata</p>
+                                <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-2">
+                                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">Question Metadata</p>
                                     <p className="font-bold text-slate-900 dark:text-white">
                                         {selectedQuestionReport.subject || 'General'}
                                         {selectedQuestionReport.question_number ? ` • Q${selectedQuestionReport.question_number}` : ''}
                                     </p>
-                                    <p className="text-xs font-mono text-slate-500 break-all">
-                                        QID: {selectedQuestionReport.question_id}
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Reported: {new Date(selectedQuestionReport.created_at).toLocaleString()}
                                     </p>
+                                    <div className="flex items-center justify-between gap-2 pt-1">
+                                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-all">
+                                            QID: {selectedQuestionReport.question_id}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            data-testid="copy-reported-qid-btn"
+                                            onClick={() => void handleCopyQuestionId(selectedQuestionReport.question_id)}
+                                            aria-label="Copy Question ID"
+                                            className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 active:scale-95 touch-manipulation cursor-pointer"
+                                        >
+                                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                            <span>Copy ID</span>
+                                        </button>
+                                    </div>
                                 </div>
                                 <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-2xl border border-amber-100 dark:border-amber-900/20">
                                     <p className="text-xs font-bold text-amber-600 mb-1 uppercase">Reported Issue</p>
@@ -527,14 +626,14 @@ export const AdminReportsQueue: React.FC = () => {
                     <>
                             {/* Modal Header */}
                             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
-                                <h3 id="admin-review-report-title" className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
+                                <h2 id="admin-review-report-title" className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
                                     <ShieldQuestion className="w-5 h-5 text-indigo-500" /> Review Report
-                                </h3>
+                                </h2>
                                 <button
                                     type="button"
                                     onClick={() => setSelectedReport(null)}
                                     aria-label="Close report review"
-                                    className="p-2 min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-full"
+                                    className="p-2 min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white rounded-full active:scale-95 touch-manipulation cursor-pointer"
                                 >
                                     <X className="w-5 h-5" />
                                 </button>
@@ -620,18 +719,20 @@ export const AdminReportsQueue: React.FC = () => {
 
         <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">Admin Actions</h4>
                                         {selectedReport.target_type !== 'user' && (
-                                            <div className="flex gap-2">
+                                            <div className="flex flex-wrap gap-2">
                                                 <button
+                                                    type="button"
                                                     onClick={handleRestoreContent}
                                                     disabled={isActionLoading}
-                                                    className="px-3 py-1.5 text-xs font-bold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-lg flex items-center gap-1 transition-colors disabled:opacity-50"
+                                                    className="min-h-[44px] px-3 py-2 text-xs font-bold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-xl flex items-center gap-1 transition-all active:scale-95 touch-manipulation disabled:opacity-50 cursor-pointer"
                                                 >
                                                     <Undo className="w-3.5 h-3.5" /> Restore
                                                 </button>
                                                 <button
+                                                    type="button"
                                                     onClick={handleDeleteContent}
                                                     disabled={isActionLoading}
-                                                    className="px-3 py-1.5 text-xs font-bold text-red-700 bg-red-100 hover:bg-red-200 rounded-lg flex items-center gap-1 transition-colors disabled:opacity-50"
+                                                    className="min-h-[44px] px-3 py-2 text-xs font-bold text-red-700 bg-red-100 hover:bg-red-200 rounded-xl flex items-center gap-1 transition-all active:scale-95 touch-manipulation disabled:opacity-50 cursor-pointer"
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" /> Delete Content
                                                 </button>
@@ -639,13 +740,14 @@ export const AdminReportsQueue: React.FC = () => {
                                         )}
                                     </div>
 
-                                    <div className="flex gap-2">
+                                    <div className="flex flex-wrap gap-2">
                                         {['pending', 'being_reviewed', 'resolved', 'ignored'].map((status) => (
                                             <button
                                                 key={status}
+                                                type="button"
                                                 onClick={() => setEditingStatus(status as ReportStatus)}
                                                 className={cn(
-                                                    "px-4 py-2 rounded-xl text-sm font-bold border transition-colors flex-1 capitalize",
+                                                    "min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold border transition-all flex-1 capitalize active:scale-95 touch-manipulation cursor-pointer",
                                                     editingStatus === status
                                                         ? "bg-slate-800 text-white border-slate-800 dark:bg-white dark:text-slate-900 dark:border-white"
                                                         : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-50"

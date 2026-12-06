@@ -155,9 +155,9 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             panelClassName="h-full w-full bg-white dark:bg-slate-900 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
         >
             {/* Visually accessible title + close control for single/multi-section context */}
-            <div className="sr-only" id="question-map-drawer-title">
+            <h2 className="sr-only" id="question-map-drawer-title">
                 Question Map Navigation
-            </div>
+            </h2>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
                 {sections.length === 0 ? (
@@ -168,7 +168,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                         <button
                             type="button"
                             onClick={onClose}
-                            className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 touch-manipulation cursor-pointer"
                         >
                             Close
                         </button>
@@ -186,7 +186,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                             aria-expanded={isExpanded}
                                             data-testid={`drawer-section-toggle-${idx}`}
                                             onClick={() => toggleSection(section.key)}
-                                            className="flex-1 min-h-[36px] flex items-center justify-between gap-2 text-left touch-manipulation cursor-pointer"
+                                            className="flex-1 min-h-[44px] flex items-center justify-between gap-2 text-left active:scale-[0.99] touch-manipulation cursor-pointer"
                                         >
                                             <span className="text-[15px] font-semibold text-slate-900 dark:text-white truncate">
                                                 {section.title}
@@ -210,7 +210,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                 onClick={onClose}
                                                 aria-label="Close question map"
                                                 data-testid="drawer-close-btn"
-                                                className="min-h-[44px] min-w-[44px] -mr-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 inline-flex items-center justify-center cursor-pointer shrink-0"
+                                                className="min-h-[44px] min-w-[44px] -mr-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer shrink-0"
                                             >
                                                 <X className="w-4 h-4" aria-hidden="true" />
                                             </button>

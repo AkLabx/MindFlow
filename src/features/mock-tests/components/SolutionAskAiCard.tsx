@@ -1,9 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Loader2, Sparkles } from 'lucide-react';
+import { ArrowUp, Loader2, Sparkles, Square } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
 import type { Question } from '@/types/models';
+
+const parseSseLine = (rawLine: string): string => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return '';
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return '';
+    try {
+        const parsed = JSON.parse(payload);
+        return (
+            parsed?.candidates?.[0]?.content?.parts?.[0]?.text ??
+            parsed?.delta ??
+            parsed?.text ??
+            ''
+        );
+    } catch {
+        return '';
+    }
+};
 
 interface SolutionAskAiCardProps {
     question: Question;
@@ -65,6 +83,14 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
     const [isStreaming, setIsStreaming] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const abortRef = useRef<AbortController | null>(null);
+    const streamRafRef = useRef<number | null>(null);
+
+    const cancelPendingStreamRaf = () => {
+        if (streamRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(streamRafRef.current);
+            streamRafRef.current = null;
+        }
+    };
 
     const chips = useMemo(
         () => [
@@ -82,6 +108,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
     useEffect(() => {
         abortRef.current?.abort();
         abortRef.current = null;
+        cancelPendingStreamRaf();
         setCustomDoubt('');
         setActivePromptLabel(null);
         setResponseText('');
@@ -93,8 +120,17 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
     useEffect(() => {
         return () => {
             abortRef.current?.abort();
+            cancelPendingStreamRaf();
         };
     }, []);
+
+    const handleStopStreaming = () => {
+        triggerHaptic('light');
+        abortRef.current?.abort();
+        abortRef.current = null;
+        cancelPendingStreamRaf();
+        setIsStreaming(false);
+    };
 
     const submitPrompt = async (promptText: string) => {
         const trimmed = promptText.trim();
@@ -102,12 +138,20 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
 
         triggerHaptic('light');
         abortRef.current?.abort();
+        cancelPendingStreamRaf();
         const controller = new AbortController();
         abortRef.current = controller;
 
         setActivePromptLabel(trimmed);
         setResponseText('');
         setErrorMessage(null);
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setIsStreaming(false);
+            setErrorMessage('You appear to be offline. Reconnect and tap Retry to ask MindFlow AI.');
+            return;
+        }
+
         setIsStreaming(true);
 
         try {
@@ -164,6 +208,20 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
             let buffer = '';
             let accumulated = '';
 
+            const scheduleStreamRender = (snapshot: string) => {
+                if (typeof requestAnimationFrame !== 'function') {
+                    if (!controller.signal.aborted) setResponseText(snapshot);
+                    return;
+                }
+                if (streamRafRef.current !== null) return;
+                streamRafRef.current = requestAnimationFrame(() => {
+                    streamRafRef.current = null;
+                    if (!controller.signal.aborted) {
+                        setResponseText(snapshot);
+                    }
+                });
+            };
+
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
@@ -174,28 +232,28 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                 buffer = lines.pop() ?? '';
 
                 for (const rawLine of lines) {
-                    const line = rawLine.trim();
-                    if (!line.startsWith('data: ')) continue;
-                    const payload = line.slice(6).trim();
-                    if (!payload || payload === '[DONE]') continue;
-
-                    try {
-                        const parsed = JSON.parse(payload);
-                        const chunk =
-                            parsed?.candidates?.[0]?.content?.parts?.[0]?.text ??
-                            parsed?.delta ??
-                            parsed?.text ??
-                            '';
-                        if (chunk) {
-                            accumulated += chunk;
-                            if (!controller.signal.aborted) {
-                                setResponseText(accumulated);
-                            }
-                        }
-                    } catch {
-                        // Ignore incomplete JSON line split across stream chunks
+                    const chunk = parseSseLine(rawLine);
+                    if (chunk) {
+                        accumulated += chunk;
+                        scheduleStreamRender(accumulated);
                     }
                 }
+            }
+
+            // Flush remaining decoder bytes and any trailing SSE line without a newline
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+                for (const trailingLine of buffer.split('\n')) {
+                    const chunk = parseSseLine(trailingLine);
+                    if (chunk) {
+                        accumulated += chunk;
+                    }
+                }
+            }
+
+            cancelPendingStreamRaf();
+            if (accumulated && !controller.signal.aborted) {
+                setResponseText(accumulated);
             }
 
             if (!accumulated && !controller.signal.aborted) {
@@ -207,6 +265,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                 err?.message || 'Unable to reach MindFlow AI right now. Please try again.'
             );
         } finally {
+            cancelPendingStreamRaf();
             if (!controller.signal.aborted) {
                 setIsStreaming(false);
             }
@@ -250,7 +309,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                         type="button"
                         disabled={isStreaming}
                         onClick={() => void submitPrompt(chipLabel)}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-950/60 active:scale-95 transition-all disabled:opacity-60 touch-manipulation cursor-pointer"
+                        className="min-h-[44px] px-3.5 py-2 rounded-full bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-950/60 active:scale-95 transition-all disabled:opacity-60 touch-manipulation cursor-pointer"
                     >
                         {chipLabel}
                     </button>
@@ -276,7 +335,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                     disabled={!customDoubt.trim() || isStreaming}
                     aria-label="Send doubt to MindFlow AI"
                     data-testid="solution-ai-send-btn"
-                    className="w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 dark:disabled:bg-indigo-900 text-white inline-flex items-center justify-center shrink-0 transition-colors active:scale-95 cursor-pointer"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 dark:disabled:bg-indigo-900 text-white inline-flex items-center justify-center shrink-0 transition-colors active:scale-95 touch-manipulation cursor-pointer"
                 >
                     {isStreaming ? (
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -292,13 +351,31 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                     data-testid="solution-ai-response-box"
                     className="rounded-xl bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-900/60 p-3.5 space-y-2"
                 >
-                    {activePromptLabel && (
-                        <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                            {activePromptLabel}
+                    {(activePromptLabel || isStreaming) && (
+                        <div className="flex items-center justify-between gap-2">
+                            {activePromptLabel ? (
+                                <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 truncate">
+                                    {activePromptLabel}
+                                </div>
+                            ) : (
+                                <span />
+                            )}
+                            {isStreaming && (
+                                <button
+                                    type="button"
+                                    onClick={handleStopStreaming}
+                                    data-testid="solution-ai-stop-btn"
+                                    aria-label="Stop AI response"
+                                    className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 active:scale-95 touch-manipulation cursor-pointer"
+                                >
+                                    <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                                    <span>Stop</span>
+                                </button>
+                            )}
                         </div>
                     )}
                     {isStreaming && !responseText && (
-                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
                             <span>MindFlow AI is thinking...</span>
                         </div>
@@ -309,13 +386,17 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = ({
                         </div>
                     )}
                     {errorMessage && (
-                        <div className="flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                        <div
+                            role="alert"
+                            className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-700 dark:text-rose-200 font-medium"
+                        >
                             <span>{errorMessage}</span>
                             {activePromptLabel && (
                                 <button
                                     type="button"
                                     onClick={() => void submitPrompt(activePromptLabel)}
-                                    className="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 font-bold shrink-0 cursor-pointer"
+                                    data-testid="solution-ai-retry-btn"
+                                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-700 text-rose-700 dark:text-rose-200 font-bold shrink-0 active:scale-95 touch-manipulation cursor-pointer"
                                 >
                                     Retry
                                 </button>

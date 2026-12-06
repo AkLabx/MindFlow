@@ -25,6 +25,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry/telemetryService';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
+import { formatOptionText } from '@/features/quiz/utils/questionFormatter';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
@@ -56,6 +57,7 @@ import {
     isQuestionOvertime,
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
+    resolvePaceSmileyStatus,
     upsertQuestionSolutionFeedback,
 } from '../api/mockTestsApi';
 import type { Question } from '@/types/models';
@@ -245,6 +247,16 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const [solutionCollapsedByQ, setSolutionCollapsedByQ] = useState<Record<string, boolean>>({});
     const [submittingVoteForQ, setSubmittingVoteForQ] = useState<string | null>(null);
 
+    // Reset volatile session-only UI state whenever switching to another attemptId
+    useEffect(() => {
+        setIsReattemptMode(false);
+        setTempReattemptAnswers({});
+        setReattemptRevealedByQ({});
+        setSolutionCollapsedByQ({});
+        setReportedQuestionIds({});
+        setZoomedImageUrl(null);
+    }, [attemptId]);
+
     const isMountedRef = useRef<boolean>(true);
     const seqRef = useRef<number>(0);
     const viewportRef = useRef<HTMLElement>(null);
@@ -401,6 +413,29 @@ export const PreparedMockSolutionPage: React.FC = () => {
         () => attempt?.time_spent_by_question ?? {},
         [attempt?.time_spent_by_question]
     );
+    const hasPeerTimingBaseline = useMemo(
+        () =>
+            Object.values(peerStatsByQId).some(
+                (stat) => stat?.avg_time_seconds != null && Number(stat.avg_time_seconds) > 0
+            ),
+        [peerStatsByQId]
+    );
+
+    const realStatusByQId = useMemo(() => {
+        const map = new Map<string, 'correct' | 'incorrect' | 'unanswered'>();
+        for (const q of questions) {
+            const ans = userAnswers[q.id];
+            const hasAns = Boolean(ans && String(ans).trim() !== '');
+            if (!hasAns) {
+                map.set(q.id, 'unanswered');
+            } else {
+                const isCorrect =
+                    String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
+                map.set(q.id, isCorrect ? 'correct' : 'incorrect');
+            }
+        }
+        return map;
+    }, [questions, userAnswers]);
 
     const savedIdSet = useMemo(() => new Set(bookmarks), [bookmarks]);
     const isQuestionSaved = useCallback(
@@ -715,6 +750,8 @@ export const PreparedMockSolutionPage: React.FC = () => {
         async (questionId: string, isHelpful: boolean) => {
             if (!userId || submittingVoteForQ === questionId) return;
             triggerHaptic('light');
+            const hadPrev = Object.prototype.hasOwnProperty.call(feedbackByQId, questionId);
+            const prevValue = feedbackByQId[questionId];
             setSubmittingVoteForQ(questionId);
             setFeedbackByQId((prev) => ({ ...prev, [questionId]: isHelpful }));
 
@@ -736,6 +773,17 @@ export const PreparedMockSolutionPage: React.FC = () => {
                     duration: 2000,
                 });
             } catch (err: any) {
+                if (isMountedRef.current) {
+                    setFeedbackByQId((prev) => {
+                        const rolled = { ...prev };
+                        if (hadPrev) {
+                            rolled[questionId] = prevValue;
+                        } else {
+                            delete rolled[questionId];
+                        }
+                        return rolled;
+                    });
+                }
                 showToast({
                     variant: 'error',
                     title: 'Could Not Save Vote',
@@ -747,7 +795,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
                 }
             }
         },
-        [showToast, submittingVoteForQ, userId]
+        [feedbackByQId, showToast, submittingVoteForQ, userId]
     );
 
     // 1:1 Horizontal Gesture Swipe Physics (`1.8`)
@@ -772,9 +820,16 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
         if (e.touches.length !== 1 || isAnimatingRef.current) return;
         const target = e.target as HTMLElement | null;
-        const shouldIgnore = Boolean(
-            target?.closest('[data-h-rail="true"], .katex-display, pre, table, input, textarea')
+        const hContainer = target?.closest(
+            '[data-h-rail="true"], .katex-display, pre, table'
+        ) as HTMLElement | null;
+        const hasHorizontalOverflow = Boolean(
+            hContainer && hContainer.scrollWidth > hContainer.clientWidth + 2
         );
+        const isFormField = Boolean(
+            target?.closest('input, textarea, select, [contenteditable="true"]')
+        );
+        const shouldIgnore = hasHorizontalOverflow || isFormField;
         swipeRef.current = {
             startX: e.touches[0].clientX,
             startY: e.touches[0].clientY,
@@ -864,6 +919,21 @@ export const PreparedMockSolutionPage: React.FC = () => {
         }
     };
 
+    const handleTouchCancel = () => {
+        swipeRef.current = null;
+        if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(rafIdRef.current);
+            rafIdRef.current = null;
+        }
+        if (trackRef.current) {
+            trackRef.current.style.transition =
+                (viewportRef.current?.clientWidth ?? 0) > 0
+                    ? `transform ${TRANSITION_DURATION_MS}ms ${TRANSITION_EASING}`
+                    : 'none';
+            trackRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+        }
+    };
+
     if (loading) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
@@ -904,6 +974,8 @@ export const PreparedMockSolutionPage: React.FC = () => {
      * (Green = correct, Red = wrong, Gray = unattempted).
      */
     const getRealAttemptStatus = (q: Question): 'correct' | 'incorrect' | 'unanswered' => {
+        const cached = realStatusByQId.get(q.id);
+        if (cached) return cached;
         const ans = userAnswers[q.id];
         const hasAns = Boolean(ans && String(ans).trim() !== '');
         if (!hasAns) return 'unanswered';
@@ -942,18 +1014,23 @@ export const PreparedMockSolutionPage: React.FC = () => {
         const peerStat = peerStatsByQId[q.id];
         const userTime = userTimes[q.id];
         const overtime = isQuestionOvertime(userTime, peerStat?.avg_time_seconds);
+        const isRealAnswered = Boolean(realAns && String(realAns).trim() !== '');
         const hasValidTime =
             userTime !== null &&
             userTime !== undefined &&
             Number.isFinite(Number(userTime)) &&
             Number(userTime) > 0 &&
-            Boolean(realAns && String(realAns).trim() !== '');
+            isRealAnswered;
 
-        const paceStatus: 'fast' | 'slow' | 'neutral' = hasValidTime
-            ? overtime
-                ? 'slow'
-                : 'fast'
-            : 'neutral';
+        const paceStatus = resolvePaceSmileyStatus({
+            userSeconds: userTime,
+            avgSeconds: peerStat?.avg_time_seconds,
+            isAnswered: isRealAnswered,
+        });
+        const paceLabel =
+            hasValidTime && peerStat?.avg_time_seconds == null
+                ? 'Peer pace baseline collecting'
+                : undefined;
 
         const positiveCls =
             realStatus === 'correct'
@@ -991,9 +1068,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
                         <div
                             data-testid={isActiveSlide ? 'solution-pace-indicator' : undefined}
                             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0"
-                            title={overtime ? 'Overtime vs peer average' : undefined}
+                            title={overtime ? 'Overtime vs peer average' : paceLabel}
                         >
-                            <PaceSmileyBadge status={paceStatus} size={20} />
+                            <PaceSmileyBadge status={paceStatus} size={20} label={paceLabel} />
                             <span>{hasValidTime ? formatCompactSeconds(userTime) : '--'}</span>
                         </div>
 
@@ -1059,7 +1136,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
 
                 {/* Question Stem */}
                 <div className="px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800">
-                    {(languageMode === 'bilingual' || languageMode === 'english') && (
+                    {(languageMode !== 'hindi' || !q.question_hi) && (
                         <div className="text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed selectable-text">
                             <MarkdownRenderer content={q.question} />
                         </div>
@@ -1068,7 +1145,11 @@ export const PreparedMockSolutionPage: React.FC = () => {
                     {(languageMode === 'bilingual' || languageMode === 'hindi') && q.question_hi && (
                         <div
                             lang="hi"
-                            className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed pt-1 border-t border-dashed border-slate-100 dark:border-slate-800"
+                            className={`text-sm leading-relaxed ${
+                                languageMode === 'hindi'
+                                    ? 'text-[15px] text-slate-900 dark:text-slate-100'
+                                    : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
+                            }`}
                         >
                             <MarkdownRenderer content={q.question_hi} />
                         </div>
@@ -1101,6 +1182,11 @@ export const PreparedMockSolutionPage: React.FC = () => {
                     {q.options.map((opt, idx) => {
                         const optionNum = idx + 1;
                         const hindiOpt = q.options_hi?.[idx];
+                        const showEnglishOption = languageMode !== 'hindi' || !hindiOpt;
+                        const showHindiOption =
+                            languageMode !== 'english' &&
+                            Boolean(hindiOpt) &&
+                            hindiOpt!.trim().toLowerCase() !== String(opt).trim().toLowerCase();
 
                         if (!isRevealed) {
                             return (
@@ -1114,17 +1200,29 @@ export const PreparedMockSolutionPage: React.FC = () => {
                                     onClick={() => handleSelectTempOption(q.id, opt)}
                                     className="w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-left flex items-start gap-3 shadow-2xs hover:border-indigo-400 active:scale-[0.99] transition-all touch-manipulation cursor-pointer"
                                 >
-                                    <span className="text-sm font-medium text-slate-400 dark:text-slate-500 tabular-nums shrink-0 mt-0.5">
+                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0 mt-0.5">
                                         {optionNum}.
                                     </span>
                                     <div className="min-w-0 flex-1 space-y-1 text-sm text-slate-900 dark:text-slate-100 leading-snug">
-                                        <div>{opt}</div>
-                                        {languageMode === 'bilingual' && hindiOpt && (
+                                        {showEnglishOption && (
+                                            <MarkdownRenderer
+                                                content={formatOptionText(opt)}
+                                                className="!text-current [&_p]:mb-0"
+                                            />
+                                        )}
+                                        {showHindiOption && hindiOpt && (
                                             <div
                                                 lang="hi"
-                                                className="text-xs text-slate-600 dark:text-slate-400"
+                                                className={
+                                                    showEnglishOption
+                                                        ? 'text-xs text-slate-600 dark:text-slate-400'
+                                                        : 'text-sm text-slate-900 dark:text-slate-100'
+                                                }
                                             >
-                                                {hindiOpt}
+                                                <MarkdownRenderer
+                                                    content={formatOptionText(hindiOpt)}
+                                                    className="!text-current [&_p]:mb-0"
+                                                />
                                             </div>
                                         )}
                                     </div>
@@ -1154,17 +1252,29 @@ export const PreparedMockSolutionPage: React.FC = () => {
                                 className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border flex items-center justify-between gap-3 ${rowCls}`}
                             >
                                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                                    <span className="text-sm font-medium text-slate-400 dark:text-slate-500 tabular-nums shrink-0 mt-0.5">
+                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0 mt-0.5">
                                         {optionNum}.
                                     </span>
                                     <div className="min-w-0 flex-1 space-y-1 text-sm leading-snug">
-                                        <div>{opt}</div>
-                                        {languageMode === 'bilingual' && hindiOpt && (
+                                        {showEnglishOption && (
+                                            <MarkdownRenderer
+                                                content={formatOptionText(opt)}
+                                                className="!text-current [&_p]:mb-0"
+                                            />
+                                        )}
+                                        {showHindiOption && hindiOpt && (
                                             <div
                                                 lang="hi"
-                                                className="text-xs text-slate-600 dark:text-slate-400"
+                                                className={
+                                                    showEnglishOption
+                                                        ? 'text-xs text-slate-600 dark:text-slate-400'
+                                                        : 'text-sm'
+                                                }
                                             >
-                                                {hindiOpt}
+                                                <MarkdownRenderer
+                                                    content={formatOptionText(hindiOpt)}
+                                                    className="!text-current [&_p]:mb-0"
+                                                />
                                             </div>
                                         )}
                                     </div>
@@ -1228,8 +1338,8 @@ export const PreparedMockSolutionPage: React.FC = () => {
                             </div>
                         </div>
 
-                        {/* Expandable SOLUTION + Feedback + Ask MindFlow AI */}
-                        {isSolutionExpanded && (
+                        {/* Expandable SOLUTION + Feedback + Ask MindFlow AI (heavy KaTeX deferred on off-screen neighbors) */}
+                        {isSolutionExpanded && isActiveSlide && (
                             <div
                                 data-testid={
                                     isActiveSlide ? 'solution-explanation-section' : undefined
@@ -1431,7 +1541,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
                                 aria-current={isCurrent ? 'step' : undefined}
                                 aria-label={`Question ${gNum}`}
                                 onClick={() => handleSelectQuestion(q.id)}
-                                className="relative min-w-[38px] min-h-[46px] pb-1.5 flex items-center justify-center shrink-0 touch-manipulation cursor-pointer"
+                                className="relative min-w-[44px] min-h-[46px] pb-1.5 flex items-center justify-center shrink-0 touch-manipulation cursor-pointer"
                             >
                                 <span
                                     className={`w-[30px] h-[30px] rounded-full text-xs font-bold inline-flex items-center justify-center tabular-nums transition-transform active:scale-90 ${getAttemptCircleClasses(
@@ -1472,7 +1582,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
                             triggerHaptic('light');
                             setIsFiltersOpen(true);
                         }}
-                        className="relative min-h-[34px] px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs active:scale-95 touch-manipulation cursor-pointer"
+                        className="relative min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs active:scale-95 touch-manipulation cursor-pointer"
                     >
                         <Filter className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                         <span>Filters</span>
@@ -1495,6 +1605,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
+                onTouchCancel={handleTouchCancel}
                 className="flex-1 w-full bg-white dark:bg-slate-950 relative overflow-hidden"
             >
                 {activeQuestion ? (
@@ -1611,6 +1722,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
                 onClose={() => setIsFiltersOpen(false)}
                 activeFilter={filterCriteria}
                 counts={filterCounts}
+                hasPeerTimingBaseline={hasPeerTimingBaseline}
                 onApply={(next) => {
                     setFilterCriteria(next);
                     telemetry.emit('solution_filters_applied', {
@@ -1639,19 +1751,22 @@ export const PreparedMockSolutionPage: React.FC = () => {
                 isOpen={Boolean(zoomedImageUrl)}
                 onClose={() => setZoomedImageUrl(null)}
                 variant="center"
-                ariaLabel="Zoomed question diagram"
+                ariaLabelledBy="solution-diagram-preview-title"
                 className="max-w-3xl"
                 panelClassName="bg-white dark:bg-slate-900 rounded-3xl p-4 shadow-2xl space-y-3"
             >
                 <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <h2
+                        id="solution-diagram-preview-title"
+                        className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                    >
                         Diagram Preview
-                    </span>
+                    </h2>
                     <button
                         type="button"
                         onClick={() => setZoomedImageUrl(null)}
                         aria-label="Close diagram preview"
-                        className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 touch-manipulation cursor-pointer"
                     >
                         <X className="w-4 h-4" aria-hidden="true" />
                     </button>
