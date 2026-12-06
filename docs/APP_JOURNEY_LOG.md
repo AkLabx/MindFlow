@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.385.8.2.13] - 06 December 2026, 07:12 AM IST
+
+**Executive Summary:** Decomposed MindFlow's three largest interactive UI page monoliths (`AuthPage.tsx`, `AdminTestBuilderPage.tsx`, and `ActiveChatRoom.tsx`) into 16 clean feature submodules (`CB#1`, `CB#5`) and trimmed the Workbox PWA precache payload by **33.7%** (`7705.25 KiB` $\rightarrow$ `5108.41 KiB`, `228` $\rightarrow$ `205` entries) with zero broken static offline dependency edges (`DEC-0058`, `OLD-043`).
+
+### ⚡ Performance & Refactoring
+- **`AuthPage.tsx` Structural Decomposition (`3,235` $\rightarrow$ `1,881` lines):** Extracted `authTypesAndHelpers.tsx`, `SignInEmailStep.tsx`, `SignInChooserStep.tsx`, `SignInPasswordStep.tsx`, `SignInOtpAndRecoveryStep.tsx`, `SignUpStep.tsx`, and `VerifyEmailWaitStep.tsx` under `src/features/auth/components/auth/` while keeping all state, focus/mutex refs, effects, OAuth recovery, OTP, and DPDP consent handlers untouched in `AuthPage.tsx`.
+- **`AdminTestBuilderPage.tsx` Decomposition (`2,494` $\rightarrow$ `924` lines):** Extracted `testBuilderTypesAndHelpers.ts`, `BasicDetailsStep.tsx`, `TimingScheduleStep.tsx`, `QuestionSelectionStep.tsx`, and `ReviewPublishStep.tsx` under `src/features/admin/test-series/components/builder/`, preserving `?step=` URL sync, Step 1 Attempt Mode (`DEC-0055`), `<QuestionBuilder />` `<form>` isolation (`DEC-0014`), and 1-tap orphan pruning (`DEC-0026`).
+- **`ActiveChatRoom.tsx` Decomposition (`2,202` $\rightarrow$ `1,981` lines):** Extracted `chatRoomHelpers.ts`, `ChatRoomStatusBanners.tsx`, `ChatMessageFeed.tsx`, and `ChatRoomOverlaysHost.tsx` under `src/features/community/components/chat/`, preserving `<NativeDialog>` LIFO HW Back (`DEC-0046`), Option A Hold-to-Record (`DEC-0047`), and private signed media + Realtime relay (`DEC-0048`, `DEC-0049`).
+- **Vite Chunk Isolation & PWA Precache Diet (`vite.config.ts`):** Routed `@babel/runtime` + `tslib` into `vendor-react`, split `vendor-syntax` (`617.02 kB`) and `vendor-capture` (`201.42 kB`), decoupled `vendor-markdown` (`429.14 kB`) completely from `vendor-export` (`1,162.71 kB`), added targeted `workbox.globIgnores` (`0` broken static edges verified via closure audit) + `mf-runtime-assets-v1` `CacheFirst` `runtimeCaching`.
+
+**Impacted Scope:** `src/features/auth/components/{AuthPage.tsx,auth/*}`, `src/features/admin/test-series/{pages/AdminTestBuilderPage.tsx,components/builder/*}`, `src/features/community/{pages/ActiveChatRoom.tsx,components/chat/{chatRoomHelpers.ts,ChatRoomStatusBanners.tsx,ChatMessageFeed.tsx,ChatRoomOverlaysHost.tsx}}`, `vite.config.ts`, `package.json`, `package-lock.json`, and release governance docs.
+
+---
+
 ## [v1.0.385.8.2.12] - 05 December 2026, 04:24 PM IST
 
 **Executive Summary:** Activated end-to-end **Exam Category Cover Images** (`public.mock_categories.image_url`) across Admin CMS and Student Mock Tests Hub (`Option A`) as a dedicated Bridge release (Step `5O-C`) so GitHub Pages PWA users automatically receive an `"Update Now"` Service Worker refresh prompt upon merge while keeping `Step 5P` (`v1.0.385.8.2.13`) intact (`DEC-0057`, `OLD-042`).

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useId } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -10,39 +10,20 @@ import {
 } from '../services/nativeGoogleAuthService';
 
 import { supabase } from '../../../lib/supabase';
-import { BrandLogo, BrandSpinner } from '@/components/brand';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { BrandLogo } from '@/components/brand';
+import { AnimatePresence, useReducedMotion } from 'framer-motion';
 import { triggerHaptic } from '@/lib/haptics';
 import { useNotificationStore } from '@/stores/useNotificationStore';
-import {
-  ArrowLeft,
-  AlertCircle,
-  AtSign,
-  Eye,
-  EyeOff,
-  CheckCircle2,
-  Info,
-  Loader2,
-  Mail,
-  RefreshCw,
-  Clock,
-  KeyRound,
-  Lock,
-  User,
-  ChevronRight,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { AuthHeroShowcase } from './AuthHeroShowcase';
 import { AuthLegalModal } from './AuthLegalModal';
-import { PasswordStrengthMeter } from './PasswordStrengthMeter';
-import { EmailOtpInput, OTP_LENGTH, sanitizeOtpCode } from './EmailOtpInput';
+import { OTP_LENGTH, sanitizeOtpCode } from './EmailOtpInput';
 import { CURRENT_AGE_ATTESTATION, CURRENT_TERMS_VERSION } from '@/constants/legal';
 import { DB_RPCS } from '@/config/dbTables';
 import { telemetry } from '@/lib/telemetry/telemetryService';
 import { buildAuthRedirectUrl } from '../utils/authRedirect';
 import { formatAuthError, validatePasswordPolicy } from '../utils/authErrorMapper';
 import {
-  USERNAME_MAX_LENGTH,
-  USERNAME_MIN_LENGTH,
   type UsernameAvailabilityStatus,
   checkUsernameAvailability,
   isLikelyEmailIdentifier,
@@ -51,166 +32,26 @@ import {
   normalizeUsernameInput,
   validateUsernameFormat,
 } from '../utils/usernameUtils';
+import {
+  type AuthView,
+  type ResolvedLoginIdentity,
+  EMAIL_REGEX,
+  LOCKOUT_SECONDS,
+  getStoredRateLimit,
+  recordFailedAttempt,
+  clearRateLimit,
+} from './auth/authTypesAndHelpers';
+import { SignInEmailStep } from './auth/SignInEmailStep';
+import { SignInChooserStep } from './auth/SignInChooserStep';
+import { SignInPasswordStep } from './auth/SignInPasswordStep';
+import { SignInOtpStep, SignInRecoveryStep } from './auth/SignInOtpAndRecoveryStep';
+import { SignUpStep } from './auth/SignUpStep';
+import { VerifyEmailWaitStep } from './auth/VerifyEmailWaitStep';
 
 export interface AuthPageProps {
   onBack?: () => void;
   initialMode?: 'signin' | 'signup';
 }
-
-type AuthView =
-  | 'signin-email'
-  | 'signin-choose'
-  | 'signin-password'
-  | 'signin-otp'
-  | 'signin-recovery'
-  | 'signup'
-  | 'verify-email';
-
-interface RateLimitState {
-  attempts: number;
-  lockedUntil: number | null;
-}
-
-const RATE_LIMIT_KEY = 'mindflow_auth_rate_limit';
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_SECONDS = 30;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const getStoredRateLimit = (): RateLimitState => {
-  try {
-    const raw = localStorage.getItem(RATE_LIMIT_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed.lockedUntil && Date.now() < parsed.lockedUntil) {
-        return parsed;
-      }
-    }
-  } catch {
-    // fallback
-  }
-  return { attempts: 0, lockedUntil: null };
-};
-
-const recordFailedAttempt = (): RateLimitState => {
-  const current = getStoredRateLimit();
-  const attempts = current.attempts + 1;
-  const lockedUntil = attempts >= MAX_ATTEMPTS ? Date.now() + LOCKOUT_SECONDS * 1000 : null;
-  const updated = { attempts: lockedUntil ? 0 : attempts, lockedUntil };
-  try {
-    localStorage.setItem(RATE_LIMIT_KEY, JSON.stringify(updated));
-  } catch {
-    // ignore storage quota
-  }
-  return updated;
-};
-
-const clearRateLimit = () => {
-  try {
-    localStorage.removeItem(RATE_LIMIT_KEY);
-  } catch {
-    // ignore
-  }
-};
-
-interface ResolvedLoginIdentity {
-  mode: 'email' | 'username';
-  resolvedEmail: string;
-  username: string | null;
-  maskedEmail: string | null;
-  hasPassword: boolean;
-  hasGoogle: boolean;
-  hasRealEmail: boolean;
-}
-
-interface ReadOnlyEmailFieldProps {
-  email: string;
-  mode?: 'email' | 'username';
-  maskedHint?: string | null;
-  onChangeEmail: () => void;
-  changeLabel?: string;
-}
-
-/**
- * Displays the user's entered email or resolved @username as a clean, properly labeled
- * read-only input box with leading icon, optional masked inbox hint, and accessible Change action.
- */
-const ReadOnlyEmailField: React.FC<ReadOnlyEmailFieldProps> = ({
-  email,
-  mode = 'email',
-  maskedHint,
-  onChangeEmail,
-  changeLabel = 'Change',
-}) => {
-  const fieldId = useId();
-  const isUsernameMode = mode === 'username';
-  const displayValue = isUsernameMode
-    ? `@${email.replace(/^@+/, '')}`
-    : email;
-
-  return (
-    <div>
-      <label
-        htmlFor={fieldId}
-        className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
-      >
-        {isUsernameMode ? 'Username' : 'Email Address'}
-      </label>
-      <div
-        data-testid="auth-locked-email-field"
-        className="flex items-center min-h-[48px] bg-slate-50 dark:bg-slate-800/75 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition-colors"
-      >
-        {isUsernameMode ? (
-          <AtSign
-            className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0 ml-3.5"
-            aria-hidden="true"
-          />
-        ) : (
-          <Mail
-            className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 ml-3.5"
-            aria-hidden="true"
-          />
-        )}
-        <input
-          id={fieldId}
-          type={isUsernameMode ? 'text' : 'email'}
-          value={displayValue}
-          readOnly
-          aria-readonly="true"
-          tabIndex={-1}
-          className="select-text w-full min-w-0 bg-transparent px-3 py-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 truncate focus:outline-none cursor-default"
-        />
-        <button
-          type="button"
-          data-testid="auth-change-email-btn"
-          onClick={onChangeEmail}
-          className="min-h-[44px] px-3.5 mr-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/50 rounded-lg active:scale-95 transition-all shrink-0"
-        >
-          {changeLabel}
-        </button>
-      </div>
-      {isUsernameMode && maskedHint && (
-        <p
-          data-testid="auth-masked-email-hint"
-          className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 px-0.5"
-        >
-          <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-          <span>
-            Linked email: <strong className="font-semibold text-slate-700 dark:text-slate-200">{maskedHint}</strong>
-          </span>
-        </p>
-      )}
-    </div>
-  );
-};
-
-const GoogleIcon: React.FC = () => (
-  <svg className="w-5 h-5 shrink-0" viewBox="0 0 48 48" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <path d="M43.611,20.083H42V20H24v8h11.303c-1.649,4.657-6.08,8-11.303,8c-6.627,0-12-5.373-12-12s5.373-12,12-12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C12.955,4,4,12.955,4,24s8.955,20,20,20s20-8.955,20-20C44,22.659,43.862,21.35,43.611,20.083z" fill="#FFC107" />
-    <path d="M6.306,14.691l6.571,4.819C14.655,15.108,18.961,12,24,12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C16.318,4,9.656,8.337,6.306,14.691z" fill="#FF3D00" />
-    <path d="M24,44c5.166,0,9.86-1.977,13.409-5.192l-6.19-5.238C29.211,35.091,26.715,36,24,36c-5.222,0-9.657-3.356-11.303-7.962l-6.571,4.819C9.656,39.663,16.318,44,24,44z" fill="#4CAF50" />
-    <path d="M43.611,20.083H42V20H24v8h11.303c-0.792,2.237-2.231,4.166-4.087,5.574l6.19,5.238C41.38,34.464,44,29.561,44,24C44,22.659,43.862,21.35,43.611,20.083z" fill="#1976D2" />
-  </svg>
-);
 
 export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) => {
   const location = useLocation();
@@ -1713,1476 +1554,281 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'signin' }) =>
               <div className="w-full relative overflow-hidden p-1 -m-1">
                 <AnimatePresence mode="wait" custom={direction} initial={false}>
                   {view === 'signin-email' && (
-                    /* ================= SCREEN 1: SIGN IN HOME ================= */
-                    <motion.div
+                    <SignInEmailStep
                       key="view-signin-email"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-view-signin-email"
-                      className="w-full flex flex-col gap-4"
-                    >
-                      {/* Google OAuth */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic('light');
-                          handleGoogleSignIn();
-                        }}
-                        disabled={isEmailLoading || isGoogleLoading}
-                        className={`w-full min-h-[48px] flex justify-center items-center gap-3 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-sm active:scale-[0.98] select-none ${
-                          isEmailLoading ? 'opacity-50 cursor-not-allowed' : isGoogleLoading ? 'cursor-wait' : ''
-                        }`}
-                      >
-                        {isGoogleLoading ? (
-                          <>
-                            <BrandSpinner variant="inline" size="sm" className="text-indigo-600 dark:text-indigo-400" />
-                            <span>Connecting Google...</span>
-                          </>
-                        ) : (
-                          <>
-                            <GoogleIcon />
-                            <span>Continue with Google</span>
-                          </>
-                        )}
-                      </button>
-
-                      <div className="relative">
-                        <div aria-hidden="true" className="absolute inset-0 flex items-center">
-                          <div className="w-full border-t border-slate-200 dark:border-slate-800" />
-                        </div>
-                        <div className="relative flex justify-center text-xs">
-                          <span className="px-3 bg-white dark:bg-slate-900 text-slate-400 font-medium">
-                            or continue with email or username
-                          </span>
-                        </div>
-                      </div>
-
-                      <form onSubmit={(e) => void handleContinueEmail(e)} noValidate className="space-y-4">
-                        <div>
-                          <label
-                            htmlFor="email-input"
-                            className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1.5"
-                          >
-                            Email or Username
-                          </label>
-                          <div className="relative flex items-center">
-                            {identifier.trim().startsWith('@') ? (
-                              <AtSign
-                                className="w-4 h-4 text-indigo-500 dark:text-indigo-400 absolute left-3.5 pointer-events-none"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Mail
-                                className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <input
-                              ref={emailInputRef}
-                              id="email-input"
-                              name="username"
-                              type="text"
-                              inputMode="email"
-                              enterKeyHint="next"
-                              autoComplete="username"
-                              autoCorrect="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              required
-                              value={identifier}
-                              onChange={(e) => {
-                                const nextVal = e.target.value;
-                                setIdentifier(nextVal);
-                                // Clear volatile resolved identity immediately on any identifier edit
-                                setLoginIdentity(null);
-                                if (isLikelyEmailIdentifier(nextVal)) {
-                                  setEmail(nextVal);
-                                }
-                                if (error) setError(null);
-                              }}
-                              aria-invalid={error ? 'true' : 'false'}
-                              placeholder="Enter your email or @username"
-                              className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
-                          </div>
-                        </div>
-
-                        <AnimatePresence>
-                          {error && (
-                            <motion.div
-                              role="alert"
-                              aria-live="assertive"
-                              initial={{ opacity: 0, y: -4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: -4 }}
-                              className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                            >
-                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                              <span>{error}</span>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-
-                        <button
-                          type="submit"
-                          disabled={isResolvingIdentifier || isGoogleLoading}
-                          className="w-full min-h-[48px] flex justify-center items-center gap-2 bg-indigo-600 text-white font-semibold px-4 rounded-xl hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none disabled:opacity-60"
-                        >
-                          {isResolvingIdentifier ? (
-                            <>
-                              <BrandSpinner variant="inline" size="sm" />
-                              <span>Finding Account...</span>
-                            </>
-                          ) : (
-                            <span>Continue</span>
-                          )}
-                        </button>
-                      </form>
-
-                      {/* Clear, Unmistakable Create Account Switch */}
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          data-testid="switch-to-signup-btn"
-                          onClick={handleOpenSignUp}
-                          className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100/80 dark:hover:bg-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
-                        >
-                          <span>New to MindFlow?</span>
-                          <span className="font-semibold text-indigo-600 dark:text-indigo-400">Create Account</span>
-                        </button>
-                      </div>
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      identifier={identifier}
+                      error={error}
+                      isEmailLoading={isEmailLoading}
+                      isGoogleLoading={isGoogleLoading}
+                      isResolvingIdentifier={isResolvingIdentifier}
+                      emailInputRef={emailInputRef}
+                      onIdentifierChange={(nextVal) => {
+                        setIdentifier(nextVal);
+                        // Clear volatile resolved identity immediately on any identifier edit
+                        setLoginIdentity(null);
+                        if (isLikelyEmailIdentifier(nextVal)) {
+                          setEmail(nextVal);
+                        }
+                        if (error) setError(null);
+                      }}
+                      onContinueEmail={(e) => void handleContinueEmail(e)}
+                      onGoogleSignIn={handleGoogleSignIn}
+                      onOpenSignUp={handleOpenSignUp}
+                    />
                   )}
 
                   {view === 'signin-choose' && (
-                    /* ================= SCREEN 2: STACKED SIGN-IN METHOD CHOOSER ================= */
-                    <motion.div
+                    <SignInChooserStep
                       key="view-signin-choose"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-view-signin-choose"
-                      className="w-full flex flex-col gap-4"
-                    >
-                      <ReadOnlyEmailField
-                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
-                        mode={isUsernameSignIn ? 'username' : 'email'}
-                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
-                        onChangeEmail={handleEditEmail}
-                      />
-
-                      {/* Guided banner for Username+Password-only accounts with no linked real email */}
-                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasRealEmail && (
-                        <div
-                          data-testid="username-only-signin-notice"
-                          className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 text-xs leading-relaxed"
-                        >
-                          <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>
-                            This account signs in with <strong>@username + Password</strong> (no email linked yet). Link &amp; verify an email in <strong>Profile</strong> anytime to unlock Email OTP &amp; password recovery.
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Guided banner for Google-created accounts with no linked password yet */}
-                      {isUsernameSignIn && loginIdentity && loginIdentity.hasRealEmail && !loginIdentity.hasPassword && (
-                        <div
-                          data-testid="google-no-password-notice"
-                          className="flex items-start gap-2.5 p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 text-indigo-800 dark:text-indigo-200 text-xs leading-relaxed"
-                        >
-                          <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>
-                            This account uses <strong>Google Sign-In</strong> and doesn&apos;t have a password yet. Sign in instantly with <strong>Email OTP</strong> or <strong>Google</strong> — you can set a password anytime in <strong>Edit Profile</strong>.
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Error Alert (e.g., Unregistered Email DPDP Redirect or Lockout) */}
-                      <AnimatePresence>
-                        {error && (
-                          <motion.div
-                            role="alert"
-                            aria-live="assertive"
-                            initial={{ opacity: 0, y: -4 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: -4 }}
-                            className="flex flex-col gap-2.5 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                          >
-                            <div className="flex items-start gap-2">
-                              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                              <span>{error}</span>
-                            </div>
-                            {signInOtpUnregistered && (
-                              <button
-                                type="button"
-                                data-testid="choose-create-account-instead-btn"
-                                onClick={handleOpenSignUp}
-                                className="self-start min-h-[44px] px-3.5 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all"
-                              >
-                                Create Account Instead
-                              </button>
-                            )}
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-
-                      {lockoutRemaining > 0 && (
-                        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
-                          <Clock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                          <span>Too many attempts. Lockout active: <strong>{lockoutRemaining}s</strong></span>
-                        </div>
-                      )}
-
-                      {/* Vertically Stacked Method Buttons (Zero Tabs) */}
-                      {isUsernameSignIn && loginIdentity && !loginIdentity.hasRealEmail ? (
-                        <div className="flex flex-col gap-3 pt-1">
-                          <button
-                            type="button"
-                            data-testid="choose-login-password"
-                            onClick={() => {
-                              triggerHaptic('light');
-                              transitionToView('signin-password', 1);
-                            }}
-                            disabled={lockoutRemaining > 0}
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                          >
-                            <span className="flex items-center gap-3">
-                              <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                              <span>Login with Password</span>
-                            </span>
-                            <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
-                          </button>
-                        </div>
-                      ) : isUsernameSignIn && loginIdentity && !loginIdentity.hasPassword ? (
-                        <div className="flex flex-col gap-3 pt-1">
-                          <button
-                            type="button"
-                            data-testid="choose-login-otp"
-                            onClick={() => {
-                              triggerHaptic('light');
-                              void handleSendSignInOtp(true);
-                            }}
-                            disabled={isSendingSignInOtp || isSendingRecovery || lockoutRemaining > 0}
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                          >
-                            {isSendingSignInOtp ? (
-                              <span className="flex items-center gap-3 mx-auto">
-                                <BrandSpinner variant="inline" size="sm" />
-                                <span>Sending 6-Digit Code...</span>
-                              </span>
-                            ) : (
-                              <>
-                                <span className="flex items-center gap-3">
-                                  <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                  <span>Login with Email OTP</span>
-                                </span>
-                                <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            data-testid="choose-login-google"
-                            onClick={() => {
-                              triggerHaptic('light');
-                              void handleGoogleSignIn();
-                            }}
-                            disabled={isSendingSignInOtp || isGoogleLoading}
-                            className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                          >
-                            <span className="flex items-center gap-3">
-                              <GoogleIcon />
-                              <span>{isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}</span>
-                            </span>
-                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                          </button>
-
-                          <div className="flex justify-center pt-1">
-                            <button
-                              type="button"
-                              data-testid="choose-forgot-password"
-                              onClick={() => void handleForgotPassword()}
-                              disabled={isSendingRecovery || isSendingSignInOtp}
-                              className="min-h-[44px] px-3 inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all disabled:opacity-50"
-                            >
-                              {isSendingRecovery
-                                ? 'Sending Reset Code...'
-                                : forgotPasswordCooldown > 0
-                                ? `Reset Code Sent (${forgotPasswordCooldown}s)`
-                                : 'Set a Password via Email Code'}
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex flex-col gap-3 pt-1">
-                            <button
-                              type="button"
-                              data-testid="choose-login-password"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                transitionToView('signin-password', 1);
-                              }}
-                              disabled={isSendingSignInOtp || isSendingRecovery}
-                              className="w-full min-h-[52px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-between shadow-md shadow-indigo-500/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                            >
-                              <span className="flex items-center gap-3">
-                                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                <span>Login with Password</span>
-                              </span>
-                              <ChevronRight className="w-4 h-4 shrink-0 opacity-85" aria-hidden="true" />
-                            </button>
-
-                            <button
-                              type="button"
-                              data-testid="choose-login-otp"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                void handleSendSignInOtp(true);
-                              }}
-                              disabled={isSendingSignInOtp || isSendingRecovery || lockoutRemaining > 0}
-                              className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                            >
-                              {isSendingSignInOtp ? (
-                                <span className="flex items-center gap-3 mx-auto">
-                                  <BrandSpinner variant="inline" size="sm" className="text-indigo-600 dark:text-indigo-400" />
-                                  <span>Sending 6-Digit Code...</span>
-                                </span>
-                              ) : (
-                                <>
-                                  <span className="flex items-center gap-3">
-                                    <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
-                                    <span>Login with Email OTP</span>
-                                  </span>
-                                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                                </>
-                              )}
-                            </button>
-
-                            {!isUsernameSignIn && (
-                              <button
-                                type="button"
-                                data-testid="choose-login-google"
-                                onClick={() => {
-                                  triggerHaptic('light');
-                                  void handleGoogleSignIn();
-                                }}
-                                disabled={isSendingSignInOtp || isSendingRecovery || isGoogleLoading}
-                                className="w-full min-h-[52px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-between shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 active:scale-[0.98] transition-all disabled:opacity-60"
-                              >
-                                <span className="flex items-center gap-3">
-                                  <GoogleIcon />
-                                  <span>{isGoogleLoading ? 'Connecting Google...' : 'Continue with Google'}</span>
-                                </span>
-                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Subtle Hyperlink: Forgot Password */}
-                          <div className="flex justify-center pt-1">
-                            <button
-                              type="button"
-                              data-testid="choose-forgot-password"
-                              onClick={() => void handleForgotPassword()}
-                              disabled={isSendingRecovery || isSendingSignInOtp}
-                              className="min-h-[44px] px-3 inline-flex items-center justify-center text-xs sm:text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all disabled:opacity-50"
-                            >
-                              {isSendingRecovery
-                                ? 'Sending Reset Code...'
-                                : forgotPasswordCooldown > 0
-                                ? `Reset Code Sent (${forgotPasswordCooldown}s)`
-                                : 'Forgot Password?'}
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      email={email}
+                      isUsernameSignIn={isUsernameSignIn}
+                      loginIdentity={loginIdentity}
+                      error={error}
+                      signInOtpUnregistered={signInOtpUnregistered}
+                      lockoutRemaining={lockoutRemaining}
+                      isSendingSignInOtp={isSendingSignInOtp}
+                      isSendingRecovery={isSendingRecovery}
+                      isGoogleLoading={isGoogleLoading}
+                      forgotPasswordCooldown={forgotPasswordCooldown}
+                      onEditEmail={handleEditEmail}
+                      onOpenSignUp={handleOpenSignUp}
+                      onTransitionToView={transitionToView}
+                      onSendSignInOtp={(navigateOnSuccess = true) => void handleSendSignInOtp(navigateOnSuccess)}
+                      onGoogleSignIn={() => void handleGoogleSignIn()}
+                      onForgotPassword={() => void handleForgotPassword()}
+                    />
                   )}
 
                   {view === 'signin-password' && (
-                    /* ================= SCREEN 3A: LOGIN WITH PASSWORD ================= */
-                    <motion.div
+                    <SignInPasswordStep
                       key="view-signin-password"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-view-signin-password"
-                      className="w-full flex flex-col gap-4"
-                    >
-                      <ReadOnlyEmailField
-                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
-                        mode={isUsernameSignIn ? 'username' : 'email'}
-                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
-                        onChangeEmail={handleEditEmail}
-                      />
-
-                      <form onSubmit={handleSignIn} noValidate className="space-y-4">
-                        {/* Hidden username for browser Password Manager autofill compliance (never exposes raw email in username mode) */}
-                        <input
-                          type={isUsernameSignIn ? 'text' : 'email'}
-                          name="username"
-                          value={isUsernameSignIn ? (loginIdentity?.username || '') : email}
-                          autoComplete="username"
-                          tabIndex={-1}
-                          className="sr-only"
-                          readOnly
-                        />
-
-                        <div>
-                          <div className="flex justify-between items-center mb-1">
-                            <label
-                              htmlFor="password-input"
-                              className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
-                            >
-                              Password
-                            </label>
-                            {(!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
-                              <button
-                                type="button"
-                                onClick={() => void handleForgotPassword()}
-                                disabled={isEmailLoading || isSendingRecovery}
-                                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 min-h-[44px] flex items-center px-1"
-                              >
-                                {forgotPasswordCooldown > 0
-                                  ? `Retry in ${forgotPasswordCooldown}s`
-                                  : 'Forgot Password?'}
-                              </button>
-                            )}
-                          </div>
-
-                          <div className="relative flex items-center">
-                            <Lock
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              ref={passwordInputRef}
-                              id="password-input"
-                              name="password"
-                              type={showPassword ? 'text' : 'password'}
-                              enterKeyHint="go"
-                              autoComplete="current-password"
-                              required
-                              value={password}
-                              onChange={(e) => {
-                                setPassword(e.target.value);
-                                if (error) setError(null);
-                              }}
-                              aria-invalid={error ? 'true' : undefined}
-                              placeholder="Enter your password"
-                              className="select-text block w-full pl-10 pr-12 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setShowPassword((prev) => !prev);
-                              }}
-                              aria-pressed={showPassword}
-                              aria-label={showPassword ? 'Hide password' : 'Show password'}
-                              className="absolute inset-y-0 right-0 min-w-[44px] w-12 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 active:scale-95 transition-all"
-                            >
-                              {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        <AnimatePresence>
-                          {error && (
-                            <motion.div
-                              role="alert"
-                              aria-live="assertive"
-                              initial={{ opacity: 0, y: -4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: -4 }}
-                              className="flex flex-col gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                            >
-                              <div className="flex items-start gap-2">
-                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                                <span>{error}</span>
-                              </div>
-                              {passwordFailedRecovery && (!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
-                                <div
-                                  data-testid="signin-password-fallback-actions"
-                                  className="flex flex-wrap items-center gap-2 pt-1"
-                                >
-                                  <button
-                                    type="button"
-                                    data-testid="signin-password-google-fallback"
-                                    onClick={() => {
-                                      triggerHaptic('light');
-                                      void handleGoogleSignIn();
-                                    }}
-                                    disabled={isEmailLoading || isGoogleLoading}
-                                    className="min-h-[44px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  >
-                                    <GoogleIcon />
-                                    <span>Continue with Google</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid="signin-password-otp-fallback"
-                                    onClick={() => {
-                                      triggerHaptic('light');
-                                      void handleSendSignInOtp(true);
-                                    }}
-                                    disabled={isSendingSignInOtp || isEmailLoading || lockoutRemaining > 0}
-                                    className="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
-                                  >
-                                    <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                                    <span>{isSendingSignInOtp ? 'Sending Code...' : 'Login with Email OTP'}</span>
-                                  </button>
-                                </div>
-                              )}
-                              {isEmailNotConfirmed && (
-                                <button
-                                  type="button"
-                                  onClick={handleResendConfirmation}
-                                  disabled={isResendingConfirmation}
-                                  className="self-start mt-1 min-h-[44px] px-3 py-2 rounded-lg bg-rose-600 text-white font-semibold text-xs hover:bg-rose-700 active:scale-95 transition-all flex items-center gap-1.5"
-                                >
-                                  {isResendingConfirmation ? (
-                                    <>
-                                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                      <span>Resending...</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Mail className="w-3.5 h-3.5" />
-                                      <span>Resend Confirmation Email</span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-
-                        {lockoutRemaining > 0 && (
-                          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
-                            <Clock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                            <span>Too many attempts. Lockout active: <strong>{lockoutRemaining}s</strong></span>
-                          </div>
-                        )}
-
-                        <button
-                          type="submit"
-                          disabled={isEmailLoading || isGoogleLoading || lockoutRemaining > 0}
-                          className="w-full min-h-[48px] flex justify-center items-center gap-2 bg-indigo-600 text-white font-semibold px-4 rounded-xl hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none disabled:opacity-50"
-                        >
-                          {isEmailLoading ? (
-                            <>
-                              <BrandSpinner variant="inline" size="sm" />
-                              <span>Signing In...</span>
-                            </>
-                          ) : (
-                            <span>Sign In</span>
-                          )}
-                        </button>
-                      </form>
-
-                      {(!isUsernameSignIn || loginIdentity?.hasRealEmail !== false) && (
-                        <div className="flex justify-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerHaptic('light');
-                              void handleSendSignInOtp(true);
-                            }}
-                            disabled={isSendingSignInOtp || isEmailLoading}
-                            className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
-                          >
-                            {isSendingSignInOtp ? 'Sending 6-Digit Code...' : 'Login with Email OTP instead'}
-                          </button>
-                        </div>
-                      )}
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      email={email}
+                      isUsernameSignIn={isUsernameSignIn}
+                      loginIdentity={loginIdentity}
+                      password={password}
+                      showPassword={showPassword}
+                      error={error}
+                      passwordFailedRecovery={passwordFailedRecovery}
+                      isEmailNotConfirmed={isEmailNotConfirmed}
+                      lockoutRemaining={lockoutRemaining}
+                      forgotPasswordCooldown={forgotPasswordCooldown}
+                      isEmailLoading={isEmailLoading}
+                      isGoogleLoading={isGoogleLoading}
+                      isSendingRecovery={isSendingRecovery}
+                      isSendingSignInOtp={isSendingSignInOtp}
+                      isResendingConfirmation={isResendingConfirmation}
+                      passwordInputRef={passwordInputRef}
+                      onEditEmail={handleEditEmail}
+                      onPasswordChange={(nextVal) => {
+                        setPassword(nextVal);
+                        if (error) setError(null);
+                      }}
+                      onToggleShowPassword={() => setShowPassword((prev) => !prev)}
+                      onSubmitSignIn={handleSignIn}
+                      onForgotPassword={() => void handleForgotPassword()}
+                      onGoogleSignIn={() => void handleGoogleSignIn()}
+                      onSendSignInOtp={(navigateOnSuccess = true) => void handleSendSignInOtp(navigateOnSuccess)}
+                      onResendConfirmation={handleResendConfirmation}
+                    />
                   )}
 
                   {view === 'signin-otp' && (
-                    /* ================= SCREEN 3B: LOGIN WITH EMAIL OTP ================= */
-                    <motion.div
+                    <SignInOtpStep
                       key="view-signin-otp"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-view-signin-otp"
-                      className="w-full flex flex-col gap-4"
-                    >
-                      <ReadOnlyEmailField
-                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
-                        mode={isUsernameSignIn ? 'username' : 'email'}
-                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
-                        onChangeEmail={handleEditEmail}
-                      />
-
-                      {successNotice && (
-                        <div
-                          role="status"
-                          aria-live="polite"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs"
-                        >
-                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" aria-hidden="true" />
-                          <span>{successNotice}</span>
-                        </div>
-                      )}
-
-                      {error && (
-                        <div
-                          role="alert"
-                          aria-live="assertive"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                        >
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{error}</span>
-                        </div>
-                      )}
-
-                      {lockoutRemaining > 0 && (
-                        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-2">
-                          <Clock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
-                          <span>Too many attempts. Lockout active: <strong>{lockoutRemaining}s</strong></span>
-                        </div>
-                      )}
-
-                      <EmailOtpInput
-                        autoFocus
-                        value={otpCode}
-                        onChange={(next) => {
-                          setOtpCode(next);
-                          if (error) setError(null);
-                        }}
-                        onSubmit={handleVerifySignInOtp}
-                        onResend={() => void handleSendSignInOtp(false)}
-                        resendCooldown={signInOtpCooldown}
-                        isVerifying={isVerifyingOtp}
-                        isResending={isSendingSignInOtp}
-                        disabled={lockoutRemaining > 0}
-                        label="6-Digit Sign-In Code"
-                        hint={
-                          isUsernameSignIn && loginIdentity?.maskedEmail
-                            ? `Enter the 6-digit code sent to ${loginIdentity.maskedEmail} for @${loginIdentity.username}.`
-                            : 'Enter or paste the 6-digit code from your email.'
-                        }
-                        submitLabel="Verify & Sign In"
-                        verifyingLabel="Signing In..."
-                        resendLabel="Resend Sign-In Code"
-                        error={error}
-                        testIdPrefix="signin-otp"
-                      />
-
-                      {(!isUsernameSignIn || loginIdentity?.hasPassword) && (
-                        <div className="flex justify-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              triggerHaptic('light');
-                              transitionToView('signin-password', -1);
-                            }}
-                            className="min-h-[44px] px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all"
-                          >
-                            Login with Password instead
-                          </button>
-                        </div>
-                      )}
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      email={email}
+                      isUsernameSignIn={isUsernameSignIn}
+                      loginIdentity={loginIdentity}
+                      successNotice={successNotice}
+                      error={error}
+                      lockoutRemaining={lockoutRemaining}
+                      otpCode={otpCode}
+                      signInOtpCooldown={signInOtpCooldown}
+                      isVerifyingOtp={isVerifyingOtp}
+                      isSendingSignInOtp={isSendingSignInOtp}
+                      onEditEmail={handleEditEmail}
+                      onOtpChange={(next) => {
+                        setOtpCode(next);
+                        if (error) setError(null);
+                      }}
+                      onVerifySignInOtp={handleVerifySignInOtp}
+                      onResendSignInOtp={() => void handleSendSignInOtp(false)}
+                      onTransitionToView={transitionToView}
+                    />
                   )}
 
                   {view === 'signin-recovery' && (
-                    /* ================= SCREEN 3C: DEDICATED RECOVERY OTP ================= */
-                    <motion.div
+                    <SignInRecoveryStep
                       key="view-signin-recovery"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="recovery-otp-card"
-                      className="w-full flex flex-col gap-4"
-                    >
-                      <ReadOnlyEmailField
-                        email={isUsernameSignIn ? (loginIdentity?.username || '') : email}
-                        mode={isUsernameSignIn ? 'username' : 'email'}
-                        maskedHint={isUsernameSignIn ? loginIdentity?.maskedEmail : null}
-                        onChangeEmail={handleEditEmail}
-                      />
-
-                      {successNotice && (
-                        <div
-                          role="status"
-                          aria-live="polite"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs"
-                        >
-                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" aria-hidden="true" />
-                          <span>{successNotice}</span>
-                        </div>
-                      )}
-
-                      {error && (
-                        <div
-                          role="alert"
-                          aria-live="assertive"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                        >
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{error}</span>
-                        </div>
-                      )}
-
-                      <EmailOtpInput
-                        autoFocus
-                        value={recoveryOtpCode}
-                        onChange={(next) => {
-                          setRecoveryOtpCode(next);
-                          if (error) setError(null);
-                        }}
-                        onSubmit={handleVerifyRecoveryOtp}
-                        onResend={() => void handleForgotPassword()}
-                        resendCooldown={forgotPasswordCooldown}
-                        isVerifying={isVerifyingRecoveryOtp}
-                        isResending={isSendingRecovery}
-                        label="6-Digit Recovery Code"
-                        hint={
-                          isUsernameSignIn && loginIdentity?.maskedEmail
-                            ? `Enter the 6-digit recovery code sent to ${loginIdentity.maskedEmail} for @${loginIdentity.username}.`
-                            : 'Enter the recovery code from your inbox, or click the reset link.'
-                        }
-                        submitLabel="Verify Recovery Code"
-                        verifyingLabel="Verifying Recovery Code..."
-                        resendLabel="Resend Reset Code"
-                        error={error}
-                        testIdPrefix="recovery-otp"
-                      />
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      email={email}
+                      isUsernameSignIn={isUsernameSignIn}
+                      loginIdentity={loginIdentity}
+                      successNotice={successNotice}
+                      error={error}
+                      recoveryOtpCode={recoveryOtpCode}
+                      forgotPasswordCooldown={forgotPasswordCooldown}
+                      isVerifyingRecoveryOtp={isVerifyingRecoveryOtp}
+                      isSendingRecovery={isSendingRecovery}
+                      onEditEmail={handleEditEmail}
+                      onRecoveryOtpChange={(next) => {
+                        setRecoveryOtpCode(next);
+                        if (error) setError(null);
+                      }}
+                      onVerifyRecoveryOtp={handleVerifyRecoveryOtp}
+                      onResendRecovery={() => void handleForgotPassword()}
+                    />
                   )}
 
                   {view === 'signup' && (
-                    /* ================= SCREEN 4: SINGLE VERTICAL CREATE ACCOUNT ================= */
-                    <motion.div
+                    <SignUpStep
                       key="view-signup"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-view-signup"
-                      className="w-full flex flex-col gap-3.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic('light');
-                          handleGoogleSignIn();
-                        }}
-                        disabled={isEmailLoading || isGoogleLoading}
-                        className={`w-full min-h-[48px] flex justify-center items-center gap-3 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-sm active:scale-[0.98] select-none ${
-                          isEmailLoading ? 'opacity-50 cursor-not-allowed' : isGoogleLoading ? 'cursor-wait' : ''
-                        }`}
-                      >
-                        {isGoogleLoading ? (
-                          <>
-                            <BrandSpinner variant="inline" size="sm" className="text-indigo-600 dark:text-indigo-400" />
-                            <span>Connecting Google...</span>
-                          </>
-                        ) : (
-                          <>
-                            <GoogleIcon />
-                            <span>Sign up with Google</span>
-                          </>
-                        )}
-                      </button>
-
-                      <div className="relative">
-                        <div aria-hidden="true" className="absolute inset-0 flex items-center">
-                          <div className="w-full border-t border-slate-200 dark:border-slate-800" />
-                        </div>
-                        <div className="relative flex justify-center text-xs">
-                          <span className="px-3 bg-white dark:bg-slate-900 text-slate-400 font-medium">
-                            or sign up with email
-                          </span>
-                        </div>
-                      </div>
-
-                      <form onSubmit={handleSignUp} noValidate className="space-y-3.5">
-                        {/* Full Name */}
-                        <div>
-                          <label
-                            htmlFor="fullname-input"
-                            className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
-                          >
-                            Full Name
-                          </label>
-                          <div className="relative flex items-center">
-                            <User
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              ref={fullNameInputRef}
-                              id="fullname-input"
-                              name="full-name"
-                              type="text"
-                              enterKeyHint="next"
-                              autoComplete="name"
-                              required
-                              value={fullName}
-                              onChange={(e) => {
-                                setFullName(e.target.value);
-                                if (error) setError(null);
-                              }}
-                              placeholder="Enter your full name"
-                              className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Unique Username */}
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label
-                              htmlFor="signup-username-input"
-                              className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
-                            >
-                              Username
-                            </label>
-                            <span
-                              id="signup-username-hint"
-                              className="text-[11px] text-slate-500 dark:text-slate-400"
-                            >
-                              {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} chars (a-z, 0-9, _, .)
-                            </span>
-                          </div>
-                          <div className="relative flex items-center">
-                            <AtSign
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              ref={signupUsernameInputRef}
-                              id="signup-username-input"
-                              name="username"
-                              type="text"
-                              enterKeyHint="next"
-                              autoComplete="username"
-                              autoCorrect="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              required
-                              minLength={USERNAME_MIN_LENGTH}
-                              maxLength={USERNAME_MAX_LENGTH}
-                              value={signupUsername}
-                              onChange={(e) => {
-                                const cleaned = e.target.value.toLowerCase().replace(/\s+/g, '');
-                                setSignupUsername(cleaned);
-                                if (error) setError(null);
-                              }}
-                              onBlur={() => setUsernameTouched(true)}
-                              aria-describedby={
-                                usernameStatusMessage
-                                  ? 'signup-username-hint signup-username-status'
-                                  : 'signup-username-hint'
-                              }
-                              aria-invalid={
-                                usernameStatus === 'invalid' ||
-                                usernameStatus === 'taken' ||
-                                usernameStatus === 'reserved'
-                                  ? 'true'
-                                  : 'false'
-                              }
-                              placeholder="e.g. aarav_sharma"
-                              className={`select-text block w-full pl-10 pr-10 min-h-[48px] bg-white dark:bg-slate-800 border rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:ring-2 transition-all shadow-sm ${
-                                usernameStatus === 'available'
-                                  ? 'border-emerald-500 focus:border-emerald-600 focus:ring-emerald-500/20'
-                                  : usernameStatus === 'taken' ||
-                                    usernameStatus === 'reserved' ||
-                                    usernameStatus === 'invalid'
-                                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/20'
-                                  : 'border-slate-200 dark:border-slate-700 focus:border-indigo-600 focus:ring-indigo-600/20'
-                              }`}
-                            />
-                            <span
-                              className="absolute right-3.5 flex items-center pointer-events-none"
-                              aria-hidden="true"
-                            >
-                              {usernameStatus === 'checking' && (
-                                <Loader2 className="w-4 h-4 text-indigo-500 animate-spin" />
-                              )}
-                              {usernameStatus === 'available' && (
-                                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                              )}
-                              {(usernameStatus === 'taken' ||
-                                usernameStatus === 'reserved' ||
-                                usernameStatus === 'invalid') && (
-                                <AlertCircle className="w-4 h-4 text-rose-500" />
-                              )}
-                            </span>
-                          </div>
-                          {usernameStatusMessage && (
-                            <div className="mt-1 flex items-center justify-between gap-2">
-                              <p
-                                id="signup-username-status"
-                                data-testid="signup-username-status"
-                                role={usernameStatus === 'error' ? 'alert' : 'status'}
-                                aria-live="polite"
-                                className={`text-xs font-medium ${
-                                  usernameStatus === 'available'
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : usernameStatus === 'checking'
-                                    ? 'text-slate-500 dark:text-slate-400'
-                                    : 'text-rose-600 dark:text-rose-400'
-                                }`}
-                              >
-                                {usernameStatusMessage}
-                              </p>
-                              {usernameStatus === 'error' && (
-                                <button
-                                  type="button"
-                                  data-testid="signup-username-retry"
-                                  onClick={async () => {
-                                    const clean = normalizeUsernameInput(signupUsername);
-                                    const seq = ++usernameCheckSeqRef.current;
-                                    setUsernameStatus('checking');
-                                    setUsernameStatusMessage('Checking availability...');
-                                    const res = await checkUsernameAvailability(clean, {
-                                      unavailableFallbackMessage: 'Could not check availability right now.',
-                                    });
-                                    if (seq !== usernameCheckSeqRef.current) return;
-                                    setUsernameStatus(res.status === 'current' ? 'available' : res.status);
-                                    setUsernameStatusMessage(res.message);
-                                  }}
-                                  className="min-h-[44px] px-2.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 shrink-0 cursor-pointer"
-                                >
-                                  Retry
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Email Address (Optional Bounce-Free Username+Password Mode) */}
-                        <div>
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label
-                              htmlFor="signup-email-input"
-                              className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
-                            >
-                              {signupWithoutEmail ? 'Email Address (Skipped)' : 'Email Address'}
-                            </label>
-                            <button
-                              type="button"
-                              data-testid="signup-skip-email-toggle"
-                              aria-pressed={signupWithoutEmail}
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setSignupWithoutEmail((prev) => !prev);
-                                setError(null);
-                                setExistingAccountNotice(false);
-                              }}
-                              className="min-h-[44px] px-2 -my-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline active:scale-95 transition-all cursor-pointer"
-                            >
-                              {signupWithoutEmail ? 'Add email instead' : 'Sign up without email'}
-                            </button>
-                          </div>
-
-                          {signupWithoutEmail ? (
-                            <div
-                              data-testid="signup-no-email-warning"
-                              className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 text-xs leading-relaxed"
-                            >
-                              <Info className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
-                              <span>
-                                <strong>Instant Username + Password account:</strong> Access Custom Quiz Studio, Free PYQ &amp; Demo Mocks, Bookmarks, Tools, and AI Tutor immediately.{' '}
-                                <strong>Note:</strong> Password recovery, Email OTP login, and Paid Checkout stay locked until you verify an email in <strong>Profile</strong>.
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="relative flex items-center">
-                              <Mail
-                                className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                                aria-hidden="true"
-                              />
-                              <input
-                                ref={signupEmailInputRef}
-                                id="signup-email-input"
-                                name="email"
-                                type="email"
-                                inputMode="email"
-                                enterKeyHint="next"
-                                autoComplete="email"
-                                autoCorrect="off"
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                required
-                                value={email}
-                                onChange={(e) => {
-                                  setEmail(e.target.value);
-                                  if (error) setError(null);
-                                }}
-                                placeholder="Enter your email address"
-                                className="select-text block w-full pl-10 pr-4 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Password & Strength Meter */}
-                        <div>
-                          <label
-                            htmlFor="signup-password"
-                            className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
-                          >
-                            Choose Password
-                          </label>
-                          <div className="relative flex items-center">
-                            <Lock
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              ref={signupPasswordInputRef}
-                              id="signup-password"
-                              name="new-password"
-                              type={showPassword ? 'text' : 'password'}
-                              enterKeyHint="next"
-                              autoComplete="new-password"
-                              required
-                              value={password}
-                              onChange={(e) => {
-                                setPassword(e.target.value);
-                                if (error) setError(null);
-                              }}
-                              placeholder="At least 8 characters"
-                              className="select-text block w-full pl-10 pr-12 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setShowPassword((prev) => !prev);
-                              }}
-                              aria-pressed={showPassword}
-                              aria-label={showPassword ? 'Hide password' : 'Show password'}
-                              className="absolute inset-y-0 right-0 min-w-[44px] w-12 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 active:scale-95 transition-all"
-                            >
-                              {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                            </button>
-                          </div>
-                          <PasswordStrengthMeter password={password} />
-                        </div>
-
-                        {/* Confirm Password */}
-                        <div>
-                          <label
-                            htmlFor="confirm-password"
-                            className="block text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 mb-1"
-                          >
-                            Confirm Password
-                          </label>
-                          <div className="relative flex items-center">
-                            <Lock
-                              className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3.5 pointer-events-none"
-                              aria-hidden="true"
-                            />
-                            <input
-                              id="confirm-password"
-                              name="confirm-password"
-                              type={showConfirmPassword ? 'text' : 'password'}
-                              enterKeyHint="done"
-                              autoComplete="new-password"
-                              required
-                              value={confirmPassword}
-                              onChange={(e) => {
-                                setConfirmPassword(e.target.value);
-                                if (error) setError(null);
-                              }}
-                              placeholder="Re-enter password"
-                              className="select-text block w-full pl-10 pr-12 min-h-[48px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 text-base sm:text-sm focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/20 transition-all shadow-sm"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setShowConfirmPassword((prev) => !prev);
-                              }}
-                              aria-pressed={showConfirmPassword}
-                              aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                              className="absolute inset-y-0 right-0 min-w-[44px] w-12 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 active:scale-95 transition-all"
-                            >
-                              {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* DPDP Act 2023 Statutory Minor / Learner Consent Clause */}
-                        <div className="pt-0.5 space-y-1">
-                          <label
-                            htmlFor="terms-consent"
-                            data-testid="terms-consent-target"
-                            className="flex items-start gap-2.5 min-h-[44px] py-1.5 cursor-pointer select-none"
-                          >
-                            <span className="inline-flex items-center justify-center min-w-[28px] min-h-[28px] shrink-0 mt-0.5">
-                              <input
-                                id="terms-consent"
-                                type="checkbox"
-                                checked={agreedToTerms}
-                                onChange={(e) => {
-                                  triggerHaptic('light');
-                                  setAgreedToTerms(e.target.checked);
-                                  if (error) setError(null);
-                                }}
-                                className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0 accent-indigo-600"
-                              />
-                            </span>
-                            <span className="text-xs text-slate-600 dark:text-slate-300 leading-normal">
-                              I confirm I am 18+, or have parental/guardian consent if under 18, and agree to the MindFlow Terms of Service and Privacy Policy.
-                            </span>
-                          </label>
-                          <div
-                            data-testid="signup-legal-links"
-                            className="flex flex-wrap items-center gap-2 pl-8"
-                          >
-                            <button
-                              type="button"
-                              data-testid="signup-terms-link"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setLegalModalType('terms');
-                              }}
-                              className="min-h-[44px] min-w-[44px] inline-flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-700 active:scale-95 transition-all cursor-pointer"
-                            >
-                              Terms of Service
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="signup-privacy-link"
-                              onClick={() => {
-                                triggerHaptic('light');
-                                setLegalModalType('privacy');
-                              }}
-                              className="min-h-[44px] min-w-[44px] inline-flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 underline underline-offset-2 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-700 active:scale-95 transition-all cursor-pointer"
-                            >
-                              Privacy Policy
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Error & Success Alerts */}
-                        <AnimatePresence>
-                          {error && (
-                            <motion.div
-                              role="alert"
-                              aria-live="assertive"
-                              initial={{ opacity: 0, y: -4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: -4 }}
-                              className="flex flex-col gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                            >
-                              <div className="flex items-start gap-2">
-                                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                                <span>{error}</span>
-                              </div>
-                              {existingAccountNotice && (
-                                <div
-                                  data-testid="existing-account-recovery-actions"
-                                  className="flex flex-col gap-2 pt-1.5"
-                                >
-                                  <p className="text-[11px] text-rose-700/90 dark:text-rose-300/90 leading-snug">
-                                    1 Email = 1 Unified MindFlow Account (keeps your courses, progress &amp; Student ID together):
-                                  </p>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <button
-                                      type="button"
-                                      data-testid="existing-account-google-btn"
-                                      onClick={() => {
-                                        triggerHaptic('light');
-                                        void handleGoogleSignIn();
-                                      }}
-                                      disabled={isEmailLoading || isGoogleLoading}
-                                      className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold text-xs hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
-                                    >
-                                      <GoogleIcon />
-                                      <span>Continue with Google</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      data-testid="existing-account-otp-btn"
-                                      onClick={() => {
-                                        const clean = email.trim().toLowerCase();
-                                        triggerHaptic('light');
-                                        setIdentifier(clean);
-                                        setLoginIdentity({
-                                          mode: 'email',
-                                          resolvedEmail: clean,
-                                          username: null,
-                                          maskedEmail: null,
-                                          hasPassword: true,
-                                          hasGoogle: false,
-                                          hasRealEmail: true,
-                                        });
-                                        void handleSendSignInOtp(true, clean);
-                                      }}
-                                      disabled={isSendingSignInOtp || isEmailLoading || lockoutRemaining > 0}
-                                      className="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all inline-flex items-center gap-1.5 disabled:opacity-50"
-                                    >
-                                      <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>{isSendingSignInOtp ? 'Sending Code...' : 'Login with Email OTP'}</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      data-testid="existing-account-recovery-btn"
-                                      onClick={() => {
-                                        const clean = email.trim().toLowerCase();
-                                        triggerHaptic('light');
-                                        setIdentifier(clean);
-                                        setLoginIdentity({
-                                          mode: 'email',
-                                          resolvedEmail: clean,
-                                          username: null,
-                                          maskedEmail: null,
-                                          hasPassword: true,
-                                          hasGoogle: false,
-                                          hasRealEmail: true,
-                                        });
-                                        void handleForgotPassword(clean);
-                                      }}
-                                      disabled={isEmailLoading || isSendingRecovery || forgotPasswordCooldown > 0}
-                                      className="min-h-[44px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all disabled:opacity-50"
-                                    >
-                                      {forgotPasswordCooldown > 0
-                                        ? `Retry Reset (${forgotPasswordCooldown}s)`
-                                        : 'Set / Reset Password'}
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                              {!existingAccountNotice && signupRecoveryOptions && (
-                                <div
-                                  data-testid="signup-timeout-recovery"
-                                  className="flex flex-wrap items-center gap-2 pt-1"
-                                >
-                                  {signupRecoveryOptions.canRetry && (
-                                    <button
-                                      type="button"
-                                      data-testid="signup-retry-btn"
-                                      onClick={() => {
-                                        triggerHaptic('light');
-                                        telemetry.emit('recovery_action_clicked', {
-                                          view: 'auth_signup',
-                                          actionChosen: 'retry_signup',
-                                        });
-                                        void executeSignUp();
-                                      }}
-                                      disabled={isEmailLoading || isGoogleLoading}
-                                      className="min-h-[44px] px-3.5 py-2 rounded-lg bg-indigo-600 text-white font-semibold text-xs hover:bg-indigo-700 active:scale-95 transition-all flex items-center gap-1.5 disabled:opacity-50"
-                                    >
-                                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                                      <span>Try Again</span>
-                                    </button>
-                                  )}
-                                  {signupRecoveryOptions.suggestGoogleFallback && (
-                                    <button
-                                      type="button"
-                                      data-testid="signup-google-fallback-btn"
-                                      onClick={() => {
-                                        triggerHaptic('light');
-                                        telemetry.emit('recovery_action_clicked', {
-                                          view: 'auth_signup',
-                                          actionChosen: 'google_fallback',
-                                        });
-                                        void handleGoogleSignIn();
-                                      }}
-                                      disabled={isEmailLoading || isGoogleLoading}
-                                      className="min-h-[44px] px-3.5 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 font-semibold text-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 active:scale-95 transition-all disabled:opacity-50"
-                                    >
-                                      Continue with Google
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </motion.div>
-                          )}
-                          {successNotice && (
-                            <motion.div
-                              role="status"
-                              aria-live="polite"
-                              initial={{ opacity: 0, y: -4 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              exit={{ opacity: 0, y: -4 }}
-                              className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs"
-                            >
-                              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" aria-hidden="true" />
-                              <span>{successNotice}</span>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-
-                        {/* Primary Create Account Submit */}
-                        <button
-                          type="submit"
-                          disabled={isEmailLoading || isGoogleLoading}
-                          className="w-full min-h-[48px] flex justify-center items-center gap-2 bg-indigo-600 text-white font-semibold px-4 rounded-xl hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600/50 text-sm transition-all shadow-md shadow-indigo-500/20 active:scale-[0.98] select-none disabled:opacity-50"
-                        >
-                          {isEmailLoading ? (
-                            <>
-                              <BrandSpinner variant="inline" size="sm" />
-                              <span>Creating Account...</span>
-                            </>
-                          ) : (
-                            <span>Create Account</span>
-                          )}
-                        </button>
-                      </form>
-
-                      {/* Clear Sign In Switch */}
-                      <div className="pt-1">
-                        <button
-                          type="button"
-                          data-testid="switch-to-signin-btn"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            setPassword('');
-                            setConfirmPassword('');
-                            transitionToView('signin-email', -1);
-                          }}
-                          className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100/80 dark:hover:bg-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
-                        >
-                          <span>Already have an account?</span>
-                          <span className="font-semibold text-indigo-600 dark:text-indigo-400">Sign In</span>
-                        </button>
-                      </div>
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      fullName={fullName}
+                      signupUsername={signupUsername}
+                      usernameStatus={usernameStatus}
+                      usernameStatusMessage={usernameStatusMessage}
+                      signupWithoutEmail={signupWithoutEmail}
+                      email={email}
+                      password={password}
+                      confirmPassword={confirmPassword}
+                      showPassword={showPassword}
+                      showConfirmPassword={showConfirmPassword}
+                      agreedToTerms={agreedToTerms}
+                      error={error}
+                      successNotice={successNotice}
+                      existingAccountNotice={existingAccountNotice}
+                      signupRecoveryOptions={signupRecoveryOptions}
+                      isEmailLoading={isEmailLoading}
+                      isGoogleLoading={isGoogleLoading}
+                      isSendingSignInOtp={isSendingSignInOtp}
+                      isSendingRecovery={isSendingRecovery}
+                      lockoutRemaining={lockoutRemaining}
+                      forgotPasswordCooldown={forgotPasswordCooldown}
+                      fullNameInputRef={fullNameInputRef}
+                      signupUsernameInputRef={signupUsernameInputRef}
+                      signupEmailInputRef={signupEmailInputRef}
+                      signupPasswordInputRef={signupPasswordInputRef}
+                      onGoogleSignIn={handleGoogleSignIn}
+                      onSubmitSignUp={handleSignUp}
+                      onExecuteSignUp={() => void executeSignUp()}
+                      onFullNameChange={(nextVal) => {
+                        setFullName(nextVal);
+                        if (error) setError(null);
+                      }}
+                      onSignupUsernameChange={(nextVal) => {
+                        const cleaned = nextVal.toLowerCase().replace(/\s+/g, '');
+                        setSignupUsername(cleaned);
+                        if (error) setError(null);
+                      }}
+                      onUsernameBlur={() => setUsernameTouched(true)}
+                      onRetryUsernameCheck={async () => {
+                        const clean = normalizeUsernameInput(signupUsername);
+                        const seq = ++usernameCheckSeqRef.current;
+                        setUsernameStatus('checking');
+                        setUsernameStatusMessage('Checking availability...');
+                        const res = await checkUsernameAvailability(clean, {
+                          unavailableFallbackMessage: 'Could not check availability right now.',
+                        });
+                        if (seq !== usernameCheckSeqRef.current) return;
+                        setUsernameStatus(res.status === 'current' ? 'available' : res.status);
+                        setUsernameStatusMessage(res.message);
+                      }}
+                      onToggleSignupWithoutEmail={() => {
+                        setSignupWithoutEmail((prev) => !prev);
+                        setError(null);
+                        setExistingAccountNotice(false);
+                      }}
+                      onEmailChange={(nextVal) => {
+                        setEmail(nextVal);
+                        if (error) setError(null);
+                      }}
+                      onPasswordChange={(nextVal) => {
+                        setPassword(nextVal);
+                        if (error) setError(null);
+                      }}
+                      onToggleShowPassword={() => setShowPassword((prev) => !prev)}
+                      onConfirmPasswordChange={(nextVal) => {
+                        setConfirmPassword(nextVal);
+                        if (error) setError(null);
+                      }}
+                      onToggleShowConfirmPassword={() => setShowConfirmPassword((prev) => !prev)}
+                      onAgreedToTermsChange={(checked) => {
+                        setAgreedToTerms(checked);
+                        if (error) setError(null);
+                      }}
+                      onOpenLegalModal={setLegalModalType}
+                      onExistingAccountOtp={(clean) => {
+                        setIdentifier(clean);
+                        setLoginIdentity({
+                          mode: 'email',
+                          resolvedEmail: clean,
+                          username: null,
+                          maskedEmail: null,
+                          hasPassword: true,
+                          hasGoogle: false,
+                          hasRealEmail: true,
+                        });
+                        void handleSendSignInOtp(true, clean);
+                      }}
+                      onExistingAccountRecovery={(clean) => {
+                        setIdentifier(clean);
+                        setLoginIdentity({
+                          mode: 'email',
+                          resolvedEmail: clean,
+                          username: null,
+                          maskedEmail: null,
+                          hasPassword: true,
+                          hasGoogle: false,
+                          hasRealEmail: true,
+                        });
+                        void handleForgotPassword(clean);
+                      }}
+                      onSwitchToSignIn={() => {
+                        triggerHaptic('light');
+                        setPassword('');
+                        setConfirmPassword('');
+                        transitionToView('signin-email', -1);
+                      }}
+                    />
                   )}
 
                   {view === 'verify-email' && (
-                    /* ================= SCREEN 5: VERIFY EMAIL (OTP + AUTO LINK) ================= */
-                    <motion.div
+                    <VerifyEmailWaitStep
                       key="view-verify-email"
-                      custom={direction}
-                      variants={slideVariants}
-                      initial="enter"
-                      animate="center"
-                      exit="exit"
-                      transition={{ duration: 0.2, ease: 'easeOut' }}
-                      data-testid="auth-verify-email-step"
-                      className="w-full flex flex-col gap-3.5"
-                    >
-                      <ReadOnlyEmailField
-                        email={email}
-                        onChangeEmail={() => {
-                          triggerHaptic('light');
-                          setOtpCode('');
-                          transitionToView('signup', -1);
-                        }}
-                        changeLabel="Edit"
-                      />
-
-                      <div className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                        <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                        <span>Auto-detecting inbox confirmation...</span>
-                      </div>
-
-                      {successNotice && (
-                        <div
-                          role="status"
-                          aria-live="polite"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs"
-                        >
-                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" aria-hidden="true" />
-                          <span>{successNotice}</span>
-                        </div>
-                      )}
-
-                      {error && (
-                        <div
-                          role="alert"
-                          aria-live="assertive"
-                          className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-medium"
-                        >
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>{error}</span>
-                        </div>
-                      )}
-
-                      <EmailOtpInput
-                        autoFocus
-                        value={otpCode}
-                        onChange={(next) => {
-                          setOtpCode(next);
-                          if (error) setError(null);
-                        }}
-                        onSubmit={handleVerifySignupOtp}
-                        onResend={handleResendConfirmation}
-                        resendCooldown={resendCooldown}
-                        isVerifying={isVerifyingOtp}
-                        isResending={isResendingConfirmation}
-                        label="6-Digit Verification Code"
-                        hint="Enter the 6-digit code from your inbox, or click the confirmation link."
-                        submitLabel="Verify 6-Digit Code"
-                        verifyingLabel="Verifying Code..."
-                        resendLabel="Resend Code & Link"
-                        error={error}
-                        testIdPrefix="signup-otp"
-                      />
-
-                      <div className="relative">
-                        <div aria-hidden="true" className="absolute inset-0 flex items-center">
-                          <div className="w-full border-t border-slate-200 dark:border-slate-800" />
-                        </div>
-                        <div className="relative flex justify-center text-[11px]">
-                          <span className="px-2.5 bg-white dark:bg-slate-900 text-slate-400">
-                            Or if you clicked the email link
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => checkEmailVerificationStatus('manual')}
-                          disabled={isCheckingVerification || isVerifyingOtp}
-                          data-testid="auth-verify-continue-btn"
-                          className="min-h-[44px] px-3 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold text-xs hover:bg-indigo-100/70 dark:hover:bg-indigo-950/70 active:scale-95 transition-all flex items-center justify-center gap-1.5 disabled:opacity-60"
-                        >
-                          {isCheckingVerification ? (
-                            <>
-                              <BrandSpinner variant="inline" size="sm" />
-                              <span>Checking...</span>
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>I&apos;ve Verified — Continue</span>
-                            </>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleEditEmail}
-                          className="min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1.5"
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Change Email</span>
-                        </button>
-                      </div>
-                    </motion.div>
+                      direction={direction}
+                      slideVariants={slideVariants}
+                      email={email}
+                      successNotice={successNotice}
+                      error={error}
+                      otpCode={otpCode}
+                      resendCooldown={resendCooldown}
+                      isVerifyingOtp={isVerifyingOtp}
+                      isResendingConfirmation={isResendingConfirmation}
+                      isCheckingVerification={isCheckingVerification}
+                      onEditSignupEmail={() => {
+                        triggerHaptic('light');
+                        setOtpCode('');
+                        transitionToView('signup', -1);
+                      }}
+                      onOtpChange={(next) => {
+                        setOtpCode(next);
+                        if (error) setError(null);
+                      }}
+                      onVerifySignupOtp={handleVerifySignupOtp}
+                      onResendConfirmation={handleResendConfirmation}
+                      onCheckVerificationManual={() => checkEmailVerificationStatus('manual')}
+                      onEditEmail={handleEditEmail}
+                    />
                   )}
                 </AnimatePresence>
               </div>
