@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { 
   AlertTriangle, 
+  Bookmark,
   Flame, 
   HelpCircle, 
   CheckCircle2, 
@@ -10,7 +11,6 @@ import {
   ChevronUp, 
   Save, 
   Play, 
-  Sparkles,
   Check
 } from 'lucide-react';
 import { UserQuestionMasteryRecord } from '../types';
@@ -18,28 +18,35 @@ import { masteryService } from '../../quiz/services/masteryService';
 import { AiExplanationButton } from '../../quiz/components/AiExplanationButton';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
-import { formatQuestionText } from '../../quiz/utils/questionFormatter';
+import { formatOptionText, formatQuestionText } from '../../quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
+import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
+import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
+import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '../../../utils/cn';
 import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard';
+import type { Question } from '../../quiz/types';
 
 interface MistakeQuestionCardProps {
   record: UserQuestionMasteryRecord;
   displayIndex: number;
   onStatusChange?: (questionId: string, newTier: string) => void;
   onPracticeSolo?: (record: UserQuestionMasteryRecord) => void;
+  onToggleBookmark?: (question: Question) => void;
 }
 
 export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
   record,
   displayIndex,
   onStatusChange,
-  onPracticeSolo
+  onPracticeSolo,
+  onToggleBookmark,
 }) => {
   const [showHindi, setShowHindi] = useState(false);
   const [showExplanation, setShowExplanation] = useState(false);
+  const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
   const [userNote, setUserNote] = useState(record.user_note || '');
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isMastered, setIsMastered] = useState(record.mastery_tier === 'MASTERED');
@@ -47,6 +54,13 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
 
   const question = record.question;
   const showToast = useNotificationStore((s) => s.showToast);
+  const bookmarks = useBookmarkStore((s) => s.bookmarks);
+  const storeToggleBookmark = useBookmarkStore((s) => s.toggleBookmark);
+  const isSaved = Boolean(
+    question &&
+      (bookmarks.includes(question.id) ||
+        (question.v1_id ? bookmarks.includes(question.v1_id) : false))
+  );
 
   const matchedExam = React.useMemo(() => {
     const rawExam = question?.examName || question?.sourceInfo?.examName || (question as any)?.properties?.examName;
@@ -203,16 +217,52 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
           </div>
         </div>
 
-        {/* Language switch if Hindi available */}
-        {question.question_hi && (
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
-            onClick={() => setShowHindi(!showHindi)}
-            className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              if (onToggleBookmark) {
+                onToggleBookmark(question);
+                return;
+              }
+              const wasSaved = isSaved;
+              storeToggleBookmark(question);
+              showToast({
+                variant: 'success',
+                title: wasSaved ? 'Removed from Saved' : 'Question Saved',
+                message: wasSaved
+                  ? 'Removed from your Saved Questions list.'
+                  : 'Added to Saved Questions for quick revision.',
+                duration: 2000,
+              });
+            }}
+            aria-pressed={isSaved}
+            aria-label={isSaved ? 'Remove from Saved Questions' : 'Save question to bookmarks'}
+            data-testid={`mistake-bookmark-btn-${question.id}`}
+            className={cn(
+              "min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl border inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-all active:scale-95 touch-manipulation cursor-pointer",
+              isSaved
+                ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-300"
+                : "bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-amber-600"
+            )}
           >
-            <Languages className="w-3.5 h-3.5" />
-            <span>{showHindi ? 'English' : 'हिंदी'}</span>
+            <Bookmark className={cn("w-4 h-4", isSaved && "fill-current")} aria-hidden="true" />
+            <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
           </button>
-        )}
+
+          {/* Language switch if Hindi available */}
+          {question.question_hi && (
+            <button
+              type="button"
+              onClick={() => setShowHindi(!showHindi)}
+              className="min-h-[44px] min-w-[44px] flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors active:scale-95 touch-manipulation cursor-pointer"
+            >
+              <Languages className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{showHindi ? 'English' : 'हिंदी'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Question Text */}
@@ -227,6 +277,7 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
             questionId={question.id}
             kind="question"
             initialImageUrl={question.question_image_url}
+            showAdminUpload={false}
           />
         </div>
       )}
@@ -265,9 +316,14 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
                 cardStyle
               )}
             >
-              <div className="flex items-center gap-2.5 text-left pr-2">
+              <div className="flex items-start gap-2.5 text-left pr-2 min-w-0">
                 <span className="font-bold opacity-60 shrink-0">({letter})</span>
-                <span>{opt}</span>
+                <div className="min-w-0 flex-1">
+                  <MarkdownRenderer
+                    content={formatOptionText(opt)}
+                    className="!text-current [&_p]:mb-0"
+                  />
+                </div>
               </div>
               {badge}
             </div>
@@ -278,11 +334,12 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
       {/* Explanation Accordion Toggle */}
       <div className="border-t border-slate-100 dark:border-slate-800 pt-3">
         <button
+          type="button"
           onClick={() => setShowExplanation(!showExplanation)}
-          className="flex items-center justify-between w-full text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 py-1 transition-colors"
+          className="min-h-[44px] flex items-center justify-between w-full text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 py-1.5 transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
+            <BookOpen className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
             <span>Official Explanation & Key Concepts</span>
           </div>
           {showExplanation ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -296,16 +353,19 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
                 languageMode={showHindi ? 'hindi' : 'bilingual'}
                 questionId={question.id}
                 imageUrl={question.explanation_image_url}
+                showAdminUpload={false}
+                onImageClick={setZoomedDiagramUrl}
               />
             ) : (
               <div className="p-3.5 rounded-2xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100/60 dark:border-indigo-900/30 text-xs sm:text-sm text-slate-400 italic space-y-3">
                 <p>No static explanation attached. Click &quot;Ask AI Tutor&quot; below for in-depth reasoning.</p>
-                {question.id && (
+                {question.id && question.explanation_image_url && (
                   <AdminQuestionImage
                     questionId={question.id}
                     kind="explanation"
                     initialImageUrl={question.explanation_image_url}
                     isVisible={showExplanation}
+                    showAdminUpload={false}
                   />
                 )}
               </div>
@@ -321,11 +381,12 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
             <span>My Concept Takeaway / Why I Failed</span>
           </label>
           <button
+            type="button"
             onClick={handleSaveNote}
             disabled={isSavingNote}
-            className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50"
+            className="min-h-[44px] px-2.5 flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50 cursor-pointer"
           >
-            <Save className="w-3 h-3" />
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{isSavingNote ? 'Saving...' : 'Save Note'}</span>
           </button>
         </div>
@@ -334,7 +395,7 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
           value={userNote}
           onChange={(e) => setUserNote(e.target.value)}
           placeholder="e.g. Remember: 42nd Amendment added Socialist & Secular in 1976..."
-          className="w-full text-xs px-3 py-2 rounded-xl bg-amber-50/30 dark:bg-amber-950/10 border border-amber-200/60 dark:border-amber-900/30 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="w-full min-h-[44px] text-xs px-3 py-2 rounded-xl bg-amber-50/30 dark:bg-amber-950/10 border border-amber-200/60 dark:border-amber-900/30 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-400"
         />
       </div>
 
@@ -347,10 +408,11 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
           {/* Practice Solo 1-Q Drill */}
           {onPracticeSolo && (
             <button
+              type="button"
               onClick={() => onPracticeSolo(record)}
-              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+              className="min-h-[44px] flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
-              <Play className="w-3 h-3 text-indigo-500" />
+              <Play className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
               <span>Practice This Q</span>
             </button>
           )}
@@ -358,19 +420,26 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
 
         {/* Mastered Toggle */}
         <button
+          type="button"
           onClick={handleToggleMastered}
           disabled={isMastered || isMarkingMastered}
           className={cn(
-            "flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border transition-all",
+            "min-h-[44px] flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl border transition-all active:scale-95 touch-manipulation cursor-pointer",
             isMastered
               ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/50"
               : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800"
           )}
         >
-          <CheckCircle2 className={cn("w-3.5 h-3.5", isMastered ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400")} />
+          <CheckCircle2 className={cn("w-3.5 h-3.5", isMastered ? "text-emerald-600 dark:text-emerald-400" : "text-slate-400")} aria-hidden="true" />
           <span>{isMastered ? 'Mastered ✓' : 'Mark as Mastered'}</span>
         </button>
       </div>
+
+      <PinchZoomDiagramDialog
+        imageUrl={zoomedDiagramUrl}
+        onClose={() => setZoomedDiagramUrl(null)}
+        title="Explanation Diagram"
+      />
     </div>
   );
 };

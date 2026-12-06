@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.4] - 07 December 2026, 04:04 AM IST
+
+All 17 remaining Step 6D Test, Series, Solution & Mistake Notebook elevation items shipped end-to-end with zero database changes or third-party dependencies.
+
+### ✨ Features Added
+- **Universal Exam Keyboard Shortcuts (`useExamKeyboardShortcuts.ts`):** Enabled `1–9` option selection, `N`/`ArrowRight` next, `P`/`ArrowLeft` previous, `M` mark/question-map toggle, and `B` bookmark toggle across `LearningSession`, all 3 CBT skins (`BpscDefaultExamShell`, `TcsIonExamShell`, `EduquityExamShell`), Custom Mock `MockSession`, and `UnifiedSolutionViewerView` with input, modifier, and Top-Layer dialog guards.
+- **Series & Catalog Discovery (`TestsListPage.tsx`, `ExamCategoriesPage.tsx`, `TestSeriesPage.tsx`):** Added deferred test search and completion status chips (`All Status | Unattempted | Ongoing | Completed`) in `TestsListPage`, added `Unlocked` tier filtering & search in `TestSeriesPage`, and added a collapsible header search/status drawer (`series-hub-search-toggle`) in `ExamCategoriesPage` without cluttering the default Series rails.
+- **Fullscreen Pinch-to-Zoom Diagrams (`PinchZoomDiagramDialog.tsx`):** Replaced static diagram lightboxes with 2-finger pinch (`1x`–`4x`), double-tap zoom, bounded pan, swipe-down close, mouse drag, `+/-`/`0` keyboard zoom, and safe `https?://` link filtering across Learning, CBT, Admin/Student Question Images, Solution Viewer, and Mistake Cards.
+- **Mistake Notebook Bookmarks & KaTeX Options (`MistakeNotebookPage.tsx`, `MistakeQuestionCard.tsx`):** Added 1-tap `>=44px` Save/Bookmark toggles synced with `useBookmarkStore` & `user_bookmarks`, added the `Saved` filter chip, upgraded option rendering to KaTeX `MarkdownRenderer`, and raised exam filter chips & search inputs in `MistakeNotebookPage` + `SolutionAskAiCard` input to `>=44px`.
+
+### ⚡ Performance & Refactoring
+- **Idle Diagram Pre-Hydration & Render Memoization:** Added `usePreloadQuestionDiagrams` (`decoding="async"`, `fetchPriority="low"`, `requestIdleCallback`, offline/`saveData` guards) across Learning, CBT, and Solution views, wrapped `QuizQuestionDisplay`, `QuizExplanation`, `InstantAnswerReveal`, and `SolutionAskAiCard` in `React.memo`, and stabilized Learning Mode answer/navigation handlers.
+
+### 🔒 Security & Architecture
+- **Bounded SW Cache & Exam Privacy (`vite.config.ts`, `public/sw-custom.js`, `src/utils/user.ts`, `AuthContext.tsx`, `mockCacheAndSync.ts`):** Bounded Cloudinary question diagrams (`mf-question-diagrams-v1`, 150 entries), excluded opaque SW responses on private `/chat_media/`, enforced `showAdminUpload={false}` on `AdminQuestionImage` inside `MistakeQuestionCard`, scrubbed `@noemail.mindflow.internal` synthetic UUID prefixes via `getUserDisplayName()`, masked CBT candidate strips (`data-privacy-exclude="true"`), and wired `AuthContext` sign-out directly to `clearPreparedMockTestsCache()` + `memoryAttemptTimingCache` + SW `MINDFLOW_CLEAR_USER_CACHES`.
+
+### 📦 Impacted Scope
+- `src/features/quiz/`, `src/features/mock-tests/`, `src/features/mistakes/`, `src/features/auth/`, `src/components/ui/PinchZoomDiagramDialog.tsx`, `src/utils/user.ts`, `public/sw-custom.js`, `vite.config.ts`.
+
+---
+
 ## [v1.0.386.3] - 07 December 2026, 02:31 AM IST
 
 ### ✨ Features Added

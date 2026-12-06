@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CheckCircle2, Lock, XCircle } from 'lucide-react';
 import type { Question } from '@/types/models';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
+import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import type { LanguageViewMode } from './types';
 
 const normalizeOptionValue = (value: string | undefined | null): string =>
@@ -48,7 +49,8 @@ export const InstantAnswerReveal: React.FC<{
     question: Question;
     selectedAnswer: string | undefined;
     languageMode: LanguageViewMode;
-}> = ({ question, selectedAnswer, languageMode }) => {
+}> = React.memo(({ question, selectedAnswer, languageMode }) => {
+    const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const selectedNorm = normalizeOptionValue(selectedAnswer);
     if (!selectedNorm) return null;
 
@@ -102,7 +104,15 @@ export const InstantAnswerReveal: React.FC<{
                 imageUrl={question.explanation_image_url}
                 languageMode={explanationLangMode}
                 showAdminUpload={false}
+                onImageClick={setZoomedDiagramUrl}
+            />
+
+            <PinchZoomDiagramDialog
+                imageUrl={zoomedDiagramUrl}
+                onClose={() => setZoomedDiagramUrl(null)}
+                title="Explanation Diagram"
             />
         </section>
     );
-};
+});
+InstantAnswerReveal.displayName = 'InstantAnswerReveal';

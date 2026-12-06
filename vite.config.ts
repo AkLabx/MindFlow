@@ -228,6 +228,21 @@ export default defineConfig(({ mode }) => {
                   },
                 },
               },
+              {
+                urlPattern: /^https:\/\/res\.cloudinary\.com\/.*/i,
+                handler: 'CacheFirst',
+                options: {
+                  cacheName: 'mf-question-diagrams-v1',
+                  expiration: {
+                    maxEntries: 150,
+                    maxAgeSeconds: 60 * 60 * 24 * 14,
+                    purgeOnQuotaError: true,
+                  },
+                  cacheableResponse: {
+                    statuses: [0, 200],
+                  },
+                },
+              },
             ],
           }
         })

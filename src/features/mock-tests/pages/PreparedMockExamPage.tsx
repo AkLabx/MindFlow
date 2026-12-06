@@ -15,6 +15,7 @@ import {
 } from '@/features/quiz/utils/questionSortUtils';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { syncService } from '@/lib/syncService';
+import { getUserDisplayName } from '@/utils/user';
 import type { Question } from '@/types/models';
 import { useNotification } from '@/hooks/useNotification';
 import { useSettingsStore } from '@/stores/useSettingsStore';
@@ -1448,12 +1449,7 @@ export const PreparedMockExamPage: React.FC = () => {
             }
         />
     );
-    const studentName = String(
-        profile?.full_name ||
-            user?.user_metadata?.full_name ||
-            user?.email?.split('@')[0] ||
-            'Student'
-    );
+    const studentName = getUserDisplayName(profile, user, 'Student');
     const studentId = profile?.student_id ?? null;
 
     const skinProps = {

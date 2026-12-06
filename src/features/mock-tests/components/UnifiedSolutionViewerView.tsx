@@ -24,8 +24,10 @@ import { telemetry } from '@/lib/telemetry/telemetryService';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
 import { formatOptionText } from '@/features/quiz/utils/questionFormatter';
-import { NativeDialog } from '@/components/ui/NativeDialog';
 import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
+import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
+import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardShortcuts';
+import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { PaceSmileyBadge } from './PaceSmileyBadge';
 import { QuestionReportDialog } from './QuestionReportDialog';
 import {
@@ -482,22 +484,9 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         reattemptRevealedByQ,
     ]);
 
-    useEffect(() => {
-        if (activeFilteredIndex < 0 || typeof Image === 'undefined') return;
-        const nextQ = filteredQuestions[activeFilteredIndex + 1];
-        if (!nextQ) return;
-        const timer = setTimeout(() => {
-            if (nextQ.question_image_url) {
-                const img = new Image();
-                img.src = nextQ.question_image_url;
-            }
-            if (nextQ.explanation_image_url) {
-                const expImg = new Image();
-                expImg.src = nextQ.explanation_image_url;
-            }
-        }, 120);
-        return () => clearTimeout(timer);
-    }, [activeFilteredIndex, filteredQuestions]);
+    usePreloadQuestionDiagrams([nextQuestion, prevQuestion], {
+        includeExplanation: true,
+    });
 
     const commitSlideTo = useCallback(
         (direction: -1 | 1) => {
@@ -607,6 +596,41 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
             [questionId]: optionText,
         }));
     }, []);
+
+    const isActiveSlideRevealed = Boolean(
+        activeQuestion &&
+            (!isReattemptMode ||
+                Boolean(tempReattemptAnswers[activeQuestion.id]?.trim()) ||
+                reattemptRevealedByQ[activeQuestion.id])
+    );
+
+    useExamKeyboardShortcuts({
+        disabled:
+            isFiltersOpen ||
+            isDrawerOpen ||
+            isReportOpen ||
+            Boolean(zoomedImageUrl) ||
+            !activeQuestion,
+        optionCount: activeQuestion?.options?.length ?? 0,
+        onSelectOption: (optIdx) => {
+            if (!activeQuestion || !isReattemptMode || isActiveSlideRevealed) return;
+            const candidate = activeQuestion.options?.[optIdx];
+            if (candidate !== undefined) {
+                handleSelectTempOption(activeQuestion.id, candidate);
+            }
+        },
+        onNext: handleGoNext,
+        onPrev: handleGoPrev,
+        onMark: () => {
+            triggerHaptic('light');
+            setIsDrawerOpen((prev) => !prev);
+        },
+        onBookmark: () => {
+            if (activeQuestion) {
+                handleToggleSaveQuestion(activeQuestion);
+            }
+        },
+    });
 
     const handleSolutionHelpfulVote = useCallback(
         async (questionId: string, isHelpful: boolean) => {
@@ -1516,6 +1540,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             disabled={!prevQuestion}
                             onClick={handleGoPrev}
                             aria-label="Previous question"
+                            title="Previous question (P / ←)"
                             data-testid="solution-prev-btn"
                             className="w-11 h-11 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 dark:disabled:bg-indigo-900/60 text-white inline-flex items-center justify-center shadow-sm active:scale-95 transition-all disabled:cursor-not-allowed touch-manipulation cursor-pointer"
                         >
@@ -1527,6 +1552,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             disabled={!nextQuestion}
                             onClick={handleGoNext}
                             aria-label="Next question"
+                            title="Next question (N / →)"
                             data-testid="solution-next-btn"
                             className="w-11 h-11 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 dark:disabled:bg-indigo-900/60 text-white inline-flex items-center justify-center shadow-sm active:scale-95 transition-all disabled:cursor-not-allowed touch-manipulation cursor-pointer"
                         >
@@ -1564,40 +1590,12 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 onSelectQuestion={handleSelectQuestion}
             />
 
-            <NativeDialog
-                isOpen={Boolean(zoomedImageUrl)}
+            <PinchZoomDiagramDialog
+                imageUrl={zoomedImageUrl}
                 onClose={() => setZoomedImageUrl(null)}
-                variant="center"
-                ariaLabelledBy="solution-diagram-preview-title"
-                className="max-w-3xl"
-                panelClassName="bg-white dark:bg-slate-900 rounded-3xl p-4 shadow-2xl space-y-3"
-            >
-                <div className="flex items-center justify-between">
-                    <h2
-                        id="solution-diagram-preview-title"
-                        className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300"
-                    >
-                        Diagram Preview
-                    </h2>
-                    <button
-                        type="button"
-                        onClick={() => setZoomedImageUrl(null)}
-                        aria-label="Close diagram preview"
-                        className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center active:scale-95 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-indigo-500 touch-manipulation cursor-pointer"
-                    >
-                        <X className="w-4 h-4" aria-hidden="true" />
-                    </button>
-                </div>
-                {zoomedImageUrl && (
-                    <div className="max-h-[75dvh] overflow-auto flex items-center justify-center bg-slate-100 dark:bg-slate-950 rounded-2xl p-3">
-                        <img
-                            src={zoomedImageUrl}
-                            alt="Zoomed Question Diagram"
-                            className="max-w-full max-h-[70dvh] object-contain rounded-xl"
-                        />
-                    </div>
-                )}
-            </NativeDialog>
+                title="Diagram Preview"
+                dataTestId="solution-diagram-pinch-dialog"
+            />
 
             <QuestionReportDialog
                 isOpen={isReportOpen}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
     CheckCircle2,
@@ -10,6 +10,7 @@ import {
     Lock,
     Radio,
     RefreshCw,
+    Search,
     Sparkles,
     X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import { EmptyState } from '../components/EmptyState';
 import { GridSkeleton } from '../components/Skeletons';
 
 const ALL_TAB = 'all';
+type SeriesHubAccessStatusFilter = 'all' | 'unlocked' | 'free';
 
 const resolveSafeReturnTarget = (locationState: unknown): string => {
     const candidate =
@@ -170,6 +172,10 @@ export const ExamCategoriesPage: React.FC = () => {
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [loadError, setLoadError] = useState<boolean>(false);
     const [activeTab, setActiveTab] = useState<string>(ALL_TAB);
+    const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
+    const [searchQuery, setSearchQuery] = useState<string>('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
+    const [statusFilter, setStatusFilter] = useState<SeriesHubAccessStatusFilter>('all');
     const [isMyAttemptsOpen, setIsMyAttemptsOpen] = useState<boolean>(false);
     const [isLiveTestsOpen, setIsLiveTestsOpen] = useState<boolean>(false);
 
@@ -311,6 +317,25 @@ export const ExamCategoriesPage: React.FC = () => {
         [navigate]
     );
 
+    const filteredSeriesCatalog = useMemo(() => {
+        const trimmed = deferredSearchQuery.trim().toLowerCase();
+        if (!trimmed && statusFilter === 'all') return series;
+
+        return series.filter((s) => {
+            if (statusFilter === 'free' && isMockSeriesPaid(s)) return false;
+            if (statusFilter === 'unlocked') {
+                const isPaid = isMockSeriesPaid(s);
+                const isUnlocked = !isPaid || Boolean(resolveEffectiveSeriesEntitlement(s.id, entitlements));
+                if (!isUnlocked) return false;
+            }
+            if (trimmed) {
+                const haystack = `${s.name ?? ''} ${s.description ?? ''} ${s.category_name ?? ''}`.toLowerCase();
+                if (!haystack.includes(trimmed)) return false;
+            }
+            return true;
+        });
+    }, [deferredSearchQuery, entitlements, series, statusFilter]);
+
     const categoryGroups = useMemo<CategoryGroup[]>(() => {
         const grouped = new Map<string, CategoryGroup>();
 
@@ -324,7 +349,7 @@ export const ExamCategoriesPage: React.FC = () => {
             });
         }
 
-        for (const s of series) {
+        for (const s of filteredSeriesCatalog) {
             const catId = String(s.category_id || 'other');
             const existing = grouped.get(catId);
             if (existing) {
@@ -339,7 +364,7 @@ export const ExamCategoriesPage: React.FC = () => {
         }
 
         return Array.from(grouped.values()).filter((g) => g.items.length > 0);
-    }, [categories, series]);
+    }, [categories, filteredSeriesCatalog]);
 
     const tabs = useMemo(
         () => [
@@ -494,6 +519,31 @@ export const ExamCategoriesPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                     triggerHaptic('light');
+                    setIsSearchOpen((prev) => {
+                        const next = !prev;
+                        if (!next) {
+                            setSearchQuery('');
+                            setStatusFilter('all');
+                        }
+                        return next;
+                    });
+                }}
+                aria-pressed={isSearchOpen}
+                aria-label={isSearchOpen ? 'Close series search' : 'Search series'}
+                data-testid="series-hub-search-toggle"
+                className={`min-w-[44px] min-h-[44px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all touch-manipulation cursor-pointer ${
+                    isSearchOpen || searchQuery.trim() || statusFilter !== 'all'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+            >
+                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Search</span>
+            </button>
+            <button
+                type="button"
+                onClick={() => {
+                    triggerHaptic('light');
                     void loadCatalog(true);
                 }}
                 disabled={isRefreshing}
@@ -536,13 +586,32 @@ export const ExamCategoriesPage: React.FC = () => {
             );
         }
 
+        const hasHubSearchOrFilter = Boolean(searchQuery.trim()) || statusFilter !== 'all';
+
         if (tabId === ALL_TAB) {
             if (categoryGroups.length === 0) {
                 return (
                     <EmptyState
-                        title="No Mock Series Available"
-                        description="No published mock test series are available right now."
+                        title={
+                            hasHubSearchOrFilter
+                                ? 'No Matching Mock Series'
+                                : 'No Mock Series Available'
+                        }
+                        description={
+                            hasHubSearchOrFilter
+                                ? 'Try clearing your search or access filter to see all published series.'
+                                : 'No published mock test series are available right now.'
+                        }
                         icon={<Layers className="w-8 h-8" aria-hidden="true" />}
+                        actionLabel={hasHubSearchOrFilter ? 'Reset Filters' : undefined}
+                        onAction={
+                            hasHubSearchOrFilter
+                                ? () => {
+                                      setSearchQuery('');
+                                      setStatusFilter('all');
+                                  }
+                                : undefined
+                        }
                     />
                 );
             }
@@ -563,17 +632,32 @@ export const ExamCategoriesPage: React.FC = () => {
         }
 
         const matchedCategory = categories.find((c) => String(c.id) === tabId);
-        const tabSeries = series.filter((s) => s.category_id === tabId);
+        const tabSeries = filteredSeriesCatalog.filter((s) => s.category_id === tabId);
         if (tabSeries.length === 0) {
             return (
                 <div className="space-y-4">
                     <CategoryCoverBanner category={matchedCategory} seriesCount={0} />
                     <EmptyState
-                        title="No Mock Series Available"
-                        description="No published series found in this category yet."
+                        title={
+                            hasHubSearchOrFilter
+                                ? 'No Matching Series in Category'
+                                : 'No Mock Series Available'
+                        }
+                        description={
+                            hasHubSearchOrFilter
+                                ? 'No series in this category match your search or status filter.'
+                                : 'No published series found in this category yet.'
+                        }
                         icon={<Layers className="w-8 h-8" aria-hidden="true" />}
-                        actionLabel="View All Series"
-                        onAction={() => setActiveTab(ALL_TAB)}
+                        actionLabel={hasHubSearchOrFilter ? 'Reset Filters' : 'View All Series'}
+                        onAction={() => {
+                            if (hasHubSearchOrFilter) {
+                                setSearchQuery('');
+                                setStatusFilter('all');
+                            } else {
+                                setActiveTab(ALL_TAB);
+                            }
+                        }}
                     />
                 </div>
             );
@@ -635,6 +719,73 @@ export const ExamCategoriesPage: React.FC = () => {
             </DedicatedPageHeader>
 
             <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-4 space-y-4">
+                {isSearchOpen && (
+                    <div
+                        data-testid="series-hub-search-panel"
+                        className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 p-3 shadow-xs flex flex-col sm:flex-row sm:items-center gap-2.5"
+                    >
+                        <div className="relative flex-1 min-w-0">
+                            <Search
+                                className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                aria-hidden="true"
+                            />
+                            <input
+                                type="search"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Search mock series by exam or title..."
+                                aria-label="Search mock series"
+                                data-testid="series-hub-search-input"
+                                className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    aria-label="Clear series search"
+                                    className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                    <X className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                            )}
+                        </div>
+
+                        <div
+                            role="group"
+                            aria-label="Filter series by access status"
+                            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
+                        >
+                            {(
+                                [
+                                    { id: 'all', label: 'All' },
+                                    { id: 'unlocked', label: 'Unlocked' },
+                                    { id: 'free', label: 'Free' },
+                                ] as const
+                            ).map((item) => {
+                                const active = statusFilter === item.id;
+                                return (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        aria-pressed={active}
+                                        onClick={() => {
+                                            triggerHaptic('light');
+                                            setStatusFilter(item.id);
+                                        }}
+                                        className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                            active
+                                                ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs'
+                                                : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                                        }`}
+                                    >
+                                        {item.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 <SwipeableTabViewport
                     tabs={tabs}
                     activeTabId={activeTab}

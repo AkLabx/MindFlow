@@ -1,3 +1,5 @@
+import { isSyntheticPlaceholderEmail } from '@/features/auth/utils/usernameUtils';
+
 /**
  * User Identity & Display Name Utilities
  *
@@ -44,7 +46,7 @@ export const getUserDisplayName = (
   }
 
   const email = user?.email?.trim();
-  if (email && email.includes('@')) {
+  if (email && email.includes('@') && !isSyntheticPlaceholderEmail(email)) {
     const prefix = email.split('@')[0]?.trim();
     if (prefix) {
       return prefix;

@@ -3,6 +3,7 @@ import { Question } from '../types';
 import { APP_CONFIG } from '../../../constants/config';
 import { useMockSessionTimer } from '../hooks/useMockSessionTimer';
 import { useAuth } from '@/features/auth';
+import { getUserDisplayName } from '@/utils/user';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
 import { useQuizSounds } from '../hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
@@ -443,12 +444,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
         activeQuestion.question_hi ||
             (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean))
     );
-    const studentName = String(
-        profile?.full_name ||
-            user?.user_metadata?.full_name ||
-            user?.email?.split('@')[0] ||
-            'Student'
-    );
+    const studentName = getUserDisplayName(profile, user, 'Student');
     const studentId = profile?.student_id ?? null;
 
     return (

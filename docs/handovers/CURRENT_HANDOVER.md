@@ -5,18 +5,18 @@
 ---
 
 ## 1. Current Verified Baseline
-- **Active Released Version:** **`v1.0.386.3`** (`package.json` = `"1.0.386.3"`, `package-lock.json` = `"1.0.386.3"`, `main` synced with `origin/main`).
-- **Timestamp:** `07 December 2026, 02:31 AM IST`
+- **Active Released Version:** **`v1.0.386.4`** (`package.json` = `"1.0.386.4"`, `package-lock.json` = `"1.0.386.4"`, `main` synced with `origin/main`).
+- **Timestamp:** `07 December 2026, 04:04 AM IST`
 - **Active Roadmap Position:**
-  - `Step 6B` (`v1.0.386.2`) = `[x] DONE`
-  - `Step 6C` (`v1.0.386.3` — Learning Mode Timer Fix, Calm Explanation Reveal + `<1yr` Q1–Q2 Coach-Mark, Single-Row Question Header Bar + Copy/Download Confirm Polish, 1:1 Active Test Horizontal Swipe Across Learning & 3 CBT Shells, Material 3 Bookmark Pill Snackbar, & Completed Result Back-Navigation Hygiene) = **`[x] DONE`**
-  - **NEXT Target (`Step 6D` / `v1.0.386.4`):** Remaining **17** Test & Solution Page elevation items (keyboard shortcuts `1–4`/`N`/`P`/`M`, Series Search/Status filter, image pinch-to-zoom, mistake bookmarks, pre-hydrate next diagram, SW/Memo perf & signed exam privacy polish) — OR proceed to **Step 7 (`v1.0.387`)** Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification per user prompt.
-- **Verification Status on `v1.0.386.3`:**
-  - `npx.cmd tsc --noEmit`: `0` errors
-  - `npm.cmd run test`: `75/75` files, `517/517` tests passed (`v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` + full suite)
-  - `npx.cmd vite build`: `0` errors (`5581 modules`, `213` PWA entries `5194.15 KiB`, SW closure `0` broken edges)
-  - `npx.cmd playwright test --workers=1`: `3/3` passed
-  - Chrome DevTools MCP (`http://localhost:3000/`): `0` console errors, `0px` horizontal overflow (`360x780` Mobile Light/Dark & `1280x800` Desktop) across Mock Learning Mode countdown, Custom Quiz Learning Mode, BPSC CBT shell, and Completed Result back-navigation.
+  - `Step 6C` (`v1.0.386.3`) = `[x] DONE`
+  - `Step 6D` (`v1.0.386.4` — Remaining 17 Test, Series & Solution Elevation Upgrades: Keyboard Shortcuts `1–4`/`N`/`P`/`M`/`B`, Series Search/Status Filtering, Fullscreen Pinch-to-Zoom Diagrams, Mistake Bookmarks + KaTeX Options, Idle Next-Diagram Pre-Hydration, SW Cloudinary/Logout Hygiene & React Memoization, Signed Exam Identity Privacy & Live `>=44px` Audit Fixes) = **`[x] DONE`**
+  - **NEXT Target (`Step 7` / `v1.0.387`):** Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification (`AdminTestSeriesDashboard` / `AdminFinancialsPage`, `user_course_entitlements` / `payments` / `questions` RLS stress tests, idempotent UPI / Razorpay verification retry UX).
+- **Verification Status on `v1.0.386.4`:**
+  - `tsc.cmd --noEmit`: `0` errors
+  - Post-edit Vitest (`6/6` affected files): `52/52` tests passed (`v10386_4_testSolutionElevation.test.tsx` `12/12`, `mockTestsProgressLeaderboard.test.tsx` `10/10`, `examPreparedMockTests.test.tsx` `8/8`, `v10386_1_quizMockOnboardingPauseSort.test.tsx` `6/6`, `v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` `6/6`, `questionStandardsAndExplanation.test.tsx` `10/10`; prior full-repo sweep `75/76` files / `528/529` before `'Ongoing'` filter label rename)
+  - `vite.cmd build`: `0` errors (`5584 modules`, PWA `213` entries `5219.33 KiB`, SW closure `missingCount=0`)
+  - `playwright.cmd test --workers=1`: `3/3` passed (`1.0m`)
+  - Chrome DevTools MCP (`http://localhost:3000/`): `0` console errors, `0px` horizontal overflow, `0` sub-44px interactive controls (`360x780` Mobile Dark & `1280x800` Desktop Light) across `#/dashboard`, `#/mcqs/test-series`, `#/mcqs/test-series/series/...`, `#/mcqs/test-series/test/.../solution`, and `#/mistake-notebook`.
 
 ---
 
@@ -24,32 +24,33 @@
 - **Multi-Slot Architecture:** Slot 1 (`main` host) runs on port `3000`; Worker 1 on `3001`; Worker 2 on `3002`. Never checkout `main` inside worker worktrees.
 - **Pre-Existing Untouched User Working-Tree Paths:** `docs/prompts/mock_series_cover_template.md` and `.agents/skills/question-image-ritual/` may exist locally uncommitted — **NEVER run `git add .`**; always stage explicit file paths!
 - **Windows Shell:** PowerShell 5.1 only — use `;` (never `&&`), `npm.cmd`/`npx.cmd`, and `Get-ChildItem ... | Select-String` instead of `rg`.
-- **Supabase Project:** `GK LLM` (`sjcfagpjstbfxuiwhlps`). Live `ask-ai-tutor` v86 + SQL `20261206234500` active (no DB changes in `v1.0.386.3`).
+- **Supabase Project:** `GK LLM` (`sjcfagpjstbfxuiwhlps`). Live `ask-ai-tutor` v86 + SQL `20261206234500` active (no SQL changes in `v1.0.386.4`).
 - **`npm version` Semver Quirk:** `npm version` rewrites 4-part strings like `1.0.386.4` to `1.0.38-6.4`! Set `"version"` cleanly inside `package.json` & `package-lock.json` directly or verify right after bumping.
 
 ---
 
 ## 3. Critical Active Invariants (DO NOT BREAK)
-- **`DEC-0066` (Latest `v1.0.386.3`):**
-  - Keep `useLearningTimer` `onTimeUp`/`onTick` stored in refs so its interval depends strictly on `[isPaused, questionId]` (never re-create interval on per-second `PreparedMockExamPage` clock ticks).
-  - Keep `autoScrollToExplanation` toggle in `QuizSettingsModal` (`DEC-0065`) defaulting to `false` (`version: 2` migration) alongside `See Explanation ↓` pill + `<1yr` Q1–Q2 coach-mark.
-  - Keep `QuizQuestionDisplay` metadata bar single-row (`Q#`, Top-Layer `popover="auto"` Exam Info, post-answer `[Copy, Download confirm <NativeDialog>, AI]`, `Speaker`, `Bookmark`, `Report`, gated cleanly on `isActiveSlide`), copy toast `'Copied question and options successfully'`, no inline stem Speaker, and no toolbar Bookmark.
-  - Keep shared `useActiveQuestionSwipe` + `ActiveQuestionSwipeStage` (`translate3d`, overflowing `.katex-display`/`table`/`pre`/`[data-h-rail]` guard, `onTouchCancel` cleanup) across Learning & all 3 CBT shells — Learning Mode left-swipe MUST rubber-band & block until answered.
-  - Keep `QuizSessionGuard` blocking `status === 'result'` from reopening interactive test views and keep `{ replace: true }` + `returnTo` / `resultReturnTo` back hygiene across `AppRoutes`, Result/Solution pages, and `useHardwareBackButton`.
-- **`DEC-0065` (`v1.0.386.2`):** Keep unified `useSettingsStore` audio/haptics SSOT (`android.permission.VIBRATE`), singleton `AudioContext`, zero-secret sanitized Native TTS, 500-RPD-first `ask_ai_tutor`, admin-only `#v1_id`, and BPSC/UPPSC-only strike-through (`isPenPaperExamContext`).
-- **`DEC-0064` (`v1.0.386.1`):** Keep instant local pause durability + non-URL fullscreen `MockOnboardingOverlay`.
+- **`DEC-0067` (Latest `v1.0.386.4`):**
+  - Keep `useExamKeyboardShortcuts` ignoring inputs/textareas/modifier keys/open `<dialog open>` & `[popover]:popover-open` overlays across Learning, all 3 CBT skins, Custom Mock, and `UnifiedSolutionViewerView`.
+  - Keep `/mcqs/test-series` default root pure Series rails (`DEC-0032` / `DEC-0057`), hosting optional search/status filtering inside `series-hub-search-toggle`, and keep `TestsListPage` `in_progress` filter labeled `'Ongoing'` (so `MockTestListCard` `'In Progress'` badges stay unambiguous).
+  - Always pass `showAdminUpload={false}` to `<AdminQuestionImage />` and `<QuizExplanation />` inside student views (`MistakeQuestionCard`, `QuizQuestionDisplay`, `InstantAnswerReveal`, `UnifiedSolutionViewerView`) and route zoom clicks through Top-Layer `<PinchZoomDiagramDialog />`.
+  - Keep `usePreloadQuestionDiagrams` offline/`saveData`-aware (`decoding="async"`, `fetchPriority="low"`), keep `mf-question-diagrams-v1` bounded (`150` entries), ignore opaque responses in `public/sw-custom.js`, and keep `AuthContext.clearUserLocalStorage()` calling `clearPreparedMockTestsCache()` (`memoryAttemptTimingCache` included) + SW `MINDFLOW_CLEAR_USER_CACHES`.
+  - Route candidate identity display through `getUserDisplayName()` (never leak `@noemail.mindflow.internal` synthetic UUID prefixes) and keep `data-privacy-exclude="true"` on CBT identity strips.
+- **`DEC-0066` (`v1.0.386.3`):** Keep ref-stabilized `useLearningTimer`, `autoScrollToExplanation: false` default (`version: 2`), single-row `QuizQuestionDisplay` metadata header, 1:1 `useActiveQuestionSwipe`, and `QuizSessionGuard` `status === 'result'` redirect + `returnTo` back hygiene.
+- **`DEC-0063`–`DEC-0065`:** Keep 3-tier `MindFlowDB` entitlement/receipt SWR + `purgeLockedTestQuestionPayload`, instant local pause + `MockOnboardingOverlay`, and unified `useSettingsStore` audio/haptics SSOT.
 
 ---
 
-## 4. Next Session Execution Brief (`v1.0.386.4` or Step 7 `v1.0.387`)
-1. Confirm baseline `v1.0.386.3` is synced cleanly on `main`.
-2. Ask the user whether to execute **Step 6D (`v1.0.386.4`)** covering the remaining 17 Test & Solution Elevation items (keyboard shortcuts `1–4`/`N`/`P`/`M`, Series Search/Status filter, image pinch-to-zoom, mistake bookmarks, pre-hydrate next diagram, SW/Memo perf & signed exam privacy polish) — or a custom scope — or advance to **Step 7 (`v1.0.387`)**.
+## 4. Next Session Execution Brief (`Step 7` / `v1.0.387`)
+1. Confirm baseline `v1.0.386.4` is synced cleanly on `main`.
+2. Inspect and plan **Step 7 (`v1.0.387`)**: Admin enrollment & pricing diagnostic tools (`LOOKUP_STUDENT_FOR_ENROLLMENT` by `MIND-*`, extend/revoke diagnostics, bulk course/demo controls), Supabase RLS & locked-question penetration stress tests (`user_course_entitlements`, `payments`, `questions`, `mock_test_attempts`), and idempotent mobile UPI / Razorpay verification retry UX in `CourseCheckoutDialog.tsx`, `PurchasedCoursesPage.tsx`, and `entitlementsAndPayments.ts`.
+3. Trigger `CB#1` / `CB#3` / `CB#5` confirmations upfront if modifying `>10` files, SQL RLS/RPC migrations, or entitlement security contracts.
 
 ---
 
 ## 5. Copy-Paste Starter Prompt for Next Chat
 ```text
 Read docs/handovers/CURRENT_HANDOVER.md, docs/DECISIONS_MASTER.md, and docs/blueprint/v2.0_blueprint.md.
-Baseline is verified v1.0.386.3 (Step 6C done; 7 Learning timer/scroll/header/swipe/bookmark-pill/result-back fixes live on main).
-Let's plan and implement v1.0.386.4 next — confirm you're synced on v1.0.386.3 and ask whether to tackle the remaining 17 test/solution elevation items (Step 6D), a custom scope, or proceed to Step 7 (v1.0.387).
+Baseline is verified v1.0.386.4 (Step 6D done; all 17 test, series, solution, mistake-notebook, SW/memo perf & signed exam privacy upgrades live on main).
+Let's plan Step 7 (v1.0.387) — Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification — confirm we're synced on v1.0.386.4 and highlight any Circuit Breakers before editing.
 ```
