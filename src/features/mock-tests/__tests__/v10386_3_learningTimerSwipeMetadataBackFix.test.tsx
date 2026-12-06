@@ -11,6 +11,7 @@ import { CustomQuizSolutionPage } from '@/features/quiz/pages/CustomQuizSolution
 import { BpscDefaultExamShell } from '@/features/mock-tests/components/cbt/BpscDefaultExamShell';
 import { TcsIonExamShell } from '@/features/mock-tests/components/cbt/TcsIonExamShell';
 import { EduquityExamShell } from '@/features/mock-tests/components/cbt/EduquityExamShell';
+import type { ExamRunnerSkinProps } from '@/features/mock-tests/components/cbt/types';
 import { useQuizSettingsStore } from '@/features/quiz/stores/useQuizSettingsStore';
 import { useQuizSessionStore } from '@/features/quiz/stores/useQuizSessionStore';
 import { useNotificationStore } from '@/stores/useNotificationStore';
@@ -159,7 +160,7 @@ const simulateSwipe = (
     });
 };
 
-const makeCbtProps = (overrides: Record<string, any> = {}) => ({
+const makeCbtProps = (overrides: Partial<ExamRunnerSkinProps> = {}): ExamRunnerSkinProps => ({
     test: {
         id: 'mock-test-3863',
         name: 'SSC CGL 2026 Mock Test',
@@ -171,7 +172,9 @@ const makeCbtProps = (overrides: Record<string, any> = {}) => ({
         attemptId: 'att-1',
         testId: 'mock-test-3863',
         userId: 'user-3863-test',
-        attemptMode: 'mock' as const,
+        status: 'in_progress',
+        attemptMode: 'mock',
+        startedAt: new Date().toISOString(),
         currentIndex: 0,
         answers: {},
         markedForReview: [],
@@ -189,7 +192,7 @@ const makeCbtProps = (overrides: Record<string, any> = {}) => ({
     isCurrentMarked: false,
     isInstantAnswerMode: false,
     isAnswerChecked: false,
-    activePaletteStatus: 'not_answered' as const,
+    activePaletteStatus: 'not_answered',
     paletteCounts: {
         answered: 0,
         notAnswered: 1,
@@ -198,7 +201,7 @@ const makeCbtProps = (overrides: Record<string, any> = {}) => ({
         notVisited: 1,
     },
     filteredPaletteItems: [],
-    paletteFilter: 'all' as const,
+    paletteFilter: 'all',
     setPaletteFilter: vi.fn(),
     sections: [
         {
@@ -208,10 +211,13 @@ const makeCbtProps = (overrides: Record<string, any> = {}) => ({
             startIndex: 0,
             totalCount: 2,
             answeredCount: 0,
+            markedCount: 0,
             answeredAndMarkedCount: 0,
+            notAnsweredCount: 1,
+            notVisitedCount: 1,
         },
     ],
-    languageMode: 'bilingual' as const,
+    languageMode: 'bilingual',
     onCycleLanguage: vi.fn(),
     setLanguageMode: vi.fn(),
     hasHindiContent: true,
