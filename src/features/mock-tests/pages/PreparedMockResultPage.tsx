@@ -185,27 +185,41 @@ export const PreparedMockResultPage: React.FC = () => {
             navigate(candidate);
             return;
         }
+        const resolvedSeriesId = String(
+            test?.series_id ?? test?.mock_series?.id ?? test?.test_series?.id ?? ''
+        ).trim();
+        if (resolvedSeriesId) {
+            navigate(ROUTES.TEST_SERIES.SERIES(resolvedSeriesId));
+            return;
+        }
         if (testId) {
             navigate(ROUTES.TEST_SERIES.TEST(testId));
         } else {
             navigate(ROUTES.TEST_SERIES.ROOT);
         }
-    }, [location.state, navigate, testId]);
+    }, [location.state, navigate, test, testId]);
 
     const handleReattempt = useCallback(() => {
         triggerHaptic();
         if (!testId) return;
+        const state = location.state as { returnTo?: unknown; from?: unknown } | null;
+        const candidate = state?.returnTo ?? state?.from;
         const resolvedSeriesId = String(
             test?.series_id ?? test?.mock_series?.id ?? test?.test_series?.id ?? ''
         ).trim();
-        navigate(ROUTES.TEST_SERIES.TEST(testId), {
+        const returnTo =
+            typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')
+                ? candidate
+                : resolvedSeriesId
+                  ? ROUTES.TEST_SERIES.SERIES(resolvedSeriesId)
+                  : ROUTES.TEST_SERIES.TEST(testId);
+        navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(testId), {
             state: {
-                returnTo: resolvedSeriesId
-                    ? ROUTES.TEST_SERIES.SERIES(resolvedSeriesId)
-                    : ROUTES.TEST_SERIES.ROOT,
+                returnTo,
+                startFresh: true,
             },
         });
-    }, [navigate, test, testId]);
+    }, [location.state, navigate, test, testId]);
 
     const openDedicatedSolution = useCallback(
         (questionId?: string, overrideFilter?: QuestionFilterMode) => {

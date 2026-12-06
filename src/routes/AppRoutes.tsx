@@ -171,7 +171,7 @@ const AppRoutesContent: React.FC = () => {
 
         enterProfile, enterLogin, goToIntro, startQuiz,
          nextQuestion, prevQuestion, jumpToQuestion, submitSessionResults,
-        restartQuiz, goHome, pauseQuiz, resumeQuiz, saveTimer, answerQuestion, toggleBookmark, useFiftyFifty,
+        restartQuiz, goHome, pauseQuiz, pauseQuizLocalDurable, resumeQuiz, saveTimer, answerQuestion, toggleBookmark, useFiftyFifty,
         syncGlobalTimer
     } = useQuizContext();
 
@@ -441,7 +441,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                             onToggleBookmark={toggleBookmark}
                             onComplete={async (results: any) => await handleQuizComplete(results, state.quizId!)}
                             onGoHome={navHome}
-                            onPause={pauseQuiz}
+                            onPause={pauseQuizLocalDurable}
                             onResume={resumeQuiz}
                             onSaveTimer={saveTimer}
                             onFiftyFifty={useFiftyFifty}
@@ -458,10 +458,10 @@ const handleReattempt = async (quizId: string, mode: string) => {
                             questions={state.activeQuestions}
                             quizName={state.quizName}
                             initialTime={state.quizTimeRemaining}
-                            onPause={(timeLeft) => {
+                            onPause={async (timeLeft) => {
                                 syncGlobalTimer(timeLeft);
-                                pauseQuiz();
-                                setTimeout(() => navTo('/dashboard'), 100);
+                                await pauseQuizLocalDurable();
+                                navTo('/dashboard');
                             }}
                             onComplete={async (results: any) => await handleQuizComplete(results, state.quizId!)}
                         />

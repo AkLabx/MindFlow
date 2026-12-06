@@ -766,16 +766,19 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
             onQuestionsFetched: questionFetchSpy,
         });
 
-        // 1. TestDetailPage exposes SSC CGL TCS iON vs Eduquity pattern selector
-        const { unmount: unmountDetail } = render(
-            <MemoryRouter initialEntries={['/mcqs/test-series/test/test-ssc-demo']}>
+        // 1. Fullscreen MockOnboardingOverlay exposes inline SSC CGL TCS iON vs Eduquity selector
+        const { unmount: unmountOnboarding } = render(
+            <MemoryRouter
+                initialEntries={[{ pathname: '/exam/test-ssc-demo', state: { startFresh: true } }]}
+            >
                 <Routes>
-                    <Route path="/mcqs/test-series/test/:testId" element={<TestDetailPage />} />
+                    <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 </Routes>
             </MemoryRouter>
         );
 
         await waitFor(() => {
+            expect(screen.getByTestId('mock-onboarding-overlay')).toBeTruthy();
             expect(screen.getByTestId('ssc-cgl-cbt-skin-selector')).toBeTruthy();
         });
         const tcsOption = screen.getByTestId('cbt-skin-option-ssc_cgl_tcs_ion');
@@ -785,11 +788,13 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         fireEvent.click(eduquityOption);
         expect(eduquityOption.getAttribute('aria-checked')).toBe('true');
         expect(localStorage.getItem('mindflow_ssc_cgl_cbt_skin_v1')).toBe('ssc_cgl_eduquity');
-        unmountDetail();
+        unmountOnboarding();
 
         // 2. PreparedMockExamPage renders Eduquity shell with fixed footer
         const { unmount: unmountEdu } = render(
-            <MemoryRouter initialEntries={['/exam/test-ssc-demo']}>
+            <MemoryRouter
+                initialEntries={[{ pathname: '/exam/test-ssc-demo', state: { skipOnboarding: true } }]}
+            >
                 <Routes>
                     <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 </Routes>
@@ -806,7 +811,9 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         // 3. Switch to TCS iON Classic
         localStorage.setItem('mindflow_ssc_cgl_cbt_skin_v1', 'ssc_cgl_tcs_ion');
         const { unmount: unmountTcs } = render(
-            <MemoryRouter initialEntries={['/exam/test-ssc-demo']}>
+            <MemoryRouter
+                initialEntries={[{ pathname: '/exam/test-ssc-demo', state: { skipOnboarding: true } }]}
+            >
                 <Routes>
                     <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 </Routes>
@@ -822,7 +829,9 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
 
         // 4. BPSC keeps MindFlow default shell with fixed footer & Student ID badge
         const { unmount: unmountBpsc } = render(
-            <MemoryRouter initialEntries={['/exam/test-bpsc-free']}>
+            <MemoryRouter
+                initialEntries={[{ pathname: '/exam/test-bpsc-free', state: { skipOnboarding: true } }]}
+            >
                 <Routes>
                     <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 </Routes>

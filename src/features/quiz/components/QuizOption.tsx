@@ -22,6 +22,8 @@ interface QuizOptionProps {
     isHidden: boolean;
     /** Whether the quiz is in Mock Mode (affects visual feedback). */
     isMockMode: boolean;
+    /** Display language filter ('bilingual' | 'en' | 'hi'). Defaults to 'bilingual'. */
+    languageMode?: 'bilingual' | 'en' | 'hi';
     /** Click handler. */
     onClick: () => void;
 }
@@ -46,6 +48,7 @@ export const QuizOption: React.FC<QuizOptionProps> = ({
     isAnswered,
     isHidden,
     isMockMode,
+    languageMode = 'bilingual',
     onClick
 }) => {
     // Default base styles
@@ -140,13 +143,26 @@ export const QuizOption: React.FC<QuizOptionProps> = ({
                 </div>
             )}
 
-            {/* Option Content (English + Hindi) */}
+            {/* Option Content (English / Hindi / Bilingual) */}
             <div className="flex-1 min-w-0">
-                <div className={cn("leading-snug transition-colors text-[1em] font-poppins selectable-text", textClass)}>
-                    <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
-                </div>
-                {option_hi && option_hi.trim().toLowerCase() !== option.trim().toLowerCase() && (
-                    <div className={cn("mt-1 font-hindi opacity-80 group-hover:opacity-100 transition-opacity text-[0.95em] selectable-text", isHidden && "line-through")}>
+                {(languageMode !== 'hi' || !option_hi) && (
+                    <div className={cn("leading-snug transition-colors text-[1em] font-poppins selectable-text", textClass)}>
+                        <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
+                    </div>
+                )}
+                {languageMode !== 'en' &&
+                    option_hi &&
+                    (languageMode === 'hi' || option_hi.trim().toLowerCase() !== option.trim().toLowerCase()) && (
+                    <div
+                        lang="hi"
+                        className={cn(
+                            "font-hindi transition-opacity selectable-text",
+                            languageMode === 'hi'
+                                ? cn("leading-snug text-[1em]", textClass)
+                                : "mt-1 opacity-80 group-hover:opacity-100 text-[0.95em]",
+                            isHidden && "line-through"
+                        )}
+                    >
                         <MarkdownRenderer content={formatOptionText(option_hi)} className="!text-current" />
                     </div>
                 )}

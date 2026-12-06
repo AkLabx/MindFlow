@@ -37,6 +37,7 @@ export function QuizQuestionDisplay({
     isMockMode = false,
     userTime,
     showAdminControls = true,
+    languageMode = 'bilingual',
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -46,6 +47,7 @@ export function QuizQuestionDisplay({
     isMockMode?: boolean;
     userTime?: number;
     showAdminControls?: boolean;
+    languageMode?: 'bilingual' | 'en' | 'hi';
 }) {
 
     const isAnswered = !!selectedAnswer;
@@ -205,24 +207,26 @@ export function QuizQuestionDisplay({
 
             {/* Question Text Area */}
             <div className="space-y-4">
-                <div className="flex justify-between items-start gap-4">
-                    {/* Main English Text */}
-                    {/* Added 'selectable-text' utility and stopPropagation to ensure text selection works on touch devices */}
-                    <div 
-                        className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10"
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onTouchStart={(e) => e.stopPropagation()}
-                    >
-                        <MarkdownRenderer content={formatQuestionText(question.question)} />
-                    </div>
-                    
-                    {/* Show Time Spent in Review Mode (if userTime provided) */}
-                    {userTime !== undefined && (
-                        <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start">
-                            <Clock className="w-3 h-3" /> {userTime}s
+                {(languageMode !== 'hi' || !question.question_hi) && (
+                    <div className="flex justify-between items-start gap-4">
+                        {/* Main English Text */}
+                        {/* Added 'selectable-text' utility and stopPropagation to ensure text selection works on touch devices */}
+                        <div 
+                            className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                        >
+                            <MarkdownRenderer content={formatQuestionText(question.question)} />
                         </div>
-                    )}
-                </div>
+                        
+                        {/* Show Time Spent in Review Mode (if userTime provided) */}
+                        {userTime !== undefined && (
+                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start">
+                                <Clock className="w-3 h-3" /> {userTime}s
+                            </div>
+                        )}
+                    </div>
+                )}
 
 
                 {/* Question Diagram / Image (Maps, Figures, PYQ Visuals) */}
@@ -270,15 +274,25 @@ export function QuizQuestionDisplay({
 
 
                 {/* Hindi Translation & TTS Control */}
-                {question.question_hi && (
+                {languageMode !== 'en' && question.question_hi && (
                     <div className="flex items-start gap-3 group">
                         <div
-                            className="flex-1 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-4 selectable-text"
+                            lang="hi"
+                            className={
+                                languageMode === 'hi'
+                                    ? 'flex-1 text-gray-900 dark:text-white font-hindi leading-relaxed selectable-text'
+                                    : 'flex-1 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-4 selectable-text'
+                            }
                             onMouseDown={(e) => e.stopPropagation()}
                             onTouchStart={(e) => e.stopPropagation()}
                         >
                             <MarkdownRenderer content={formatQuestionText(question.question_hi)} />
                         </div>
+                        {languageMode === 'hi' && userTime !== undefined && (
+                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start">
+                                <Clock className="w-3 h-3" /> {userTime}s
+                            </div>
+                        )}
                         <div className="shrink-0 pt-0.5">
                             <button
                                 onClick={() => {
@@ -323,6 +337,7 @@ export function QuizQuestionDisplay({
                         isAnswered={isAnswered}
                         isHidden={hiddenOptions.includes(option)}
                         isMockMode={isMockMode}
+                        languageMode={languageMode}
                         onClick={() => onAnswerSelect(option)}
                     />
                 ))}

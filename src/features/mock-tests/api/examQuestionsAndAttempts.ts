@@ -440,13 +440,93 @@ const buildRemoteAttemptPayloadAnswers = (state: PreparedMockActiveAttemptState)
     },
 });
 
+const enqueueMockAttemptProgressRetry = (state: PreparedMockActiveAttemptState): void => {
+    try {
+        useSyncStore.getState().addEvent({
+            type: 'mock_test_attempt_progress',
+            payload: {
+                id: state.attemptId,
+                user_id: state.userId,
+                test_id: state.testId,
+                start_time: state.startedAt,
+                time_taken_seconds: state.elapsedSeconds,
+                status: 'in_progress',
+                attempt_mode: normalizeStudentAttemptMode(state.attemptMode),
+                answers: buildRemoteAttemptPayloadAnswers(state),
+                remotePersisted: Boolean(state.remotePersisted),
+            },
+        });
+    } catch {
+        // Ignore sync store unavailability in isolated unit tests
+    }
+};
+
+const syncPreparedMockAttemptProgressRemote = async (
+    nextState: PreparedMockActiveAttemptState,
+    cacheKey: string
+): Promise<PreparedMockActiveAttemptState> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        enqueueMockAttemptProgressRetry(nextState);
+        return nextState;
+    }
+
+    try {
+        const payloadAnswers = buildRemoteAttemptPayloadAnswers(nextState);
+        if (nextState.remotePersisted) {
+            const { error } = await supabase
+                .from(DB_TABLES.MOCK.ATTEMPTS)
+                .update({
+                    time_taken_seconds: nextState.elapsedSeconds,
+                    status: 'in_progress',
+                    answers: payloadAnswers,
+                })
+                .eq('id', nextState.attemptId)
+                .eq('user_id', nextState.userId)
+                .eq('status', 'in_progress');
+            if (error) throw error;
+        } else {
+            const { error } = await supabase.from(DB_TABLES.MOCK.ATTEMPTS).upsert(
+                {
+                    id: nextState.attemptId,
+                    user_id: nextState.userId,
+                    test_id: nextState.testId,
+                    start_time: nextState.startedAt,
+                    time_taken_seconds: nextState.elapsedSeconds,
+                    score: 0,
+                    accuracy: 0,
+                    status: 'in_progress',
+                    attempt_mode: normalizeStudentAttemptMode(nextState.attemptMode),
+                    answers: payloadAnswers,
+                },
+                { onConflict: 'id' }
+            );
+            if (error) throw error;
+            nextState.remotePersisted = true;
+            memoryActiveAttemptCache.set(cacheKey, nextState);
+            safeWriteLocalStorage(
+                `${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`,
+                nextState
+            );
+        }
+    } catch {
+        // Queue failed progress write for automatic reconnect retry instead of dropping it silently
+        enqueueMockAttemptProgressRetry(nextState);
+    }
+
+    return nextState;
+};
+
 /**
  * Crash-safely persists active CBT attempt progress to Memory, `localStorage`, IndexedDB
  * (`active_test_session` + `sync_metadata`), and optionally Supabase `DB_TABLES.MOCK.ATTEMPTS`.
+ *
+ * When `backgroundRemoteSync` is true (e.g., Instant Pause & Exit), this awaits only fast local
+ * durability (`localStorage` + IndexedDB ~2-8ms) and runs the Supabase network push in the
+ * background with automatic `useSyncStore` retry queueing on failure/offline.
  */
 export const savePreparedMockAttemptProgress = async (
     state: PreparedMockActiveAttemptState,
-    options?: { syncRemote?: boolean }
+    options?: { syncRemote?: boolean; backgroundRemoteSync?: boolean }
 ): Promise<PreparedMockActiveAttemptState> => {
     const nextState: PreparedMockActiveAttemptState = {
         ...state,
@@ -456,9 +536,6 @@ export const savePreparedMockAttemptProgress = async (
     const cacheKey = buildActiveAttemptCacheKey(nextState.testId, nextState.userId);
     memoryActiveAttemptCache.set(cacheKey, nextState);
     safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`, nextState);
-
-    db.saveActiveSession?.(`mock_exam_${cacheKey}`, nextState).catch(() => {});
-    db.setCacheEntry(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`, nextState).catch(() => {});
 
     upsertCachedUserAttemptSummary(nextState.userId, nextState.testId, {
         id: nextState.attemptId,
@@ -473,52 +550,18 @@ export const savePreparedMockAttemptProgress = async (
         created_at: nextState.startedAt,
     });
 
-    if (
-        options?.syncRemote &&
-        (typeof navigator === 'undefined' || navigator.onLine !== false)
-    ) {
-        try {
-            const payloadAnswers = buildRemoteAttemptPayloadAnswers(nextState);
-            if (nextState.remotePersisted) {
-                const { error } = await supabase
-                    .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .update({
-                        time_taken_seconds: nextState.elapsedSeconds,
-                        status: 'in_progress',
-                        answers: payloadAnswers,
-                    })
-                    .eq('id', nextState.attemptId)
-                    .eq('user_id', nextState.userId)
-                    .eq('status', 'in_progress');
-                if (error) throw error;
-            } else {
-                const { error } = await supabase.from(DB_TABLES.MOCK.ATTEMPTS).upsert(
-                    {
-                        id: nextState.attemptId,
-                        user_id: nextState.userId,
-                        test_id: nextState.testId,
-                        start_time: nextState.startedAt,
-                        time_taken_seconds: nextState.elapsedSeconds,
-                        score: 0,
-                        accuracy: 0,
-                        status: 'in_progress',
-                        attempt_mode: normalizeStudentAttemptMode(nextState.attemptMode),
-                        answers: payloadAnswers,
-                    },
-                    { onConflict: 'id' }
-                );
-                if (!error) {
-                    nextState.remotePersisted = true;
-                    memoryActiveAttemptCache.set(cacheKey, nextState);
-                    safeWriteLocalStorage(
-                        `${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`,
-                        nextState
-                    );
-                }
-            }
-        } catch {
-            // Keep local crash-safe snapshot intact when offline or network drops
+    // Guarantee fast local IndexedDB durability before returning (~2-8ms)
+    await Promise.allSettled([
+        Promise.resolve(db.saveActiveSession?.(`mock_exam_${cacheKey}`, nextState)),
+        Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`, nextState)),
+    ]);
+
+    if (options?.syncRemote) {
+        if (options.backgroundRemoteSync) {
+            void syncPreparedMockAttemptProgressRemote(nextState, cacheKey);
+            return nextState;
         }
+        return syncPreparedMockAttemptProgressRemote(nextState, cacheKey);
     }
 
     return nextState;

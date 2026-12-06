@@ -16,12 +16,20 @@ import {
     resolveQuestionPaletteStatus,
     type PreparedMockActiveAttemptState,
 } from '@/features/mock-tests/api/mockTestsApi';
+import { AdminQuestionSortControl } from '../components/AdminQuestionSortControl';
+import {
+    DEFAULT_ADMIN_SORT_CONFIG,
+    sortQuestionsLocally,
+    type AdminQuestionSortConfig,
+} from '../utils/questionSortUtils';
+import { useQuizSessionStore } from '../stores/useQuizSessionStore';
+import { fetchQuestionsByIds } from '../services/questionService';
 
 interface MockSessionProps {
     questions: Question[];
     quizName?: string;
     initialTime?: number;
-    onPause?: (timeLeft: number) => void;
+    onPause?: (timeLeft: number) => void | Promise<void>;
     onComplete: (results: {
         answers: Record<string, string>;
         timeTaken: Record<string, number>;
@@ -49,6 +57,50 @@ export const MockSession: React.FC<MockSessionProps> = ({
 }) => {
     const { user, profile } = useAuth();
     const isHapticEnabled = useSettingsStore((state) => state.isHapticEnabled);
+    const hydrateQuestions = useQuizSessionStore((state) => state.hydrateQuestions);
+
+    const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
+        DEFAULT_ADMIN_SORT_CONFIG
+    );
+    const [sortedQuestions, setSortedQuestions] = useState<Question[]>(questions);
+
+    useEffect(() => {
+        setSortedQuestions(
+            adminSortConfig.field === 'original'
+                ? questions
+                : sortQuestionsLocally(questions, adminSortConfig)
+        );
+    }, [questions, adminSortConfig]);
+
+    const handleHydratePlaceholders = useCallback(
+        async (ids: string[]): Promise<Question[]> => {
+            const hydratedAll: Question[] = [];
+            const CHUNK_SIZE = 100;
+            for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+                const chunk = ids.slice(i, i + CHUNK_SIZE);
+                const fetched = await fetchQuestionsByIds(chunk);
+                if (fetched.length > 0) {
+                    hydratedAll.push(...fetched);
+                }
+            }
+            if (hydratedAll.length > 0) {
+                hydrateQuestions(hydratedAll);
+            }
+            return hydratedAll;
+        },
+        [hydrateQuestions]
+    );
+
+    const handleAdminSortChange = useCallback(
+        (nextConfig: AdminQuestionSortConfig, nextQuestions: Question[]) => {
+            setAdminSortConfig(nextConfig);
+            setSortedQuestions(nextQuestions);
+            setCurrentIndex(0);
+        },
+        []
+    );
+
+    const displayQuestions = sortedQuestions;
 
     const [currentIndex, setCurrentIndex] = useState(0);
     const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -89,12 +141,12 @@ export const MockSession: React.FC<MockSessionProps> = ({
     }, []);
 
     useEffect(() => {
-        const activeQ = questions[currentIndex];
+        const activeQ = displayQuestions[currentIndex];
         if (!activeQ?.id) return;
         setVisitedQuestionIds((prev) =>
             prev.includes(activeQ.id) ? prev : [...prev, activeQ.id]
         );
-    }, [currentIndex, questions]);
+    }, [currentIndex, displayQuestions]);
 
     useEffect(() => {
         const handleExamBackRequest = (e: Event) => {
@@ -120,7 +172,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
     });
 
     const flushCurrentQuestionTime = useCallback((): Record<string, number> => {
-        const q = questions[currentIndexRef.current];
+        const q = displayQuestions[currentIndexRef.current];
         if (!q?.id) return timeSpentRef.current;
         const deltaMs = Math.max(0, getAndResetCurrentQuestionTime());
         const nextMap: Record<string, number> = {
@@ -130,7 +182,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
         timeSpentRef.current = nextMap;
         setTimeSpentPerQuestion(nextMap);
         return nextMap;
-    }, [getAndResetCurrentQuestionTime, questions]);
+    }, [getAndResetCurrentQuestionTime, displayQuestions]);
 
     const finishSession = useCallback(() => {
         if (isSubmittingRef.current || questions.length === 0) return;
@@ -163,27 +215,27 @@ export const MockSession: React.FC<MockSessionProps> = ({
 
     finishSessionRef.current = finishSession;
 
-    const handleConfirmPauseAndExit = useCallback(() => {
+    const handleConfirmPauseAndExit = useCallback(async () => {
         if (isHapticEnabled) triggerHaptic('light');
         flushCurrentQuestionTime();
         setIsExitDialogOpen(false);
         if (onPause) {
-            onPause(timeLeft);
+            await Promise.resolve(onPause(timeLeft));
         }
     }, [flushCurrentQuestionTime, isHapticEnabled, onPause, timeLeft]);
 
     const handleSelectOption = useCallback(
         (option: string) => {
-            const q = questions[currentIndexRef.current];
+            const q = displayQuestions[currentIndexRef.current];
             if (!q?.id) return;
             if (isHapticEnabled) triggerHaptic('light');
             setAnswers((prev) => ({ ...prev, [q.id]: option }));
         },
-        [isHapticEnabled, questions]
+        [isHapticEnabled, displayQuestions]
     );
 
     const handleClearResponse = useCallback(() => {
-        const q = questions[currentIndexRef.current];
+        const q = displayQuestions[currentIndexRef.current];
         if (!q?.id) return;
         if (isHapticEnabled) triggerHaptic('light');
         setAnswers((prev) => {
@@ -191,26 +243,26 @@ export const MockSession: React.FC<MockSessionProps> = ({
             delete next[q.id];
             return next;
         });
-    }, [isHapticEnabled, questions]);
+    }, [isHapticEnabled, displayQuestions]);
 
     const handleToggleMarkForReview = useCallback(() => {
-        const q = questions[currentIndexRef.current];
+        const q = displayQuestions[currentIndexRef.current];
         if (!q?.id) return;
         if (isHapticEnabled) triggerHaptic('light');
         setMarkedForReview((prev) =>
             prev.includes(q.id) ? prev.filter((id) => id !== q.id) : [...prev, q.id]
         );
-    }, [isHapticEnabled, questions]);
+    }, [isHapticEnabled, displayQuestions]);
 
     const handleJumpToIndex = useCallback(
         (targetIndex: number) => {
-            if (targetIndex < 0 || targetIndex >= questions.length) return;
+            if (targetIndex < 0 || targetIndex >= displayQuestions.length) return;
             if (isHapticEnabled) triggerHaptic('light');
             flushCurrentQuestionTime();
             setIsPaletteDrawerOpen(false);
             setCurrentIndex(targetIndex);
         },
-        [flushCurrentQuestionTime, isHapticEnabled, questions.length]
+        [flushCurrentQuestionTime, isHapticEnabled, displayQuestions.length]
     );
 
     const handlePrevious = useCallback(() => {
@@ -222,12 +274,12 @@ export const MockSession: React.FC<MockSessionProps> = ({
 
     const handleSaveAndNext = useCallback(() => {
         const idx = currentIndexRef.current;
-        if (idx < questions.length - 1) {
+        if (idx < displayQuestions.length - 1) {
             handleJumpToIndex(idx + 1);
         } else {
             setIsSubmitDialogOpen(true);
         }
-    }, [handleJumpToIndex, questions.length]);
+    }, [handleJumpToIndex, displayQuestions.length]);
 
     const handleCycleLanguage = useCallback(() => {
         if (isHapticEnabled) triggerHaptic('light');
@@ -296,7 +348,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
             answeredAndMarked: 0,
             notVisited: 0,
         };
-        for (const q of questions) {
+        for (const q of displayQuestions) {
             const st = resolveQuestionPaletteStatus(q.id, attemptState);
             if (st === 'answered') counts.answered += 1;
             else if (st === 'not_answered') counts.notAnswered += 1;
@@ -305,11 +357,11 @@ export const MockSession: React.FC<MockSessionProps> = ({
             else counts.notVisited += 1;
         }
         return counts;
-    }, [attemptState, questions]);
+    }, [attemptState, displayQuestions]);
 
     const filteredPaletteItems = useMemo(
         () =>
-            questions
+            displayQuestions
                 .map((q, index) => ({
                     question: q,
                     index,
@@ -327,15 +379,15 @@ export const MockSession: React.FC<MockSessionProps> = ({
                     }
                     return true;
                 }),
-        [attemptState, paletteFilter, questions]
+        [attemptState, paletteFilter, displayQuestions]
     );
 
     const sections = useMemo(
-        () => buildCbtSections(questions, attemptState, resolveQuestionPaletteStatus),
-        [attemptState, questions]
+        () => buildCbtSections(displayQuestions, attemptState, resolveQuestionPaletteStatus),
+        [attemptState, displayQuestions]
     );
 
-    const activeQuestion = questions[currentIndex];
+    const activeQuestion = displayQuestions[currentIndex];
     if (!activeQuestion) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
@@ -362,7 +414,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
     return (
         <BpscDefaultExamShell
             test={syntheticTest}
-            questions={questions}
+            questions={displayQuestions}
             attemptState={attemptState}
             currentIndex={currentIndex}
             activeQuestion={activeQuestion}
@@ -400,6 +452,16 @@ export const MockSession: React.FC<MockSessionProps> = ({
             onJumpToIndex={handleJumpToIndex}
             onConfirmPauseAndExit={handleConfirmPauseAndExit}
             onConfirmSubmit={() => finishSession()}
+            adminSortSlot={
+                <AdminQuestionSortControl
+                    questions={displayQuestions}
+                    originalQuestions={questions}
+                    sortConfig={adminSortConfig}
+                    onSortChange={handleAdminSortChange}
+                    onHydratePlaceholders={handleHydratePlaceholders}
+                    variant="default"
+                />
+            }
         />
     );
 };

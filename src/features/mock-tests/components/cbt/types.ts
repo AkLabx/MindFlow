@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { Question } from '@/types/models';
 import type {
     PreparedMockActiveAttemptState,
@@ -88,6 +89,7 @@ export interface ExamRunnerSkinProps {
     onJumpToIndex: (index: number) => void;
     onConfirmPauseAndExit: () => void;
     onConfirmSubmit: (autoSubmitted?: boolean) => void;
+    adminSortSlot?: React.ReactNode;
 }
 
 export const SSC_CGL_CBT_SKIN_STORAGE_KEY = 'mindflow_ssc_cgl_cbt_skin_v1';

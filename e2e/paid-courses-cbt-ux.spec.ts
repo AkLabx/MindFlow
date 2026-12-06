@@ -579,8 +579,11 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await expect(mPage.getByTestId('cbt-paid-lock-screen')).toBeVisible();
   expect(mockControls.getQuestionsFetchCount()).toBe(0);
 
-  // 6. Mobile BPSC Exam -> fixed bottom-0 footer fits inside 390x844 viewport with 0px horizontal overflow
+  // 6. Mobile BPSC Exam -> fullscreen non-URL onboarding -> fixed bottom-0 footer fits inside 390x844 viewport with 0px horizontal overflow
   await gotoHydrated(mPage, `/#/exam/${TEST_BPSC_ID}`);
+  await expect(mPage.getByTestId('mock-onboarding-overlay')).toBeVisible();
+  await mPage.getByTestId('onboarding-declaration-checkbox').check();
+  await mPage.getByTestId('mock-onboarding-start-btn').click();
   await expect(mPage.getByTestId('cbt-save-next-btn')).toBeVisible();
   const bpscMobileMetrics = await mPage.evaluate(() => {
     const saveBtn = document.querySelector('[data-testid="cbt-save-next-btn"]');
@@ -600,14 +603,15 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   expect(bpscMobileMetrics.footerBottom).toBeLessThanOrEqual(845);
   expect(bpscMobileMetrics.footerHeight).toBeGreaterThanOrEqual(52);
 
-  // 7. SSC CGL TCS iON Classic on Mobile (390x844) -> Step 0 pattern popup -> Step 1 -> Step 2 -> fits cleanly without overflow
+  // 7. SSC CGL TCS iON Classic on Mobile (390x844) -> clean TestDetailPage -> Start Test -> fullscreen MockOnboardingOverlay -> fits cleanly without overflow
   await gotoHydrated(mPage, `/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`);
+  await expect(mPage.getByTestId('ssc-cgl-cbt-skin-dialog')).toHaveCount(0);
+  await mPage.getByTestId('test-detail-primary-cta').click();
+  await expect(mPage.getByTestId('mock-onboarding-overlay')).toBeVisible();
   await expect(mPage.getByTestId('ssc-cgl-cbt-skin-selector')).toBeVisible();
-  await mPage.getByTestId('confirm-cbt-pattern-btn').click();
-  await mPage.getByTestId('onboarding-next-btn').click();
   await mPage.getByTestId('onboarding-lang-bilingual').click();
   await mPage.getByTestId('onboarding-declaration-checkbox').check();
-  await mPage.getByTestId('test-detail-primary-cta').click();
+  await mPage.getByTestId('mock-onboarding-start-btn').click();
   await expect(mPage.getByTestId('cbt-skin-tcs-ion')).toBeVisible();
   const tcsMobileMetrics = await mPage.evaluate(() => {
     const saveBtn = document.querySelector('[data-testid="cbt-save-next-btn"]');
@@ -659,15 +663,14 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await card.click();
   await expect(dPage).toHaveURL(new RegExp(`#/mcqs/test-series/series/${SER_SSC_PAID_ID}`));
 
-  // Switch SSC CGL CBT Skin to Eduquity New Pattern & verify on Desktop
-  await gotoHydrated(dPage, `/#/mcqs/test-series/test/${TEST_SSC_DEMO_ID}`);
+  // Switch SSC CGL CBT Skin to Eduquity New Pattern inside fullscreen MockOnboardingOverlay & verify on Desktop
+  await gotoHydrated(dPage, `/#/exam/${TEST_SSC_DEMO_ID}`);
+  await expect(dPage.getByTestId('mock-onboarding-overlay')).toBeVisible();
   await expect(dPage.getByTestId('ssc-cgl-cbt-skin-selector')).toBeVisible();
   await dPage.getByTestId('cbt-skin-option-ssc_cgl_eduquity').click();
-  await dPage.getByTestId('confirm-cbt-pattern-btn').click();
-  await dPage.getByTestId('onboarding-next-btn').click();
   await dPage.getByTestId('onboarding-lang-bilingual').click();
   await dPage.getByTestId('onboarding-declaration-checkbox').check();
-  await dPage.getByTestId('test-detail-primary-cta').click();
+  await dPage.getByTestId('mock-onboarding-start-btn').click();
   await expect(dPage.getByTestId('cbt-skin-eduquity')).toBeVisible();
   await expect(dPage.getByTestId('eduquity-zoom-in-btn')).toBeVisible();
 
@@ -699,6 +702,9 @@ test('v1.0.386 offline reload, expired entitlement locked-payload purge & duplic
   await expect(page.getByTestId('purchase-receipt-card').first()).toContainText('remaining');
 
   await gotoHydrated(page, `/#/exam/${TEST_SSC_LOCKED_ID}`);
+  await expect(page.getByTestId('mock-onboarding-overlay')).toBeVisible({ timeout: 35_000 });
+  await page.getByTestId('onboarding-declaration-checkbox').check();
+  await page.getByTestId('mock-onboarding-start-btn').click();
   await expect(page.getByText(/If x \+ 1\/x = 5/i)).toBeVisible({ timeout: 35_000 });
   expect(mockControls.getQuestionsFetchCount()).toBe(1);
 

@@ -19,6 +19,7 @@ import { CustomQuizResultPage } from '@/features/quiz/pages/CustomQuizResultPage
 import { CustomQuizSolutionPage } from '@/features/quiz/pages/CustomQuizSolutionPage';
 import { useQuizSessionStore } from '@/features/quiz/stores/useQuizSessionStore';
 import { TestDetailPage } from '../pages/TestDetailPage';
+import { MockOnboardingOverlay } from '../components/MockOnboardingOverlay';
 import { PreparedMockExamPage } from '../pages/PreparedMockExamPage';
 import { clearPreparedMockTestsCache } from '../api/mockTestsApi';
 
@@ -333,7 +334,7 @@ describe('v1.0.385.8.4 (Step 5R) Unified 4-Interface Test Architecture, AI Chat 
         alertSpy.mockRestore();
     });
 
-    it('3. TestDetailPage keeps Mode Selector in Step 1 for both and skips SSC CBT pattern popup & Step 2 declaration in Learning Mode', async () => {
+    it('3. MockOnboardingOverlay provides inline Mode Selector for both and hides SSC pattern & declaration in Learning Mode', async () => {
         const sscBothTest = {
             id: TEST_UUID,
             series_id: SERIES_UUID,
@@ -363,45 +364,35 @@ describe('v1.0.385.8.4 (Step 5R) Unified 4-Interface Test Architecture, AI Chat 
             },
         };
 
-        fromMock.mockImplementation((table: string) => {
-            if (table === DB_TABLES.MOCK.TESTS) return createQueryChain([sscBothTest]);
-            return createQueryChain([]);
-        });
-
-        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const onStartMock = vi.fn();
         render(
-            <QueryClientProvider client={qc}>
-                <MemoryRouter initialEntries={[`/mcqs/test-series/test/${TEST_UUID}`]}>
-                    <Routes>
-                        <Route path="/mcqs/test-series/test/:testId" element={<TestDetailPage />} />
-                        <Route path="/exam/:testId" element={<LocationDisplay />} />
-                    </Routes>
-                </MemoryRouter>
-            </QueryClientProvider>
+            <MockOnboardingOverlay
+                isOpen
+                test={sscBothTest}
+                isQuestionsReady
+                onStart={onStartMock}
+                onCancel={vi.fn()}
+            />
         );
 
-        // In default mock selection on SSC CGL, pattern dialog auto-opens with only 2 Mock skins
-        const patternDialog = await screen.findByTestId('ssc-cgl-cbt-skin-dialog');
-        expect(patternDialog).toBeTruthy();
+        // In default mock selection on SSC CGL, inline skin selector shows only 2 Mock skins (no MindFlow Quiz)
+        expect(screen.getByTestId('ssc-cgl-cbt-skin-selector')).toBeTruthy();
         expect(screen.queryByTestId('cbt-skin-option-mindflow_quiz')).toBeNull();
-        fireEvent.click(screen.getByTestId('confirm-cbt-pattern-btn'));
 
-        // Mode switcher is immediately visible on Step 1
+        // Switching to Learning Mode hides pattern selector & declaration
         const instantCard = screen.getByTestId('student-attempt-mode-instant');
         fireEvent.click(instantCard);
 
-        // Switching to Learning Mode hides pattern switcher, Next button & Step 2 declaration
-        expect(screen.queryByTestId('change-cbt-pattern-btn')).toBeNull();
-        expect(screen.queryByTestId('onboarding-next-btn')).toBeNull();
+        expect(screen.queryByTestId('ssc-cgl-cbt-skin-selector')).toBeNull();
         expect(screen.queryByTestId('onboarding-declaration-checkbox')).toBeNull();
 
-        const startBtn = screen.getByTestId('test-detail-primary-cta');
+        const startBtn = screen.getByTestId('mock-onboarding-start-btn');
         expect(startBtn.textContent).toContain('Start Learning Mode');
         fireEvent.click(startBtn);
 
-        const locEl = await screen.findByTestId('location-display');
-        expect(locEl.textContent).toContain(`/exam/${TEST_UUID}`);
-        expect(locEl.textContent).toContain('"attemptMode":"instant"');
+        expect(onStartMock).toHaveBeenCalledWith(
+            expect.objectContaining({ attemptMode: 'instant' })
+        );
     });
 
     it('4. PreparedMockExamPage mounts LearningSession in instant mode, does not auto-submit on countdown tick, and submits to Result Hub', async () => {

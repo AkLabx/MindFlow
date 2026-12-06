@@ -24,6 +24,28 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.1] - 06 December 2026, 09:26 PM IST
+
+### ✨ Features Added
+- **Fullscreen Non-URL Mock Onboarding & Clean Back-Stack (`DEC-0064`):**
+  - Replaced URL-bound 2-step onboarding and auto-opening SSC popups on `TestDetailPage` with a sleek, single-screen `<NativeDialog variant="fullscreen">` [`MockOnboardingOverlay`](../src/features/mock-tests/components/MockOnboardingOverlay.tsx) triggered exclusively on fresh mock starts while questions pre-hydrate in the background.
+  - Wired `MockTestListCard` `Start Test` and `PreparedMockResultPage` `Re-attempt` directly to `/exam/:testId` (`startFresh: true`) and enforced `{ replace: true, state: { returnTo } }` across Cancel, Pause, and Submit so pressing Back never loops back to onboarding. Simplified `TestDetailPage` into a clean Test Overview & Attempt History screen.
+- **Minimal `TestsListPage` Redesign:**
+  - Removed top `<Breadcrumbs />` and top summary/intro cards so the series screen opens directly with **`Tests in this Series (completed/total)`**, vertical test list without duplicated metadata, and a consolidated `Your Progress` + Series Info/Unlock section at the bottom.
+- **Learning Mode Typography & Language Toggle Parity:**
+  - Lowered default Learning Mode font size to `0.8rem` (`12.8px`, 2 steps smaller) and added an interactive `EN | हिन्दी | EN+हिं` language switcher (`LearningSession`, `QuizQuestionDisplay`, `QuizOption`, `QuizExplanation`, `SolutionAskAiCard`) matching TCS iON / Eduquity parity.
+- **Admin-Only Local Question Sorting Across All Test Interface Modes:**
+  - Added [`questionSortUtils.ts`](../src/features/quiz/utils/questionSortUtils.ts) and strictly `isAdmin`-gated [`AdminQuestionSortControl.tsx`](../src/features/quiz/components/AdminQuestionSortControl.tsx) (supporting `Original Order`, `v1_id` natural numeric, `Subject`, `Topic`, `Sub-Topic`, `Difficulty`, `Exam Year`, `Exam Name`, `Exam Shift` ascending/descending with `100`-UUID chunk placeholder hydration and zero DB mutation) across `LearningSession`, `MockSession`, `GodModeSession`, and `PreparedMockExamPage` (`BpscDefaultExamShell`, `TcsIonExamShell`, `EduquityExamShell`).
+
+### ⚡ Performance & Refactoring & 🐛 Bug Fixes
+- **Durable Instant Pause (Zero 1–3s UI Wait + 4 Safety Invariants):**
+  - Implemented `pauseQuizLocalDurable()` (`useQuizSessionStore.ts`) and `backgroundRemoteSync: true` (`examQuestionsAndAttempts.ts`, `PreparedMockExamPage.tsx`) so Pause awaits only local durability (`localStorage` + `MindFlowDB` IndexedDB), optimistically patches Dashboard/Library React Query caches, enforces `localUpdatedAt > remoteUpdatedAt` freshness guards (`DashboardPage.tsx`, `SavedQuizzesList.tsx`), enqueues failed/offline background pause syncs into `useSyncStore` / `syncService` (`quiz_progress_saved`, `mock_test_attempt_progress`) for reconnect replay, and unblocks Android HW back during `syncStatus === 'syncing'` (`useHardwareBackButton.ts`).
+- **Prepared Instant Learning Render-Loop Fix:**
+  - Stabilized `onSaveTimer` via `useCallback` in `PreparedMockExamPage.tsx` and ref-guarded cleanup in `LearningSession.tsx`, eliminating a `Maximum update depth exceeded` error caught during live Chrome DevTools audit.
+- **Verification:** Passed `npx.cmd tsc --noEmit` (`0` errors), full Vitest (`73/73` files, `502/502` tests), `npx.cmd vite build` (`5,577` modules, `207` precache entries / `5145.83 KiB`, `SW_CLOSURE_BROKEN_EDGES=0`), `npx.cmd playwright test --workers=1` (`3/3`), and live Chrome DevTools MCP (`1280x800` & `390x844` Light/Dark: `0` console errors, `0px` overflow).
+
+---
+
 ## [v1.0.386] - 06 December 2026, 04:17 PM IST
 
 ### ✨ Features Added & 🔒 Security & Architecture

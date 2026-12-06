@@ -325,13 +325,17 @@ const setupSupabaseMocks = (config: {
 };
 
 const renderExamRunner = (
-    initialEntry: string | { pathname: string; state?: any } = ROUTES.TEST_SERIES.EXAM_RUNNER('test-bpsc-69')
+    initialEntry: string | { pathname: string; state?: any } = {
+        pathname: ROUTES.TEST_SERIES.EXAM_RUNNER('test-bpsc-69'),
+        state: { skipOnboarding: true },
+    }
 ) =>
     render(
         <MemoryRouter initialEntries={[initialEntry]}>
             <Routes>
                 <Route path="/exam/:testId" element={<PreparedMockExamPage />} />
                 <Route path="/mcqs/test-series/test/:testId" element={<LocationDisplay />} />
+                <Route path="/mcqs/test-series/series/:seriesId" element={<LocationDisplay />} />
                 <Route path="/mcqs/test-series/test/:testId/result/:attemptId" element={<LocationDisplay />} />
                 <Route path={ROUTES.TEST_SERIES.BPSC} element={<LocationDisplay />} />
                 <Route path={ROUTES.TEST_SERIES.ROOT} element={<LocationDisplay />} />
@@ -650,7 +654,7 @@ describe('v1.0.373 Live Timed CBT Mock Runner (PreparedMockExamPage)', () => {
 
         await waitFor(() => {
             expect(screen.getByTestId('location-display').textContent).toBe(
-                '/mcqs/test-series/test/test-bpsc-69'
+                '/mcqs/test-series/series/ser-bpsc-pyq'
             );
         });
         expect(saveActiveSessionMock).toHaveBeenCalled();

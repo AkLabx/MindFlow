@@ -1,11 +1,12 @@
 import { queryClient } from '../../../lib/queryClient';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
+import { useSyncStore } from './useSyncStore';
 import { db } from '../../../lib/db';
 import { syncService } from '../../../lib/syncService';
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../../../lib/supabase';
 import { create } from 'zustand';
 import { APP_CONFIG } from '../../../constants/config';
-import { QuizRuntimeState, QuizPersistentState, QuizStatus, QuizMode, Question, InitialFilters } from '../types';
+import { QuizRuntimeState, QuizPersistentState, QuizStatus, QuizMode, Question, InitialFilters, SavedQuiz } from '../types';
 import { fetchWithTimeout } from '../../../lib/fetchWithTimeout';
 import { DB_TABLES } from '../../../config/dbTables';
 
@@ -34,6 +35,7 @@ interface QuizSessionState extends QuizRuntimeState {
   toggleReview: (questionId: string) => void;
   useFiftyFifty: (questionId: string, hiddenOptions: string[]) => void;
   pauseQuiz: (questionId?: string, remainingTime?: number) => void;
+  pauseQuizLocalDurable: (questionId?: string, remainingTime?: number) => Promise<void>;
   resumeQuiz: () => void;
   finishQuiz: () => void;
   setFinalizing: () => void;
@@ -73,14 +75,114 @@ let pendingDirty = false;
 let lastFlushErrorTime = 0;
 const isDev = import.meta.env.DEV;
 
+const buildSerializableQuizState = (state: QuizRuntimeState): Record<string, any> => {
+  const stateToSave: Record<string, any> = { ...state };
+  delete stateToSave.activeQuestions;
+  Object.keys(stateToSave).forEach((key) => {
+    if (typeof stateToSave[key] === 'function') {
+      delete stateToSave[key];
+    }
+  });
+  return stateToSave;
+};
+
+const enqueueQuizProgressRetry = (quizId: string, stateWithoutQuestions: Record<string, any>): void => {
+  try {
+    useSyncStore.getState().addEvent({
+      type: 'quiz_progress_saved',
+      payload: {
+        quizId,
+        state: stateWithoutQuestions,
+      },
+    });
+  } catch {
+    // Ignore sync store errors in isolated test harnesses
+  }
+};
+
+const optimisticallyUpdatePausedQuizCaches = (
+  currentState: QuizRuntimeState,
+  stateWithoutQuestions: Record<string, any>
+): void => {
+  if (!currentState.quizId) return;
+  const quizId = currentState.quizId;
+  const questionsStub = Array.isArray(currentState.activeQuestions)
+    ? currentState.activeQuestions
+    : [];
+
+  const mergedState = {
+    ...stateWithoutQuestions,
+    activeQuestions: questionsStub,
+  } as QuizRuntimeState;
+
+  const fallbackQuiz: SavedQuiz = {
+    id: quizId,
+    name: currentState.quizName || 'Paused Quiz',
+    createdAt: Number((currentState as any).last_updated ?? Date.now()),
+    filters: (currentState.filters || {}) as InitialFilters,
+    mode: currentState.mode || 'learning',
+    questions: questionsStub,
+    state: mergedState,
+  };
+
+  try {
+    queryClient.setQueriesData<SavedQuiz | null>(
+      { queryKey: ['latest-paused-quiz'] },
+      (prev) => {
+        if (prev && prev.id === quizId) {
+          return {
+            ...prev,
+            name: currentState.quizName || prev.name,
+            state: {
+              ...prev.state,
+              ...mergedState,
+              activeQuestions:
+                questionsStub.length > 0 ? questionsStub : (prev.state?.activeQuestions ?? prev.questions ?? []),
+            },
+          };
+        }
+        return fallbackQuiz;
+      }
+    );
+
+    queryClient.setQueriesData<SavedQuiz[]>(
+      { queryKey: ['saved-quizzes'] },
+      (prev) => {
+        if (!Array.isArray(prev)) return prev;
+        let found = false;
+        const next = prev.map((q) => {
+          if (q.id !== quizId) return q;
+          found = true;
+          return {
+            ...q,
+            name: currentState.quizName || q.name,
+            state: {
+              ...q.state,
+              ...mergedState,
+              activeQuestions:
+                questionsStub.length > 0 ? questionsStub : (q.state?.activeQuestions ?? q.questions ?? []),
+            },
+          };
+        });
+        return found ? next : [fallbackQuiz, ...prev];
+      }
+    );
+  } catch {
+    // Ignore queryClient unavailability in isolated tests
+  }
+};
+
 // Centralized sync orchestrator that guarantees:
 // 1. Only ONE upload in flight at any time.
 // 2. If mutations occur during upload, it loops and pushes the freshest state immediately after.
+// 3. Failed or offline writes are queued into useSyncStore for reconnect replay instead of dropped.
 const enqueueCloudSync = async (state: QuizRuntimeState, set: any, source: string = 'mutation', isKeepAlive = false) => {
     if (typeof window === 'undefined' || !state.quizId || state.status !== 'quiz') return;
+    const stateWithoutQuestions = buildSerializableQuizState(state);
     if (!navigator.onLine) {
         set({ syncStatus: 'offline_pending' });
-        return; // Layer 1 (IndexedDB) already saved it, we'll reconcile later.
+        enqueueQuizProgressRetry(state.quizId, stateWithoutQuestions);
+        return; // Layer 1 (IndexedDB) already saved it, and reconnect queue will replay it.
     }
 
     // Skip periodic sync if the user is not actively inside a quiz session or if quiz is paused
@@ -109,19 +211,12 @@ const enqueueCloudSync = async (state: QuizRuntimeState, set: any, source: strin
             const { data: { session } } = await supabase.auth.getSession();
             if (!session?.user) break;
 
-            // Strip functions and heavy activeQuestions array
-            const stateToSave = { ...state };
-            Object.keys(stateToSave).forEach(key => {
-                if (typeof (stateToSave as any)[key] === 'function') {
-                    delete (stateToSave as any)[key];
-                }
-            });
-            const { activeQuestions, ...stateWithoutQuestions } = stateToSave;
+            const latestPayload = buildSerializableQuizState(useQuizSessionStore.getState().quizId === state.quizId ? useQuizSessionStore.getState() : state);
 
             try {
                 const { error: updateError } = await supabase
                     .from(DB_TABLES.QUIZ.SESSIONS)
-                    .update({ state: stateWithoutQuestions })
+                    .update({ state: latestPayload })
                     .eq('id', state.quizId)
                     .eq('user_id', session.user.id);
 
@@ -130,14 +225,9 @@ const enqueueCloudSync = async (state: QuizRuntimeState, set: any, source: strin
                 }
 
                 set({ syncStatus: 'synced' });
-                // Only invalidate dashboard query on deliberate pause/mutation, not periodic silent sweep
-                if (source !== 'periodic_reconciliation') {
-                    queryClient.invalidateQueries({ queryKey: ['latest-paused-quiz'] });
-                }
                 if (isDev) console.log(`[SYNC_SUCCESS] [${source}] ID: ${syncId}`);
             } catch (networkErr: any) {
-                // If it fails, mark it dirty so it retries, and break the loop to avoid infinite failure spins
-                pendingDirty = true;
+                enqueueQuizProgressRetry(state.quizId, latestPayload);
                 throw networkErr;
             }
 
@@ -357,6 +447,38 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
       remainingTimes: newRemainingTimes
     };
   }),
+
+  pauseQuizLocalDurable: async (questionId, remainingTime) => {
+    const now = Date.now();
+    zustandSet((state: QuizSessionState) => {
+      let newRemainingTimes = state.remainingTimes;
+      if (questionId && remainingTime !== undefined) {
+        newRemainingTimes = { ...state.remainingTimes, [questionId]: remainingTime };
+      }
+      return {
+        isPaused: true,
+        remainingTimes: newRemainingTimes,
+        last_updated: now,
+      };
+    });
+
+    const currentState = get();
+    if (!currentState.quizId || currentState.status !== 'quiz') return;
+
+    const stateWithoutQuestions = buildSerializableQuizState(currentState);
+    // 1. Optimistically patch Dashboard & Quiz Library React Query caches before exit
+    optimisticallyUpdatePausedQuizCaches(currentState, stateWithoutQuestions);
+
+    // 2. Await ONLY fast local IndexedDB durability (~2-8ms)
+    try {
+      await db.updateQuizProgress(currentState.quizId, stateWithoutQuestions as any);
+    } catch (err) {
+      console.error('Failed Layer 1 IndexedDB commit on pause:', err);
+    }
+
+    // 3. Kick off non-blocking background cloud sync (enqueues retry on failure/offline)
+    void enqueueCloudSync(currentState, zustandSet, 'pause_exit');
+  },
 
   resumeQuiz: () => set({ isPaused: false }),
 
