@@ -26,13 +26,26 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 interface SortableQuestionItemProps {
     question: QuestionLightweight;
     index: number;
+    totalCount: number;
     isSelected: boolean;
     onToggleSelect: (id: string, checked: boolean) => void;
     onRemove: (id: string) => void;
     onPreview?: (id: string) => void;
+    onMoveToPosition?: (fromIndex: number, targetPosition: number) => void;
 }
 
-const SortableQuestionItem = ({ question, index, isSelected, onToggleSelect, onRemove, onPreview }: SortableQuestionItemProps) => {
+const SortableQuestionItem = ({
+    question,
+    index,
+    totalCount,
+    isSelected,
+    onToggleSelect,
+    onRemove,
+    onPreview,
+    onMoveToPosition,
+}: SortableQuestionItemProps) => {
+    const [isJumpOpen, setIsJumpOpen] = useState(false);
+    const [jumpDraft, setJumpDraft] = useState(String(index + 1));
     const {
         attributes,
         listeners,
@@ -85,8 +98,57 @@ const SortableQuestionItem = ({ question, index, isSelected, onToggleSelect, onR
                         className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600 cursor-pointer dark:border-slate-600 dark:bg-slate-800"
                     />
                 </label>
-                <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 w-6 text-center">
-                    {index + 1}
+                <div className="relative">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setJumpDraft(String(index + 1));
+                            setIsJumpOpen(v => !v);
+                        }}
+                        title="Move to specific position"
+                        aria-label={`Change position of question ${index + 1}`}
+                        className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 hover:text-indigo-700 dark:hover:bg-indigo-900/50 rounded px-1.5 py-0.5 min-w-[28px] text-center transition-colors"
+                    >
+                        #{index + 1}
+                    </button>
+                    {isJumpOpen && onMoveToPosition && (
+                        <div className="absolute left-0 top-7 z-30 p-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg flex items-center gap-1">
+                            <input
+                                type="number"
+                                min={1}
+                                max={Math.max(1, totalCount)}
+                                aria-label="Target position"
+                                value={jumpDraft}
+                                onChange={e => setJumpDraft(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        const parsed = Number.parseInt(jumpDraft, 10);
+                                        if (Number.isFinite(parsed)) {
+                                            onMoveToPosition(index, parsed);
+                                        }
+                                        setIsJumpOpen(false);
+                                    } else if (e.key === 'Escape') {
+                                        setIsJumpOpen(false);
+                                    }
+                                }}
+                                className="w-14 min-h-[34px] px-1.5 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const parsed = Number.parseInt(jumpDraft, 10);
+                                    if (Number.isFinite(parsed)) {
+                                        onMoveToPosition(index, parsed);
+                                    }
+                                    setIsJumpOpen(false);
+                                }}
+                                className="min-h-[34px] px-2 rounded-lg bg-indigo-600 text-white text-[11px] font-bold hover:bg-indigo-500"
+                            >
+                                Go
+                            </button>
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -453,16 +515,48 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                         </div>
                     </div>
 
-                    <div className="mt-3">
-                        <div className="text-slate-500 font-semibold mb-1 uppercase tracking-wider text-[10px]">Subjects</div>
-                        <div className="flex gap-2 flex-wrap">
-                            {Object.keys(stats.subjects).length === 0 ? <span className="text-slate-400">N/A</span> :
-                                Object.entries(stats.subjects).map(([k, v]) => (
-                                    <span key={k} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-1 rounded-md text-slate-700 dark:text-slate-300 shadow-sm">
-                                        {k}: <strong>{v}</strong>
-                                    </span>
-                                ))
-                            }
+                    <div className="mt-3 space-y-2.5">
+                        <div>
+                            <div className="text-slate-500 font-semibold mb-1.5 uppercase tracking-wider text-[10px]">
+                                Difficulty Mix
+                            </div>
+                            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden flex">
+                                {Object.entries(stats.difficulties).map(([k, v]) => {
+                                    const pct = Math.max(2, Math.round((v / selectedQuestions.length) * 100));
+                                    const barColor =
+                                        k.toLowerCase() === 'easy'
+                                            ? 'bg-emerald-500'
+                                            : k.toLowerCase() === 'hard'
+                                              ? 'bg-rose-500'
+                                              : 'bg-amber-500';
+                                    return (
+                                        <div
+                                            key={k}
+                                            title={`${k}: ${v} (${pct}%)`}
+                                            style={{ width: `${pct}%` }}
+                                            className={barColor}
+                                        />
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        <div>
+                            <div className="text-slate-500 font-semibold mb-1 uppercase tracking-wider text-[10px]">Subjects</div>
+                            <div className="flex gap-2 flex-wrap">
+                                {Object.keys(stats.subjects).length === 0 ? <span className="text-slate-400">N/A</span> :
+                                    Object.entries(stats.subjects)
+                                        .sort((a, b) => b[1] - a[1])
+                                        .map(([k, v]) => {
+                                            const pct = Math.round((v / selectedQuestions.length) * 100);
+                                            return (
+                                                <span key={k} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-1 rounded-md text-slate-700 dark:text-slate-300 shadow-sm">
+                                                    {k}: <strong>{v}</strong> <span className="text-slate-400">({pct}%)</span>
+                                                </span>
+                                            );
+                                        })
+                                }
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -565,10 +659,17 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                                         key={q.id}
                                         question={q}
                                         index={index}
+                                        totalCount={selectedQuestions.length}
                                         isSelected={rightSelectedIds.has(q.id)}
                                         onToggleSelect={handleToggleRightSelect}
                                         onRemove={onRemove}
                                         onPreview={onPreview}
+                                        onMoveToPosition={(fromIdx, targetPos) => {
+                                            const boundedTo = Math.max(0, Math.min(selectedQuestions.length - 1, Math.trunc(targetPos) - 1));
+                                            if (boundedTo === fromIdx) return;
+                                            const nextOrder = arrayMove(selectedQuestions, fromIdx, boundedTo);
+                                            onReorder(nextOrder);
+                                        }}
                                     />
                                 ))}
                             </div>

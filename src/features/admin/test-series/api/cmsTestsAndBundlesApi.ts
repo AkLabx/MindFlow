@@ -123,8 +123,18 @@ export const validateTestForPublish = (test: any): { canPublish: boolean; reason
         }
     }
 
-    const duration = Number(test?.duration_minutes);
-    if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration <= 0) {
+    const attemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
+    const isInstantOnly = attemptMode === 'instant_only';
+    const rawDuration = test?.duration_minutes;
+    const duration =
+        isInstantOnly && (rawDuration === null || rawDuration === undefined || rawDuration === '')
+            ? 0
+            : Number(rawDuration);
+    if (isInstantOnly) {
+        if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration < 0) {
+            reasons.push('Duration must be 0 or a whole number of minutes.');
+        }
+    } else if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration <= 0) {
         reasons.push('Duration must be a whole number greater than 0 minutes.');
     }
 
@@ -224,9 +234,16 @@ export const updateTest = async (id: string, payload: Partial<TestMutationPayloa
         if (normalizedPayload.series_id !== undefined && !normalizedPayload.series_id) {
             throw new Error('Assign a Test Series before publishing.');
         }
+        const updateIsInstantOnly =
+            normalizedPayload.attempt_mode !== undefined &&
+            normalizeMockTestAttemptMode(normalizedPayload.attempt_mode) === 'instant_only';
         if (normalizedPayload.duration_minutes !== undefined) {
             const duration = Number(normalizedPayload.duration_minutes);
-            if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration <= 0) {
+            if (updateIsInstantOnly) {
+                if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration < 0) {
+                    throw new Error('Duration must be 0 or a whole number of minutes.');
+                }
+            } else if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration <= 0) {
                 throw new Error('Duration must be a whole number greater than 0 minutes.');
             }
         }

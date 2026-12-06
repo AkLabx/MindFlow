@@ -9,7 +9,8 @@ export const useEnrichmentMetrics = () => {
     return useQuery({
         queryKey: ['enrichment_metrics', selectedPipeline],
         queryFn: () => fetchPipelineMetrics(selectedPipeline),
-        refetchInterval: 15000, // Poll every 15s
+        refetchInterval: () =>
+            typeof document !== 'undefined' && document.hidden ? false : 15000, // Pause polling in background tabs
         retry: 2,
         staleTime: 5000
     });

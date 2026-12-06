@@ -26,6 +26,9 @@ import {
   X
 } from 'lucide-react';
 import { useSettingsStore } from '@/stores/useSettingsStore';
+import { supabase } from '@/lib/supabase';
+import { DB_TABLES } from '@/config/dbTables';
+import { sanitizePostgrestSearchTerm } from '../utils/adminSecurityUtils';
 
 interface AdminCommandPaletteProps {
   isOpen: boolean;
@@ -223,14 +226,83 @@ export const AdminCommandPalette: React.FC<AdminCommandPaletteProps> = ({
     }
   ], [isDarkMode, navigate, onClose, toggleDarkMode]);
 
+  const [dynamicCommands, setDynamicCommands] = useState<CommandItem[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const cleaned = sanitizePostgrestSearchTerm(query);
+    if (cleaned.length < 2) {
+      setDynamicCommands([]);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const [{ data: testsData }, { data: seriesData }] = await Promise.all([
+          supabase
+            .from(DB_TABLES.MOCK.TESTS)
+            .select('id, name, is_published')
+            .ilike('name', `%${cleaned}%`)
+            .limit(5),
+          supabase
+            .from(DB_TABLES.MOCK.SERIES)
+            .select('id, name')
+            .ilike('name', `%${cleaned}%`)
+            .limit(4),
+        ]);
+        if (cancelled) return;
+
+        const items: CommandItem[] = [];
+        for (const t of (testsData || []) as any[]) {
+          if (!t?.id) continue;
+          items.push({
+            id: `dyn-test-${t.id}`,
+            title: String(t.name || 'Untitled Test'),
+            subtitle: t.is_published ? 'Published Mock Test · Edit' : 'Draft Mock Test · Edit',
+            category: 'Mock Tests (Live)',
+            icon: FileText,
+            action: () => {
+              navigate(ROUTES.ADMIN.TEST_EDIT_PATH(String(t.id)));
+              onClose();
+            },
+          });
+        }
+        for (const s of (seriesData || []) as any[]) {
+          if (!s?.id) continue;
+          items.push({
+            id: `dyn-series-${s.id}`,
+            title: String(s.name || 'Test Series'),
+            subtitle: 'Test Series Catalog',
+            category: 'Series (Live)',
+            icon: Award,
+            action: () => {
+              navigate(ROUTES.ADMIN.TEST_SERIES);
+              onClose();
+            },
+          });
+        }
+        setDynamicCommands(items);
+      } catch {
+        // Non-fatal ignore
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, query, navigate, onClose]);
+
   const filteredCommands = useMemo(() => {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return commands;
-    return commands.filter((cmd) => {
+    const matchedStatic = commands.filter((cmd) => {
       const haystack = `${cmd.title} ${cmd.category} ${cmd.subtitle || ''} ${cmd.keywords || ''}`.toLowerCase();
       return tokens.every((token) => haystack.includes(token));
     });
-  }, [commands, query]);
+    return [...dynamicCommands, ...matchedStatic];
+  }, [commands, dynamicCommands, query]);
 
   // Reset search query and highlight index cleanly every time palette opens
   useEffect(() => {

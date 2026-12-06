@@ -272,45 +272,121 @@ const applyQuestionFilters = <T extends Record<string, any>>(
         );
     }
 
-    if (params.subject) query = query.eq('subject', params.subject);
-    if (params.topic) query = query.eq('topic', params.topic);
-    if (params.subTopic) query = query.eq('subTopic', params.subTopic);
-    if (params.difficulty) query = query.eq('difficulty', params.difficulty);
+    const dedupSingleAndList = (single?: string, list?: string[]): string[] => {
+        const out: string[] = [];
+        if (Array.isArray(list)) {
+            for (const val of list) {
+                const t = String(val ?? '').trim();
+                if (t && !out.includes(t)) out.push(t);
+            }
+        }
+        if (single && single.trim()) {
+            const t = single.trim();
+            if (!out.includes(t)) out.push(t);
+        }
+        return out;
+    };
 
-    if (params.examName) {
+    const applyStringOrList = (col: string, single?: string, list?: string[]) => {
+        const values = dedupSingleAndList(single, list);
+        if (values.length === 1) {
+            query = query.eq(col, values[0]);
+        } else if (values.length > 1) {
+            query = query.in(col, values);
+        }
+    };
+
+    applyStringOrList('subject', params.subject, params.subjects);
+    applyStringOrList('topic', params.topic, params.topics);
+    applyStringOrList('subTopic', params.subTopic, params.subTopics);
+    applyStringOrList('difficulty', params.difficulty, params.difficulties);
+    applyStringOrList('questionType', params.questionType, params.questionTypes);
+    applyStringOrList('examDateShift', params.examDateShift, params.examDateShifts);
+    applyStringOrList('status', undefined, params.statuses);
+    applyStringOrList('question_source', undefined, params.questionSources);
+
+    const examEntries = dedupSingleAndList(params.examName, params.examNames);
+    if (examEntries.length > 0) {
         const knownExamNames = getCachedFilterOptions()?.examNames;
-        const trimmedExam = params.examName.trim();
+        const resolvedSet = new Set<string>();
+        let usedCanonical = false;
 
-        if (trimmedExam.startsWith(CANONICAL_EXAM_PREFIX)) {
-            const canonicalId = trimmedExam.slice(CANONICAL_EXAM_PREFIX.length);
-            const exam = getCanonicalExamById(canonicalId);
-            const resolvedNames = resolveCanonicalExamNames(exam ?? canonicalId, knownExamNames);
-            if (resolvedNames.length === 0) {
-                return { query, empty: true };
-            }
-            query = query.in('examName', resolvedNames);
-        } else {
-            const lowerExam = trimmedExam.toLowerCase();
-            const matchedCanonical = CANONICAL_EXAMS.find(
-                e => e.id.toLowerCase() === lowerExam || e.displayName.toLowerCase() === lowerExam
-            );
-            if (matchedCanonical) {
-                const resolvedNames = resolveCanonicalExamNames(matchedCanonical, knownExamNames);
-                if (resolvedNames.length === 0) {
-                    return { query, empty: true };
+        for (const rawExam of examEntries) {
+            const trimmedExam = rawExam.trim();
+            if (trimmedExam.startsWith(CANONICAL_EXAM_PREFIX)) {
+                usedCanonical = true;
+                const canonicalId = trimmedExam.slice(CANONICAL_EXAM_PREFIX.length);
+                const exam = getCanonicalExamById(canonicalId);
+                for (const name of resolveCanonicalExamNames(exam ?? canonicalId, knownExamNames)) {
+                    resolvedSet.add(name);
                 }
-                query = query.in('examName', resolvedNames);
             } else {
-                query = query.eq('examName', params.examName);
+                const lowerExam = trimmedExam.toLowerCase();
+                const matchedCanonical = CANONICAL_EXAMS.find(
+                    e => e.id.toLowerCase() === lowerExam || e.displayName.toLowerCase() === lowerExam
+                );
+                if (matchedCanonical) {
+                    usedCanonical = true;
+                    for (const name of resolveCanonicalExamNames(matchedCanonical, knownExamNames)) {
+                        resolvedSet.add(name);
+                    }
+                } else {
+                    resolvedSet.add(trimmedExam);
+                }
             }
+        }
+
+        const resolvedNames = Array.from(resolvedSet);
+        if (resolvedNames.length === 0) {
+            return { query, empty: true };
+        }
+        if (resolvedNames.length === 1 && !usedCanonical && examEntries.length === 1) {
+            query = query.eq('examName', resolvedNames[0]);
+        } else {
+            query = query.in('examName', resolvedNames);
         }
     }
 
-    if (params.examYear) query = query.eq('examYear', params.examYear);
-    if (params.examDateShift) query = query.eq('examDateShift', params.examDateShift);
+    const years: number[] = [];
+    if (Array.isArray(params.examYears)) {
+        for (const y of params.examYears) {
+            if (typeof y === 'number' && Number.isFinite(y) && y > 0 && !years.includes(y)) {
+                years.push(y);
+            }
+        }
+    }
+    if (typeof params.examYear === 'number' && Number.isFinite(params.examYear) && params.examYear > 0 && !years.includes(params.examYear)) {
+        years.push(params.examYear);
+    }
+    if (years.length === 1) {
+        query = query.eq('examYear', years[0]);
+    } else if (years.length > 1) {
+        query = query.in('examYear', years);
+    }
 
-    // Ordering by creation date descending to show latest first when empty search
-    query = query.order('created_at', { ascending: false });
+    if (Array.isArray(params.tags) && params.tags.length > 0 && typeof query.overlaps === 'function') {
+        query = query.overlaps('tags', params.tags);
+    }
+
+    if (params.hasImage && typeof query.not === 'function') {
+        query = query.not('question_image_url', 'is', null).neq('question_image_url', '');
+    }
+
+    if (params.missingQualityOnly) {
+        query = query.or('correct.is.null,correct.eq.,explanation.is.null');
+    }
+
+    if (params.excludeSelected && Array.isArray(params.excludeIds) && params.excludeIds.length > 0 && params.excludeIds.length <= 350 && typeof query.not === 'function') {
+        const safeUuids = params.excludeIds.filter(id => /^[0-9a-f-]{36}$/i.test(id));
+        if (safeUuids.length > 0) {
+            query = query.not('id', 'in', `(${safeUuids.join(',')})`);
+        }
+    }
+
+    // Deterministic sorting prevents pagination boundary drift across batch-inserted timestamps
+    query = query
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false });
 
     return { query, empty: false };
 };
@@ -343,6 +419,143 @@ export const searchQuestions = async (
         data: (data || []) as unknown as QuestionLightweight[],
         total: count || 0
     };
+};
+
+export const fetchAllMatchingQuestions = async (
+    params: QuestionFilterParams,
+    maxLimit: number = MAX_QUICK_PICK_QUESTIONS
+): Promise<{ data: QuestionLightweight[]; total: number; truncated: boolean }> => {
+    const safeCap = Math.max(1, Math.min(2000, Math.trunc(maxLimit || MAX_QUICK_PICK_QUESTIONS)));
+    const chunkSize = 100;
+    const seen = new Set<string>();
+    const collected: QuestionLightweight[] = [];
+    let totalCount = 0;
+    let offset = 0;
+
+    while (collected.length < safeCap) {
+        const remaining = safeCap - collected.length;
+        const fetchLen = Math.min(chunkSize, remaining);
+        const baseQuery = supabase
+            .from(DB_TABLES.BANK.QUESTIONS)
+            .select(QUESTION_LIGHTWEIGHT_SELECT, offset === 0 ? { count: 'exact' } : undefined)
+            .is('deleted_at', null);
+
+        const { query: filteredQuery, empty } = applyQuestionFilters(baseQuery, params);
+        if (empty) {
+            return { data: [], total: 0, truncated: false };
+        }
+
+        const { data, error, count } = await filteredQuery.range(offset, offset + fetchLen - 1);
+        if (error) throw error;
+
+        if (offset === 0 && typeof count === 'number') {
+            totalCount = count;
+        }
+
+        const rows = (data || []) as unknown as QuestionLightweight[];
+        for (const row of rows) {
+            if (row?.id && !seen.has(row.id)) {
+                seen.add(row.id);
+                collected.push(row);
+            }
+        }
+
+        if (rows.length < fetchLen) {
+            break;
+        }
+        offset += rows.length;
+        const schedulerRef = (globalThis as any)?.scheduler;
+        if (schedulerRef && typeof schedulerRef.yield === 'function') {
+            await schedulerRef.yield();
+        }
+    }
+
+    const effectiveTotal = Math.max(totalCount, collected.length);
+    return {
+        data: collected,
+        total: effectiveTotal,
+        truncated: effectiveTotal > collected.length,
+    };
+};
+
+export interface QuestionBilingualExtra {
+    question_hi?: string | null;
+    options_hi?: any;
+    question_image_url?: string | null;
+    question_source?: string | null;
+    status?: string | null;
+}
+
+export const fetchQuestionBilingualDetails = async (
+    ids: string[]
+): Promise<Record<string, QuestionBilingualExtra>> => {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return {};
+
+    const out: Record<string, QuestionBilingualExtra> = {};
+    for (let i = 0; i < uniqueIds.length; i += UUID_CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(i, i + UUID_CHUNK_SIZE);
+        const { data, error } = await supabase
+            .from(DB_TABLES.BANK.QUESTIONS)
+            .select('id, question_hi, options_hi, question_image_url, question_source, status')
+            .is('deleted_at', null)
+            .in('id', chunk);
+
+        if (error) throw error;
+        for (const row of (data || []) as any[]) {
+            if (row?.id) {
+                out[String(row.id)] = {
+                    question_hi: row.question_hi ?? null,
+                    options_hi: row.options_hi ?? null,
+                    question_image_url: row.question_image_url ?? null,
+                    question_source: row.question_source ?? null,
+                    status: row.status ?? null,
+                };
+            }
+        }
+    }
+    return out;
+};
+
+export interface QuestionTestUsageRef {
+    testId: string;
+    testName: string;
+}
+
+let cachedUsageMap: { fetchedAt: number; rows: Array<{ id: string; name: string; question_ids: string[] }> } | null = null;
+
+export const fetchQuestionTestUsageMap = async (
+    excludeTestId?: string
+): Promise<Record<string, QuestionTestUsageRef[]>> => {
+    try {
+        let rows = cachedUsageMap && Date.now() - cachedUsageMap.fetchedAt < 60_000 ? cachedUsageMap.rows : null;
+        if (!rows) {
+            const res = await supabase
+                .from(DB_TABLES.MOCK.TESTS)
+                .select('id, name, question_ids');
+            if (!res || res.error || !Array.isArray(res.data)) {
+                return {};
+            }
+            rows = (res.data as any[]).map(r => ({
+                id: String(r.id ?? ''),
+                name: String(r.name ?? 'Untitled Test'),
+                question_ids: Array.isArray(r.question_ids) ? r.question_ids.map(String) : [],
+            }));
+            cachedUsageMap = { fetchedAt: Date.now(), rows };
+        }
+
+        const usageMap: Record<string, QuestionTestUsageRef[]> = {};
+        for (const test of rows) {
+            if (excludeTestId && test.id === excludeTestId) continue;
+            for (const qId of test.question_ids) {
+                if (!usageMap[qId]) usageMap[qId] = [];
+                usageMap[qId].push({ testId: test.id, testName: test.name });
+            }
+        }
+        return usageMap;
+    } catch {
+        return {};
+    }
 };
 
 export const fetchMatchingQuestionsSlice = async (

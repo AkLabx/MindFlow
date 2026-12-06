@@ -26,6 +26,7 @@ import {
     getCachedLiveMockTestsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
     isMockSeriesPaid,
+    normalizeMockTestAttemptMode,
     readAllPublishedMockSeriesCatalogIndexedDBCache,
     readLiveMockTestsIndexedDBCache,
     readUserCourseEntitlementsIndexedDBCache,
@@ -813,10 +814,16 @@ export const ExamCategoriesPage: React.FC = () => {
                                             {t.name}
                                         </p>
                                         <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                                            <span className="inline-flex items-center gap-1">
-                                                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                                                {t.duration_minutes} mins
-                                            </span>
+                                            {normalizeMockTestAttemptMode(t.attempt_mode) === 'instant_only' ? (
+                                                <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                                                    Instant Learning
+                                                </span>
+                                            ) : (
+                                                <span className="inline-flex items-center gap-1">
+                                                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                                                    {t.duration_minutes} mins
+                                                </span>
+                                            )}
                                             <span>{t.question_count} Qs</span>
                                         </div>
                                     </div>

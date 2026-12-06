@@ -1,6 +1,11 @@
 import { supabase } from '@/lib/supabase';
 import { AppRole } from '@/config/permissions';
 import { DB_TABLES } from '@/config/dbTables';
+import {
+  isValidUuid,
+  maskSessionToken,
+  sanitizePostgrestSearchTerm,
+} from '../../utils/adminSecurityUtils';
 
 export interface UserSummary {
   id: string;
@@ -55,9 +60,18 @@ export const fetchUsersList = async ({
   // 1. Fetch profiles
   let query = supabase.from('profiles').select('*');
 
-  if (search.trim()) {
-    const term = `%${search.trim()}%`;
-    query = query.or(`full_name.ilike.${term},username.ilike.${term},email.ilike.${term},id.eq.${search.trim()}`);
+  const cleanedSearch = sanitizePostgrestSearchTerm(search);
+  if (cleanedSearch) {
+    const term = `%${cleanedSearch}%`;
+    const orFilters = [
+      `full_name.ilike.${term}`,
+      `username.ilike.${term}`,
+      `email.ilike.${term}`,
+    ];
+    if (isValidUuid(search.trim())) {
+      orFilters.push(`id.eq.${search.trim()}`);
+    }
+    query = query.or(orFilters.join(','));
   }
 
   query = query.order(sortBy, { ascending: sortOrder === 'asc' });
@@ -170,7 +184,10 @@ export const fetchUserDetails = async (userId: string): Promise<UserDetailData> 
     daily_queries_used: profile.daily_queries_used || 0,
     daily_questions_attempted: profile.daily_questions_attempted || 0,
     delete_requested_at: profile.delete_requested_at,
-    activeSessions: sessionsData || [],
+    activeSessions: (sessionsData || []).map((s: any) => ({
+      session_token: maskSessionToken(s?.session_token),
+      updated_at: String(s?.updated_at ?? ''),
+    })),
     stats: {
       quizzesCompleted: quizCount || 0,
       bookmarksCount: bmarkCount || 0,
@@ -200,7 +217,15 @@ export const assignUserRole = async (
 /**
  * Revoke a role from a user
  */
-export const revokeUserRole = async (userId: string, role: AppRole) => {
+export const revokeUserRole = async (
+  userId: string,
+  role: AppRole,
+  currentAdminId?: string
+) => {
+  if (currentAdminId && currentAdminId === userId && role === 'super_admin') {
+    throw new Error('Self-demotion blocked: you cannot revoke your own Super Admin privilege.');
+  }
+
   const { error } = await supabase
     .from('user_roles')
     .delete()

@@ -37,6 +37,8 @@ import { AppRole, PERMISSIONS } from '@/config/permissions';
 import { useAuth } from '@/features/auth';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { maskEmail, maskSessionToken } from '../../utils/adminSecurityUtils';
 
 interface UserDetailsDrawerProps {
   userId: string | null;
@@ -61,6 +63,13 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
   const [isMutating, setIsMutating] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [selectedNewRole, setSelectedNewRole] = useState<AppRole>('moderator');
+  const [showFullEmail, setShowFullEmail] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'assign'; role: AppRole }
+    | { kind: 'revoke'; role: AppRole }
+    | { kind: 'sessions' }
+    | null
+  >(null);
 
   const isSuperAdmin = Boolean(currentAdminRoles?.includes('super_admin'));
 
@@ -82,6 +91,8 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
     if (isOpen && userId) {
       loadDetails();
       setActiveTab('stats');
+      setShowFullEmail(false);
+      setConfirmAction(null);
     }
   }, [isOpen, userId]);
 
@@ -92,28 +103,49 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  const handleAssignRole = async () => {
+  const executeAssignRole = async (roleToGrant: AppRole) => {
     if (!details || !userId) return;
     setIsMutating(true);
     try {
-      await assignUserRole(userId, selectedNewRole, currentAdmin?.id);
-      showToast({ title: 'Role Assigned', message: `Granted ${selectedNewRole} to ${details.username || details.full_name || 'user'}.`, variant: 'success' });
+      await assignUserRole(userId, roleToGrant, currentAdmin?.id);
+      showToast({ title: 'Role Assigned', message: `Granted ${roleToGrant} to ${details.username || details.full_name || 'user'}.`, variant: 'success' });
       await loadDetails();
       if (onUserUpdated) onUserUpdated();
     } catch (err: any) {
       showToast({ title: 'Action Failed', message: err.message || 'Could not assign role.', variant: 'error' });
     } finally {
       setIsMutating(false);
+      setConfirmAction(null);
     }
   };
 
-  const handleRevokeRole = async (role: AppRole) => {
+  const handleAssignRole = async () => {
     if (!details || !userId) return;
-    if (!confirm(`Are you sure you want to revoke role '${role}' from this user?`)) return;
+    if (selectedNewRole === 'super_admin' || selectedNewRole === 'admin') {
+      setConfirmAction({ kind: 'assign', role: selectedNewRole });
+      return;
+    }
+    await executeAssignRole(selectedNewRole);
+  };
 
+  const handleRevokeRole = (role: AppRole) => {
+    if (!details || !userId) return;
+    if (currentAdmin?.id && currentAdmin.id === userId && role === 'super_admin') {
+      showToast({
+        title: 'Self-Demotion Blocked',
+        message: 'You cannot revoke your own Super Admin privilege from this session.',
+        variant: 'error',
+      });
+      return;
+    }
+    setConfirmAction({ kind: 'revoke', role });
+  };
+
+  const executeRevokeRole = async (role: AppRole) => {
+    if (!details || !userId) return;
     setIsMutating(true);
     try {
-      await revokeUserRole(userId, role);
+      await revokeUserRole(userId, role, currentAdmin?.id);
       showToast({ title: 'Role Revoked', message: `Revoked ${role} role.`, variant: 'success' });
       await loadDetails();
       if (onUserUpdated) onUserUpdated();
@@ -121,13 +153,17 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
       showToast({ title: 'Action Failed', message: err.message || 'Could not revoke role.', variant: 'error' });
     } finally {
       setIsMutating(false);
+      setConfirmAction(null);
     }
   };
 
-  const handleTerminateSessions = async () => {
+  const handleTerminateSessions = () => {
     if (!userId) return;
-    if (!confirm('Force sign-out this user from all active devices?')) return;
+    setConfirmAction({ kind: 'sessions' });
+  };
 
+  const executeTerminateSessions = async () => {
+    if (!userId) return;
     setIsMutating(true);
     try {
       await terminateAllUserSessions(userId);
@@ -137,6 +173,7 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
       showToast({ title: 'Error', message: err.message || 'Failed to revoke sessions.', variant: 'error' });
     } finally {
       setIsMutating(false);
+      setConfirmAction(null);
     }
   };
 
@@ -192,9 +229,24 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
                     )}
                   </div>
 
-                  <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {details?.email || details?.username || 'No email registered'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {details?.email
+                        ? showFullEmail
+                          ? details.email
+                          : maskEmail(details.email)
+                        : details?.username || 'No email registered'}
+                    </span>
+                    {details?.email && (
+                      <button
+                        type="button"
+                        onClick={() => setShowFullEmail((v) => !v)}
+                        className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
+                      >
+                        {showFullEmail ? 'Hide' : 'Reveal'}
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     onClick={handleCopyId}
@@ -422,7 +474,7 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
                                 </div>
                                 <div>
                                   <span className="font-mono text-slate-600 dark:text-slate-300 block truncate max-w-[200px]">
-                                    {session.session_token}
+                                    {maskSessionToken(session.session_token)}
                                   </span>
                                   <span className="text-[10px] text-slate-400">
                                     Last Active: {new Date(session.updated_at).toLocaleString()}
@@ -484,6 +536,40 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
                 </>
               ) : null}
             </div>
+
+      <ConfirmDialog
+        isOpen={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          if (confirmAction.kind === 'assign') return executeAssignRole(confirmAction.role);
+          if (confirmAction.kind === 'revoke') return executeRevokeRole(confirmAction.role);
+          return executeTerminateSessions();
+        }}
+        title={
+          confirmAction?.kind === 'assign'
+            ? `Grant ${confirmAction.role} privilege?`
+            : confirmAction?.kind === 'revoke'
+              ? `Revoke ${confirmAction.role} role?`
+              : 'Revoke All Active Sessions?'
+        }
+        message={
+          confirmAction?.kind === 'assign'
+            ? `Assigning '${confirmAction.role}' grants elevated administrative access to ${details?.username || details?.full_name || 'this account'}. Proceed?`
+            : confirmAction?.kind === 'revoke'
+              ? `Are you sure you want to remove the '${confirmAction.role}' role from this account?`
+              : 'This will immediately sign out the user across all active mobile and web devices.'
+        }
+        confirmText={
+          confirmAction?.kind === 'assign'
+            ? 'Grant Privilege'
+            : confirmAction?.kind === 'revoke'
+              ? 'Revoke Role'
+              : 'Revoke All Sessions'
+        }
+        confirmStyle={confirmAction?.kind === 'assign' ? 'primary' : 'danger'}
+        isLoading={isMutating}
+      />
     </NativeDialog>
   );
 };

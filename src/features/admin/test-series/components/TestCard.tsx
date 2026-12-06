@@ -1,6 +1,7 @@
 import React from 'react';
-import { Edit2, Trash2, CheckSquare, Clock, Globe, EyeOff, Copy, Loader2, BarChart3 } from 'lucide-react';
+import { Edit2, Trash2, CheckSquare, Clock, Globe, EyeOff, Copy, Loader2, BarChart3, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { normalizeMockTestAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
 import { StatusBadge } from './StatusBadge';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 
@@ -29,6 +30,8 @@ export const TestCard: React.FC<TestCardProps> = ({
     const isPublished = Boolean(test.is_published);
     const parentSeries = test.mock_series ?? test.test_series;
     const parentCategory = parentSeries?.mock_categories ?? parentSeries?.exam_categories;
+    const attemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
+    const isInstantOnly = attemptMode === 'instant_only';
 
     return (
         <motion.article
@@ -60,6 +63,16 @@ export const TestCard: React.FC<TestCardProps> = ({
                     >
                         {test.test_type === 'PYQ' ? 'PYQ Paper' : 'Expert Mock'}
                     </span>
+                    {isInstantOnly && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+                            Instant Answer
+                        </span>
+                    )}
+                    {attemptMode === 'both' && (
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800">
+                            Mock + Instant
+                        </span>
+                    )}
                     <StatusBadge status={isPublished ? 'published' : 'draft'} />
                 </div>
             </div>
@@ -77,19 +90,32 @@ export const TestCard: React.FC<TestCardProps> = ({
             )}
 
             <div className="grid grid-cols-2 gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 mb-6 bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl">
-                <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                    <span>{test.duration_minutes} min</span>
-                </div>
+                {isInstantOnly ? (
+                    <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold">
+                        <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Untimed</span>
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                        <span>{test.duration_minutes} min</span>
+                    </div>
+                )}
                 <div>
                     <span className="text-slate-900 dark:text-white font-bold">{test.total_marks}</span> Marks
                 </div>
-                <div>
-                    <span className="text-slate-900 dark:text-white font-bold">Pass: {test.passing_marks ?? 0}</span>
-                </div>
-                <div>
-                    <span>{Number(test.negative_marks) > 0 ? `-${test.negative_marks} neg` : 'No Negative'}</span>
-                </div>
+                {(!isInstantOnly || Number(test.passing_marks ?? 0) > 0) && (
+                    <div>
+                        <span className="text-slate-900 dark:text-white font-bold">
+                            {Number(test.passing_marks ?? 0) > 0 ? `Pass: ${test.passing_marks}` : 'No Cutoff'}
+                        </span>
+                    </div>
+                )}
+                {(!isInstantOnly || Number(test.negative_marks ?? 0) > 0) && (
+                    <div>
+                        <span>{Number(test.negative_marks) > 0 ? `-${test.negative_marks} neg` : 'No Negative'}</span>
+                    </div>
+                )}
                 <div className="col-span-2 pt-2 border-t border-slate-200 dark:border-slate-700 mt-1">
                     <span className="text-slate-900 dark:text-white font-bold">{test.question_ids?.length || 0}</span> Questions
                 </div>

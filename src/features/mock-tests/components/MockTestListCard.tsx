@@ -232,11 +232,13 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 </h3>
 
                 <dl className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                        <dt className="sr-only">Duration</dt>
-                        <dd>{durationMinutes}m</dd>
-                    </div>
+                    {testAttemptMode !== 'instant_only' && (
+                        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                            <dt className="sr-only">Duration</dt>
+                            <dd>{durationMinutes}m</dd>
+                        </div>
+                    )}
                     <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
                         <CheckSquare className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                         <dt className="sr-only">Questions</dt>

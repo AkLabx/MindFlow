@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { sanitizePostgrestSearchTerm } from '../../utils/adminSecurityUtils';
 
 export interface TelemetryEventRecord {
   id: string;
@@ -56,9 +57,11 @@ export const adminAnalyticsService = {
     }
 
     if (searchQuery && searchQuery.trim().length > 0) {
-      const term = searchQuery.trim();
-      // Search in event_name or jsonb text representation
-      query = query.or(`event_name.ilike.%${term}%,event_data->>path.ilike.%${term}%,event_data->>reason.ilike.%${term}%`);
+      const term = sanitizePostgrestSearchTerm(searchQuery);
+      if (term) {
+        // Search in event_name or jsonb text representation safely
+        query = query.or(`event_name.ilike.%${term}%,event_data->>path.ilike.%${term}%,event_data->>reason.ilike.%${term}%`);
+      }
     }
 
     const { data, count, error } = await query;

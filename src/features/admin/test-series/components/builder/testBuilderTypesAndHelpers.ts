@@ -149,39 +149,57 @@ export const parseStrictNumber = (raw: string): number => {
     return Number(trimmed);
 };
 
-export const buildFormState = (test: any | undefined, defaultSeriesId: string): TestFormState => ({
-    series_id: test?.series_id ?? defaultSeriesId,
-    name: test?.name ?? '',
-    description: test?.description ?? '',
-    test_type: test?.test_type === 'PYQ' ? 'PYQ' : 'MOCK',
-    attempt_mode: normalizeMockTestAttemptMode(test?.attempt_mode),
-    shift_slot: normalizeShiftSlot(test?.shift_slot) ?? '',
-    shift_timing: typeof test?.shift_timing === 'string' ? test.shift_timing : '',
-    duration_minutes: String(test?.duration_minutes ?? 60),
-    total_marks: String(test?.total_marks ?? 100),
-    passing_marks: String(test?.passing_marks ?? 33),
-    negative_marks: String(test?.negative_marks ?? 0.25),
-    display_order: String(test?.display_order ?? 0),
-    release_date: toLocalDateTimeInput(test?.release_date),
-    expiry_date: toLocalDateTimeInput(test?.expiry_date),
-    question_ids: Array.isArray(test?.question_ids) ? [...test.question_ids] : [],
-    is_published: Boolean(test?.is_published),
-    is_free_demo: Boolean(test?.is_free_demo),
-    is_live: Boolean(test?.is_live),
-    live_start_at: toLocalDateTimeInput(test?.live_start_at),
-    live_end_at: toLocalDateTimeInput(test?.live_end_at),
-});
+export const isInstantOnlyAttemptMode = (mode?: string | null): boolean =>
+    normalizeMockTestAttemptMode(mode) === 'instant_only';
+
+export const buildFormState = (test: any | undefined, defaultSeriesId: string): TestFormState => {
+    const attemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
+    const instantOnly = attemptMode === 'instant_only';
+    return {
+        series_id: test?.series_id ?? defaultSeriesId,
+        name: test?.name ?? '',
+        description: test?.description ?? '',
+        test_type: test?.test_type === 'PYQ' ? 'PYQ' : 'MOCK',
+        attempt_mode: attemptMode,
+        shift_slot: normalizeShiftSlot(test?.shift_slot) ?? '',
+        shift_timing: typeof test?.shift_timing === 'string' ? test.shift_timing : '',
+        duration_minutes: String(test?.duration_minutes ?? (instantOnly ? 0 : 60)),
+        total_marks: String(test?.total_marks ?? 100),
+        passing_marks: String(test?.passing_marks ?? (instantOnly ? 0 : 33)),
+        negative_marks: String(test?.negative_marks ?? (instantOnly ? 0 : 0.25)),
+        display_order: String(test?.display_order ?? 0),
+        release_date: toLocalDateTimeInput(test?.release_date),
+        expiry_date: toLocalDateTimeInput(test?.expiry_date),
+        question_ids: Array.isArray(test?.question_ids) ? [...test.question_ids] : [],
+        is_published: Boolean(test?.is_published),
+        is_free_demo: Boolean(test?.is_free_demo),
+        is_live: Boolean(test?.is_live),
+        live_start_at: toLocalDateTimeInput(test?.live_start_at),
+        live_end_at: toLocalDateTimeInput(test?.live_end_at),
+    };
+};
 
 export const computeTestBuilderValidation = (
     formData: TestFormState,
     missingQuestionCount: number
 ): TestBuilderValidation => {
     const fieldErrors: Partial<Record<FieldKey, string>> = {};
+    const isInstantOnly = isInstantOnlyAttemptMode(formData.attempt_mode);
 
-    const durationMinutes = parseStrictNumber(formData.duration_minutes);
+    const rawDuration = formData.duration_minutes.trim();
+    const durationMinutes =
+        isInstantOnly && rawDuration === ''
+            ? 0
+            : isInstantOnly
+              ? 0
+              : parseStrictNumber(formData.duration_minutes);
     const totalMarks = parseStrictNumber(formData.total_marks);
-    const passingMarks = parseStrictNumber(formData.passing_marks);
-    const negativeMarks = parseStrictNumber(formData.negative_marks);
+    const rawPassing = formData.passing_marks.trim();
+    const passingMarks =
+        isInstantOnly && rawPassing === '' ? 0 : parseStrictNumber(formData.passing_marks);
+    const rawNegative = formData.negative_marks.trim();
+    const negativeMarks =
+        isInstantOnly && rawNegative === '' ? 0 : parseStrictNumber(formData.negative_marks);
     const displayOrder = parseStrictNumber(formData.display_order);
 
     if (!formData.name.trim()) {
@@ -193,8 +211,10 @@ export const computeTestBuilderValidation = (
     if (!Number.isFinite(displayOrder) || !Number.isInteger(displayOrder) || displayOrder < 0) {
         fieldErrors.display_order = 'Display order must be a whole number (0 or greater).';
     }
-    if (!Number.isFinite(durationMinutes) || !Number.isInteger(durationMinutes) || durationMinutes <= 0) {
-        fieldErrors.duration_minutes = 'Duration must be a whole number greater than 0 minutes.';
+    if (!isInstantOnly) {
+        if (!Number.isFinite(durationMinutes) || !Number.isInteger(durationMinutes) || durationMinutes <= 0) {
+            fieldErrors.duration_minutes = 'Duration must be a whole number greater than 0 minutes.';
+        }
     }
     if (!Number.isFinite(totalMarks) || totalMarks <= 0) {
         fieldErrors.total_marks = 'Total marks must be greater than 0.';

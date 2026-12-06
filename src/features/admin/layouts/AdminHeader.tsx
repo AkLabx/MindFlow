@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -11,6 +11,7 @@ import { ROUTES } from '@/config/routes';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 import { useAuth } from '@/features/auth';
 import { PresenceAvatar } from '@/components/ui/PresenceAvatar';
+import { supabase } from '@/lib/supabase';
 
 interface AdminHeaderProps {
   onOpenMobileMenu: () => void;
@@ -57,6 +58,31 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 
   const isSuperAdmin = Boolean(roles?.includes('super_admin'));
   const roleLabel = isSuperAdmin ? 'Super Admin' : isAdmin ? 'Admin' : 'Staff';
+
+  const [healthCounts, setHealthCounts] = useState<{ pendingReports: number; dlqCount: number } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      supabase.from('reports').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      supabase.from('enrichment_dlq').select('id', { count: 'exact', head: true }),
+    ])
+      .then(([reportsRes, dlqRes]) => {
+        if (cancelled) return;
+        setHealthCounts({
+          pendingReports: reportsRes?.count ?? 0,
+          dlqCount: dlqRes?.count ?? 0,
+        });
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname]);
+
+  const totalAttention = (healthCounts?.pendingReports ?? 0) + (healthCounts?.dlqCount ?? 0);
 
   return (
     <header className="sticky top-0 z-20 min-h-16 pt-[env(safe-area-inset-top)] bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 transition-colors">
@@ -110,10 +136,40 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         </button>
 
         {/* Live System Indicator */}
-        <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true" />
-          <span>Operational</span>
-        </div>
+        <button
+          type="button"
+          onClick={() =>
+            navigate(
+              healthCounts && healthCounts.dlqCount > 0 && healthCounts.pendingReports === 0
+                ? ROUTES.ADMIN.ENRICHMENT
+                : ROUTES.ADMIN.REPORTS
+            )
+          }
+          title={
+            healthCounts
+              ? `${healthCounts.pendingReports} pending reports · ${healthCounts.dlqCount} DLQ items`
+              : 'Checking platform status'
+          }
+          className={`hidden lg:flex items-center gap-2 min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+            totalAttention > 0
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 hover:bg-amber-100'
+              : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+              totalAttention > 0 ? 'bg-amber-500' : 'bg-emerald-500'
+            }`}
+            aria-hidden="true"
+          />
+          <span>
+            {healthCounts === null
+              ? 'Status...'
+              : totalAttention > 0
+                ? `${totalAttention} Pending Review`
+                : 'Healthy · 0 Pending'}
+          </span>
+        </button>
 
         {/* Theme Toggle */}
         <button

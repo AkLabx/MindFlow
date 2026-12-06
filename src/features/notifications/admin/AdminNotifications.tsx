@@ -6,6 +6,8 @@ import { AuthPolicy } from '@/lib/navigation/policies/AuthPolicy';
 import { Megaphone, Send, AlertCircle, CheckCircle2, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { AdminEditNotificationModal } from './AdminEditNotificationModal';
 import { AppNotification } from '../types';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { resolveSafeNotificationLink } from '../../admin/utils/adminSecurityUtils';
 
 export const AdminNotifications: React.FC = () => {
   const navigate = useNavigate();
@@ -27,6 +29,8 @@ export const AdminNotifications: React.FC = () => {
   const [isFetchingList, setIsFetchingList] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState<AppNotification | null>(null);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [isDeletingNotif, setIsDeletingNotif] = useState(false);
   const ITEMS_PER_PAGE = 10;
 
   const fetchPastNotifications = async (page: number) => {
@@ -69,22 +73,29 @@ export const AdminNotifications: React.FC = () => {
     );
   }
 
-  const handleDelete = async (id: string) => {
-    if (window.confirm('Are you sure you want to permanently delete this notification?')) {
-      try {
-        const { error } = await supabase
-          .from('notifications')
-          .delete()
-          .eq('id', id);
+  const handleDelete = (id: string) => {
+    setDeleteTargetId(id);
+  };
 
-        if (error) throw error;
+  const confirmDeleteNotification = async () => {
+    if (!deleteTargetId || isDeletingNotif) return;
+    setIsDeletingNotif(true);
+    try {
+      const { error } = await supabase
+        .from('notifications')
+        .delete()
+        .eq('id', deleteTargetId);
 
-        // Re-fetch current page
-        fetchPastNotifications(currentPage);
-      } catch (err: any) {
-        console.error('Error deleting notification:', err);
-        alert(err.message || 'Failed to delete notification');
-      }
+      if (error) throw error;
+
+      setDeleteTargetId(null);
+      fetchPastNotifications(currentPage);
+    } catch (err: any) {
+      console.error('Error deleting notification:', err);
+      setStatus('error');
+      setErrorMsg(err.message || 'Failed to delete notification');
+    } finally {
+      setIsDeletingNotif(false);
     }
   };
 
@@ -92,6 +103,13 @@ export const AdminNotifications: React.FC = () => {
     e.preventDefault();
     setStatus('loading');
     setErrorMsg('');
+
+    const linkValidation = resolveSafeNotificationLink(link);
+    if (!linkValidation.valid) {
+      setStatus('error');
+      setErrorMsg('Target Link must start with "/" (internal route) or https:// / http://.');
+      return;
+    }
 
     try {
       const { error } = await supabase
@@ -101,7 +119,7 @@ export const AdminNotifications: React.FC = () => {
           message,
           type,
           target_audience: targetAudience,
-          link: link || null,
+          link: linkValidation.value,
           created_by: user.id
         }]);
 
@@ -344,6 +362,18 @@ export const AdminNotifications: React.FC = () => {
       </div>
 
       </div>
+
+      {/* Delete Confirmation */}
+      <ConfirmDialog
+        isOpen={deleteTargetId !== null}
+        onClose={() => setDeleteTargetId(null)}
+        onConfirm={confirmDeleteNotification}
+        title="Delete Notification?"
+        message="This removes the notification permanently from student feeds."
+        confirmText="Delete"
+        confirmStyle="danger"
+        isLoading={isDeletingNotif}
+      />
 
       {/* Edit Modal */}
       <AdminEditNotificationModal
