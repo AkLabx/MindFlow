@@ -1,14 +1,13 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
+import {
+  buildStrictCorsHeaders,
+  checkUserBurstRateLimit,
+} from "../_shared/securityGuard.ts";
 
 const GROUNDING_TIMEOUT_MS = 4500;
 const GENERATION_TIMEOUT_MS = 11000;
 const TOTAL_BUDGET_MS = 32000;
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
 
 async function reportExecution(
   supabaseAdmin: any,
@@ -74,6 +73,7 @@ function extractJsonObject(rawOutput: string): Record<string, any> | null {
 }
 
 serve(async (req) => {
+  const corsHeaders = buildStrictCorsHeaders(req);
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -100,6 +100,25 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ success: false, error: 'unauthorized', message: 'Invalid session token' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 401 }
+      );
+    }
+
+    const burstCheck = checkUserBurstRateLimit(user.id, 12, 60_000);
+    if (!burstCheck.allowed) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: 'rate_limit_burst',
+          message: `Too many requests. Please retry in ${burstCheck.retryAfterSec}s.`,
+        }),
+        {
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json',
+            'Retry-After': String(burstCheck.retryAfterSec),
+          },
+          status: 429,
+        }
       );
     }
 

@@ -27,6 +27,8 @@ import { ClaymorphismSwitch } from '../features/quiz/components/ui/ClaymorphismS
 import { NotificationBell } from '../features/notifications/components/NotificationBell';
 import { SidePanel } from './SidePanel';
 import { triggerHaptic } from '@/lib/haptics';
+import { useSyncStore } from '@/features/quiz/stores/useSyncStore';
+import { prefetchRouteIntent } from '@/hooks/useIntentPrefetch';
 
 
 /**
@@ -78,6 +80,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const location = useLocation();
   const navigate = useNavigate();
   const pendingShare = usePendingShareStore((s) => s.pendingShare);
+  const pendingSyncCount = useSyncStore((s) => s.queue.length);
 
   // Wire External Share Target, Native Push Deep-Links & Service Worker Navigation Bridges
   useEffect(() => {
@@ -127,6 +130,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const isMessagingFullScreen = location.pathname.startsWith('/messages');
 
   const isHeaderHiddenRoute = [
+    '/ai',
     '/todays-plan',
     '/daily-mission',
     '/mcqs',
@@ -262,12 +266,19 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       }
     };
 
-    // Delay initial measurement to ensure DOM nodes are fully painted
-    // Especially important when isSocialMode toggles and conditionally renders new tabs
+    // Observe nav container via ResizeObserver to avoid unnecessary forced reflows (Perf #23)
     const timeoutId = setTimeout(updateIndicator, 50);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && navRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        updateIndicator();
+      });
+      resizeObserver.observe(navRef.current);
+    }
 
     window.addEventListener('resize', updateIndicator);
     return () => {
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', updateIndicator);
       clearTimeout(timeoutId);
     };
@@ -523,6 +534,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 icon={<LayoutDashboard className="w-6 h-6" />}
                 isActive={activeTab === 'home'} 
                 onClick={() => handleBottomTabPress('home')}
+                onPrefetch={() => prefetchRouteIntent('dashboard')}
                 buttonRef={homeRef}
               />
               
@@ -532,12 +544,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 icon={<ClipboardCheck className="w-6 h-6" />}
                 isActive={activeTab === 'mock-tests'}
                 onClick={() => handleBottomTabPress('mock-tests')}
+                onPrefetch={() => prefetchRouteIntent('mock-tests')}
                 buttonRef={mockTestsRef}
               />
               
               <button 
                 type="button"
                 ref={aiRef}
+                onPointerDown={() => prefetchRouteIntent('ai')}
+                onFocus={() => prefetchRouteIntent('ai')}
                 onClick={() => {
                   triggerHaptic('light');
                   handleBottomTabPress('ai');
@@ -570,6 +585,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 icon={<ShoppingBag className="w-6 h-6" />}
                 isActive={activeTab === 'purchased'}
                 onClick={() => handleBottomTabPress('purchased')}
+                onPrefetch={() => prefetchRouteIntent('purchased')}
                 buttonRef={purchasedRef}
               />
 
@@ -580,6 +596,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                   icon={<User className="w-6 h-6" />}
                   isActive={activeTab === 'profile'}
                   onClick={handleProfileClick}
+                  onPrefetch={() => prefetchRouteIntent('profile')}
                   buttonRef={profileRef}
                 />
               )}
@@ -587,13 +604,24 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           )}
         </div>
 </nav>
+      {user?.id && pendingSyncCount > 0 && !isAIFullScreen && !isReelsFullScreen && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="offline-sync-queue-pill"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-3 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 dark:bg-slate-800/95 text-white text-[11px] font-bold shadow-md border border-slate-700/80 backdrop-blur-md pointer-events-none"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />
+          <span>{pendingSyncCount} saved offline · auto-syncing</span>
+        </div>
+      )}
       {user?.id && pendingShare && <ShareToChatSheet />}
     </div>
   );
 };
 
 // Helper Subcomponent for Tab Items
-const NavTab = ({ id, label, icon, isActive, onClick, buttonRef, hideTextOnMobile }: { id: string, label: string, icon: React.ReactNode, isActive: boolean, onClick: () => void, buttonRef?: React.RefObject<HTMLButtonElement | null>, hideTextOnMobile?: boolean }) => {
+const NavTab = ({ id, label, icon, isActive, onClick, onPrefetch, buttonRef, hideTextOnMobile }: { id: string, label: string, icon: React.ReactNode, isActive: boolean, onClick: () => void, onPrefetch?: () => void, buttonRef?: React.RefObject<HTMLButtonElement | null>, hideTextOnMobile?: boolean }) => {
   const handleClick = () => {
     triggerHaptic('light');
     onClick();
@@ -603,6 +631,8 @@ const NavTab = ({ id, label, icon, isActive, onClick, buttonRef, hideTextOnMobil
     <motion.button
       type="button"
       ref={buttonRef}
+      onPointerDown={onPrefetch}
+      onFocus={onPrefetch}
       onClick={handleClick}
       whileTap={{ scale: 0.95 }}
       transition={{ type: "spring", stiffness: 400, damping: 25 }}

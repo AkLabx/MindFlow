@@ -1,20 +1,57 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Mic, MicOff, ArrowLeft, Loader2, AlertCircle, Volume2, User, PhoneOff, Settings2, Captions, ChevronDown } from 'lucide-react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+    Mic,
+    MicOff,
+    ArrowLeft,
+    Loader2,
+    AlertCircle,
+    PhoneOff,
+    Settings2,
+    Captions,
+    X,
+} from 'lucide-react';
 import { cn } from '../../../utils/cn';
+import { ROUTES } from '@/config/routes';
+import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
+import { triggerHaptic } from '@/lib/haptics';
+import { NativeDialog } from '@/components/ui/NativeDialog';
+import { useExamContextStore } from '@/stores/useExamContextStore';
+import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
 import { useLiveAPI, VoicePersonality } from './useLiveAPI';
 import { VoiceBlobVisualizer } from './VoiceBlobVisualizer';
 import { AITalkSummary } from './AITalkSummary';
 import { MicrophoneDisclosureModal } from '../../../components/modals/MicrophoneDisclosureModal';
+import { CrewAvatarStage } from '../components/CrewAvatarStage';
+import {
+    CREW_PERSONA_LIST,
+    CrewAvatarId,
+    resolveCrewPersona,
+} from '../config/crewPersonas';
+
+const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
 
 export const AITalkPage: React.FC = () => {
     const navigate = useNavigate();
+    const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const activeExamId = useExamContextStore((s) => s.activeExamId);
+    const activeExam = useMemo(
+        () => CANONICAL_EXAMS.find((e) => e.id === activeExamId) ?? CANONICAL_EXAMS[0],
+        [activeExamId]
+    );
+
+    const initialCrew = resolveCrewPersona(searchParams.get('crew')).id;
+    const [selectedCrewId, setSelectedCrewId] = useState<CrewAvatarId>(initialCrew);
+    const activePersona = useMemo(() => resolveCrewPersona(selectedCrewId), [selectedCrewId]);
+
     const {
         connectionState,
         agentState,
         errorMsg,
         userAnalyser,
         aiAnalyser,
+        audioVolumeRef,
         isMuted,
         voiceName,
         currentSubtitle,
@@ -25,28 +62,28 @@ export const AITalkPage: React.FC = () => {
         changeVoice,
     } = useLiveAPI();
 
-    // UI States
     const [secondsElapsed, setSecondsElapsed] = useState(0);
-    const timerRef = useRef<NodeJS.Timeout | null>(null);
+    const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const [showSubtitles, setShowSubtitles] = useState(true);
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [isSettingsSheetOpen, setIsSettingsSheetOpen] = useState(false);
     const [sessionEnded, setSessionEnded] = useState(false);
     const [showMicDisclosure, setShowMicDisclosure] = useState(false);
     const finalDurationRef = useRef(0);
+    const secondsRef = useRef(0);
+    secondsRef.current = secondsElapsed;
 
     useEffect(() => {
         if (connectionState === 'connected') {
             setSessionEnded(false);
             setSecondsElapsed(0);
             timerRef.current = setInterval(() => {
-                setSecondsElapsed(prev => prev + 1);
+                setSecondsElapsed((prev) => prev + 1);
             }, 1000);
-        } else if (connectionState === 'disconnected' && secondsElapsed > 0 && !errorMsg) {
-             // Successfully ended a session that lasted > 0s
-             finalDurationRef.current = secondsElapsed;
-             setSessionEnded(true);
-             if (timerRef.current) clearInterval(timerRef.current);
-             setSecondsElapsed(0);
+        } else if (connectionState === 'disconnected' && secondsRef.current > 0 && !errorMsg) {
+            finalDurationRef.current = secondsRef.current;
+            setSessionEnded(true);
+            if (timerRef.current) clearInterval(timerRef.current);
+            setSecondsElapsed(0);
         } else {
             if (timerRef.current) clearInterval(timerRef.current);
             setSecondsElapsed(0);
@@ -54,7 +91,7 @@ export const AITalkPage: React.FC = () => {
         return () => {
             if (timerRef.current) clearInterval(timerRef.current);
         };
-    }, [connectionState]);
+    }, [connectionState, errorMsg]);
 
     const formatTime = (seconds: number) => {
         const m = Math.floor(seconds / 60).toString().padStart(2, '0');
@@ -62,7 +99,13 @@ export const AITalkPage: React.FC = () => {
         return `${m}:${s}`;
     };
 
+    const startPersonaSession = () => {
+        const examContext = activeExam?.displayName ? ` Target exam: ${activeExam.displayName}.` : '';
+        connect(`${activePersona.systemDirective}${examContext}`, voiceName);
+    };
+
     const handleToggleConnection = () => {
+        triggerHaptic('medium');
         if (connectionState === 'connected' || connectionState === 'connecting') {
             disconnect();
         } else {
@@ -70,7 +113,7 @@ export const AITalkPage: React.FC = () => {
             if (!hasConsented) {
                 setShowMicDisclosure(true);
             } else {
-                connect();
+                startPersonaSession();
             }
         }
     };
@@ -78,7 +121,7 @@ export const AITalkPage: React.FC = () => {
     const handleAcceptDisclosure = () => {
         localStorage.setItem('mindflow_mic_disclosure_agreed', 'true');
         setShowMicDisclosure(false);
-        connect();
+        startPersonaSession();
     };
 
     const handleRestart = () => {
@@ -86,20 +129,47 @@ export const AITalkPage: React.FC = () => {
         setSecondsElapsed(0);
     };
 
+    const handleSelectCrew = (crewId: CrewAvatarId) => {
+        triggerHaptic('selection');
+        setSelectedCrewId(crewId);
+        const persona = resolveCrewPersona(crewId);
+        changeVoice(persona.defaultVoice);
+        setSearchParams({ crew: crewId }, { replace: true });
+    };
+
+    const handleBack = () => {
+        triggerHaptic('light');
+        disconnect();
+        const returnTo = resolveSafeReturnPath(location.state) ?? ROUTES.AI;
+        navigate(returnTo, { replace: true });
+    };
+
     const getStatusText = () => {
         if (connectionState === 'error') return 'Connection Error';
-        if (connectionState === 'connecting') return 'Connecting...';
+        if (connectionState === 'connecting') return `Connecting to ${activePersona.name}…`;
         if (connectionState === 'connected') {
-            if (agentState === 'speaking') return 'AI is speaking...';
-            if (agentState === 'listening') return isMuted ? 'Microphone Muted' : 'Listening...';
+            if (agentState === 'speaking') return `${activePersona.name} is speaking…`;
+            if (agentState === 'listening') return isMuted ? 'Microphone Muted' : `${activePersona.name} is listening…`;
             return 'Ready';
         }
-        return 'Tap to Start';
+        return `Tap to Talk with ${activePersona.name}`;
     };
 
     const isActiveSpeaking = agentState === 'speaking';
+    const voices: VoicePersonality[] = ['Aoede', 'Puck', 'Fenrir', 'Kore', 'Charon'];
 
-    const voices: VoicePersonality[] = ['Aoede', 'Puck', 'Fenrir', 'Kore'];
+    const avatar3DState =
+        connectionState === 'connecting'
+            ? 'thinking'
+            : connectionState === 'connected'
+                ? isActiveSpeaking
+                    ? 'speaking'
+                    : isMuted
+                        ? 'idle'
+                        : 'listening'
+                : 'idle';
+
+    const subtitleHasHindi = DEVANAGARI_REGEX.test(currentSubtitle);
 
     if (sessionEnded) {
         return (
@@ -112,106 +182,92 @@ export const AITalkPage: React.FC = () => {
     }
 
     return (
-        <div className="min-h-[100dvh] bg-stone-900 flex flex-col items-center justify-between p-4 animate-fade-in relative overflow-hidden font-sans">
-
-            {/* Ambient Background Glow based on state */}
-            <div className={cn(
-                "absolute inset-0 opacity-30 transition-all duration-1000 ease-in-out pointer-events-none",
-                isActiveSpeaking ? "bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-indigo-500/50 via-stone-900 to-stone-900" :
-                (connectionState === 'connected' && !isMuted) ? "bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-emerald-500/40 via-stone-900 to-stone-900" :
-                "bg-stone-900"
-            )} />
+        <div className="min-h-[100dvh] w-full bg-slate-950 flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),12px)] pb-[max(env(safe-area-inset-bottom,0px),24px)] relative overflow-x-clip font-sans text-white">
+            {/* Ambient Reactive Aura */}
+            <div
+                className="pointer-events-none absolute inset-0 opacity-35 transition-opacity duration-700"
+                style={{
+                    background: `radial-gradient(circle at 50% 44%, ${activePersona.glowRgba} 0%, rgba(2, 6, 23, 0) 68%)`,
+                }}
+                aria-hidden="true"
+            />
 
             {/* Header */}
-            <header className="w-full max-w-2xl mx-auto flex items-center justify-between mt-2 z-20">
+            <header className="w-full max-w-2xl mx-auto flex items-center justify-between z-20 min-h-[48px]">
                 <button
-                    onClick={() => {
-                        disconnect();
-                        navigate(-1);
-                    }}
-                    className="p-3 rounded-full text-stone-400 hover:text-white hover:bg-white/10 transition-colors"
-                    aria-label="Go back"
+                    type="button"
+                    onClick={handleBack}
+                    className="w-11 h-11 rounded-full flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    aria-label="Back to MindFlow AI"
                 >
-                    <ArrowLeft className="w-6 h-6" />
+                    <ArrowLeft className="w-5 h-5" />
                 </button>
 
-                {/* Options Menu Toggle */}
-                {connectionState !== 'connected' && connectionState !== 'connecting' && (
-                     <div className="relative">
-                        <button
-                            onClick={() => setIsMenuOpen(!isMenuOpen)}
-                            className="flex items-center gap-2 bg-stone-800 border border-stone-700 hover:bg-stone-700 px-4 py-2 rounded-full text-sm font-medium text-stone-300 transition-colors shadow-lg"
-                        >
-                            <Settings2 className="w-4 h-4" />
-                            Settings
-                        </button>
-
-                        {/* Dropdown Menu */}
-                        {isMenuOpen && (
-                            <div className="absolute top-12 left-1/2 -translate-x-1/2 w-64 bg-stone-800 border border-stone-700 rounded-xl shadow-2xl p-4 flex flex-col gap-4 animate-in fade-in slide-in-from-top-2">
-                                {/* Topic Select */}
-
-
-                                {/* Voice Select */}
-                                <div>
-                                    <label className="text-xs font-bold text-stone-500 uppercase tracking-wider mb-2 block">AI Voice</label>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        {voices.map(v => (
-                                            <button
-                                                key={v}
-                                                onClick={() => changeVoice(v)}
-                                                className={cn(
-                                                    "px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-all duration-300 border",
-                                                    voiceName === v ? "bg-stone-700 border-stone-600 text-white shadow-inner" : "bg-stone-900 border-stone-800 text-stone-400 hover:border-stone-700"
-                                                )}
-                                            >
-                                                {v}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
+                {/* Top Status Pill */}
+                <div className="flex flex-col items-center" aria-live="polite">
+                    {connectionState === 'connected' ? (
+                        <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-700/80 px-3.5 py-1.5 rounded-full shadow-md">
+                            <span
+                                className={cn(
+                                    'w-2 h-2 rounded-full animate-pulse',
+                                    isMuted ? 'bg-red-500' : 'bg-emerald-400'
+                                )}
+                            />
+                            <span className="text-xs font-bold text-white tracking-wider font-mono">
+                                LIVE | {formatTime(secondsElapsed)}
+                            </span>
+                        </div>
+                    ) : (
+                        <div className="text-center">
+                            <div className="text-xs uppercase tracking-widest font-extrabold text-slate-300">
+                                {activePersona.name} · {activePersona.roleLabel}
                             </div>
-                        )}
-                     </div>
-                )}
+                        </div>
+                    )}
+                </div>
 
-                <div className="w-12" /> {/* Spacer */}
+                {/* Settings Sheet Trigger (Top-Layer NativeDialog, UI/UX #8) */}
+                <button
+                    type="button"
+                    onClick={() => {
+                        triggerHaptic('light');
+                        setIsSettingsSheetOpen(true);
+                    }}
+                    disabled={connectionState === 'connecting'}
+                    className="w-11 h-11 rounded-full flex items-center justify-center bg-slate-900/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 active:scale-95 transition-all disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    aria-label="Crew and voice settings"
+                >
+                    <Settings2 className="w-5 h-5" />
+                </button>
             </header>
 
-            {/* Top Status Indicator */}
-            <div className="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center gap-3 z-10 w-full max-w-md px-4">
-                {connectionState === 'connected' ? (
-                     <div className="flex items-center gap-2 bg-stone-800/80 backdrop-blur-md border border-stone-700 px-4 py-2 rounded-full shadow-lg">
-                        <span className={cn(
-                            "w-2 h-2 rounded-full animate-pulse",
-                            isMuted ? "bg-red-500" : "bg-emerald-500"
-                        )} />
-                        <span className="text-sm font-medium text-white tracking-widest font-mono">LIVE | {formatTime(secondsElapsed)}</span>
-                     </div>
-                ) : connectionState === 'error' ? (
-                    <div className="flex items-center gap-2 text-red-400 bg-red-950/50 border border-red-900/50 px-4 py-2 rounded-full backdrop-blur-md text-sm font-medium text-center shadow-lg">
-                        <AlertCircle className="w-5 h-5 shrink-0" />
+            {/* Status Headline / Error Banner */}
+            <div className="w-full max-w-md px-4 text-center z-10 mt-3 space-y-2" aria-live="polite">
+                {connectionState === 'error' && (
+                    <div className="inline-flex items-center gap-2 text-red-300 bg-red-950/60 border border-red-800/70 px-4 py-2 rounded-full text-xs font-semibold shadow-lg">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{errorMsg || 'Connection failed'}</span>
                     </div>
-                ) : (
-                    <div className="text-stone-400 text-sm tracking-widest uppercase font-bold text-center">
-                         MindFlow AI
-                    </div>
                 )}
-
-                <div className={cn(
-                    "text-lg font-medium transition-colors duration-300 h-8 mt-2",
-                    connectionState === 'connected' ? (isActiveSpeaking ? "text-indigo-400 animate-pulse" : (isMuted ? "text-red-400" : "text-emerald-400")) : "text-stone-500"
-                )}>
+                <p
+                    className={cn(
+                        'text-base sm:text-lg font-bold transition-colors',
+                        connectionState === 'connected'
+                            ? isActiveSpeaking
+                                ? 'text-indigo-300'
+                                : isMuted
+                                    ? 'text-red-400'
+                                    : 'text-emerald-300'
+                            : 'text-slate-300'
+                    )}
+                >
                     {getStatusText()}
-                </div>
+                </p>
             </div>
 
-            {/* Main Visualizer Avatar Area */}
-            <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md relative z-10 my-20">
-
-                <div className="relative flex items-center justify-center w-64 h-64">
-                    {/* HTML5 Canvas Dynamic Blob Visualizer */}
+            {/* SOTA #1: Interactive 3D Claymorphic Crew Avatar Stage */}
+            <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md relative z-10 my-4">
+                <div className="relative flex items-center justify-center w-72 h-72">
                     <VoiceBlobVisualizer
                         userAnalyser={userAnalyser}
                         aiAnalyser={aiAnalyser}
@@ -220,115 +276,205 @@ export const AITalkPage: React.FC = () => {
                         isMuted={isMuted}
                     />
 
-                    {/* Main Avatar / Connect Button - layered over canvas */}
                     <button
+                        type="button"
                         onClick={connectionState !== 'connected' ? handleToggleConnection : undefined}
                         disabled={connectionState === 'connecting'}
-                        className={cn(
-                            "relative z-20 w-32 h-32 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 transform border-4 border-stone-800/80 backdrop-blur-sm",
-                            connectionState === 'idle' || connectionState === 'disconnected' || connectionState === 'error'
-                                ? "bg-stone-800 hover:bg-stone-700 hover:scale-105 cursor-pointer text-stone-300"
-                                : connectionState === 'connecting'
-                                ? "bg-stone-800 scale-95 cursor-wait"
-                                : isActiveSpeaking
-                                ? "bg-indigo-600/20 text-indigo-100 scale-100 cursor-default border-indigo-500/30"
-                                : isMuted ? "bg-red-600/20 text-red-100 border-red-500/30" : "bg-emerald-600/20 text-emerald-100 border-emerald-500/30"
-                        )}
-                     aria-label="Toggle connection">
-                        {connectionState === 'connecting' ? (
-                            <Loader2 className="w-12 h-12 animate-spin text-stone-400" />
-                        ) : connectionState === 'connected' ? (
-                            isActiveSpeaking ? (
-                                <User className="w-12 h-12 opacity-90" />
-                            ) : (
-                                <Mic className="w-12 h-12 opacity-90" />
-                            )
-                        ) : (
-                            <Mic className="w-12 h-12" />
+                        aria-label={
+                            connectionState === 'connected'
+                                ? `${activePersona.name} 3D Avatar active`
+                                : `Start voice conversation with ${activePersona.name}`
+                        }
+                        className="relative z-20 rounded-full flex items-center justify-center active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    >
+                        <CrewAvatarStage
+                            crewId={activePersona.id}
+                            agentState={avatar3DState}
+                            size={224}
+                            userAnalyser={userAnalyser}
+                            aiAnalyser={aiAnalyser}
+                            audioVolumeRef={audioVolumeRef}
+                            interactive
+                        />
+                        {connectionState === 'connecting' && (
+                            <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/35 backdrop-blur-[1px]">
+                                <Loader2 className="w-10 h-10 animate-spin text-white" />
+                            </span>
                         )}
                     </button>
                 </div>
             </div>
 
-            {/* Subtitles Overlay */}
-            <div className="w-full max-w-lg px-6 min-h-[80px] mb-8 flex flex-col items-center justify-end z-20 pointer-events-none">
-                 {showSubtitles && currentSubtitle && connectionState === 'connected' && (
-                     <div className="bg-black/60 backdrop-blur-md px-6 py-3 rounded-2xl border border-white/10 text-center animate-in fade-in slide-in-from-bottom-2 shadow-2xl w-full max-w-full overflow-hidden flex flex-col justify-end" style={{ maxHeight: '100px' }}>
-                         <div
-                             className="overflow-y-auto pointer-events-auto scrollbar-hide flex flex-col justify-end"
-                             ref={(el) => {
-                                 if (el) {
-                                     el.scrollTop = el.scrollHeight;
-                                 }
-                             }}
-                         >
-                             <p className="text-white text-lg font-medium leading-relaxed drop-shadow-md pb-1 whitespace-pre-wrap">
-                                 {currentSubtitle}
-                             </p>
-                         </div>
-                     </div>
-                 )}
+            {/* Live Hinglish / Devanagari-Safe Subtitles Overlay (UI/UX #6 & #11) */}
+            <div className="w-full max-w-lg px-2 min-h-[76px] mb-4 flex flex-col items-center justify-end z-20">
+                {showSubtitles && currentSubtitle && connectionState === 'connected' && (
+                    <div
+                        className="bg-slate-900/80 backdrop-blur-md px-5 py-3 rounded-2xl border border-white/10 text-center shadow-2xl w-full max-h-[112px] overflow-y-auto"
+                        aria-live="polite"
+                    >
+                        <p
+                            lang={subtitleHasHindi ? 'hi' : 'en'}
+                            className={cn(
+                                'text-white text-base font-medium whitespace-pre-wrap',
+                                subtitleHasHindi ? 'leading-[1.72]' : 'leading-relaxed'
+                            )}
+                        >
+                            {currentSubtitle}
+                        </p>
+                    </div>
+                )}
             </div>
 
             {/* Bottom Controls */}
-            <div className="w-full max-w-md pb-8 z-20 flex flex-col items-center gap-6">
-                 {connectionState === 'connected' ? (
-                    <div className="flex items-center justify-center gap-6 w-full px-4 animate-in fade-in slide-in-from-bottom-4">
-
+            <div className="w-full max-w-md z-20 flex flex-col items-center gap-4">
+                {connectionState === 'connected' ? (
+                    <div className="flex items-center justify-center gap-6 w-full px-4">
                         {/* CC Toggle */}
                         <button
-                            onClick={() => setShowSubtitles(!showSubtitles)}
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                setShowSubtitles((v) => !v);
+                            }}
+                            aria-pressed={showSubtitles}
                             className={cn(
-                                "p-4 rounded-full transition-all duration-200 shadow-lg",
+                                'min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center transition-all active:scale-95 border',
                                 showSubtitles
-                                    ? 'bg-stone-800 text-indigo-400 border border-indigo-900/50 hover:bg-stone-700'
-                                    : 'bg-stone-800 text-stone-500 border border-stone-700 hover:bg-stone-700 hover:text-stone-300'
+                                    ? 'bg-slate-800 text-indigo-300 border-indigo-500/50'
+                                    : 'bg-slate-900 text-slate-400 border-slate-700'
                             )}
-                            title={showSubtitles ? "Hide Subtitles" : "Show Subtitles"}
+                            aria-label={showSubtitles ? 'Hide subtitles' : 'Show subtitles'}
                         >
                             <Captions className="w-6 h-6" />
                         </button>
 
                         {/* End Call Button */}
                         <button
+                            type="button"
                             onClick={handleToggleConnection}
-                            className="p-6 bg-red-600 hover:bg-red-500 text-white rounded-full shadow-lg hover:shadow-red-900/50 transition-all transform hover:scale-105 active:scale-95 flex items-center justify-center border-4 border-stone-900"
-                            title="End Conversation"
-                         aria-label="Toggle connection">
-                            <PhoneOff className="w-8 h-8" />
+                            className="w-16 h-16 bg-red-600 hover:bg-red-500 text-white rounded-full shadow-lg active:scale-95 transition-all flex items-center justify-center border-4 border-slate-950"
+                            aria-label="End conversation"
+                        >
+                            <PhoneOff className="w-7 h-7" />
                         </button>
 
-                        {/* Mute Button */}
+                        {/* Real Mute Toggle */}
                         <button
-                            onClick={toggleMute}
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('selection');
+                                toggleMute();
+                            }}
+                            aria-pressed={isMuted}
                             className={cn(
-                                "p-4 rounded-full transition-all duration-200 shadow-lg border",
+                                'min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center transition-all active:scale-95 border',
                                 isMuted
-                                    ? 'bg-red-950/50 text-red-400 border-red-900/50 hover:bg-red-900/50'
-                                    : 'bg-stone-800 text-emerald-400 border-emerald-900/30 hover:bg-stone-700 hover:text-emerald-300'
+                                    ? 'bg-red-950/70 text-red-400 border-red-700/70'
+                                    : 'bg-slate-800 text-emerald-400 border-emerald-700/50'
                             )}
-                            title={isMuted ? "Unmute Microphone" : "Mute Microphone"}
-                         aria-label="Toggle microphone">
+                            aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+                        >
                             {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
                         </button>
-
                     </div>
-                 ) : (
-                    <>
+                ) : (
                     <button
+                        type="button"
                         onClick={handleToggleConnection}
-                        className="bg-emerald-600 text-white font-bold text-lg px-8 py-4 rounded-full shadow-[0_0_20px_rgba(16,185,129,0.4)] hover:shadow-[0_0_30px_rgba(16,185,129,0.6)] transition-all hover:-translate-y-1 active:translate-y-0 w-full max-w-[280px]"
+                        disabled={connectionState === 'connecting'}
+                        className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full max-w-[290px] disabled:opacity-60"
+                        style={{ backgroundColor: activePersona.accentHex }}
                     >
-                        Start Conversation
+                        {connectionState === 'connecting' ? 'Connecting…' : `Talk to ${activePersona.name}`}
                     </button>
-                    {connectionState !== 'error' && (
-                        <p className="text-center text-sm text-stone-500 max-w-[250px] font-medium mt-2 animate-pulse">
-                            Microphone test is active. Speak to test levels.
-                        </p>
-                    )}
-                    </>
-                 )}
+                )}
             </div>
+
+            {/* Top-Layer NativeDialog for Crew & Voice Settings (MWG DEC-0007 / DEC-0046) */}
+            <NativeDialog
+                isOpen={isSettingsSheetOpen}
+                onClose={() => setIsSettingsSheetOpen(false)}
+                variant="bottom-sheet"
+                ariaLabelledBy="ai-talk-settings-title"
+                className="bg-slate-900 border-t border-slate-800 text-white p-5 space-y-5 max-w-lg mx-auto"
+            >
+                <div className="flex items-center justify-between">
+                    <h2 id="ai-talk-settings-title" className="text-base font-black text-white">
+                        3D Crew &amp; Voice Settings
+                    </h2>
+                    <button
+                        type="button"
+                        onClick={() => setIsSettingsSheetOpen(false)}
+                        aria-label="Close settings"
+                        className="w-11 h-11 rounded-full flex items-center justify-center text-slate-300 hover:bg-slate-800 active:scale-95"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                </div>
+
+                {/* Crew Selector */}
+                <div className="space-y-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        Active Study Companion
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                        {CREW_PERSONA_LIST.map((member) => {
+                            const active = member.id === activePersona.id;
+                            return (
+                                <button
+                                    key={member.id}
+                                    type="button"
+                                    onClick={() => handleSelectCrew(member.id)}
+                                    className={cn(
+                                        'min-h-[46px] px-3 py-2 rounded-2xl border text-left flex items-center gap-2.5 active:scale-95 transition-all',
+                                        active
+                                            ? 'bg-slate-800 border-indigo-500 text-white'
+                                            : 'bg-slate-950/70 border-slate-800 text-slate-300'
+                                    )}
+                                >
+                                    <span
+                                        className="w-7 h-7 rounded-xl text-xs font-black text-white inline-flex items-center justify-center shrink-0"
+                                        style={{ backgroundColor: member.accentHex }}
+                                    >
+                                        {member.letter}
+                                    </span>
+                                    <span className="min-w-0">
+                                        <span className="block text-xs font-extrabold truncate">{member.name}</span>
+                                        <span className="block text-[10px] text-slate-400 truncate">{member.roleLabel}</span>
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* Voice Personality Selector */}
+                <div className="space-y-2 pb-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                        AI Voice Personality
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                        {voices.map((v) => (
+                            <button
+                                key={v}
+                                type="button"
+                                onClick={() => {
+                                    triggerHaptic('selection');
+                                    changeVoice(v);
+                                }}
+                                className={cn(
+                                    'min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold uppercase border active:scale-95 transition-all',
+                                    voiceName === v
+                                        ? 'bg-indigo-600 border-indigo-400 text-white'
+                                        : 'bg-slate-950/70 border-slate-800 text-slate-300'
+                                )}
+                            >
+                                {v}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </NativeDialog>
 
             <MicrophoneDisclosureModal
                 isOpen={showMicDisclosure}

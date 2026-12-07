@@ -24,6 +24,29 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.5] - 07 December 2026, 01:15 PM IST
+
+Shipped 4 State-of-the-Art (SOTA) platform upgrades (Procedural Three.js 3D Claymorphic AI Crew Avatars, Offline FSRS v5 Cognitive Digital Twin, MWG Spatial View Transitions + Intent Prefetch, and Zero-Trust Edge AI / Paid APK Shield) alongside 30 surgical UI/UX, performance, and security elevations with zero new npm dependencies.
+
+### ✨ Features Added
+- **SOTA #1 — Procedural 3D Claymorphic AI Crew (`CrewAvatar3D.tsx`, `CrewAvatarStage.tsx`, `crewPersonas.ts`):** Evolved MindFlow's 7 onboarding letter companions (`Ada`, `Gigi`, `Olo`, `Pip`, `Quinn`, `Dex`, `Bo`) into GPU-lit Three.js claymorphic 3D interactive avatars (`0 KB` `.glb` assets, `0ms` offline ready) with 60fps real-time audio-formant counter-hole lip-sync, natural blinking, pointer gaze tracking, and seamless SVG `<CrewMascot />` fallback across `/ai`, `/ai/talk`, `/ai/chat`, `/dashboard`, and `SolutionAskAiCard`.
+- **SOTA #2 — Offline FSRS v5 Cognitive Digital Twin (`fsrsMasteryEngine.ts`):** Added local-first forgetting-curve stability/retrievability analytics, negative-mark trap vulnerability scoring, exam readiness readout, and 1-tap **Pip's Smart Daily 15** drill launcher inside `/ai`.
+- **SOTA #3 — MWG Spatial Fluidity (`viewTransition.ts`, `useIntentPrefetch.ts`):** Added progressive `document.startViewTransition()` route morphing and Save-Data-aware `pointerdown` speculative chunk warming across the 5-tab `MainLayout` footer, `AIHome`, and `DashboardGreeting`.
+- **Native AI Hub, Live Voice & Chat Polish (`AIHome.tsx`, `AITalkPage.tsx`, `AIChatPage.tsx`, `MainLayout.tsx`):** Added `<DedicatedPageHeader>`, full Dark Mode, Top-Layer `<NativeDialog>` Crew & Voice settings, real Mute / Voice Switcher / Live Hinglish Subtitles, `<ConfirmDialog>` chat deletion, Devanagari `lang="hi"` optical leading, dynamic `<meta name="theme-color">` + Capacitor `StatusBar` sync, and a calm offline sync-queue micro-pill.
+
+### 🐛 Bug Fixes
+- **AI Hub SVG Console Error (`AIHomeSVGs.tsx`):** Replaced `<motion.rect height={[...]}>` with GPU-composited `scaleY` animation, eliminating 4 `<rect> attribute height: Expected length, "undefined"` console errors on `/ai`.
+- **Deterministic Navigation & Dark-Mode Repairs (`AIHome.tsx`, `AITalkPage.tsx`, `AIChatPage.tsx`):** Replaced raw `navigate(-1)` calls with `resolveSafeReturnPath` (`DEC-0002`), fixed broken `:text-white`/`:bg-gray-800` Tailwind typos, and raised all touch controls to `>=44x44px`.
+
+### ⚡ Performance & Refactoring
+- **Off-Main-Thread Live Audio (`useLiveSession.ts`, `VoiceBlobVisualizer.tsx`):** Migrated microphone capture from deprecated `createScriptProcessor(4096)` to `AudioWorkletNode` with ref-read `audioVolumeRef`, pre-allocated `Uint8Array` buffers, and `document.hidden` / `IntersectionObserver` render pausing.
+- **Bundle & Runtime Optimizations (`AIChatPage.tsx`, `MarkdownRenderer.tsx`, `explanationParser.ts`, `quizAndHistoryStores.ts`, `MainLayout.tsx`):** Converted static `jsPDF`/`html2canvas` imports in `AIChatPage` to dynamic `import()` (`-400+ KiB`), added bounded `250`-entry LRU caches for DOMPurify & bilingual splits, added CSS `content-visibility: auto` on chat turns, added single-transaction `db.saveBookmarksBatch()`, and added `ResizeObserver` nav metric caching.
+
+### 🔒 Security & Architecture
+- **SOTA #5 — Edge AI Firewall, Explicit CSP, Android `FLAG_SECURE` & Leaderboard Integrity (`_shared/securityGuard.ts`, `chat-ai`, `ask-ai-tutor`, `index.html`, `piiScrubber.ts`, `MindFlowSecurityPlugin.java`, `20261207130000_v1_0_386_5_integrity_and_burst_guard.sql`):** Replaced wildcard `*` Edge CORS with origin allowlisting, added 60s burst rate limiting + prompt-injection XML sandwiching + outbound PII redaction, narrowed `index.html` `connect-src` CSP to explicit trusted origins, wiped AI/FSRS caches on logout, added scoped native Android `FLAG_SECURE` on paid mock exams/solutions, and added server-side attempt score clamping & bot plausibility filtering on `get_test_leaderboard`.
+
+---
+
 ## [v1.0.386.4] - 07 December 2026, 04:04 AM IST
 
 All 17 remaining Step 6D Test, Series, Solution & Mistake Notebook elevation items shipped end-to-end with zero database changes or third-party dependencies.

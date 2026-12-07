@@ -25,83 +25,79 @@ export const VoiceBlobVisualizer: React.FC<VoiceBlobVisualizerProps> = ({
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
 
-        // Blob properties
+        // Pre-allocate frequency buffer once outside rAF (zero per-frame GC churn, Perf #18)
+        let dataArray = new Uint8Array(128);
         let angle = 0;
-        let scale = 1;
         const baseRadius = 60;
-        const numPoints = 120; // Resolution of the circle
+        const numPoints = 96;
+        let isDocHidden = typeof document !== 'undefined' ? document.hidden : false;
 
         const animate = () => {
+            if (isDocHidden) {
+                animationRef.current = 0;
+                return;
+            }
             animationRef.current = requestAnimationFrame(animate);
 
-            // Clear canvas
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             const centerX = canvas.width / 2;
             const centerY = canvas.height / 2;
 
-            // Determine which analyser to read from
-            let activeAnalyser = null;
-            let color = 'rgba(16, 185, 129, 0.5)'; // Emerald for listening/idle
-            let shadowColor = 'rgba(16, 185, 129, 0.8)';
+            let activeAnalyser: AnalyserNode | null = null;
+            let color = 'rgba(16, 185, 129, 0.45)';
+            let shadowColor = 'rgba(16, 185, 129, 0.75)';
 
-            // If disconnected/connecting but userAnalyser exists, show pre-connect mic level
             if (connectionState !== 'connected' && connectionState !== 'connecting') {
                 activeAnalyser = userAnalyser;
-                color = 'rgba(120, 113, 108, 0.3)'; // Stone for idle pre-connect
-                shadowColor = 'rgba(120, 113, 108, 0.6)';
+                color = 'rgba(120, 113, 108, 0.25)';
+                shadowColor = 'rgba(120, 113, 108, 0.5)';
             } else if (connectionState === 'connected') {
                 if (agentState === 'speaking') {
                     activeAnalyser = aiAnalyser;
-                    color = 'rgba(99, 102, 241, 0.6)'; // Indigo for AI speaking
-                    shadowColor = 'rgba(99, 102, 241, 0.9)';
+                    color = 'rgba(99, 102, 241, 0.52)';
+                    shadowColor = 'rgba(99, 102, 241, 0.85)';
                 } else {
                     activeAnalyser = isMuted ? null : userAnalyser;
                     if (isMuted) {
-                        color = 'rgba(239, 68, 68, 0.3)'; // Red
+                        color = 'rgba(239, 68, 68, 0.3)';
                         shadowColor = 'rgba(239, 68, 68, 0.6)';
                     }
                 }
             } else if (connectionState === 'connecting') {
-                color = 'rgba(245, 158, 11, 0.5)'; // Amber
-                shadowColor = 'rgba(245, 158, 11, 0.8)';
+                color = 'rgba(245, 158, 11, 0.45)';
+                shadowColor = 'rgba(245, 158, 11, 0.75)';
             }
 
-            let dataArray = new Uint8Array(0);
+            let activeBinCount = 0;
             if (activeAnalyser) {
-                dataArray = new Uint8Array(activeAnalyser.frequencyBinCount);
-                // We use TimeDomainData for a smoother wave, but FrequencyData is more reactive.
-                // Let's use frequency data to modify the radius
-                activeAnalyser.getByteFrequencyData(dataArray);
+                activeBinCount = activeAnalyser.frequencyBinCount;
+                if (dataArray.length < activeBinCount) {
+                    dataArray = new Uint8Array(activeBinCount);
+                }
+                activeAnalyser.getByteFrequencyData(dataArray.subarray(0, activeBinCount));
             }
 
             ctx.save();
             ctx.translate(centerX, centerY);
 
-            // Slow continuous rotation
-            angle += (agentState === 'speaking' ? 0.02 : 0.005);
+            angle += agentState === 'speaking' ? 0.02 : 0.005;
             ctx.rotate(angle);
 
             ctx.beginPath();
 
             for (let i = 0; i < numPoints; i++) {
-                // Map i to an angle
                 const theta = (i / numPoints) * Math.PI * 2;
 
-                // Get audio displacement
                 let displacement = 0;
-                if (dataArray.length > 0) {
-                    // map the point index to an index in the frequency array
-                    const freqIndex = Math.floor((i / numPoints) * (dataArray.length / 2)); // Use lower half of frequencies
+                if (activeBinCount > 0) {
+                    const freqIndex = Math.floor((i / numPoints) * (activeBinCount / 2));
                     const value = dataArray[freqIndex] || 0;
-                    // Boost displacement
-                    displacement = (value / 255) * 40;
+                    displacement = (value / 255) * 38;
                 }
 
-                // Add organic noise (sine waves)
                 const noise1 = Math.sin(theta * 3 + angle * 2) * 5;
                 const noise2 = Math.cos(theta * 5 - angle) * 3;
-
                 const r = baseRadius + displacement + noise1 + noise2;
 
                 const x = Math.cos(theta) * r;
@@ -110,29 +106,37 @@ export const VoiceBlobVisualizer: React.FC<VoiceBlobVisualizerProps> = ({
                 if (i === 0) {
                     ctx.moveTo(x, y);
                 } else {
-                    // We could use quadratic curve to smooth, but high numPoints is usually enough
                     ctx.lineTo(x, y);
                 }
             }
             ctx.closePath();
 
-            // Styling
             ctx.fillStyle = color;
-            ctx.shadowBlur = 30;
+            ctx.shadowBlur = 28;
             ctx.shadowColor = shadowColor;
             ctx.fill();
 
-            // Inner Ring
             ctx.lineWidth = 2;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
             ctx.stroke();
 
             ctx.restore();
         };
 
+        const handleVisibility = () => {
+            isDocHidden = document.hidden;
+            if (!isDocHidden && animationRef.current === 0) {
+                animationRef.current = requestAnimationFrame(animate);
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+
         animate();
 
-        return () => cancelAnimationFrame(animationRef.current);
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibility);
+            if (animationRef.current) cancelAnimationFrame(animationRef.current);
+        };
     }, [userAnalyser, aiAnalyser, agentState, connectionState, isMuted]);
 
     return (
@@ -140,7 +144,7 @@ export const VoiceBlobVisualizer: React.FC<VoiceBlobVisualizerProps> = ({
             ref={canvasRef}
             width={300}
             height={300}
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-80 mix-blend-screen"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-75 mix-blend-screen"
         />
     );
 };
