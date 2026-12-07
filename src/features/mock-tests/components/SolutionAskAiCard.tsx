@@ -101,7 +101,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                 : 'Why is this correct?',
             'Why are other options traps?',
             '5-sec memory trick',
-            'Fastest exam shortcut',
+            'Shortcut trick',
             'Explain step by step',
             'Similar question',
         ],
@@ -302,7 +302,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                         aria-hidden="true"
                     />
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Still confused? Ask Bo &amp; MindFlow AI
+                        Still confused? Ask MindFlow AI
                     </h3>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
