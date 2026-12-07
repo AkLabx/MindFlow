@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
 import { EmptyState } from '../components/EmptyState';
 import {
@@ -55,6 +56,12 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const [test, setTest] = useState<any>(() =>
         testId ? getCachedTestDetailsSnapshot(testId) : null
     );
+    const isPaidSolutionProtected = Boolean(
+        test &&
+        !test?.is_free_demo &&
+        (test?.series_is_premium || Number(test?.series_price_inr ?? 0) > 0 || test?.is_free === false)
+    );
+    usePaidScreenSecurity(isPaidSolutionProtected);
     const [attempt, setAttempt] = useState<PreparedMockCompletedAttemptDetail | null>(() =>
         attemptId ? getCachedPreparedMockAttemptByIdSnapshot(attemptId) : null
     );

@@ -431,6 +431,25 @@ export const createQuizAndHistoryStoreMethods = (getDb: () => DbPushDelegate) =>
         });
     },
 
+    /**
+     * Single-transaction batched bookmark seed (Perf #19) — avoids O(N) sequential IDB commits.
+     */
+    saveBookmarksBatch: async (questions: Question[]): Promise<void> => {
+        if (!questions || questions.length === 0) return;
+        const dbInstance = await openDB();
+        return new Promise((resolve, reject) => {
+            const transaction = dbInstance.transaction(BOOKMARKS_STORE_NAME, 'readwrite');
+            const store = transaction.objectStore(BOOKMARKS_STORE_NAME);
+            for (const q of questions) {
+                if (q && q.id) {
+                    store.put(q);
+                }
+            }
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+        });
+    },
+
     getAllBookmarks: async (): Promise<Question[]> => {
         const dbInstance = await openDB();
         return new Promise((resolve, reject) => {

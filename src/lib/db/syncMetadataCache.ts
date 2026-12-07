@@ -14,6 +14,7 @@ export interface DbMaintenanceTarget {
     clearSavedQuizzes: () => Promise<void>;
     clearCustomBanks: () => Promise<void>;
     clearChatData: () => Promise<void>;
+    deleteCacheEntriesByPrefix?: (prefixes: string[]) => Promise<void>;
 }
 
 /**
@@ -176,6 +177,7 @@ export const createStorageMaintenanceMethods = (getDb: () => DbMaintenanceTarget
             target.clearSavedQuizzes(),
             target.clearCustomBanks(),
             target.clearChatData(),
+            target.deleteCacheEntriesByPrefix?.(['fsrs_mastery_twin_v1_']) ?? Promise.resolve(),
         ]);
     },
 });

@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
 
         registerPlugin(SharedInboxPlugin.class);
         registerPlugin(MindFlowGoogleAuthPlugin.class);
+        registerPlugin(MindFlowSecurityPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

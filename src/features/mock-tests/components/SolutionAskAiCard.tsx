@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Loader2, Sparkles, Square } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
+import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
+import { sanitizeOutboundAiPrompt } from '@/lib/security/piiScrubber';
 import type { Question } from '@/types/models';
 
 const parseSseLine = (rawLine: string): string => {
@@ -62,7 +64,7 @@ const buildQuestionGroundContext = (
         `Correct Option: ${correctOptionNumber ? `${correctOptionNumber}. ` : ''}${question.correct}`,
         expText ? `Reference Explanation: ${expText}` : '',
         ``,
-        `Student Doubt: ${doubtPrompt}`,
+        `Student Doubt: ${sanitizeOutboundAiPrompt(doubtPrompt)}`,
     ]
         .filter(Boolean)
         .join('\n');
@@ -97,8 +99,10 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
             correctOptionNumber
                 ? `Why is ${correctOptionNumber} correct?`
                 : 'Why is this correct?',
+            'Why are other options traps?',
+            '5-sec memory trick',
+            'Fastest exam shortcut',
             'Explain step by step',
-            'Shortcut trick',
             'Similar question',
         ],
         [correctOptionNumber]
@@ -292,16 +296,17 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
         >
             <div className="space-y-1">
                 <div className="flex items-center gap-2">
+                    <CrewMascot id="mocky" size="xs" state="awake" disableFlightAnchor />
                     <Sparkles
                         className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0"
                         aria-hidden="true"
                     />
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Still confused? Ask MindFlow AI
+                        Still confused? Ask Bo &amp; MindFlow AI
                     </h3>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Get a step-by-step explanation for this question
+                    Spot distractor traps, get 5-second memory tricks, or ask a follow-up
                 </p>
             </div>
 

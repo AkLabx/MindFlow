@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowDown, ChevronDown, Brain, Plus, Trash2, MessageSquare, Loader2, Search, Download, Zap, Settings, X, Globe, Target, Sparkles } from 'lucide-react';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { ROUTES } from '@/config/routes';
+import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { resolveCrewPersona } from '../config/crewPersonas';
 import { ChatMessage } from './ChatMessage';
 import { ProcessedDocument } from './utils/fileProcessing';
 import { ChatInput } from './ChatInput';
@@ -17,6 +20,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 
 export const AIChatPage: React.FC = () => {
  const navigate = useNavigate();
+ const location = useLocation();
+ const [searchParams] = useSearchParams();
+ const activeCrew = useMemo(() => resolveCrewPersona(searchParams.get('crew')), [searchParams]);
+ const [pendingDeleteConvId, setPendingDeleteConvId] = useState<string | null>(null);
  const {
  messages,
  conversations,
@@ -187,10 +194,10 @@ export const AIChatPage: React.FC = () => {
  <div
  key={conv.id}
  className={cn(
- "group relative flex items-center justify-between gap-2 rounded-lg p-2.5 text-sm transition-colors cursor-pointer",
+ "group relative flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 min-h-[44px] text-sm transition-colors cursor-pointer",
  currentConversationId === conv.id
- ? "bg-indigo-50 text-indigo-900 font-medium"
- : "text-gray-700 hover:bg-gray-100 :bg-white"
+ ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-200 font-semibold"
+ : "text-gray-700 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800"
  )}
  onClick={() => {
  loadConversation(conv.id);
@@ -199,11 +206,13 @@ export const AIChatPage: React.FC = () => {
  >
  <span className="truncate flex-1">{conv.title}</span>
  <button
+ type="button"
  onClick={(e) => {
  e.stopPropagation();
- deleteConversation(conv.id);
+ setPendingDeleteConvId(conv.id);
  }}
- className="opacity-0 group-hover:opacity-100 p-1.5 rounded text-gray-400 hover:text-red-500 hover:bg-red-50 :bg-red-900/20 transition-all shrink-0"
+ className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-gray-400 dark:text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 active:scale-95 transition-all shrink-0"
+ aria-label={`Delete chat ${conv.title}`}
  title="Delete chat"
  >
  <Trash2 className="h-4 w-4" />
@@ -254,7 +263,12 @@ export const AIChatPage: React.FC = () => {
  setIsExporting(true);
 
  try {
- const canvas = await html2canvas(chatContainerRef.current, {
+ // Dynamic import keeps jsPDF + html2canvas (~400+ KiB) out of initial /ai/chat load (Perf #17)
+ const [{ default: html2canvasLib }, { default: jsPDFLib }] = await Promise.all([
+ import('html2canvas'),
+ import('jspdf'),
+ ]);
+ const canvas = await html2canvasLib(chatContainerRef.current, {
  scale: 2,
  useCORS: true,
  logging: false,
@@ -262,7 +276,7 @@ export const AIChatPage: React.FC = () => {
  });
 
  const imgData = canvas.toDataURL('image/jpeg', 0.95);
- const JsPDFClass = jsPDF as any;
+ const JsPDFClass = jsPDFLib as any;
  const pdf = new JsPDFClass({
  orientation: 'portrait',
  unit: 'mm',
@@ -382,38 +396,45 @@ export const AIChatPage: React.FC = () => {
  {/* Main Chat Area */}
  <div className="flex flex-1 flex-col h-full min-w-0">
  {/* Header */}
- <header className="flex h-14 items-center gap-2 border-b border-gray-200 bg-white/80 px-2 sm:px-4 backdrop-blur-sm shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar">
+ <header className="flex h-14 items-center gap-2 border-b border-gray-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/90 px-2 sm:px-4 backdrop-blur-sm shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar">
  <button
- onClick={() => navigate(-1)}
- className="rounded-full p-2 text-gray-500 hover:bg-gray-100 :bg-gray-800 :text-white transition-colors shrink-0"
- aria-label="Go back"
+ type="button"
+ onClick={() => {
+ const returnTo = resolveSafeReturnPath(location.state) ?? ROUTES.AI;
+ navigate(returnTo);
+ }}
+ className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-gray-500 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white active:scale-95 transition-colors shrink-0"
+ aria-label="Back to MindFlow AI"
  >
  <ArrowLeft className="h-5 w-5" />
  </button>
  <button
+ type="button"
  onClick={() => setIsSidebarOpen(true)}
- className="md:hidden rounded-lg p-2 text-gray-500 hover:bg-gray-100 :bg-gray-800 transition-colors shrink-0"
+ aria-label="Open chat history"
+ className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-gray-500 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 active:scale-95 transition-colors shrink-0"
  >
  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
  </button>
 
  <div className="flex items-center gap-2 shrink-0 overflow-hidden">
- <Brain className="h-5 w-5 text-indigo-600 shrink-0" />
- <span className="font-semibold text-gray-900 truncate max-w-[200px] sm:max-w-md">
- {activeConversationTitle}
+ <CrewMascot id={activeCrew.id} size="xs" state={isLoading ? 'curious' : 'awake'} disableFlightAnchor />
+ <span className="font-semibold text-gray-900 dark:text-white truncate max-w-[200px] sm:max-w-md">
+ {activeConversationTitle === 'MindFlow AI' ? `${activeCrew.name} · MindFlow AI` : activeConversationTitle}
  </span>
  </div>
 
  <div className="flex-1"></div>
 
  <button
+ type="button"
  onClick={() => setIsSettingsOpen(true)}
- className="rounded-full p-2 text-gray-500 hover:bg-gray-100 :bg-gray-800 :text-white transition-colors shrink-0"
+ className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-gray-500 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 hover:text-gray-900 dark:hover:text-white active:scale-95 transition-colors shrink-0"
  aria-label="Open settings"
  >
  <Settings className="h-5 w-5" />
  </button>
-  </header>
+ </header>
 
   {/* Target Exam Ambient Context Bar (Constitution Section 10) */}
   <div className="bg-indigo-50/90 dark:bg-slate-900/90 border-b border-indigo-100 dark:border-slate-800 px-4 py-2 flex items-center justify-between text-xs z-10 shrink-0">
@@ -498,13 +519,17 @@ export const AIChatPage: React.FC = () => {
  ) : (
  <div className="flex flex-col pb-4">
  {messages.map((message) => (
- <ChatMessage
+ <div
  key={message.id}
+ style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' }}
+ >
+ <ChatMessage
  message={message}
  onRegenerate={handleRegenerate}
  onEdit={editMessage}
  isGenerating={isLoading && message.id === messages[messages.length - 1].id && message.role === 'assistant'}
  />
+ </div>
  ))}
  {isLoading && messages.length > 0 && messages[messages.length - 1].role === 'user' && (
  <motion.div
@@ -945,6 +970,21 @@ export const AIChatPage: React.FC = () => {
  />
  )}
  </AnimatePresence>
+
+ <ConfirmDialog
+ isOpen={pendingDeleteConvId !== null}
+ onClose={() => setPendingDeleteConvId(null)}
+ onConfirm={() => {
+ if (pendingDeleteConvId) {
+ deleteConversation(pendingDeleteConvId);
+ }
+ setPendingDeleteConvId(null);
+ }}
+ title="Delete Conversation?"
+ message="This removes the AI chat conversation from your local history."
+ confirmText="Delete"
+ confirmStyle="danger"
+ />
  </div>
  );
 };

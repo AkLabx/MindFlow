@@ -89,7 +89,8 @@ export const TalkToAISVG = () => (
         key={i}
         x={wave.x} y={wave.y} width="4" height={wave.h} rx="2"
         fill="#34D399"
-        animate={{ height: [wave.h, wave.h * 1.5, wave.h], y: [wave.y, wave.y - (wave.h * 0.25), wave.y] }}
+        style={{ transformOrigin: `${wave.x + 2}px ${wave.y + wave.h / 2}px` }}
+        animate={{ scaleY: [1, 1.45, 1] }}
         transition={{ duration: 1, repeat: Infinity, ease: "easeInOut", delay: wave.d }}
       />
     ))}

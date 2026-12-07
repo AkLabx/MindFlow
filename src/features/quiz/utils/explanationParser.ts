@@ -15,6 +15,17 @@ export type ExplanationCanonicalKey = (typeof EXPLANATION_CANONICAL_KEYS)[number
 export type ExplanationLanguageMode = 'bilingual' | 'english' | 'hindi';
 
 const DEVANAGARI_CHAR_REGEX = /[\u0900-\u097F]/;
+const BILINGUAL_LRU_LIMIT = 250;
+const bilingualSplitLru = new Map<string, string>();
+
+function setBilingualLru(key: string, value: string): string {
+  if (bilingualSplitLru.size >= BILINGUAL_LRU_LIMIT) {
+    const oldest = bilingualSplitLru.keys().next().value;
+    if (oldest !== undefined) bilingualSplitLru.delete(oldest);
+  }
+  bilingualSplitLru.set(key, value);
+  return value;
+}
 
 /**
  * Normalizes any explanation payload into the canonical 5-key `Explanation` shape.
@@ -211,8 +222,16 @@ export function splitBilingualMarkdown(
     return normalized;
   }
 
+  const cacheKey = `${languageMode}:${normalized}`;
+  const cached = bilingualSplitLru.get(cacheKey);
+  if (cached !== undefined) {
+    bilingualSplitLru.delete(cacheKey);
+    bilingualSplitLru.set(cacheKey, cached);
+    return cached;
+  }
+
   if (!DEVANAGARI_CHAR_REGEX.test(normalized)) {
-    return normalized;
+    return setBilingualLru(cacheKey, normalized);
   }
 
   const lines = normalized.split('\n');
@@ -240,7 +259,7 @@ export function splitBilingualMarkdown(
         out.push(englishLine);
       }
     }
-    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() || normalized;
+    return setBilingualLru(cacheKey, out.join('\n').replace(/\n{3,}/g, '\n\n').trim() || normalized);
   }
 
   // 'hindi' mode: keep Devanagari paragraphs, GFM tables, horizontal dividers, and display math blocks;
@@ -248,7 +267,7 @@ export function splitBilingualMarkdown(
   const paragraphs = normalized.split(/\n{2,}/);
   const hasAnyHindiParagraph = paragraphs.some((p) => DEVANAGARI_CHAR_REGEX.test(p));
   if (!hasAnyHindiParagraph) {
-    return normalized;
+    return setBilingualLru(cacheKey, normalized);
   }
 
   const kept: string[] = [];
@@ -288,5 +307,5 @@ export function splitBilingualMarkdown(
     kept.pop();
   }
 
-  return kept.join('\n\n').trim() || normalized;
+  return setBilingualLru(cacheKey, kept.join('\n\n').trim() || normalized);
 }

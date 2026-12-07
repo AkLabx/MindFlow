@@ -13,6 +13,9 @@ import { useAuth } from "@/features/auth";
 import { getUserDisplayName } from "@/utils/user";
 import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard';
 import { triggerHaptic } from '@/lib/haptics';
+import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { useIntentPrefetch } from '@/hooks/useIntentPrefetch';
+import { navigateWithViewTransition } from '@/lib/navigation/viewTransition';
 
 interface DashboardGreetingProps {
   user: User | null;
@@ -32,6 +35,7 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
   onResumeMockAttempt,
 }) => {
   const navigate = useNavigate();
+  const prefetchRoute = useIntentPrefetch();
   const { user: authUser, profile: authProfile } = useAuth();
   const user = propUser ?? authUser;
   const profile = propProfile ?? authProfile;
@@ -97,8 +101,12 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
         if (remoteBookmarks && remoteBookmarks.length > 0) {
           const ids = remoteBookmarks.map((b: any) => b.question_id);
           const fullQuestions = await fetchQuestionsByIds(ids);
-          for (const q of fullQuestions) {
-            await db.saveBookmark(q, { skipRemotePush: true });
+          if (typeof (db as { saveBookmarksBatch?: (qs: any[]) => Promise<void> }).saveBookmarksBatch === 'function') {
+            await (db as { saveBookmarksBatch: (qs: any[]) => Promise<void> }).saveBookmarksBatch(fullQuestions);
+          } else {
+            for (const q of fullQuestions) {
+              await db.saveBookmark(q, { skipRemotePush: true });
+            }
           }
           return fullQuestions.length;
         }
@@ -153,14 +161,35 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
     <div className="relative z-10 w-full">
       {/* Hero Strip — Greeting + Action Buttons in one unified card */}
       <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)] dark:shadow-none p-3.5 sm:p-4.5">
-        {/* Compact Greeting */}
-        <h2 className="text-[13px] sm:text-base font-bold text-slate-700 dark:text-slate-300 tracking-tight mb-2.5 sm:mb-3 pl-0.5">
-          {getGreeting()},{" "}
-          <span className="font-bold text-slate-800 dark:text-white">
-            {displayName}
-          </span>{" "}
-          👋
-        </h2>
+        {/* Compact Greeting + Subtle Ada/Pip Companion Presence (UI/UX #7, DEC-0029 4-Section Home Preserved) */}
+        <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3 pl-0.5">
+          <h2 className="text-[13px] sm:text-base font-bold text-slate-700 dark:text-slate-300 tracking-tight truncate">
+            {getGreeting()},{" "}
+            <span className="font-bold text-slate-800 dark:text-white">
+              {displayName}
+            </span>{" "}
+            👋
+          </h2>
+          <button
+            type="button"
+            onPointerDown={() => prefetchRoute('ai')}
+            onFocus={() => prefetchRoute('ai')}
+            onClick={() => {
+              triggerHaptic('selection');
+              navigateWithViewTransition(navigate, ROUTES.AI);
+            }}
+            aria-label="Open Ada 3D AI Crew"
+            className="min-h-[44px] min-w-[44px] -my-2 -mr-1 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all shrink-0"
+          >
+            <CrewMascot
+              id={resumeTarget || bookmarkCount > 0 ? 'doci' : 'milo'}
+              size="xs"
+              state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'awake'}
+              disableFlightAnchor
+            />
+            <span className="hidden xs:inline sm:inline">Ask Ada</span>
+          </button>
+        </div>
 
         {/* Action Buttons Grid — inside the hero strip */}
         <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">

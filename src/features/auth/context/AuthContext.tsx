@@ -435,6 +435,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       'mindflow_last_auth_user_id',
       'mindflow_quiz_session_v1',
       'mindflow_exam_context_v1',
+      'mindflow_mic_disclosure_agreed',
+      'mindflow_ai_voice_personality',
       'idiom_swipe_queue',
       'ows_swipe_queue',
       'synonyms_swipe_queue',

@@ -13,38 +13,62 @@ interface MarkdownRendererProps {
     className?: string;
 }
 
+const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
+const SANITIZE_LRU_LIMIT = 250;
+const sanitizeLruCache = new Map<string, string>();
+
+const DOMPURIFY_CONFIG = {
+    ADD_TAGS: ['math', 'semantics', 'mrow', 'annotation', 'mfrac', 'msup', 'msub', 'mi', 'mn', 'mo', 'mspace', 'mover', 'munder'],
+    ADD_ATTR: ['target', 'rel'],
+};
+
+function sanitizeMarkdownWithLru(raw: string): string {
+    if (!raw) return '';
+    const cached = sanitizeLruCache.get(raw);
+    if (cached !== undefined) {
+        sanitizeLruCache.delete(raw);
+        sanitizeLruCache.set(raw, cached);
+        return cached;
+    }
+
+    const sanitized = DOMPurify.sanitize(raw, DOMPURIFY_CONFIG);
+    if (sanitizeLruCache.size >= SANITIZE_LRU_LIMIT) {
+        const oldestKey = sanitizeLruCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            sanitizeLruCache.delete(oldestKey);
+        }
+    }
+    sanitizeLruCache.set(raw, sanitized);
+    return sanitized;
+}
+
 /**
  * A unified Markdown renderer that supports:
  * - Standard Markdown (lists, bold, italics, tables via GFM)
- * - Raw HTML (e.g. <pre>, <br>, <b>) safely sanitized via DOMPurify
+ * - Raw HTML (e.g. <pre>, <br>, <b>) safely sanitized via bounded 250-entry LRU DOMPurify cache (Perf #21)
  * - LaTeX Math (inline $x$ and block $$x$$) via KaTeX
- *
- * It automatically applies Tailwind prose styles and safely parses HTML.
+ * - Automatic Devanagari optical leading & `lang="hi"` matra protection (UI/UX #11)
  */
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, className }) => {
-    // Sanitize content with DOMPurify while preserving KaTeX / MathML semantics
-    const sanitizedContent = useMemo(() => {
-        if (!content) return '';
-        return DOMPurify.sanitize(content, {
-            ADD_TAGS: ['math', 'semantics', 'mrow', 'annotation', 'mfrac', 'msup', 'msub', 'mi', 'mn', 'mo', 'mspace', 'mover', 'munder'],
-            ADD_ATTR: ['target', 'rel']
-        });
-    }, [content]);
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ content, className }) => {
+    const sanitizedContent = useMemo(() => sanitizeMarkdownWithLru(content), [content]);
+    const hasDevanagari = useMemo(() => DEVANAGARI_REGEX.test(sanitizedContent), [sanitizedContent]);
 
     return (
-        <div className={cn(
-            "prose prose-sm md:prose-base max-w-none break-words",
-            "dark:prose-invert",
-            // Inheriting fonts directly for seamless integration with Quiz UI
-            "font-inherit",
-            className
-        )}>
+        <div
+            lang={hasDevanagari ? 'hi' : undefined}
+            className={cn(
+                "prose prose-sm md:prose-base max-w-none break-words",
+                "dark:prose-invert",
+                "font-inherit",
+                hasDevanagari && "leading-[1.72]",
+                className
+            )}
+        >
             <ReactMarkdown
                 remarkPlugins={[remarkGfm, remarkMath, remarkBreaks]}
                 // @ts-ignore - rehypeRaw types can sometimes mismatch, but it works correctly
                 rehypePlugins={[rehypeRaw, rehypeKatex]}
                 components={{
-                    // Override default margins from prose to make it blend better in tight UI spaces
                     p: ({ node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
                     pre: ({ node, ...props }) => (
                         <pre
@@ -75,4 +99,4 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, cla
             </ReactMarkdown>
         </div>
     );
-};
+});

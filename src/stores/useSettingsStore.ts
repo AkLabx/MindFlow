@@ -1,7 +1,33 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import { Capacitor } from '@capacitor/core';
 
 export type PreferredLanguageMode = 'en' | 'hi' | 'bilingual';
+
+/**
+ * Syncs <meta name="theme-color"> and native Android Capacitor StatusBar to match active theme (UI/UX #9).
+ */
+export function syncSystemThemeChrome(isDark: boolean): void {
+  if (typeof document !== 'undefined') {
+    const color = isDark ? '#020617' : '#ffffff';
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      document.head.appendChild(meta);
+    }
+    meta.content = color;
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    import('@capacitor/status-bar')
+      .then(({ StatusBar, Style }) => {
+        StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light }).catch(() => {});
+        StatusBar.setBackgroundColor({ color: isDark ? '#020617' : '#ffffff' }).catch(() => {});
+      })
+      .catch(() => {});
+  }
+}
 
 export interface SettingsState {
   isDarkMode: boolean;
@@ -42,6 +68,7 @@ export const useSettingsStore = create<SettingsState>()(
         if (!(document as any).startViewTransition || prefersReducedMotion || !event) {
           document.documentElement.classList.toggle('dark', willBeDark);
           document.documentElement.style.colorScheme = willBeDark ? 'dark' : 'light';
+          syncSystemThemeChrome(willBeDark);
           set({ isDarkMode: willBeDark });
           return;
         }
@@ -71,6 +98,7 @@ export const useSettingsStore = create<SettingsState>()(
         const transition = (document as any).startViewTransition(() => {
           document.documentElement.classList.toggle('dark', willBeDark);
           document.documentElement.style.colorScheme = willBeDark ? 'dark' : 'light';
+          syncSystemThemeChrome(willBeDark);
           set({ isDarkMode: willBeDark });
         });
 

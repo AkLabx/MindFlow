@@ -22,6 +22,7 @@ import { useSettingsStore } from '@/stores/useSettingsStore';
 import { useQuizSounds } from '@/features/quiz/hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
+import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import {
     MOCK_CACHE_INVALIDATED_EVENT,
     ContinueLearningItem,
@@ -167,6 +168,7 @@ export const PreparedMockExamPage: React.FC = () => {
         initialCachedTest?.mock_series ??
         initialCachedTest?.test_series ??
         null;
+    usePaidScreenSecurity(Boolean(initialCachedTest && isTestFromPaidCourse(initialCachedTest, initialCachedSeries) && !initialCachedTest?.is_free_demo));
     const initialSyncAccessUnlocked = initialCachedTest
         ? resolveMockTestAccess({
               test: initialCachedTest,
