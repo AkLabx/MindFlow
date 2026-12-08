@@ -8,6 +8,26 @@ const { createClient } = require('@supabase/supabase-js');
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
 const app = express();
+
+app.use((req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+    }
+    next();
+});
+
+app.get('/health', (req, res) => {
+    res.json({
+        status: 'ok',
+        provider: 'render',
+        version: '1.0.386.6',
+        timestamp: new Date().toISOString()
+    });
+});
+
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
@@ -26,16 +46,73 @@ const MAX_SESSION_MINUTES = 20;
 const IDLE_TIMEOUT_MS = 60 * 1000;
 const RECONNECT_WINDOW_MS = 30 * 1000;
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;
+const SETUP_TIMEOUT_MS = 8000;
 const MAX_TRANSCRIPT_LENGTH = 20;
+
+const DEFAULT_MODEL_CHAIN = [
+    'gemini-4-live',
+    'gemini-2.5-flash-native-audio-preview-12-2025',
+    'gemini-3.8-live'
+];
+const ALLOWED_VOICES = new Set(['Aoede', 'Puck', 'Charon', 'Kore', 'Fenrir']);
+const DEFAULT_SYSTEM_INSTRUCTION = "You are MindFlow AI, a helpful voice assistant. Keep answers concise.";
 
 const sessionRegistry = new Map();
 
+function decodeWsMessage(data) {
+    if (typeof data === 'string') return data;
+    if (Buffer.isBuffer(data)) return data.toString('utf8');
+    if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+    if (data instanceof ArrayBuffer) return Buffer.from(data).toString('utf8');
+    return String(data);
+}
+
+async function getLiveTalkConfig() {
+    try {
+        const { data, error } = await supabaseAdmin
+            .from('ai_feature_config')
+            .select('is_enabled, model_chain')
+            .eq('feature_name', 'live_talk')
+            .maybeSingle();
+
+        if (error) {
+            logger.warn({ err: error }, "Failed to fetch ai_feature_config for live_talk, using fallback model_chain");
+            return { isEnabled: true, modelChain: DEFAULT_MODEL_CHAIN };
+        }
+
+        if (!data) {
+            return { isEnabled: true, modelChain: DEFAULT_MODEL_CHAIN };
+        }
+
+        if (data.is_enabled === false) {
+            return { isEnabled: false, modelChain: [] };
+        }
+
+        const chain = Array.isArray(data.model_chain)
+            ? data.model_chain.filter((m) => typeof m === 'string' && m.trim().length > 0)
+            : [];
+
+        return {
+            isEnabled: true,
+            modelChain: chain.length > 0 ? chain : DEFAULT_MODEL_CHAIN
+        };
+    } catch (e) {
+        logger.warn({ err: e }, "Exception fetching ai_feature_config for live_talk, using fallback model_chain");
+        return { isEnabled: true, modelChain: DEFAULT_MODEL_CHAIN };
+    }
+}
+
 class LiveSession {
-    constructor(userId, initialWs) {
+    constructor(userId, initialWs, clientSetup = {}) {
         this.userId = userId;
         this.clientSocket = initialWs;
+        this.clientSetup = clientSetup && typeof clientSetup === 'object' ? clientSetup : {};
         this.geminiSocket = null;
         this.createdAt = Date.now();
+        this.startTime = this.createdAt;
+        this.connectStartedAt = null;
+        this.setupCompletedAt = null;
+        this.activeModel = null;
         this.lastActivity = Date.now();
         this.transcript = [];
         this.connectionState = 'connecting';
@@ -57,9 +134,43 @@ class LiveSession {
         this.resetIdleTimeout();
     }
 
-    async initGeminiConnection() {
+    async initGeminiConnection(modelChainOverride) {
+        this.connectStartedAt = Date.now();
+        this.setupCompletedAt = null;
+        this.activeModel = null;
+
+        let candidateModels = Array.isArray(modelChainOverride) && modelChainOverride.length > 0
+            ? modelChainOverride
+            : null;
+
+        if (!candidateModels) {
+            const config = await getLiveTalkConfig();
+            if (!config.isEnabled) {
+                const err = new Error('live_talk_disabled');
+                err.code = 'FEATURE_DISABLED';
+                throw err;
+            }
+            candidateModels = config.modelChain;
+        }
+
+        let lastError = null;
+        for (const model of candidateModels) {
+            if (this.connectionState === 'closed' || this.connectionState === 'disconnected') {
+                throw new Error('session_aborted');
+            }
+            try {
+                return await this.connectToGeminiModel(model);
+            } catch (err) {
+                lastError = err;
+                logger.warn({ userId: this.userId, model, err: err.message }, "Gemini model candidate failed, trying next");
+            }
+        }
+
+        throw lastError || new Error('All Gemini model candidates failed');
+    }
+
+    connectToGeminiModel(model) {
         const host = "generativelanguage.googleapis.com";
-        const model = "gemini-3.1-flash-live-preview";
         const url = `wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${geminiApiKey}`;
 
         return new Promise((resolve, reject) => {
@@ -76,10 +187,60 @@ class LiveSession {
                 host
             }, "Opening Gemini websocket");
 
-            this.geminiSocket = new WebSocket(url, { headers });
+            const socket = new WebSocket(url, { headers });
+            this.geminiSocket = socket;
 
-            this.geminiSocket.on('open', () => {
-                logger.info({ userId: this.userId }, "Gemini WebSocket connected.");
+            let settled = false;
+            let setupCompleteReceived = false;
+
+            const setupTimeout = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    logger.warn({ userId: this.userId, model }, "Gemini setupComplete timeout (8000ms)");
+                    if (this.geminiSocket === socket) {
+                        this.geminiSocket = null;
+                    }
+                    try {
+                        socket.terminate();
+                    } catch {}
+                    reject(new Error(`Gemini setupComplete timeout for ${model}`));
+                }
+            }, SETUP_TIMEOUT_MS);
+
+            const clearSetupTimeout = () => {
+                clearTimeout(setupTimeout);
+            };
+
+            socket.on('open', () => {
+                if (settled) {
+                    try { socket.close(); } catch {}
+                    return;
+                }
+                logger.info({ userId: this.userId, model }, "Gemini WebSocket opened, sending BidiGenerateContentSetup");
+
+                const requestedVoice = this.clientSetup?.voiceName;
+                const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Aoede';
+
+                let systemInstruction = {
+                    parts: [{ text: DEFAULT_SYSTEM_INSTRUCTION }]
+                };
+                if (typeof this.clientSetup?.systemInstruction === 'string' && this.clientSetup.systemInstruction.trim()) {
+                    systemInstruction = {
+                        parts: [{ text: this.clientSetup.systemInstruction.trim() }]
+                    };
+                } else if (
+                    this.clientSetup?.systemInstruction &&
+                    Array.isArray(this.clientSetup.systemInstruction.parts) &&
+                    this.clientSetup.systemInstruction.parts.length > 0
+                ) {
+                    systemInstruction = this.clientSetup.systemInstruction;
+                }
+
+                const resumptionHandle =
+                    typeof this.clientSetup?.resumptionHandle === 'string' && this.clientSetup.resumptionHandle.trim()
+                        ? this.clientSetup.resumptionHandle.trim()
+                        : null;
+
                 const setupMessage = {
                     setup: {
                         model: `models/${model}`,
@@ -87,26 +248,41 @@ class LiveSession {
                             responseModalities: ["AUDIO"],
                             speechConfig: {
                                 voiceConfig: {
-                                    prebuiltVoiceConfig: { voiceName: "Aoede" }
+                                    prebuiltVoiceConfig: { voiceName }
                                 }
                             }
                         },
-                        systemInstruction: {
-                            parts: [{ text: "You are MindFlow AI, a helpful voice assistant. Keep answers concise." }]
-                        }
+                        systemInstruction,
+                        inputAudioTranscription: {},
+                        outputAudioTranscription: {},
+                        sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {}
                     }
                 };
-                this.geminiSocket.send(JSON.stringify(setupMessage));
-                this.connectionState = 'active';
-                resolve();
+                socket.send(JSON.stringify(setupMessage));
             });
 
-            this.geminiSocket.on('message', (data) => {
+            socket.on('message', (data) => {
                 this.recordActivity();
                 try {
-                    const msgStr = data.toString();
+                    const msgStr = decodeWsMessage(data);
                     // logger.info({ geminiMessage: msgStr.slice(0, 500) }, "Gemini response");
                     const msg = JSON.parse(msgStr);
+
+                    if (!setupCompleteReceived && msg.setupComplete !== undefined) {
+                        setupCompleteReceived = true;
+                        clearSetupTimeout();
+                        this.setupCompletedAt = Date.now();
+                        this.activeModel = model;
+                        this.connectionState = 'active';
+                        const latencyMs = Math.max(0, Math.round(this.setupCompletedAt - this.connectStartedAt));
+                        logger.info({ userId: this.userId, model, latencyMs }, "Gemini setupComplete received");
+                        if (!settled) {
+                            settled = true;
+                            resolve({ model, latencyMs });
+                        }
+                        return;
+                    }
+
                     if (msg.serverContent?.modelTurn?.parts) {
                         for (const part of msg.serverContent.modelTurn.parts) {
                             if (part.inlineData && part.inlineData.data) {
@@ -118,21 +294,58 @@ class LiveSession {
                         }
                     }
                     if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
-                        this.clientSocket.send(data.toString());
+                        this.clientSocket.send(msgStr);
                     }
                 } catch (e) {
                     logger.error({ err: e }, "Error parsing Gemini response");
                 }
             });
 
-            this.geminiSocket.on('close', (code, reason) => {
-                logger.warn({ userId: this.userId, code, reason: reason.toString() }, "Gemini WebSocket closed");
-                this.handleDisconnect('gemini_closed');
+            socket.on('close', (code, reason) => {
+                const detail = decodeWsMessage(reason) || '';
+                clearSetupTimeout();
+                logger.warn({ userId: this.userId, model, code, reason: detail }, "Gemini WebSocket closed");
+
+                if (!setupCompleteReceived) {
+                    if (this.geminiSocket === socket) {
+                        this.geminiSocket = null;
+                    }
+                    if (!settled) {
+                        settled = true;
+                        reject(new Error(`Gemini closed before setupComplete (${code}): ${detail || 'no reason'}`));
+                    }
+                    return;
+                }
+
+                if (this.geminiSocket !== socket || this.connectionState === 'closed' || this.connectionState === 'disconnected') {
+                    return;
+                }
+
+                this.geminiSocket = null;
+                if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
+                    this.clientSocket.send(JSON.stringify({
+                        type: 'system',
+                        status: 'closed',
+                        reason: 'gemini_closed',
+                        code,
+                        detail
+                    }));
+                }
+                this.close('gemini_closed', { skipClientNotice: true });
             });
 
-            this.geminiSocket.on('error', (err) => {
-                logger.error({ err, userId: this.userId }, "Gemini WebSocket error");
-                reject(err);
+            socket.on('error', (err) => {
+                clearSetupTimeout();
+                logger.error({ err, userId: this.userId, model }, "Gemini WebSocket error");
+                if (!setupCompleteReceived) {
+                    if (this.geminiSocket === socket) {
+                        this.geminiSocket = null;
+                    }
+                    if (!settled) {
+                        settled = true;
+                        reject(err);
+                    }
+                }
             });
         });
     }
@@ -179,10 +392,23 @@ class LiveSession {
     handleClientMessage(data) {
         this.recordActivity();
         try {
-            const msg = JSON.parse(data.toString());
+            const msgStr = decodeWsMessage(data);
+            const msg = JSON.parse(msgStr);
+
+            if (msg.type === 'ping') {
+                this.handleClientPong();
+                if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
+                    this.clientSocket.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+                }
+                return;
+            }
 
             if (msg.type === 'pong') {
                 this.handleClientPong();
+                return;
+            }
+
+            if (msg.type === 'auth') {
                 return;
             }
 
@@ -205,7 +431,7 @@ class LiveSession {
                         size: msg.realtimeInput.audio.data.length
                     }, "Forwarding audio chunk");
                 }
-                this.geminiSocket.send(data.toString());
+                this.geminiSocket.send(msgStr);
             }
         } catch (e) {
             logger.error({ err: e }, "Error handling client message");
@@ -213,14 +439,17 @@ class LiveSession {
     }
 
     handleDisconnect(reason) {
-        if (this.connectionState === 'closed') return;
+        if (this.connectionState === 'closed' || this.connectionState === 'disconnected') return;
 
         logger.info({ userId: this.userId, reason }, "Client disconnected, starting reconnect window.");
         this.connectionState = 'disconnected';
 
-        if (this.geminiSocket && this.geminiSocket.readyState === WebSocket.OPEN) {
-            this.geminiSocket.close();
+        if (this.geminiSocket) {
+            const sock = this.geminiSocket;
             this.geminiSocket = null;
+            if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+                sock.close();
+            }
         }
 
         if (this.pingTimer) clearInterval(this.pingTimer);
@@ -231,42 +460,76 @@ class LiveSession {
         }, RECONNECT_WINDOW_MS);
     }
 
-    async reattach(newWs) {
+    async reattach(newWs, setup) {
         logger.info({ userId: this.userId }, "Client reattached.");
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
         this.reconnectCount++;
 
         this.clientSocket = newWs;
-        this.connectionState = 'active';
+        if (setup && typeof setup === 'object') {
+            this.clientSetup = setup;
+        }
+        this.connectionState = 'connecting';
         this.isAlive = true;
         this.initHeartbeat();
         this.resetIdleTimeout();
 
         try {
-            await this.initGeminiConnection();
-            this.clientSocket.send(JSON.stringify({ type: 'system', status: 'reconnected' }));
+            const { model: activeModel, latencyMs } = await this.initGeminiConnection();
+            if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
+                this.clientSocket.send(JSON.stringify({
+                    type: 'system',
+                    status: 'reconnected',
+                    model: activeModel,
+                    backend: 'render',
+                    latencyMs
+                }));
+            }
         } catch (e) {
             logger.error({ err: e }, "Failed to re-init Gemini on reattach");
-            this.close('gemini_reinit_failed');
+            if (e.code === 'FEATURE_DISABLED') {
+                this.close('live_talk_disabled');
+            } else {
+                this.close('gemini_reinit_failed');
+            }
         }
     }
 
-    async close(reason) {
+    cleanupTimers() {
+        if (this.pingTimer) {
+            clearInterval(this.pingTimer);
+            this.pingTimer = null;
+        }
+        if (this.idleTimeoutTimer) {
+            clearTimeout(this.idleTimeoutTimer);
+            this.idleTimeoutTimer = null;
+        }
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+
+    async close(reason, options = {}) {
         if (this.connectionState === 'closed') return;
         this.connectionState = 'closed';
 
         logger.info({ userId: this.userId, reason }, "Closing session");
 
-        if (this.pingTimer) clearInterval(this.pingTimer);
-        if (this.idleTimeoutTimer) clearTimeout(this.idleTimeoutTimer);
-        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.cleanupTimers();
 
         if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
-            this.clientSocket.send(JSON.stringify({ type: 'system', status: 'closed', reason }));
+            if (!options.skipClientNotice) {
+                this.clientSocket.send(JSON.stringify({ type: 'system', status: 'closed', reason }));
+            }
             this.clientSocket.close();
         }
-        if (this.geminiSocket && this.geminiSocket.readyState === WebSocket.OPEN) {
-            this.geminiSocket.close();
+        if (this.geminiSocket) {
+            const sock = this.geminiSocket;
+            this.geminiSocket = null;
+            if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
+                sock.close();
+            }
         }
 
         sessionRegistry.delete(this.userId);
@@ -275,29 +538,40 @@ class LiveSession {
         const minutesUsed = Math.ceil(durationMs / 60000);
         const inTokens = Math.floor(this.audioInputBytes / 4);
         const outTokens = Math.floor(this.audioOutputBytes / 4);
+        const latencyMs = Math.max(
+            0,
+            Math.round((this.setupCompletedAt || Date.now()) - (this.connectStartedAt || this.startTime))
+        );
 
         try {
-            await supabaseAdmin.rpc('flush_live_audio_usage', {
+            const { error: rpcErr } = await supabaseAdmin.rpc('flush_live_audio_usage', {
                 p_user_id: this.userId,
                 p_minutes_used: Math.min(minutesUsed, MAX_SESSION_MINUTES),
                 p_input_tokens: inTokens,
                 p_output_tokens: outTokens
             });
+            if (rpcErr) {
+                logger.error({ err: rpcErr, userId: this.userId }, "Failed to flush live audio usage RPC");
+            }
 
-            await supabaseAdmin.from('ai_request_logs').insert({
+            const { error: logErr } = await supabaseAdmin.from('ai_request_logs').insert({
                 user_id: this.userId,
                 feature: 'live_talk',
                 provider: 'google',
-                model: 'gemini-3.1-flash-live-preview',
+                model: this.activeModel || 'gemini-4-live',
+                latency_ms: latencyMs,
                 session_duration_ms: durationMs,
                 audio_input_bytes: this.audioInputBytes,
                 audio_output_bytes: this.audioOutputBytes,
                 disconnect_reason: reason,
                 reconnect_count: this.reconnectCount,
-                session_success: true,
+                session_success: Boolean(this.setupCompletedAt),
                 request_type: 'live_audio',
                 response_status: 'closed'
             });
+            if (logErr) {
+                logger.error({ err: logErr, userId: this.userId }, "Failed to insert ai_request_logs on close");
+            }
         } catch (e) {
             logger.error({ err: e, userId: this.userId }, "Failed to flush telemetry on close");
         }
@@ -319,7 +593,7 @@ wss.on('connection', (ws, req) => {
     ws.on('message', async (data) => {
         if (!isHandshakeComplete) {
             try {
-                const msg = JSON.parse(data.toString());
+                const msg = JSON.parse(decodeWsMessage(data));
                 if (msg.type !== 'auth' || !msg.token) {
                     throw new Error("Invalid auth payload");
                 }
@@ -332,6 +606,14 @@ wss.on('connection', (ws, req) => {
                 userId = authData.user.id;
                 clearTimeout(authTimeout);
 
+                const liveTalkConfig = await getLiveTalkConfig();
+                if (!liveTalkConfig.isEnabled) {
+                    isHandshakeComplete = true;
+                    ws.send(JSON.stringify({ type: 'error', error: 'live_talk_disabled' }));
+                    ws.close(1008, "Feature disabled");
+                    return;
+                }
+
                 const { data: quotaData, error: quotaErr } = await supabaseAdmin.rpc('check_live_audio_quota', { p_user_id: userId });
                 if (quotaErr) {
                     throw new Error(quotaErr.message);
@@ -343,7 +625,7 @@ wss.on('connection', (ws, req) => {
 
                 if (existingSession) {
                     if (existingSession.connectionState === 'disconnected') {
-                        await existingSession.reattach(ws);
+                        await existingSession.reattach(ws, msg.setup);
                     } else {
                         ws.send(JSON.stringify({ type: 'error', error: 'live_session_already_active' }));
                         ws.close(1008, "Concurrent session rejected");
@@ -351,22 +633,40 @@ wss.on('connection', (ws, req) => {
                     return;
                 }
 
-                const session = new LiveSession(userId, ws);
-                session.remainingMinutes = quotaData.remaining_minutes;
+                const session = new LiveSession(userId, ws, msg.setup);
+                session.remainingMinutes = quotaData?.remaining_minutes ?? 0;
 
                 try {
-                    await session.initGeminiConnection();
+                    const { model: activeModel, latencyMs } = await session.initGeminiConnection(liveTalkConfig.modelChain);
                     sessionRegistry.set(userId, session);
-                    ws.send(JSON.stringify({ type: 'system', status: 'connected', remaining_minutes: session.remainingMinutes }));
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: 'system',
+                            status: 'connected',
+                            model: activeModel,
+                            backend: 'render',
+                            latencyMs,
+                            remaining_minutes: session.remainingMinutes
+                        }));
+                    }
                 } catch (e) {
-                    ws.send(JSON.stringify({ type: 'error', error: 'gemini_connection_failed' }));
-                    ws.close(1011, "Gemini failed");
+                    session.cleanupTimers();
+                    session.connectionState = 'closed';
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({
+                            type: 'error',
+                            error: e.code === 'FEATURE_DISABLED' ? 'live_talk_disabled' : 'gemini_connection_failed'
+                        }));
+                        ws.close(e.code === 'FEATURE_DISABLED' ? 1008 : 1011, e.code === 'FEATURE_DISABLED' ? "Feature disabled" : "Gemini failed");
+                    }
                 }
 
             } catch (err) {
                 logger.warn({ err: err.message }, "Auth failed");
-                ws.send(JSON.stringify({ type: 'error', error: err.message }));
-                ws.close(1008, "Auth failed");
+                if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'error', error: err.message }));
+                    ws.close(1008, "Auth failed");
+                }
             }
             return;
         }
@@ -378,9 +678,10 @@ wss.on('connection', (ws, req) => {
     });
 
     ws.on('close', () => {
+        clearTimeout(authTimeout);
         if (isHandshakeComplete && userId) {
             const session = sessionRegistry.get(userId);
-            if (session && session.clientSocket === ws) {
+            if (session && session.clientSocket === ws && session.connectionState !== 'closed') {
                 session.handleDisconnect('client_closed');
             }
         }

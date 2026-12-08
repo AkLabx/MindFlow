@@ -7,6 +7,42 @@ import {
     AudioRecorderWorkletCode,
 } from '../talk/audio-helpers';
 
+export const TARGET_CAPTURE_SAMPLE_RATE = 16000;
+export const OUTPUT_PLAYBACK_SAMPLE_RATE = 24000;
+
+/**
+ * Downsamples Float32 PCM audio from hardware rates (44.1kHz / 48kHz) to Gemini's 16kHz input rate.
+ */
+export function downsampleTo16kHz(input: Float32Array, sourceSampleRate: number): Float32Array {
+    if (!sourceSampleRate || sourceSampleRate <= TARGET_CAPTURE_SAMPLE_RATE || input.length === 0) {
+        return input;
+    }
+    const ratio = sourceSampleRate / TARGET_CAPTURE_SAMPLE_RATE;
+    const outputLength = Math.max(1, Math.floor(input.length / ratio));
+    const output = new Float32Array(outputLength);
+    for (let i = 0; i < outputLength; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+        if (end <= start) {
+            output[i] = input[Math.min(input.length - 1, start)];
+            continue;
+        }
+        let sum = 0;
+        for (let j = start; j < end; j++) {
+            sum += input[j];
+        }
+        output[i] = sum / (end - start);
+    }
+    return output;
+}
+
+export interface LiveConnectOptions {
+    voiceName?: string;
+    systemInstruction?: string;
+    initialGreetingPrompt?: string;
+    proxyUrl?: string;
+}
+
 export interface LiveSessionState {
     status: 'disconnected' | 'connecting' | 'connected';
     error: string | null;
@@ -17,6 +53,9 @@ export interface LiveSessionState {
     currentSubtitle: string;
     userAnalyser: AnalyserNode | null;
     aiAnalyser: AnalyserNode | null;
+    activeModel: string | null;
+    activeBackend: string | null;
+    connectionLatencyMs: number | null;
 }
 
 export interface LiveTranscriptItem {
@@ -36,11 +75,15 @@ export function useLiveSession() {
         currentSubtitle: '',
         userAnalyser: null,
         aiAnalyser: null,
+        activeModel: null,
+        activeBackend: null,
+        connectionLatencyMs: null,
     });
     const [transcript, setTranscript] = useState<LiveTranscriptItem[]>([]);
 
     const connectionRef = useRef<LiveConnection | null>(null);
-    const audioContextRef = useRef<AudioContext | null>(null);
+    const captureCtxRef = useRef<AudioContext | null>(null);
+    const playbackCtxRef = useRef<AudioContext | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
     const workletNodeRef = useRef<AudioWorkletNode | null>(null);
@@ -50,67 +93,93 @@ export function useLiveSession() {
     const aiAnalyserRef = useRef<AnalyserNode | null>(null);
     const audioVolumeRef = useRef<number>(0);
     const isMutedRef = useRef<boolean>(false);
-    const pendingPromptRef = useRef<string | null>(null);
+    const pendingGreetingRef = useRef<string | null>(null);
+    const resumptionHandleRef = useRef<string | null>(null);
 
-    // Audio Playback
-    const playbackQueueRef = useRef<AudioBuffer[]>([]);
-    const isPlayingRef = useRef(false);
+    const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+    const nextStartTimeRef = useRef<number>(0);
+    const pendingUserTurnTextRef = useRef<string>('');
+    const pendingModelTurnTextRef = useRef<string>('');
 
-    const playNextAudio = useCallback(() => {
-        if (playbackQueueRef.current.length === 0) {
-            isPlayingRef.current = false;
-            setState((s) => ({ ...s, isSpeaking: false, agentState: s.status === 'connected' ? 'listening' : 'idle' }));
-            return;
-        }
-
-        isPlayingRef.current = true;
-        setState((s) => (s.agentState === 'speaking' ? s : { ...s, isSpeaking: true, agentState: 'speaking' }));
-
-        const audioCtx = audioContextRef.current;
-        if (!audioCtx || audioCtx.state === 'closed') return;
-
-        const buffer = playbackQueueRef.current.shift()!;
-        const source = audioCtx.createBufferSource();
-        source.buffer = buffer;
-
-        if (aiAnalyserRef.current) {
-            source.connect(aiAnalyserRef.current);
-            aiAnalyserRef.current.connect(audioCtx.destination);
-        } else {
-            source.connect(audioCtx.destination);
-        }
-
-        source.onended = () => {
-            playNextAudio();
-        };
-
-        source.start();
+    const clearPlaybackQueue = useCallback(() => {
+        activeSourcesRef.current.forEach((source) => {
+            try {
+                source.onended = null;
+                source.stop();
+                source.disconnect();
+            } catch {}
+        });
+        activeSourcesRef.current.clear();
+        nextStartTimeRef.current = 0;
+        setState((s) =>
+            s.isSpeaking || s.agentState === 'speaking'
+                ? {
+                      ...s,
+                      isSpeaking: false,
+                      agentState: s.status === 'connected' ? 'listening' : 'idle',
+                  }
+                : s
+        );
     }, []);
 
     const handleAudioData = useCallback((base64Data: string) => {
-        const audioCtx = audioContextRef.current;
-        if (!audioCtx || audioCtx.state === 'closed') return;
+        const playbackCtx = playbackCtxRef.current;
+        if (!playbackCtx || playbackCtx.state === 'closed') return;
 
         try {
-            const pcmData = base64ToUint8Array(base64Data);
-            const int16Array = new Int16Array(pcmData.buffer, pcmData.byteOffset, Math.floor(pcmData.length / 2));
+            if (playbackCtx.state === 'suspended') {
+                void playbackCtx.resume();
+            }
 
-            const float32Array = new Float32Array(int16Array.length);
-            for (let i = 0; i < int16Array.length; i++) {
+            const pcmData = base64ToUint8Array(base64Data);
+            const sampleCount = Math.floor(pcmData.length / 2);
+            if (sampleCount <= 0) return;
+
+            const int16Array = new Int16Array(pcmData.buffer, pcmData.byteOffset, sampleCount);
+            const float32Array = new Float32Array(sampleCount);
+            for (let i = 0; i < sampleCount; i++) {
                 float32Array[i] = int16Array[i] / 32768.0;
             }
 
-            const audioBuffer = audioCtx.createBuffer(1, float32Array.length, 24000);
+            const audioBuffer = playbackCtx.createBuffer(1, float32Array.length, OUTPUT_PLAYBACK_SAMPLE_RATE);
             audioBuffer.getChannelData(0).set(float32Array);
 
-            playbackQueueRef.current.push(audioBuffer);
-            if (!isPlayingRef.current) {
-                playNextAudio();
+            const source = playbackCtx.createBufferSource();
+            source.buffer = audioBuffer;
+
+            if (aiAnalyserRef.current) {
+                source.connect(aiAnalyserRef.current);
+            } else {
+                source.connect(playbackCtx.destination);
             }
+
+            const startAt = Math.max(playbackCtx.currentTime + 0.015, nextStartTimeRef.current);
+            nextStartTimeRef.current = startAt + audioBuffer.duration;
+            activeSourcesRef.current.add(source);
+
+            setState((s) =>
+                s.agentState === 'speaking' && s.isSpeaking
+                    ? s
+                    : { ...s, isSpeaking: true, agentState: 'speaking' }
+            );
+
+            source.onended = () => {
+                activeSourcesRef.current.delete(source);
+                if (activeSourcesRef.current.size === 0) {
+                    nextStartTimeRef.current = 0;
+                    setState((s) => ({
+                        ...s,
+                        isSpeaking: false,
+                        agentState: connectionRef.current?.status === 'connected' ? 'listening' : 'idle',
+                    }));
+                }
+            };
+
+            source.start(startAt);
         } catch (e) {
             console.error('Audio playback error', e);
         }
-    }, [playNextAudio]);
+    }, []);
 
     const handleCapturedFloatBuffer = useCallback((inputData: Float32Array) => {
         if (isMutedRef.current) {
@@ -125,17 +194,20 @@ export function useLiveSession() {
         const rms = Math.sqrt(sum / Math.max(1, inputData.length));
         audioVolumeRef.current = rms;
 
-        if (rms > 0.015 && !isPlayingRef.current) {
+        if (rms > 0.015 && activeSourcesRef.current.size === 0) {
             setState((s) => (s.agentState === 'listening' ? s : { ...s, agentState: 'listening' }));
         }
 
         if (connectionRef.current?.status === 'connected') {
-            const pcm16Buffer = floatTo16BitPCM(inputData);
+            const captureRate = captureCtxRef.current?.sampleRate || TARGET_CAPTURE_SAMPLE_RATE;
+            const normalized = downsampleTo16kHz(inputData, captureRate);
+            const pcm16Buffer = floatTo16BitPCM(normalized);
             connectionRef.current.sendAudioChunk(arrayBufferToBase64(pcm16Buffer));
         }
     }, []);
 
     const teardownAudio = useCallback(() => {
+        clearPlaybackQueue();
         try {
             workletNodeRef.current?.disconnect();
             workletNodeRef.current = null;
@@ -162,170 +234,245 @@ export function useLiveSession() {
         }
         mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
         mediaStreamRef.current = null;
-        playbackQueueRef.current = [];
-        isPlayingRef.current = false;
         audioVolumeRef.current = 0;
-        if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-            audioContextRef.current.close().catch(() => {});
+        if (captureCtxRef.current && captureCtxRef.current.state !== 'closed') {
+            captureCtxRef.current.close().catch(() => {});
         }
-        audioContextRef.current = null;
+        captureCtxRef.current = null;
+        if (playbackCtxRef.current && playbackCtxRef.current.state !== 'closed') {
+            playbackCtxRef.current.close().catch(() => {});
+        }
+        playbackCtxRef.current = null;
+    }, [clearPlaybackQueue]);
+
+    const flushTurnTranscript = useCallback((role: 'user' | 'model', text: string) => {
+        const cleaned = text.trim();
+        if (!cleaned) return;
+        setTranscript((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === role && last.text === cleaned) {
+                return prev;
+            }
+            return [...prev.slice(-40), { role, text: cleaned, timestamp: Date.now() }];
+        });
     }, []);
 
-    const connect = useCallback(async (initialSystemContext?: string) => {
-        pendingPromptRef.current = initialSystemContext ?? null;
-        setState((s) => ({
-            ...s,
-            error: null,
-            status: 'connecting',
-            currentSubtitle: '',
-        }));
+    const connect = useCallback(
+        async (contextOrOptions?: string | LiveConnectOptions) => {
+            const options: LiveConnectOptions =
+                typeof contextOrOptions === 'string'
+                    ? {
+                          initialGreetingPrompt: contextOrOptions,
+                      }
+                    : contextOrOptions || {};
 
-        try {
-            const AudioCtxCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-            const audioCtx = new AudioCtxCtor({ sampleRate: 16000 });
-            audioContextRef.current = audioCtx;
-            await audioCtx.resume();
+            pendingGreetingRef.current = options.initialGreetingPrompt?.trim() || null;
+            pendingUserTurnTextRef.current = '';
+            pendingModelTurnTextRef.current = '';
 
-            const stream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true,
-                },
-            });
-            mediaStreamRef.current = stream;
+            setTranscript([]);
+            setState((s) => ({
+                ...s,
+                error: null,
+                status: 'connecting',
+                currentSubtitle: '',
+                activeModel: null,
+                activeBackend: null,
+                connectionLatencyMs: null,
+            }));
 
-            // Respect current mute preference immediately
-            stream.getAudioTracks().forEach((track) => {
-                track.enabled = !isMutedRef.current;
-            });
+            try {
+                const AudioCtxCtor =
+                    window.AudioContext ||
+                    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 
-            const sourceNode = audioCtx.createMediaStreamSource(stream);
-            sourceNodeRef.current = sourceNode;
+                const captureCtx = new AudioCtxCtor({ sampleRate: TARGET_CAPTURE_SAMPLE_RATE });
+                const playbackCtx = new AudioCtxCtor({ sampleRate: OUTPUT_PLAYBACK_SAMPLE_RATE });
+                captureCtxRef.current = captureCtx;
+                playbackCtxRef.current = playbackCtx;
 
-            // Real AnalyserNodes for 3D Avatar Formant Lip-Sync & Audio Visualizer
-            const userAnalyser = audioCtx.createAnalyser();
-            userAnalyser.fftSize = 256;
-            userAnalyser.smoothingTimeConstant = 0.78;
-            userAnalyserRef.current = userAnalyser;
+                await Promise.all([captureCtx.resume(), playbackCtx.resume()]);
 
-            const aiAnalyser = audioCtx.createAnalyser();
-            aiAnalyser.fftSize = 256;
-            aiAnalyser.smoothingTimeConstant = 0.76;
-            aiAnalyserRef.current = aiAnalyser;
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true,
+                    },
+                });
+                mediaStreamRef.current = stream;
 
-            sourceNode.connect(userAnalyser);
+                stream.getAudioTracks().forEach((track) => {
+                    track.enabled = !isMutedRef.current;
+                });
 
-            // Off-main-thread AudioWorkletNode (Perf #16), with safe ScriptProcessor fallback for legacy WebViews
-            let workletReady = false;
-            if (audioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
-                try {
-                    const blob = new Blob([AudioRecorderWorkletCode], { type: 'application/javascript' });
-                    const workletUrl = URL.createObjectURL(blob);
-                    workletBlobUrlRef.current = workletUrl;
-                    await audioCtx.audioWorklet.addModule(workletUrl);
-                    const workletNode = new AudioWorkletNode(audioCtx, 'recorder-worklet');
-                    workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
-                        if (event.data instanceof Float32Array) {
-                            handleCapturedFloatBuffer(event.data);
-                        }
-                    };
-                    sourceNode.connect(workletNode);
-                    workletNodeRef.current = workletNode;
-                    workletReady = true;
-                } catch (workletErr) {
-                    console.warn('[useLiveSession] AudioWorklet unavailable, using fallback processor:', workletErr);
+                const sourceNode = captureCtx.createMediaStreamSource(stream);
+                sourceNodeRef.current = sourceNode;
+
+                const userAnalyser = captureCtx.createAnalyser();
+                userAnalyser.fftSize = 256;
+                userAnalyser.smoothingTimeConstant = 0.78;
+                userAnalyserRef.current = userAnalyser;
+
+                const aiAnalyser = playbackCtx.createAnalyser();
+                aiAnalyser.fftSize = 256;
+                aiAnalyser.smoothingTimeConstant = 0.76;
+                aiAnalyser.connect(playbackCtx.destination);
+                aiAnalyserRef.current = aiAnalyser;
+
+                sourceNode.connect(userAnalyser);
+
+                let workletReady = false;
+                if (captureCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+                    try {
+                        const blob = new Blob([AudioRecorderWorkletCode], { type: 'application/javascript' });
+                        const workletUrl = URL.createObjectURL(blob);
+                        workletBlobUrlRef.current = workletUrl;
+                        await captureCtx.audioWorklet.addModule(workletUrl);
+                        const workletNode = new AudioWorkletNode(captureCtx, 'recorder-worklet');
+                        workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+                            if (event.data instanceof Float32Array) {
+                                handleCapturedFloatBuffer(event.data);
+                            }
+                        };
+                        sourceNode.connect(workletNode);
+                        workletNodeRef.current = workletNode;
+                        workletReady = true;
+                    } catch (workletErr) {
+                        console.warn('[useLiveSession] AudioWorklet unavailable, using fallback processor:', workletErr);
+                    }
                 }
-            }
 
-            if (!workletReady && typeof audioCtx.createScriptProcessor === 'function') {
-                const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-                processor.onaudioprocess = (e) => {
-                    handleCapturedFloatBuffer(e.inputBuffer.getChannelData(0));
-                };
-                sourceNode.connect(processor);
-                processor.connect(audioCtx.destination);
-                scriptFallbackRef.current = processor;
-            }
+                if (!workletReady && typeof captureCtx.createScriptProcessor === 'function') {
+                    const processor = captureCtx.createScriptProcessor(4096, 1, 1);
+                    processor.onaudioprocess = (e) => {
+                        handleCapturedFloatBuffer(e.inputBuffer.getChannelData(0));
+                    };
+                    sourceNode.connect(processor);
+                    processor.connect(captureCtx.destination);
+                    scriptFallbackRef.current = processor;
+                }
 
-            setState((s) => ({
-                ...s,
-                userAnalyser,
-                aiAnalyser,
-            }));
+                setState((s) => ({
+                    ...s,
+                    userAnalyser,
+                    aiAnalyser,
+                }));
 
-            connectionRef.current = new LiveConnection({
-                onMessage: (msg) => {
-                    const modelParts = msg?.serverContent?.modelTurn?.parts;
-                    if (Array.isArray(modelParts)) {
-                        let chunkText = '';
-                        for (const part of modelParts) {
-                            if (part?.inlineData?.data) {
-                                handleAudioData(part.inlineData.data);
+                connectionRef.current = new LiveConnection({
+                    proxyUrl: options.proxyUrl,
+                    setup: {
+                        voiceName: options.voiceName,
+                        systemInstruction: options.systemInstruction,
+                        resumptionHandle: resumptionHandleRef.current || undefined,
+                    },
+                    onConnectedMeta: (meta) => {
+                        setState((s) => ({
+                            ...s,
+                            activeModel: meta.model ?? s.activeModel,
+                            activeBackend: meta.backend ?? s.activeBackend,
+                            connectionLatencyMs:
+                                typeof meta.latencyMs === 'number' ? meta.latencyMs : s.connectionLatencyMs,
+                        }));
+                    },
+                    onMessage: (msg) => {
+                        const newHandle = msg?.sessionResumptionUpdate?.newHandle;
+                        if (typeof newHandle === 'string' && newHandle.trim()) {
+                            resumptionHandleRef.current = newHandle.trim();
+                            connectionRef.current?.updateSetup({ resumptionHandle: resumptionHandleRef.current });
+                        }
+
+                        if (msg?.serverContent?.interrupted) {
+                            clearPlaybackQueue();
+                            pendingModelTurnTextRef.current = '';
+                        }
+
+                        const modelParts = msg?.serverContent?.modelTurn?.parts;
+                        if (Array.isArray(modelParts)) {
+                            let chunkText = '';
+                            for (const part of modelParts) {
+                                if (part?.inlineData?.data) {
+                                    handleAudioData(part.inlineData.data);
+                                }
+                                if (typeof part?.text === 'string' && part.text.trim()) {
+                                    chunkText += part.text;
+                                }
                             }
-                            if (typeof part?.text === 'string' && part.text.trim()) {
-                                chunkText += part.text;
+                            if (chunkText.trim()) {
+                                pendingModelTurnTextRef.current += chunkText;
+                                const cleaned = pendingModelTurnTextRef.current.trim();
+                                setState((s) => ({ ...s, currentSubtitle: cleaned }));
                             }
                         }
-                        if (chunkText.trim()) {
-                            const cleaned = chunkText.trim();
+
+                        const outTranscription = msg?.serverContent?.outputTranscription?.text;
+                        if (typeof outTranscription === 'string' && outTranscription.trim()) {
+                            pendingModelTurnTextRef.current = pendingModelTurnTextRef.current
+                                ? `${pendingModelTurnTextRef.current}${outTranscription}`
+                                : outTranscription;
+                            const cleaned = pendingModelTurnTextRef.current.trim();
                             setState((s) => ({ ...s, currentSubtitle: cleaned }));
-                            setTranscript((prev) => [
-                                ...prev.slice(-40),
-                                { role: 'model', text: cleaned, timestamp: Date.now() },
-                            ]);
                         }
-                    }
 
-                    const outTranscription = msg?.serverContent?.outputTranscription?.text;
-                    if (typeof outTranscription === 'string' && outTranscription.trim()) {
-                        const text = outTranscription.trim();
-                        setState((s) => ({ ...s, currentSubtitle: text }));
-                    }
+                        const inTranscription = msg?.serverContent?.inputTranscription?.text;
+                        if (typeof inTranscription === 'string' && inTranscription.trim()) {
+                            pendingUserTurnTextRef.current = pendingUserTurnTextRef.current
+                                ? `${pendingUserTurnTextRef.current}${inTranscription}`
+                                : inTranscription;
+                        }
 
-                    const inTranscription = msg?.serverContent?.inputTranscription?.text;
-                    if (typeof inTranscription === 'string' && inTranscription.trim()) {
-                        const text = inTranscription.trim();
-                        setTranscript((prev) => [
-                            ...prev.slice(-40),
-                            { role: 'user', text, timestamp: Date.now() },
-                        ]);
-                    }
-                },
-                onStatusChange: (status, reason) => {
-                    setState((s) => ({
-                        ...s,
-                        status,
-                        agentState: status === 'connected' ? 'listening' : 'idle',
-                        error: reason || (status === 'connected' ? null : s.error),
-                    }));
-                    if (status === 'connected' && pendingPromptRef.current) {
-                        const prompt = pendingPromptRef.current;
-                        pendingPromptRef.current = null;
-                        connectionRef.current?.sendTextMessage(prompt);
-                    }
-                },
-                onError: (err) => {
-                    setState((s) => ({ ...s, error: err }));
-                },
-            });
+                        if (msg?.serverContent?.turnComplete) {
+                            flushTurnTranscript('user', pendingUserTurnTextRef.current);
+                            flushTurnTranscript('model', pendingModelTurnTextRef.current);
+                            pendingUserTurnTextRef.current = '';
+                            pendingModelTurnTextRef.current = '';
+                        }
+                    },
+                    onStatusChange: (status, reason) => {
+                        if (status === 'disconnected') {
+                            flushTurnTranscript('user', pendingUserTurnTextRef.current);
+                            flushTurnTranscript('model', pendingModelTurnTextRef.current);
+                            pendingUserTurnTextRef.current = '';
+                            pendingModelTurnTextRef.current = '';
+                            teardownAudio();
+                        }
+                        setState((s) => ({
+                            ...s,
+                            status,
+                            isSpeaking: status === 'connected' ? s.isSpeaking : false,
+                            agentState: status === 'connected' ? 'listening' : 'idle',
+                            error: status === 'connected' ? null : s.error || (reason && reason !== 'Network disconnect' ? reason : null),
+                        }));
+                        if (status === 'connected' && pendingGreetingRef.current) {
+                            const prompt = pendingGreetingRef.current;
+                            pendingGreetingRef.current = null;
+                            connectionRef.current?.sendTextMessage(prompt);
+                        }
+                    },
+                    onError: (err) => {
+                        setState((s) => ({ ...s, error: err }));
+                    },
+                });
 
-            await connectionRef.current.connect();
-        } catch (e: unknown) {
-            teardownAudio();
-            const message = e instanceof Error ? e.message : 'Unable to start voice session';
-            setState((s) => ({
-                ...s,
-                error: message,
-                status: 'disconnected',
-                userAnalyser: null,
-                aiAnalyser: null,
-            }));
-        }
-    }, [handleAudioData, handleCapturedFloatBuffer, teardownAudio]);
+                await connectionRef.current.connect();
+            } catch (e: unknown) {
+                teardownAudio();
+                const message = e instanceof Error ? e.message : 'Unable to start voice session';
+                setState((s) => ({
+                    ...s,
+                    error: message,
+                    status: 'disconnected',
+                    userAnalyser: null,
+                    aiAnalyser: null,
+                }));
+            }
+        },
+        [clearPlaybackQueue, flushTurnTranscript, handleAudioData, handleCapturedFloatBuffer, teardownAudio]
+    );
 
     const disconnect = useCallback(() => {
-        pendingPromptRef.current = null;
+        pendingGreetingRef.current = null;
+        resumptionHandleRef.current = null;
         connectionRef.current?.disconnect();
         connectionRef.current = null;
         teardownAudio();

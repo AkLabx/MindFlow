@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.6] - 08 December 2026, 12:20 PM IST
+
+Eliminated the Live Talk 15-second `gemini_closed` disconnect crash and 48.57s Render cold start by deploying a Stateless Cloudflare Worker WebSocket Edge Proxy alongside Render backup server fixes, Live Audio pipeline/summary repairs, and a unified Super-Admin `Live AI` toggle & dynamic failover model controller.
+
+### ✨ Features Added
+- **Stateless Cloudflare Edge Proxy (`cloudflare-live-proxy/`):** Deployed `mindflow-live-proxy` on Cloudflare Workers (`<1s` `/health`, `533 ms` live WebSocket open) with Supabase JWT verification, `check_live_audio_quota` / `flush_live_audio_usage`, `sessionResumption`, CORS `/health`, and dynamic `ai_feature_config.live_talk.model_chain` sequential failover (`gemini-4-live` → `gemini-2.5-flash-native-audio-preview-12-2025` → `gemini-3.8-live`).
+- **Super-Admin `Live AI` Control Panel (`AppConfigHub.tsx`, `LiveTalkConfigPanel.tsx`, `useAppConfigStore.ts`):** Added instant zero-rebuild proxy switching (`Cloudflare Edge` ↔ `Render Legacy` ↔ `Custom`) via `app_ui_config.dashboard.liveTalk`, live `/health` latency tester, and live `ai_feature_config.live_talk` model-chain & Free/Premium daily minute limit management backed by an additive Admin `UPDATE` RLS policy.
+
+### 🐛 Bug Fixes
+- **15s `gemini_closed` & 30s Dead-Mic Fix (`LiveConnection.ts`, `cloudflare-live-proxy/src/workerCore.js`, `live-proxy-server/src/index.js`):** Stopped `ping`, `pong`, and `auth` internal control frames from forwarding to Gemini `BidiGenerateContent`; added `setupComplete` handshake gating with cross-realm `ArrayBuffer`/`Blob` decoding; removed the 30s `RECONNECT_WINDOW_MS` dead-mic wait on `gemini_closed`; fixed `check_live_audio_quota` `remaining_minutes` parsing; and added `NOT NULL` `latency_ms` logging on `ai_request_logs`.
+- **Audio Capture/Playback & Call Summary Fix (`useLiveSession.ts`, `useLiveAPI.ts`, `AITalkPage.tsx`):** Added `downsampleTo16kHz()` hardware capture guard, split `24kHz` gapless `nextStartTime` scheduling, instant `serverContent.interrupted` barge-in flush, native input/output transcription buffering, persona `setup` handoff, and restored `<AITalkSummary />` on call hang-up.
+
+### 🔒 Security & Architecture
+- **CSP & Zero-Secret Client Boundary (`index.html`, `environment.ts`):** Added `https://*.workers.dev wss://*.workers.dev` alongside Render in `connect-src`, kept all Gemini & Supabase `service_role` keys strictly server-side inside Worker/Render secrets, and preserved tamper-proof Free (`15m/day`) & Premium (`120m/day`) billing.
+- **Impacted Scope:** `cloudflare-live-proxy/`, `live-proxy-server/`, `supabase/migrations/`, `src/config/`, `src/stores/`, `src/features/ai/`, `src/features/admin/app-config/`, `index.html`.
+
+---
+
 ## [v1.0.386.5] - 07 December 2026, 01:15 PM IST
 
 Shipped 4 State-of-the-Art (SOTA) platform upgrades (Procedural Three.js 3D Claymorphic AI Crew Avatars, Offline FSRS v5 Cognitive Digital Twin, MWG Spatial View Transitions + Intent Prefetch, and Zero-Trust Edge AI / Paid APK Shield) alongside 30 surgical UI/UX, performance, and security elevations with zero new npm dependencies.

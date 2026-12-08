@@ -9,7 +9,9 @@
 export const DEFAULT_SUPABASE_URL = 'https://sjcfagpjstbfxuiwhlps.supabase.co';
 export const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNqY2ZhZ3Bqc3RiZnh1aXdobHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA5NDQ5OTUsImV4cCI6MjA3NjUyMDk5NX0.8p6tIdBum2uhi0mRYENtF81WryaVlZFCwukwAAwJwJA';
-export const DEFAULT_LIVE_PROXY_URL = 'wss://mindflow-live-proxy.onrender.com';
+export const CLOUDFLARE_LIVE_PROXY_URL = 'wss://mindflow-live-proxy.dhiraja129.workers.dev';
+export const RENDER_LIVE_PROXY_URL = 'wss://mindflow-live-proxy.onrender.com';
+export const DEFAULT_LIVE_PROXY_URL = CLOUDFLARE_LIVE_PROXY_URL;
 
 export interface EnvironmentOverrides {
   isDev?: boolean;
