@@ -56,12 +56,13 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     vi.clearAllMocks();
   });
 
-  it('registers all 7 MindFlow onboarding crew companions with unique personas & letters', () => {
+  it('registers Mindy across all 7 MindFlow study focus modes and resolves fallback cleanly', () => {
     expect(CREW_PERSONA_LIST).toHaveLength(7);
-    const letters = new Set(CREW_PERSONA_LIST.map((p) => p.letter));
-    expect(letters.size).toBe(7);
-    expect(resolveCrewPersona('mocky').name).toBe('Bo');
-    expect(resolveCrewPersona('unknown').name).toBe('Ada');
+    expect(CREW_PERSONA_LIST.every((p) => p.name === 'Mindy')).toBe(true);
+    const focusTitles = new Set(CREW_PERSONA_LIST.map((p) => p.focusTitle));
+    expect(focusTitles.size).toBe(7);
+    expect(resolveCrewPersona('mocky').focusTitle).toBe('Mistake Audit');
+    expect(resolveCrewPersona('unknown').name).toBe('Mindy');
   });
 
   it('gracefully falls back to crisp SVG CrewMascot when WebGL context is unavailable (jsdom)', () => {
@@ -84,7 +85,7 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     expect(snapshot.smartDaily15.focusSubjects).toContain('Polity');
   });
 
-  it('renders upgraded AIHome with 3D Crew selector, FSRS Smart Daily 15 card, and semantic buttons', async () => {
+  it('renders upgraded AIHome with 3D Mindy hero, focus selector, FSRS Smart Daily 15 card, and semantic buttons', async () => {
     render(
       <MemoryRouter initialEntries={['/ai']}>
         <AIHome />
@@ -92,11 +93,11 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     );
 
     expect(screen.getByRole('heading', { name: /MindFlow AI/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Meet Ada/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Meet Mindy/i })).toBeInTheDocument();
 
-    // Switch crew companion to Bo ('mocky')
-    fireEvent.click(screen.getByRole('tab', { name: /Bo/i }));
-    expect(screen.getByRole('heading', { name: /Meet Bo/i })).toBeInTheDocument();
+    // Switch Mindy focus mode to Mistake Audit ('mocky')
+    fireEvent.click(screen.getByRole('tab', { name: /Mistake Audit/i }));
+    expect(screen.getByText(/Mistake Eliminator Mode/i)).toBeInTheDocument();
 
     // All 4 AI bento cards are accessible semantic buttons
     expect(screen.getByRole('button', { name: /Chat with AI/i })).toBeInTheDocument();

@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
  * SOTA #2: Offline-First FSRS v5 Cognitive Digital Twin & Forgetting-Curve Mastery Engine.
  *
  * Computes per-subject/topic memory stability (S), retrievability R(t) = (1 + F * t / S)^C,
- * negative-mark trap vulnerability, and "Pip's Smart Daily 15" adaptive drill targets
+ * negative-mark trap vulnerability, and "Mindy's Smart Daily 15" adaptive drill targets
  * strictly from local MindFlowDB telemetry (0ms network latency, zero mock stubs).
  */
 
@@ -230,7 +230,7 @@ export async function computeCognitiveTwinSnapshot(
   const headline =
     focusSubjects.length > 0
       ? `Refresh ${focusSubjects.slice(0, 2).join(' & ')} before memory decay`
-      : 'Start your first 15-Q Smart Baseline Drill with Pip';
+      : 'Start your first 15-Q Smart Baseline Drill with Mindy';
 
   const snapshot: CognitiveTwinSnapshot = {
     computedAt: nowMs,

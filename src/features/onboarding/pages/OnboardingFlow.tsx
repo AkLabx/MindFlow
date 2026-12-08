@@ -239,7 +239,7 @@ export const OnboardingFlow: React.FC = () => {
     const afterMap = captureScreenMascotRects();
     const flights: AvatarFlightItem[] = [];
 
-    const allIds: MascotIdKey[] = ['milo', 'pyqo', 'velo', 'doci', 'gkia', 'lexi', 'mocky'];
+    const allIds: MascotIdKey[] = ['milo'];
     const heroCenter = beforeMap.milo;
 
     allIds.forEach((id, idx) => {
@@ -550,17 +550,17 @@ export const OnboardingFlow: React.FC = () => {
       }
       triggerHaptic('light');
       setAwakenedCrewIds((prev) => prev.filter((id) => id !== member.id));
-      setReactionMessage(`${member.name} is napping.`);
+      setReactionMessage(`Mindy paused ${member.name}.`);
     } else {
       triggerHaptic('selection');
       setAwakenedCrewIds((prev) => [...prev, member.id]);
-      setReactionMessage(`${member.name} is up!`);
+      setReactionMessage(`Mindy activated ${member.name}!`);
     }
   };
 
-  const handleConnectTool = (toolId: string, crewName: string) => {
+  const handleConnectTool = (toolId: string) => {
     setConnectedToolIds((prev) => (prev.includes(toolId) ? prev : [...prev, toolId]));
-    setReactionMessage(`Calendar is in. ${crewName} is thrilled!`);
+    setReactionMessage(`Connected! Mindy is synced and ready.`);
   };
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -579,23 +579,23 @@ export const OnboardingFlow: React.FC = () => {
   const primaryCtaLabel = useMemo(() => {
     switch (resolvedStepId) {
       case 'hero':
-        return onboardingConfig.hero.ctaText || 'Meet the crew';
+        return onboardingConfig.hero.ctaText || 'Meet Mindy';
       case 'name':
         return fullName.trim().length === 0 ? 'Type your name' : 'Nice to meet you';
       case 'exam_wheel':
       case 'connect_tools':
         return 'Continue';
       case 'wake_crew':
-        return 'Meet my crew';
+        return 'See how Mindy helps';
       case 'crew_carousel':
-        return 'See them in action';
+        return 'Try a quick task';
       case 'first_task':
         return 'Nice, keep going';
       case 'morning_nudge':
         return nudgeEnabled ? 'Nudges on' : 'Turn on nudges';
       case 'finale':
       default:
-        return 'Start working';
+        return 'Start studying';
     }
   }, [resolvedStepId, onboardingConfig.hero.ctaText, fullName, nudgeEnabled]);
 
@@ -768,7 +768,7 @@ export const OnboardingFlow: React.FC = () => {
                             handleNextStep();
                           }
                         }}
-                        placeholder="e.g. Ritu"
+                        placeholder="e.g. Aarav"
                         className="select-text block w-full px-4 min-h-[54px] rounded-[16px] bg-white dark:bg-slate-800 border-2 border-[#375dfb] text-[#141416] dark:text-white placeholder-slate-400 text-[17px] font-semibold focus:outline-none focus:ring-4 focus:ring-[#375dfb]/15 transition-all"
                       />
                     </div>
@@ -796,11 +796,11 @@ export const OnboardingFlow: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 4: WAKE UP YOUR CREW LIST */}
+              {/* STEP 4: MINDY FOCUS PRIORITIES LIST */}
               {resolvedStepId === 'wake_crew' && (
                 <div className="space-y-3 pt-1">
                   <h1 className="text-[28px] sm:text-[30px] font-extrabold text-[#141416] dark:text-white tracking-[-0.025em] leading-tight">
-                    What eats up your study week?
+                    What should Mindy focus on?
                   </h1>
 
                   <WakeUpCrewList
@@ -812,11 +812,11 @@ export const OnboardingFlow: React.FC = () => {
                 </div>
               )}
 
-              {/* STEP 5: PEEK-A-BOO CREW SHOWCASE CAROUSEL */}
+              {/* STEP 5: MINDY CAPABILITIES CAROUSEL */}
               {resolvedStepId === 'crew_carousel' && (
                 <div className="space-y-3 pt-1">
                   <h1 className="text-[28px] sm:text-[30px] font-extrabold text-[#141416] dark:text-white tracking-[-0.025em] leading-tight">
-                    Say hi to your crew
+                    How Mindy helps you win
                   </h1>
 
                   <CrewShowcaseCarousel
@@ -891,8 +891,7 @@ export const OnboardingFlow: React.FC = () => {
                       You&apos;re all set, {firstNameDisplay}!
                     </h1>
                     <p className="text-xs sm:text-[13.5px] text-[#68676e] dark:text-slate-400 max-w-xs mx-auto leading-snug">
-                      Your {awakenedCrewObjects.length} Letters are awake and ready. Pick a
-                      starter below or jump straight in.
+                      Mindy is ready with {awakenedCrewObjects.length} focus modes tailored for your prep. Pick a starter or jump right in.
                     </p>
                   </div>
 
