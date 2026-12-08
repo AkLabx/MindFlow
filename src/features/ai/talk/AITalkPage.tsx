@@ -17,6 +17,7 @@ import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { triggerHaptic } from '@/lib/haptics';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { useExamContextStore } from '@/stores/useExamContextStore';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
 import { useLiveAPI, VoicePersonality } from './useLiveAPI';
 import { VoiceBlobVisualizer } from './VoiceBlobVisualizer';
@@ -55,6 +56,9 @@ export const AITalkPage: React.FC = () => {
         isMuted,
         voiceName,
         currentSubtitle,
+        activeModel,
+        activeBackend,
+        connectionLatencyMs,
         transcript,
         connect,
         disconnect,
@@ -71,6 +75,10 @@ export const AITalkPage: React.FC = () => {
     const finalDurationRef = useRef(0);
     const secondsRef = useRef(0);
     secondsRef.current = secondsElapsed;
+
+    useEffect(() => {
+        void useAppConfigStore.getState().initialize();
+    }, []);
 
     useEffect(() => {
         if (connectionState === 'connected') {
@@ -206,16 +214,25 @@ export const AITalkPage: React.FC = () => {
                 {/* Top Status Pill */}
                 <div className="flex flex-col items-center" aria-live="polite">
                     {connectionState === 'connected' ? (
-                        <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-700/80 px-3.5 py-1.5 rounded-full shadow-md">
-                            <span
-                                className={cn(
-                                    'w-2 h-2 rounded-full animate-pulse',
-                                    isMuted ? 'bg-red-500' : 'bg-emerald-400'
-                                )}
-                            />
-                            <span className="text-xs font-bold text-white tracking-wider font-mono">
-                                LIVE | {formatTime(secondsElapsed)}
-                            </span>
+                        <div className="flex flex-col items-center gap-1">
+                            <div className="flex items-center gap-2 bg-slate-900/90 border border-slate-700/80 px-3.5 py-1.5 rounded-full shadow-md">
+                                <span
+                                    className={cn(
+                                        'w-2 h-2 rounded-full animate-pulse',
+                                        isMuted ? 'bg-red-500' : 'bg-emerald-400'
+                                    )}
+                                />
+                                <span className="text-xs font-bold text-white tracking-wider font-mono">
+                                    LIVE | {formatTime(secondsElapsed)}
+                                </span>
+                            </div>
+                            {(activeBackend || activeModel) && (
+                                <span className="text-[10px] font-semibold text-slate-400 tracking-wide">
+                                    {activeBackend === 'cloudflare' ? 'Cloudflare Edge' : activeBackend === 'render' ? 'Render Proxy' : 'Live Edge'}
+                                    {activeModel ? ` · ${activeModel}` : ''}
+                                    {typeof connectionLatencyMs === 'number' ? ` · ${connectionLatencyMs}ms` : ''}
+                                </span>
+                            )}
                         </div>
                     ) : (
                         <div className="text-center">
@@ -375,6 +392,16 @@ export const AITalkPage: React.FC = () => {
                             aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
                         >
                             {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                        </button>
+                    </div>
+                ) : connectionState === 'error' ? (
+                    <div className="w-full max-w-[300px] flex flex-col items-center gap-2.5">
+                        <button
+                            type="button"
+                            onClick={handleToggleConnection}
+                            className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full bg-indigo-600 hover:bg-indigo-500"
+                        >
+                            Retry Talking to {activePersona.name}
                         </button>
                     </div>
                 ) : (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLiveSession } from '../../ai/live/useLiveSession';
 
 export type VoicePersonality = 'Aoede' | 'Puck' | 'Fenrir' | 'Kore' | 'Charon';
@@ -22,6 +22,9 @@ export function useLiveAPI() {
         currentSubtitle,
         userAnalyser,
         aiAnalyser,
+        activeModel,
+        activeBackend,
+        connectionLatencyMs,
         transcript: sessionTranscript,
         connect,
         disconnect,
@@ -29,7 +32,24 @@ export function useLiveAPI() {
         sendMessage,
     } = useLiveSession();
 
-    const connectionState = status === 'disconnected' ? (error ? 'error' : 'idle') : status;
+    const wasConnectedRef = useRef(false);
+    useEffect(() => {
+        if (status === 'connected') {
+            wasConnectedRef.current = true;
+        } else if (status === 'connecting') {
+            wasConnectedRef.current = false;
+        }
+    }, [status]);
+
+    const connectionState: 'idle' | 'connecting' | 'connected' | 'error' | 'disconnected' =
+        status === 'disconnected'
+            ? error
+                ? 'error'
+                : wasConnectedRef.current
+                  ? 'disconnected'
+                  : 'idle'
+            : status;
+
     const [manualTranscript, setManualTranscript] = useState<ChatMessage[]>([]);
     const [errorMsg, setErrorMsg] = useState<string | null>(error);
     const [voiceName, setVoiceName] = useState<VoicePersonality>(() => {
@@ -53,29 +73,42 @@ export function useLiveAPI() {
         } catch {}
     }, []);
 
-    const connectToGemini = useCallback(async (sysPrompt?: string, voice?: VoicePersonality) => {
-        const chosenVoice = voice || voiceName;
-        if (voice && voice !== voiceName) {
-            changeVoice(voice);
-        }
-        const directivePrefix = `[Voice: ${chosenVoice}] `;
-        await connect(sysPrompt ? `${directivePrefix}${sysPrompt}` : undefined);
-    }, [voiceName, changeVoice, connect]);
+    const connectToGemini = useCallback(
+        async (sysPrompt?: string, voice?: VoicePersonality) => {
+            const chosenVoice = voice || voiceName;
+            if (voice && voice !== voiceName) {
+                changeVoice(voice);
+            }
+            wasConnectedRef.current = false;
+            setManualTranscript([]);
+            await connect({
+                voiceName: chosenVoice,
+                systemInstruction: sysPrompt,
+                initialGreetingPrompt: sysPrompt
+                    ? 'Greet me warmly in one short natural sentence matching your persona and ask what topic we should cover right now.'
+                    : undefined,
+            });
+        },
+        [voiceName, changeVoice, connect]
+    );
 
     const disconnectFromGemini = useCallback(() => {
         disconnect();
     }, [disconnect]);
 
-    const sendTextMessage = useCallback((text: string) => {
-        setManualTranscript((prev) => [...prev, { role: 'user', text, timestamp: Date.now() }]);
-        sendMessage(text);
-    }, [sendMessage]);
+    const sendTextMessage = useCallback(
+        (text: string) => {
+            setManualTranscript((prev) => [...prev, { role: 'user', text, timestamp: Date.now() }]);
+            sendMessage(text);
+        },
+        [sendMessage]
+    );
 
     const combinedTranscript =
         sessionTranscript.length > 0 ? sessionTranscript : manualTranscript;
 
     return {
-        connectionState: connectionState as 'idle' | 'connecting' | 'connected' | 'error' | 'disconnected',
+        connectionState,
         agentState: agentState === 'thinking' ? 'listening' : agentState,
         errorMsg,
         volume: audioVolume,
@@ -93,6 +126,9 @@ export function useLiveAPI() {
         isMuted,
         voiceName,
         currentSubtitle,
+        activeModel,
+        activeBackend,
+        connectionLatencyMs,
         toggleMute,
         changeVoice,
     };

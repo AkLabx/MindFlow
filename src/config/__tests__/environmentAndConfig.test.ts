@@ -4,10 +4,12 @@
 import { describe, it, expect } from 'vitest';
 import * as ConfigBarrel from '@/config';
 import {
+  CLOUDFLARE_LIVE_PROXY_URL,
   DEFAULT_LIVE_PROXY_URL,
   DEFAULT_SUPABASE_ANON_KEY,
   DEFAULT_SUPABASE_URL,
   ENV,
+  RENDER_LIVE_PROXY_URL,
   createEnvironmentConfig,
 } from '@/config/environment';
 import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
@@ -25,6 +27,9 @@ describe('Environment & Config SSOT (v1.0.385.8.2.9)', () => {
 
     expect(resolved.SUPABASE_URL).toBe(DEFAULT_SUPABASE_URL);
     expect(resolved.SUPABASE_ANON_KEY).toBe(DEFAULT_SUPABASE_ANON_KEY);
+    expect(DEFAULT_LIVE_PROXY_URL).toBe(CLOUDFLARE_LIVE_PROXY_URL);
+    expect(CLOUDFLARE_LIVE_PROXY_URL).toContain('.workers.dev');
+    expect(RENDER_LIVE_PROXY_URL).toBe('wss://mindflow-live-proxy.onrender.com');
     expect(resolved.LIVE_PROXY_URL).toBe(DEFAULT_LIVE_PROXY_URL);
     expect(resolved.SUPABASE_PROJECT_ID).toBe('sjcfagpjstbfxuiwhlps');
   });

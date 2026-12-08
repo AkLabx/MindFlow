@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Palette, Loader2, Layout, Image, Compass } from 'lucide-react';
+import { Sparkles, Palette, Loader2, Layout, Image, Compass, Radio } from 'lucide-react';
 import { IntroConfigPanel } from '../components/IntroConfigPanel';
 import { ThemeConfigPanel } from '../components/ThemeConfigPanel';
 import { BrandingConfigPanel } from '../components/BrandingConfigPanel';
 import { LoadingConfigPanel } from '../components/LoadingConfigPanel';
 import { OnboardingConfigPanel } from '../components/OnboardingConfigPanel';
+import { LiveTalkConfigPanel } from '../components/LiveTalkConfigPanel';
 
 const DashboardStub = () => (
     <div className="flex flex-col items-center justify-center py-20 text-slate-500">
@@ -16,7 +17,7 @@ const DashboardStub = () => (
 );
 
 export const AppConfigHub: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'intro' | 'onboarding' | 'theme' | 'loading' | 'dashboard' | 'branding'>('intro');
+  const [activeTab, setActiveTab] = useState<'intro' | 'onboarding' | 'theme' | 'loading' | 'dashboard' | 'branding' | 'live-ai'>('intro');
 
   const tabs = [
     { id: 'intro', label: 'Intro', icon: Sparkles },
@@ -25,6 +26,7 @@ export const AppConfigHub: React.FC = () => {
     { id: 'loading', label: 'Loading', icon: Loader2 },
     { id: 'dashboard', label: 'Dashboard', icon: Layout },
     { id: 'branding', label: 'Branding', icon: Image },
+    { id: 'live-ai', label: 'Live AI', icon: Radio },
   ] as const;
 
   return (
@@ -78,6 +80,7 @@ export const AppConfigHub: React.FC = () => {
                     {activeTab === 'loading' && <LoadingConfigPanel />}
                     {activeTab === 'dashboard' && <DashboardStub />}
                     {activeTab === 'branding' && <BrandingConfigPanel />}
+                    {activeTab === 'live-ai' && <LiveTalkConfigPanel />}
                 </motion.div>
             </AnimatePresence>
         </div>

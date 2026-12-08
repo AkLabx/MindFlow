@@ -1,10 +1,93 @@
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
 import {
+  CLOUDFLARE_LIVE_PROXY_URL,
+  RENDER_LIVE_PROXY_URL,
+} from '@/config/environment';
+import {
   OnboardingConfig,
   DEFAULT_ONBOARDING_CONFIG,
   mergeOnboardingConfig,
 } from '@/features/onboarding/config/onboardingConfigSchema';
+
+export type LiveProxyBackend = 'cloudflare' | 'render' | 'custom';
+
+export interface LiveTalkProxyConfig {
+  activeBackend: LiveProxyBackend;
+  cloudflareUrl: string;
+  renderUrl: string;
+  customUrl: string;
+}
+
+export const DEFAULT_LIVE_TALK_CONFIG: LiveTalkProxyConfig = {
+  activeBackend: 'cloudflare',
+  cloudflareUrl: CLOUDFLARE_LIVE_PROXY_URL,
+  renderUrl: RENDER_LIVE_PROXY_URL,
+  customUrl: '',
+};
+
+/**
+ * Normalizes a WebSocket proxy URL (strips trailing slashes & coerces http/https to ws/wss).
+ */
+export function normalizeLiveProxyWsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let normalized = trimmed.replace(/\/health\/?$/i, '').replace(/\/+$/, '');
+  if (normalized.startsWith('https://')) {
+    normalized = `wss://${normalized.slice('https://'.length)}`;
+  } else if (normalized.startsWith('http://')) {
+    normalized = `ws://${normalized.slice('http://'.length)}`;
+  }
+  return normalized.startsWith('wss://') || normalized.startsWith('ws://') ? normalized : null;
+}
+
+/**
+ * Converts a ws:// or wss:// live proxy URL into its HTTP(S) /health endpoint URL.
+ */
+export function resolveLiveProxyHealthUrl(wsUrl: string): string {
+  const clean = normalizeLiveProxyWsUrl(wsUrl) || CLOUDFLARE_LIVE_PROXY_URL;
+  if (clean.startsWith('wss://')) return `https://${clean.slice('wss://'.length)}/health`;
+  if (clean.startsWith('ws://')) return `http://${clean.slice('ws://'.length)}/health`;
+  return `${clean.replace(/\/+$/, '')}/health`;
+}
+
+export function mergeLiveTalkConfig(raw: any): LiveTalkProxyConfig {
+  const backend: LiveProxyBackend =
+    raw?.activeBackend === 'render' || raw?.activeBackend === 'custom'
+      ? raw.activeBackend
+      : 'cloudflare';
+
+  return {
+    activeBackend: backend,
+    cloudflareUrl: normalizeLiveProxyWsUrl(raw?.cloudflareUrl) ?? CLOUDFLARE_LIVE_PROXY_URL,
+    renderUrl: normalizeLiveProxyWsUrl(raw?.renderUrl) ?? RENDER_LIVE_PROXY_URL,
+    customUrl: normalizeLiveProxyWsUrl(raw?.customUrl) ?? (typeof raw?.customUrl === 'string' ? raw.customUrl.trim() : ''),
+  };
+}
+
+export function resolveLiveProxyUrl(
+  liveTalk?: Partial<LiveTalkProxyConfig> | null,
+  fallbackUrl: string = CLOUDFLARE_LIVE_PROXY_URL
+): string {
+  const merged = mergeLiveTalkConfig(liveTalk);
+  const safeFallback = normalizeLiveProxyWsUrl(fallbackUrl) ?? CLOUDFLARE_LIVE_PROXY_URL;
+
+  if (merged.activeBackend === 'render') {
+    return normalizeLiveProxyWsUrl(merged.renderUrl) ?? RENDER_LIVE_PROXY_URL;
+  }
+  if (merged.activeBackend === 'custom') {
+    return normalizeLiveProxyWsUrl(merged.customUrl) ?? safeFallback;
+  }
+  return normalizeLiveProxyWsUrl(merged.cloudflareUrl) ?? safeFallback;
+}
+
+function mergeDashboardConfig(raw: any): Record<string, any> {
+  return {
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    liveTalk: mergeLiveTalkConfig(raw?.liveTalk),
+  };
+}
 
 export interface IntroConfig {
   active: string;
@@ -69,7 +152,9 @@ export const DEFAULT_CONFIG: AppConfig = {
     speed: 'normal',
     showEmblem: true,
   },
-  dashboard: {},
+  dashboard: {
+    liveTalk: DEFAULT_LIVE_TALK_CONFIG,
+  },
   branding: {
     appName: 'MindFlow',
     welcomeText: 'Welcome to MindFlow',
@@ -97,6 +182,7 @@ interface AppConfigState {
   initialize: () => Promise<void>;
   updateConfig: (section: keyof Omit<AppConfig, 'id' | 'version' | 'updated_at' | 'updated_by'>, newConfig: any) => Promise<void>;
   updateOnboardingConfig: (onboarding: OnboardingConfig) => Promise<void>;
+  updateLiveTalkConfig: (liveTalk: Partial<LiveTalkProxyConfig>) => Promise<void>;
   startPreview: (previewConfig: Partial<AppConfig>) => void;
   clearPreview: () => void;
 }
@@ -116,7 +202,7 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
           intro: { ...DEFAULT_CONFIG.intro, ...(parsed.intro || {}) },
           theme: { ...DEFAULT_CONFIG.theme, ...(parsed.theme || {}) },
           loading: { ...DEFAULT_CONFIG.loading, ...(parsed.loading || {}) },
-          dashboard: { ...DEFAULT_CONFIG.dashboard, ...(parsed.dashboard || {}) },
+          dashboard: mergeDashboardConfig(parsed.dashboard),
           branding: {
             ...DEFAULT_CONFIG.branding,
             ...(parsed.branding || {}),
@@ -163,7 +249,7 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
               // Merge db objects with local defaults to fill in any missing Phase 2 fields if DB has old format
               theme: { ...DEFAULT_CONFIG.theme, ...(data.theme || {}) },
               loading: { ...DEFAULT_CONFIG.loading, ...(data.loading || {}) },
-              dashboard: { ...DEFAULT_CONFIG.dashboard, ...(data.dashboard || {}) },
+              dashboard: mergeDashboardConfig(data.dashboard),
               branding: {
                 ...DEFAULT_CONFIG.branding,
                 ...(data.branding || {}),
@@ -198,6 +284,8 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
                 newConfig?.onboarding ?? currentConfig.branding.onboarding
               ),
             }
+          : section === 'dashboard'
+          ? mergeDashboardConfig({ ...currentConfig.dashboard, ...(newConfig || {}) })
           : newConfig;
 
       const updatedConfig = {
@@ -223,7 +311,7 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
             intro: { ...DEFAULT_CONFIG.intro, ...(data.intro || {}) },
             theme: { ...DEFAULT_CONFIG.theme, ...(data.theme || {}) },
             loading: { ...DEFAULT_CONFIG.loading, ...(data.loading || {}) },
-            dashboard: { ...DEFAULT_CONFIG.dashboard, ...(data.dashboard || {}) },
+            dashboard: mergeDashboardConfig(data.dashboard),
             branding: {
               ...DEFAULT_CONFIG.branding,
               ...(data.branding || {}),
@@ -250,6 +338,18 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
     await get().updateConfig('branding', {
       ...currentBranding,
       onboarding: mergeOnboardingConfig(onboarding),
+    });
+  },
+
+  updateLiveTalkConfig: async (liveTalkUpdates: Partial<LiveTalkProxyConfig>) => {
+    const currentDashboard = get().config.dashboard || {};
+    const mergedLiveTalk = mergeLiveTalkConfig({
+      ...(currentDashboard.liveTalk || {}),
+      ...liveTalkUpdates,
+    });
+    await get().updateConfig('dashboard', {
+      ...currentDashboard,
+      liveTalk: mergedLiveTalk,
     });
   },
 
