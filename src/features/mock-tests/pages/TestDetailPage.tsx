@@ -67,6 +67,11 @@ import { EmptyState } from '../components/EmptyState';
 import { HeroSkeleton } from '../components/Skeletons';
 import { TestModeChooserDialog } from '../components/TestModeChooserDialog';
 import { extractShiftBadgeInfo } from '../utils/shiftMetadata';
+import {
+    normalizeMockTestSections,
+    resolveActiveTestPaperSlice,
+    resolveEffectiveMeritTotalMarks,
+} from '../utils/testBlueprint';
 
 const PRODUCTION_TEST_BASE_URL = 'https://aklabx.github.io/MindFlow/#/mcqs/test-series/test';
 
@@ -132,6 +137,21 @@ const formatAttemptDate = (isoDate: string | null): string => {
 
 const derivePartsSummary = (test: any): string[] => {
     if (!test || typeof test !== 'object') return [];
+    const normalizedSections = normalizeMockTestSections(test.sections);
+    if (normalizedSections.length > 0) {
+        return normalizedSections.map((sec) => {
+            const count =
+                sec.questionIds.length +
+                (sec.languageTracks?.tracks?.[0]?.questionIds.length ?? 0);
+            const qualTag =
+                sec.role === 'qualifying'
+                    ? ` · Qualifying ${sec.qualifyingMinPercent ?? 30}%`
+                    : sec.role === 'merit'
+                      ? ' · Merit'
+                      : '';
+            return count > 0 ? `${sec.title} (${count} Qs${qualTag})` : `${sec.title}${qualTag}`;
+        });
+    }
     const rawParts = Array.isArray(test.sections)
         ? test.sections
         : Array.isArray(test.parts)
@@ -411,8 +431,22 @@ export const TestDetailPage: React.FC = () => {
     const category = series?.mock_categories ?? series?.exam_categories;
 
     const durationMinutes = Number(test?.duration_minutes ?? 0);
-    const questionCount = Array.isArray(test?.question_ids) ? test.question_ids.length : 0;
-    const totalMarks = Number(test?.total_marks ?? 0);
+    const activePaperPreview = useMemo(
+        () => (test ? resolveActiveTestPaperSlice(test, [], null) : null),
+        [test]
+    );
+    const questionCount =
+        activePaperPreview && activePaperPreview.sections.length > 0
+            ? activePaperPreview.sections.reduce(
+                  (sum, sec) => sum + sec.questionIds.length,
+                  0
+              )
+            : Array.isArray(test?.question_ids)
+              ? test.question_ids.length
+              : 0;
+    const isQualifyingPlusMerit = test?.scoring_mode === 'qualifying_plus_merit';
+    const paperTotalMarks = Number(test?.total_marks ?? 0);
+    const totalMarks = resolveEffectiveMeritTotalMarks(test) || paperTotalMarks;
     const passingMarks = Number(test?.passing_marks ?? 0);
     const negativeMarks = Number(test?.negative_marks ?? 0);
 
@@ -1097,10 +1131,12 @@ export const TestDetailPage: React.FC = () => {
                             <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
                                 <Award className="w-4 h-4 text-amber-500 mb-1.5" aria-hidden="true" />
                                 <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                    {totalMarks}
+                                    {isQualifyingPlusMerit
+                                        ? `${totalMarks} / ${paperTotalMarks}`
+                                        : totalMarks}
                                 </dd>
                                 <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    Total Marks
+                                    {isQualifyingPlusMerit ? 'Merit / Paper' : 'Total Marks'}
                                 </dt>
                             </div>
 
@@ -1109,10 +1145,14 @@ export const TestDetailPage: React.FC = () => {
                                     <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
                                         <Target className="w-4 h-4 text-purple-500 mb-1.5" aria-hidden="true" />
                                         <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                            {passingMarks > 0 ? passingMarks : 'N/A'}
+                                            {isQualifyingPlusMerit
+                                                ? `30% (${passingMarks > 0 ? passingMarks : 9}/30)`
+                                                : passingMarks > 0
+                                                  ? passingMarks
+                                                  : 'N/A'}
                                         </dd>
                                         <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Passing Marks
+                                            {isQualifyingPlusMerit ? 'Part-I Qualifying' : 'Passing Marks'}
                                         </dt>
                                     </div>
 
@@ -1267,16 +1307,22 @@ export const TestDetailPage: React.FC = () => {
                                                 isRowInProgress &&
                                                 testAccess.unlocked &&
                                                 isStudentAttemptModeAllowed(testAttemptPolicy, attemptMode);
-                                            const passedCutoff =
-                                                isCompleted &&
-                                                !isLearningRow &&
-                                                passingMarks > 0 &&
-                                                attempt.score >= passingMarks;
-                                            const belowCutoff =
-                                                isCompleted &&
-                                                !isLearningRow &&
-                                                passingMarks > 0 &&
-                                                attempt.score < passingMarks;
+                                            const passedCutoff = isQualifyingPlusMerit
+                                                ? isCompleted &&
+                                                  !isLearningRow &&
+                                                  attempt.is_qualified !== false
+                                                : isCompleted &&
+                                                  !isLearningRow &&
+                                                  passingMarks > 0 &&
+                                                  attempt.score >= passingMarks;
+                                            const belowCutoff = isQualifyingPlusMerit
+                                                ? isCompleted &&
+                                                  !isLearningRow &&
+                                                  attempt.is_qualified === false
+                                                : isCompleted &&
+                                                  !isLearningRow &&
+                                                  passingMarks > 0 &&
+                                                  attempt.score < passingMarks;
 
                                             return (
                                                 <li
@@ -1312,12 +1358,12 @@ export const TestDetailPage: React.FC = () => {
                                                         </span>
                                                         {passedCutoff && (
                                                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
-                                                                Passed
+                                                                {isQualifyingPlusMerit ? 'Part-I Qualified' : 'Passed'}
                                                             </span>
                                                         )}
                                                         {belowCutoff && (
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
-                                                                Below Cutoff
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
+                                                                {isQualifyingPlusMerit ? 'Part-I Not Qualified' : 'Below Cutoff'}
                                                             </span>
                                                         )}
                                                     </div>

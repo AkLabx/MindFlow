@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
 import { isMockCacheFresh, normalizeMockTestAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
 import { normalizeShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
+import { normalizeMockTestSections } from '@/features/mock-tests/utils/testBlueprint';
 import {
     ADMIN_CMS_STALE_TIME_MS,
     ADMIN_CMS_TESTS_IDB_PREFIX,
@@ -181,6 +182,15 @@ export const createTest = async (payload: TestMutationPayload) => {
         }
     }
 
+    if (normalizedPayload.sections !== undefined) {
+        (normalizedPayload as any).sections = normalizeMockTestSections(normalizedPayload.sections);
+    }
+    if (normalizedPayload.scoring_mode === 'qualifying_plus_merit') {
+        normalizedPayload.scoring_mode = 'qualifying_plus_merit';
+    } else if (normalizedPayload.scoring_mode !== undefined) {
+        normalizedPayload.scoring_mode = 'standard';
+    }
+
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
         .insert([normalizedPayload])
@@ -285,6 +295,15 @@ export const updateTest = async (id: string, payload: Partial<TestMutationPayloa
         }
     }
 
+    if (normalizedPayload.sections !== undefined) {
+        (normalizedPayload as any).sections = normalizeMockTestSections(normalizedPayload.sections);
+    }
+    if (normalizedPayload.scoring_mode === 'qualifying_plus_merit') {
+        normalizedPayload.scoring_mode = 'qualifying_plus_merit';
+    } else if (normalizedPayload.scoring_mode !== undefined) {
+        normalizedPayload.scoring_mode = 'standard';
+    }
+
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
         .update(normalizedPayload)
@@ -374,6 +393,20 @@ export const cloneTest = async (sourceTest: any, existingNames?: string[]) => {
         total_marks: Number(sourceTest?.total_marks ?? 0),
         passing_marks: Number(sourceTest?.passing_marks ?? 0),
         negative_marks: Number(sourceTest?.negative_marks ?? 0),
+        ...(Array.isArray(sourceTest?.sections)
+            ? { sections: normalizeMockTestSections(sourceTest.sections) }
+            : {}),
+        ...(sourceTest?.scoring_mode
+            ? {
+                  scoring_mode:
+                      sourceTest.scoring_mode === 'qualifying_plus_merit'
+                          ? 'qualifying_plus_merit'
+                          : 'standard',
+              }
+            : {}),
+        ...(sourceTest?.merit_total_marks !== undefined
+            ? { merit_total_marks: sourceTest.merit_total_marks ?? null }
+            : {}),
         question_ids: questionIds,
         is_published: false,
         display_order: (Number(sourceTest?.display_order) || 0) + 1,

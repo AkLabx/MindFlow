@@ -1,8 +1,13 @@
 export const CANONICAL_EXAM_PREFIX = 'canonical:' as const;
 
+export type QuestionSortMode = 'newest' | 'oldest' | 'paper_order' | 'v1_id';
+
 export interface QuestionLightweight {
     id: string;
     v1_id: string;
+    paper_part?: string | null;
+    paper_question_no?: number | null;
+    paper_label?: string | null;
     question: string;
     subject: string | null;
     topic?: string | null;
@@ -49,6 +54,7 @@ export interface QuestionFilterParams {
     missingQualityOnly?: boolean;
     excludeSelected?: boolean;
     excludeIds?: string[];
+    sortBy?: QuestionSortMode;
 }
 
 export interface FilterOptions {

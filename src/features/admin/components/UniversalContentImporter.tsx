@@ -193,6 +193,22 @@ export function evaluateQuestionImportRow(
   const isTrackBReady = Boolean(taxonomyValid && hasBilingual && explValidation.valid);
   const resolvedStatus = explicitStatus || (isTrackBReady ? 'ENRICHED' : 'PENDING_REVIEW');
 
+  const rawPaperQuestionNo =
+    row.paper_question_no !== undefined && row.paper_question_no !== null && String(row.paper_question_no).trim() !== ''
+      ? Number(row.paper_question_no)
+      : null;
+  if (
+    rawPaperQuestionNo !== null &&
+    (!Number.isInteger(rawPaperQuestionNo) || rawPaperQuestionNo < 1 || rawPaperQuestionNo > 500)
+  ) {
+    errors.push('Optional field paper_question_no must be a whole integer between 1 and 500.');
+  }
+
+  const paperPart =
+    typeof row.paper_part === 'string' && row.paper_part.trim() ? row.paper_part.trim() : null;
+  const paperLabel =
+    typeof row.paper_label === 'string' && row.paper_label.trim() ? row.paper_label.trim() : null;
+
   const examDateShift = row.sourceInfo?.examDateShift || row.examDateShift || null;
   const difficulty = row.properties?.difficulty || row.difficulty || 'Medium';
   const questionType = row.properties?.questionType || row.questionType || 'MCQ';
@@ -204,6 +220,11 @@ export function evaluateQuestionImportRow(
     examName: resolvedExamName || null,
     examYear,
     examDateShift,
+    ...(paperPart ? { paper_part: paperPart } : {}),
+    ...(rawPaperQuestionNo !== null && Number.isInteger(rawPaperQuestionNo)
+      ? { paper_question_no: rawPaperQuestionNo }
+      : {}),
+    ...(paperLabel ? { paper_label: paperLabel } : {}),
     difficulty,
     questionType,
     question_source: row.question_source === 'EXPERT' || row.question_source === 'PYQ' ? row.question_source : selectedQuestionSource,

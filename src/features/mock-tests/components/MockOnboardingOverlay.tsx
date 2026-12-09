@@ -28,11 +28,16 @@ import {
   type LanguageViewMode,
 } from './cbt/types';
 import { resolveExamOnboardingConfig } from '../config/examOnboardingRegistry';
+import {
+  resolveActiveTestPaperSlice,
+  resolveEffectiveMeritTotalMarks,
+} from '../utils/testBlueprint';
 
 export interface MockOnboardingStartPayload {
   attemptMode: StudentAttemptMode;
   cbtSkin: CbtInterfaceSkin;
   languageMode: LanguageViewMode;
+  languageTrack?: string | null;
 }
 
 interface MockOnboardingOverlayProps {
@@ -92,6 +97,10 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
     () => initialCbtSkin ?? resolveDefaultExamCbtSkin(test)
   );
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageViewMode>(initialLanguage);
+  const paperPreview = useMemo(() => resolveActiveTestPaperSlice(test, [], null), [test]);
+  const [selectedLanguageTrack, setSelectedLanguageTrack] = useState<string | null>(
+    () => paperPreview.selectedTrackId ?? paperPreview.availableTracks[0]?.id ?? null
+  );
   const [declarationAccepted, setDeclarationAccepted] = useState<boolean>(false);
 
   React.useEffect(() => {
@@ -103,8 +112,11 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
     } else {
       setSelectedAttemptMode(initialAttemptMode ?? 'mock');
     }
+    setSelectedLanguageTrack(
+      paperPreview.selectedTrackId ?? paperPreview.availableTracks[0]?.id ?? null
+    );
     setDeclarationAccepted(false);
-  }, [isOpen, initialAttemptMode, testAttemptPolicy]);
+  }, [isOpen, initialAttemptMode, testAttemptPolicy, paperPreview.selectedTrackId, paperPreview.availableTracks]);
 
   const effectiveAttemptMode: StudentAttemptMode =
     testAttemptPolicy === 'instant_only'
@@ -130,6 +142,8 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
     )
   );
   const totalMarks = Math.max(0, Number(test?.total_marks ?? questionCount));
+  const isQualifyingPlusMerit = test?.scoring_mode === 'qualifying_plus_merit';
+  const meritTotalMarks = resolveEffectiveMeritTotalMarks(test) || totalMarks;
   const negativeMarks = Math.max(0, Number(test?.negative_marks ?? 0));
 
   const canStart =
@@ -150,6 +164,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
       attemptMode: effectiveAttemptMode,
       cbtSkin: isLearningMode ? 'bpsc_default' : selectedCbtSkin,
       languageMode: selectedLanguage,
+      ...(selectedLanguageTrack ? { languageTrack: selectedLanguageTrack } : {}),
     });
   };
 
@@ -250,7 +265,11 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
             <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-800 dark:text-slate-100">
               <Award className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
               <dt className="sr-only">Total Marks</dt>
-              <dd>{totalMarks} Marks</dd>
+              <dd>
+                {isQualifyingPlusMerit
+                  ? `${meritTotalMarks} Merit (${totalMarks} Paper)`
+                  : `${totalMarks} Marks`}
+              </dd>
             </div>
             {!isLearningMode && negativeMarks > 0 && (
               <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 text-rose-700 dark:text-rose-300">
@@ -424,6 +443,58 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
                     </span>
                   ))}
                 </div>
+              </div>
+            </section>
+          )}
+
+          {/* Optional Part-I Language Track Selector (Hindi / Urdu / Bengali) when paper has multiple tracks */}
+          {paperPreview.hasLanguageTrackChoice && (
+            <section
+              aria-labelledby="onboarding-track-heading"
+              data-testid="onboarding-language-track-picker"
+              className="space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  id="onboarding-track-heading"
+                  className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  Part-I Optional Language Track (Q.9–30)
+                </h2>
+                <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                  Qualifying 30%
+                </span>
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby="onboarding-track-heading"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+              >
+                {paperPreview.availableTracks.map((track) => {
+                  const active = selectedLanguageTrack === track.id;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-testid={`onboarding-track-${track.id}`}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setSelectedLanguageTrack(track.id);
+                      }}
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border-2 text-left transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                        active
+                          ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 text-indigo-900 dark:text-indigo-100'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      <span className="block text-xs sm:text-sm font-black truncate">
+                        {track.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}

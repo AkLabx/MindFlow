@@ -129,6 +129,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
     const showStrikeControl = Boolean(
         allowStrikeThrough && onToggleStrikeThrough && !isHidden && (isMockMode || !isAnswered)
     );
+    const optionLetter = String.fromCharCode(65 + Math.max(0, Math.trunc(optionIndex)));
 
     return (
         <div className="flex items-stretch gap-1.5">
@@ -138,11 +139,32 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                 disabled={isHidden || (!isMockMode && isAnswered)}
                 aria-pressed={isSelected}
                 className={cn(
-                    "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3.5 sm:gap-4 group",
+                    "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3 sm:gap-3.5 group",
                     containerClass,
                     animationClass
                 )}
             >
+                {/* Option Letter Badge (A–E) */}
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        "w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors border",
+                        isAnswered && !isMockMode
+                            ? isSelected && isCorrect
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : isSelected
+                                  ? "bg-rose-600 text-white border-rose-600"
+                                  : isCorrect
+                                    ? "bg-emerald-100 text-emerald-800 border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-200"
+                                    : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
+                            : isSelected
+                              ? "bg-indigo-600 text-white border-indigo-600"
+                              : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 group-hover:border-indigo-400"
+                    )}
+                >
+                    {optionLetter}
+                </span>
+
                 {/* Left Icon (Only shown in Mock Mode for radio-button feel) */}
                 {isMockMode && (
                     <div className="flex-shrink-0">

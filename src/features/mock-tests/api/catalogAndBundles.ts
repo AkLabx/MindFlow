@@ -9,6 +9,7 @@ import {
     resolveCanonicalExamNames,
 } from '@/features/dashboard/constants/examRegistry';
 import { extractShiftBadgeInfo, normalizeShiftSlot } from '../utils/shiftMetadata';
+import { normalizeMockTestSections } from '../utils/testBlueprint';
 import {
     AttemptStatusLookupEntry,
     MOCK_ATTEMPTS_STORAGE_PREFIX,
@@ -819,6 +820,15 @@ export const materializePreparedMockTests = (
             total_marks: Number(t.total_marks ?? 0),
             passing_marks: Number(t.passing_marks ?? 0),
             negative_marks: Number(t.negative_marks ?? 0),
+            sections: normalizeMockTestSections(t.sections),
+            scoring_mode:
+                t.scoring_mode === 'qualifying_plus_merit' ? 'qualifying_plus_merit' : 'standard',
+            merit_total_marks:
+                t.merit_total_marks !== null &&
+                t.merit_total_marks !== undefined &&
+                Number.isFinite(Number(t.merit_total_marks))
+                    ? Number(t.merit_total_marks)
+                    : null,
             question_ids: questionIds,
             question_count: questionIds.length,
             is_published: Boolean(t.is_published),

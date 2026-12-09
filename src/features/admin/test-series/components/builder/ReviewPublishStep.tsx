@@ -164,6 +164,10 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                             <dt className="text-slate-400">Total Marks</dt>
                             <dd className="font-semibold text-slate-900 dark:text-white">
                                 {formData.total_marks}
+                                {formData.scoring_mode === 'qualifying_plus_merit' &&
+                                formData.merit_total_marks
+                                    ? ` (${formData.merit_total_marks} Merit)`
+                                    : ''}
                             </dd>
                         </div>
                         {(formData.attempt_mode !== 'instant_only' || Number(formData.passing_marks) > 0) && (
@@ -227,6 +231,19 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                         Questions ordered and ready for exam delivery.
                     </p>
+                    {formData.sections.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                            {formData.sections.map(sec => (
+                                <span
+                                    key={sec.id}
+                                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800"
+                                >
+                                    {sec.shortTitle}: {sec.questionIds.length} Qs
+                                    {sec.role === 'qualifying' ? ' (Qualifying)' : ''}
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

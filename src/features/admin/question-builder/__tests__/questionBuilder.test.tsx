@@ -206,7 +206,7 @@ describe('QuestionBuilder performance, canonical BPSC filtering, and React stabi
 
     expect(fromMock).toHaveBeenCalledWith('questions');
     expect(chain.select).toHaveBeenCalledWith(
-      'id, v1_id, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct',
+      'id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct',
       { count: 'exact' }
     );
     expect(chain.eq).toHaveBeenCalledWith('subTopic', 'Fundamental Rights');

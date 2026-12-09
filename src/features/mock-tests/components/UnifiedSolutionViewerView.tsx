@@ -47,6 +47,11 @@ import {
     resolvePaceSmileyStatus,
     upsertQuestionSolutionFeedback,
 } from '../api/mockTestsApi';
+import {
+    isLanguageTrackSubject,
+    stripLanguageTrackStemPrefix,
+    type ResolvedExamSection,
+} from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
 
 export type SolutionFilterMode =
@@ -59,6 +64,8 @@ export type SolutionFilterMode =
 
 export type SolutionLanguageMode = 'bilingual' | 'english' | 'hindi';
 
+const SOLUTION_OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
 export interface UnifiedSolutionViewerViewProps {
     sessionKey: string;
     title: string;
@@ -68,6 +75,9 @@ export interface UnifiedSolutionViewerViewProps {
     totalMarks: number;
     negativeMarks?: number;
     passingMarks?: number;
+    sections?: ResolvedExamSection[];
+    paperLabelByQId?: Record<string, string>;
+    selectedLanguageTrack?: string | null;
     peerStatsByQId?: Record<string, UnifiedPeerStatItem>;
     showPeerStats?: boolean;
     testId?: string | null;
@@ -131,6 +141,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     totalMarks,
     negativeMarks = 0,
     passingMarks = 0,
+    sections,
+    paperLabelByQId,
     peerStatsByQId = {},
     showPeerStats = true,
     testId = null,
@@ -334,6 +346,18 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         questions.forEach((q, idx) => map.set(q.id, idx));
         return map;
     }, [questions]);
+
+    const sectionTitleById = useMemo(() => {
+        const map = new Map<string, string>();
+        if (Array.isArray(sections)) {
+            for (const sec of sections) {
+                for (const qId of sec.questionIds) {
+                    map.set(qId, sec.shortTitle || sec.title);
+                }
+            }
+        }
+        return map;
+    }, [sections]);
 
     const filterCounts = useMemo<SolutionFilterCounts>(() => {
         let correct = 0;
@@ -897,6 +921,27 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 String(opt).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
         );
         const correctOptionNumber = correctOptIdx >= 0 ? correctOptIdx + 1 : null;
+        const correctOptionLetter =
+            correctOptIdx >= 0
+                ? SOLUTION_OPTION_LETTERS[correctOptIdx] ?? String(correctOptIdx + 1)
+                : null;
+        const paperLabel =
+            paperLabelByQId?.[q.id] ||
+            q.paper_label ||
+            (typeof q.paper_question_no === 'number' && q.paper_question_no > 0
+                ? `Q.${q.paper_question_no}`
+                : null);
+        const partShortTitle = sectionTitleById.get(q.id);
+        const cleanedEnStem = stripLanguageTrackStemPrefix(q.question || '');
+        const isLangSubjectWithHindiStem =
+            isLanguageTrackSubject(q.subject) && Boolean(q.question_hi?.trim());
+        const showEnglishStem =
+            !isLangSubjectWithHindiStem &&
+            (languageMode !== 'hindi' || !q.question_hi) &&
+            Boolean(cleanedEnStem);
+        const showHindiStem =
+            (isLangSubjectWithHindiStem || languageMode === 'bilingual' || languageMode === 'hindi') &&
+            Boolean(q.question_hi);
         const helpfulVote = typeof feedbackByQId[q.id] === 'boolean' ? feedbackByQId[q.id] : null;
 
         return (
@@ -905,7 +950,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 className={isActiveSlide ? 'w-full' : 'w-full pointer-events-none select-none'}
             >
                 <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
                         <span
                             data-testid={isActiveSlide ? 'question-meta-circle' : undefined}
                             className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0 tabular-nums ${getAttemptCircleClasses(
@@ -914,6 +959,21 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                         >
                             {gNum}
                         </span>
+
+                        {paperLabel && (
+                            <span
+                                data-testid={isActiveSlide ? 'solution-paper-label' : undefined}
+                                className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 shrink-0"
+                            >
+                                {paperLabel}
+                            </span>
+                        )}
+
+                        {partShortTitle && (
+                            <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate max-w-[140px]">
+                                {partShortTitle}
+                            </span>
+                        )}
 
                         <div
                             data-testid={isActiveSlide ? 'solution-pace-indicator' : undefined}
@@ -984,17 +1044,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 </div>
 
                 <div className="px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800">
-                    {(languageMode !== 'hindi' || !q.question_hi) && (
+                    {showEnglishStem && (
                         <div className="text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed selectable-text">
-                            <MarkdownRenderer content={q.question} />
+                            <MarkdownRenderer content={cleanedEnStem} />
                         </div>
                     )}
 
-                    {(languageMode === 'bilingual' || languageMode === 'hindi') && q.question_hi && (
+                    {showHindiStem && q.question_hi && (
                         <div
                             lang="hi"
                             className={`text-sm leading-relaxed ${
-                                languageMode === 'hindi'
+                                !showEnglishStem || languageMode === 'hindi'
                                     ? 'text-[15px] text-slate-900 dark:text-slate-100'
                                     : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
                             }`}
@@ -1027,13 +1087,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
 
                 <div className="px-4 py-4 bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5">
                     {q.options.map((opt, idx) => {
-                        const optionNum = idx + 1;
+                        const optionLetter = SOLUTION_OPTION_LETTERS[idx] ?? String(idx + 1);
                         const hindiOpt = q.options_hi?.[idx];
-                        const showEnglishOption = languageMode !== 'hindi' || !hindiOpt;
+                        const isLangSubjectWithHindiOpt =
+                            isLanguageTrackSubject(q.subject) && Boolean(hindiOpt?.trim());
+                        const showEnglishOption =
+                            !isLangSubjectWithHindiOpt && (languageMode !== 'hindi' || !hindiOpt);
                         const showHindiOption =
-                            languageMode !== 'english' &&
-                            Boolean(hindiOpt) &&
-                            hindiOpt!.trim().toLowerCase() !== String(opt).trim().toLowerCase();
+                            isLangSubjectWithHindiOpt ||
+                            (languageMode !== 'english' &&
+                                Boolean(hindiOpt) &&
+                                hindiOpt!.trim().toLowerCase() !== String(opt).trim().toLowerCase());
 
                         if (!isRevealed) {
                             return (
@@ -1047,8 +1111,11 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                     onClick={() => handleSelectTempOption(q.id, opt)}
                                     className="w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-left flex items-start gap-3 shadow-2xs hover:border-indigo-400 active:scale-[0.99] transition-all touch-manipulation cursor-pointer"
                                 >
-                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0 mt-0.5">
-                                        {optionNum}.
+                                    <span
+                                        aria-hidden="true"
+                                        className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-extrabold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center shrink-0 mt-0.5"
+                                    >
+                                        {optionLetter}
                                     </span>
                                     <div className="min-w-0 flex-1 space-y-1 text-sm text-slate-900 dark:text-slate-100 leading-snug">
                                         {showEnglishOption && (
@@ -1093,14 +1160,23 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                               ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-400/90 dark:border-rose-700 text-slate-900 dark:text-rose-50'
                               : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 text-slate-800 dark:text-slate-200';
 
+                        const letterBadgeCls = isCorrectOpt
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : isSelectedWrong
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
+
                         return (
                             <div
                                 key={idx}
                                 className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border flex items-center justify-between gap-3 ${rowCls}`}
                             >
                                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                                    <span className="text-sm font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0 mt-0.5">
-                                        {optionNum}.
+                                    <span
+                                        aria-hidden="true"
+                                        className={`w-6 h-6 rounded-md border text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 ${letterBadgeCls}`}
+                                    >
+                                        {optionLetter}
                                     </span>
                                     <div className="min-w-0 flex-1 space-y-1 text-sm leading-snug">
                                         {showEnglishOption && (
@@ -1173,7 +1249,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             <div className="font-bold text-slate-900 dark:text-white">
                                 Correct Answer Is:{' '}
                                 <span className="font-extrabold">
-                                    {correctOptionNumber ?? String(q.correct ?? '')}
+                                    {correctOptionLetter ?? String(q.correct ?? '')}
                                 </span>
                             </div>
                             {showPeerStats && (
@@ -1587,6 +1663,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 userAnswers={userAnswers}
                 isQuestionSaved={isQuestionSaved}
                 globalIndexById={globalIndexById}
+                sections={sections}
+                paperLabelByQId={paperLabelByQId}
                 onSelectQuestion={handleSelectQuestion}
             />
 

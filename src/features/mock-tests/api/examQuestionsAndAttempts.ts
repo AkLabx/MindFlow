@@ -40,6 +40,7 @@ import {
     upsertCachedUserAttemptSummary,
 } from './mockCacheAndSync';
 import { computePreparedMockScore } from './scoringAndAnalytics';
+import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 
 const generateAttemptUuid = (): string => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -69,6 +70,14 @@ export const normalizePreparedMockQuestion = (row: any, index: number = 0): Ques
     return {
         id: String(row?.id ?? `q-${index + 1}`),
         v1_id: row?.v1_id ? String(row.v1_id) : undefined,
+        paper_part: row?.paper_part ? String(row.paper_part) : undefined,
+        paper_question_no:
+            row?.paper_question_no !== null &&
+            row?.paper_question_no !== undefined &&
+            Number.isFinite(Number(row.paper_question_no))
+                ? Math.trunc(Number(row.paper_question_no))
+                : undefined,
+        paper_label: row?.paper_label ? String(row.paper_label) : undefined,
         subject,
         topic,
         subTopic: subTopic ? String(subTopic) : undefined,
@@ -527,6 +536,7 @@ const buildRemoteAttemptPayloadAnswers = (state: PreparedMockActiveAttemptState)
         remainingSeconds: state.remainingSeconds,
         timeSpentByQuestion: state.timeSpentByQuestion,
         attemptMode: normalizeStudentAttemptMode(state.attemptMode),
+        selectedLanguageTrack: state.selectedLanguageTrack ?? null,
         updatedAt: state.updatedAt,
     },
 });
@@ -543,6 +553,7 @@ const enqueueMockAttemptProgressRetry = (state: PreparedMockActiveAttemptState):
                 time_taken_seconds: state.elapsedSeconds,
                 status: 'in_progress',
                 attempt_mode: normalizeStudentAttemptMode(state.attemptMode),
+                selected_language_track: state.selectedLanguageTrack ?? null,
                 answers: buildRemoteAttemptPayloadAnswers(state),
                 remotePersisted: Boolean(state.remotePersisted),
             },
@@ -569,6 +580,7 @@ const syncPreparedMockAttemptProgressRemote = async (
                 .update({
                     time_taken_seconds: nextState.elapsedSeconds,
                     status: 'in_progress',
+                    selected_language_track: nextState.selectedLanguageTrack ?? null,
                     answers: payloadAnswers,
                 })
                 .eq('id', nextState.attemptId)
@@ -587,6 +599,7 @@ const syncPreparedMockAttemptProgressRemote = async (
                     accuracy: 0,
                     status: 'in_progress',
                     attempt_mode: normalizeStudentAttemptMode(nextState.attemptMode),
+                    selected_language_track: nextState.selectedLanguageTrack ?? null,
                     answers: payloadAnswers,
                 },
                 { onConflict: 'id' }
@@ -679,6 +692,7 @@ export const startOrResumePreparedMockAttempt = async (params: {
     userId: string;
     resumeAttemptId?: string | null;
     preferredAttemptMode?: StudentAttemptMode | null;
+    preferredLanguageTrack?: string | null;
 }): Promise<PreparedMockActiveAttemptState> => {
     const testId = String(params.test?.id ?? '').trim();
     const userId = String(params.userId ?? '').trim();
@@ -719,7 +733,7 @@ export const startOrResumePreparedMockAttempt = async (params: {
             if (requestedResumeId) {
                 const { data, error } = await supabase
                     .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, answers, created_at')
+                    .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, selected_language_track, answers, created_at')
                     .eq('id', requestedResumeId)
                     .eq('user_id', userId)
                     .maybeSingle();
@@ -756,7 +770,7 @@ export const startOrResumePreparedMockAttempt = async (params: {
                 }
                 let activeRemoteQuery: any = supabase
                     .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, answers, created_at')
+                    .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, selected_language_track, answers, created_at')
                     .eq('test_id', testId)
                     .eq('user_id', userId)
                     .eq('status', 'in_progress');
@@ -808,6 +822,11 @@ export const startOrResumePreparedMockAttempt = async (params: {
             markedForReview: extracted.meta.markedForReview,
             visitedQuestionIds: extracted.meta.visitedQuestionIds,
             timeSpentByQuestion: extracted.meta.timeSpentByQuestion,
+            selectedLanguageTrack:
+                typeof remoteRow.selected_language_track === 'string' &&
+                remoteRow.selected_language_track.trim()
+                    ? remoteRow.selected_language_track.trim().toLowerCase()
+                    : extracted.meta.selectedLanguageTrack,
             remotePersisted: true,
         };
     }
@@ -874,9 +893,13 @@ export const startOrResumePreparedMockAttempt = async (params: {
             if (activeQId && !resolved.visitedQuestionIds.includes(activeQId)) {
                 resolved.visitedQuestionIds = [...resolved.visitedQuestionIds, activeQId];
             }
+            const nextTrack = params.preferredLanguageTrack
+                ? params.preferredLanguageTrack.trim().toLowerCase()
+                : resolved.selectedLanguageTrack ?? null;
             resolved = {
                 ...resolved,
                 attemptMode: effectiveMode,
+                selectedLanguageTrack: nextTrack,
             };
             return savePreparedMockAttemptProgress(resolved, { syncRemote: false });
         }
@@ -885,14 +908,25 @@ export const startOrResumePreparedMockAttempt = async (params: {
     const nowIso = new Date().toISOString();
     const freshAttemptId = generateAttemptUuid();
     let remotePersisted = false;
+    const initialPaperSlice = resolveActiveTestPaperSlice(
+        params.test,
+        params.questions,
+        params.preferredLanguageTrack
+    );
+    const resolvedTrack =
+        (params.preferredLanguageTrack ? params.preferredLanguageTrack.trim().toLowerCase() : null) ??
+        initialPaperSlice.selectedTrackId ??
+        null;
+    const resolvedFirstQuestionId = initialPaperSlice.activeQuestions[0]?.id ?? firstQuestionId;
 
     const initialMeta = {
         markedForReview: [],
-        visitedQuestionIds: firstQuestionId ? [firstQuestionId] : [],
+        visitedQuestionIds: resolvedFirstQuestionId ? [resolvedFirstQuestionId] : [],
         currentIndex: 0,
         remainingSeconds: totalDurationSeconds,
         timeSpentByQuestion: {},
         attemptMode: desiredAttemptMode,
+        selectedLanguageTrack: resolvedTrack,
         updatedAt: nowIso,
     };
 
@@ -910,6 +944,7 @@ export const startOrResumePreparedMockAttempt = async (params: {
                     accuracy: 0,
                     status: 'in_progress',
                     attempt_mode: desiredAttemptMode,
+                    selected_language_track: resolvedTrack,
                     answers: { __cbt_meta: initialMeta },
                 })
                 .select('id, start_time')
@@ -937,8 +972,9 @@ export const startOrResumePreparedMockAttempt = async (params: {
         currentIndex: 0,
         answers: {},
         markedForReview: [],
-        visitedQuestionIds: firstQuestionId ? [firstQuestionId] : [],
+        visitedQuestionIds: resolvedFirstQuestionId ? [resolvedFirstQuestionId] : [],
         timeSpentByQuestion: {},
+        selectedLanguageTrack: resolvedTrack,
         remotePersisted,
     };
 
@@ -955,12 +991,19 @@ export const submitPreparedMockAttempt = async (params: {
     questions: Question[];
 }): Promise<PreparedMockSubmitResult> => {
     const { state, test, questions } = params;
+    const sanitizedTiming = sanitizeTimeSpentMap(state.timeSpentByQuestion);
+    const activePaper = resolveActiveTestPaperSlice(test, questions, state.selectedLanguageTrack);
+    const resolvedTrack = activePaper.selectedTrackId ?? state.selectedLanguageTrack ?? null;
+
     const summary = computePreparedMockScore({
-        questions,
+        questions: activePaper.activeQuestions,
         answers: state.answers,
-        totalMarks: Number(test?.total_marks ?? questions.length),
+        totalMarks: Number(test?.total_marks ?? activePaper.activeQuestions.length),
         negativeMarks: Number(test?.negative_marks ?? 0),
         passingMarks: Number(test?.passing_marks ?? 0),
+        test,
+        selectedLanguageTrack: resolvedTrack,
+        timeSpentByQuestion: sanitizedTiming,
     });
 
     const cleanAnswers: Record<string, string> = {};
@@ -972,7 +1015,6 @@ export const submitPreparedMockAttempt = async (params: {
 
     const nowIso = new Date().toISOString();
     const timeTakenSeconds = Math.max(1, Math.trunc(state.elapsedSeconds));
-    const sanitizedTiming = sanitizeTimeSpentMap(state.timeSpentByQuestion);
     const questionTimesPayload = sanitizedTiming ?? {};
     const attemptMode = normalizeStudentAttemptMode(state.attemptMode);
     let remoteSynced = false;
@@ -988,6 +1030,9 @@ export const submitPreparedMockAttempt = async (params: {
         accuracy: summary.accuracy,
         status: 'completed' as const,
         attempt_mode: attemptMode,
+        is_qualified: summary.isQualified ?? true,
+        selected_language_track: resolvedTrack,
+        section_results: summary.sectionResults ?? null,
         answers: cleanAnswers,
         question_times: questionTimesPayload,
     };
@@ -1003,6 +1048,9 @@ export const submitPreparedMockAttempt = async (params: {
                         accuracy: summary.accuracy,
                         time_taken_seconds: timeTakenSeconds,
                         end_time: nowIso,
+                        is_qualified: summary.isQualified ?? true,
+                        selected_language_track: resolvedTrack,
+                        section_results: summary.sectionResults ?? null,
                         answers: cleanAnswers,
                         question_times: questionTimesPayload,
                     })
@@ -1064,6 +1112,9 @@ export const submitPreparedMockAttempt = async (params: {
         accuracy: summary.accuracy,
         status: 'completed',
         attempt_mode: attemptMode,
+        is_qualified: summary.isQualified ?? true,
+        selected_language_track: resolvedTrack,
+        section_results: summary.sectionResults ?? null,
         created_at: state.startedAt,
     };
 

@@ -1,6 +1,7 @@
 import { supabase } from '../../../lib/supabase';
 import { db } from '../../../lib/db';
 import { Question, Explanation } from '../types';
+import { compareNaturalV1Ids } from '../../mock-tests/utils/testBlueprint';
 
 /**
  * Interface mapping the exact shape of a Question row in the Supabase 'questions' table.
@@ -45,6 +46,10 @@ interface QuestionDBRow {
   updated_at: string;
   /** deleted_at timestamp for soft deletes */
   deleted_at?: string | null;
+  /** Official paper ordering metadata */
+  paper_part?: string | null;
+  paper_question_no?: number | null;
+  paper_label?: string | null;
 }
 
 
@@ -379,5 +384,96 @@ export const fetchQuestionsByIds = async (ids: string[]): Promise<Question[]> =>
     options_hi: row.options_hi,
     correct: row.correct,
     explanation: row.explanation,
+    paper_part: row.paper_part ?? null,
+    paper_question_no:
+      typeof row.paper_question_no === 'number' && Number.isFinite(row.paper_question_no)
+        ? row.paper_question_no
+        : null,
+    paper_label: row.paper_label ?? null,
   }));
+};
+
+interface PaperOrderMetaRow {
+  id: string;
+  v1_id?: string | null;
+  paper_part?: string | null;
+  paper_question_no?: number | null;
+  paper_label?: string | null;
+  created_at?: string | null;
+}
+
+/**
+ * Fetches official PYQ booklet order metadata (`paper_question_no`, `paper_part`, `paper_label`)
+ * and returns `questions` sorted in canonical ascending paper order (`Q.1 -> Q.N`),
+ * falling back cleanly to natural `v1_id` + `created_at` when offline or unnumbered.
+ */
+export const sortQuestionsByOfficialPaperOrder = async (
+  questions: Question[]
+): Promise<Question[]> => {
+  if (!questions || questions.length <= 1) return questions;
+
+  const orderById = new Map<string, PaperOrderMetaRow>();
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  if (isOnline && typeof (supabase as { from?: unknown })?.from === 'function') {
+    const ids = Array.from(new Set(questions.map((q) => q.id).filter(Boolean)));
+    const BATCH_SIZE = 200;
+    try {
+      for (let i = 0; i < ids.length; i += BATCH_SIZE) {
+        const batch = ids.slice(i, i + BATCH_SIZE);
+        const { data, error } = await supabase
+          .from('questions')
+          .select('id, v1_id, paper_part, paper_question_no, paper_label, created_at')
+          .in('id', batch)
+          .is('deleted_at', null);
+        if (!error && Array.isArray(data)) {
+          for (const row of data as PaperOrderMetaRow[]) {
+            if (row?.id) orderById.set(row.id, row);
+          }
+        }
+      }
+    } catch {
+      // Offline or transient read failure -> graceful fallback to natural v1_id order
+    }
+  }
+
+  const enriched = questions.map((q, origIndex) => {
+    const meta = orderById.get(q.id);
+    const paperNoRaw = meta?.paper_question_no ?? q.paper_question_no ?? null;
+    const paperNo =
+      typeof paperNoRaw === 'number' && Number.isFinite(paperNoRaw) && paperNoRaw > 0
+        ? paperNoRaw
+        : null;
+    return {
+      question: {
+        ...q,
+        paper_part: meta?.paper_part ?? q.paper_part ?? null,
+        paper_question_no: paperNo,
+        paper_label: meta?.paper_label ?? q.paper_label ?? null,
+      },
+      paperNo,
+      createdAt: meta?.created_at ?? '',
+      origIndex,
+    };
+  });
+
+  enriched.sort((a, b) => {
+    if (a.paperNo !== null && b.paperNo !== null) {
+      if (a.paperNo !== b.paperNo) return a.paperNo - b.paperNo;
+    } else if (a.paperNo !== null) {
+      return -1;
+    } else if (b.paperNo !== null) {
+      return 1;
+    }
+
+    const v1Cmp = compareNaturalV1Ids(a.question.v1_id, b.question.v1_id);
+    if (v1Cmp !== 0) return v1Cmp;
+
+    if (a.createdAt && b.createdAt && a.createdAt !== b.createdAt) {
+      return a.createdAt.localeCompare(b.createdAt);
+    }
+    return a.origIndex - b.origIndex;
+  });
+
+  return enriched.map((entry) => entry.question);
 };

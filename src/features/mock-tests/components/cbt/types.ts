@@ -4,6 +4,7 @@ import type {
     PreparedMockActiveAttemptState,
     PreparedMockPaletteStatus,
 } from '../../api/mockTestsApi';
+import type { ResolvedExamSection } from '../../utils/testBlueprint';
 
 export type CbtInterfaceSkin =
     | 'bpsc_default'
@@ -38,6 +39,8 @@ export interface PaletteFilterItem {
 export interface CbtSectionSummary {
     id: string;
     name: string;
+    shortName?: string;
+    role?: 'qualifying' | 'merit' | 'standard';
     startIndex: number;
     indices: number[];
     totalCount: number;
@@ -64,6 +67,7 @@ export interface ExamRunnerSkinProps {
     paletteFilter: PaletteFilterMode;
     setPaletteFilter: (filter: PaletteFilterMode) => void;
     sections: CbtSectionSummary[];
+    paperLabelByQId?: Record<string, string>;
     languageMode: LanguageViewMode;
     onCycleLanguage: () => void;
     setLanguageMode: (mode: LanguageViewMode) => void;
@@ -234,8 +238,53 @@ export const getPaletteStatusBadgeLabel = (status: PreparedMockPaletteStatus): s
 export const buildCbtSections = (
     questions: Question[],
     attemptState: PreparedMockActiveAttemptState,
-    resolveStatus: (questionId: string, state: PreparedMockActiveAttemptState) => PreparedMockPaletteStatus
+    resolveStatus: (questionId: string, state: PreparedMockActiveAttemptState) => PreparedMockPaletteStatus,
+    resolvedPaperSections?: ResolvedExamSection[] | null
 ): CbtSectionSummary[] => {
+    const computeSectionCounts = (indices: number[]) => {
+        let answeredCount = 0;
+        let markedCount = 0;
+        let answeredAndMarkedCount = 0;
+        let notAnsweredCount = 0;
+        let notVisitedCount = 0;
+
+        for (const qIdx of indices) {
+            const q = questions[qIdx];
+            if (!q) continue;
+            const st = resolveStatus(q.id, attemptState);
+            if (st === 'answered') answeredCount += 1;
+            else if (st === 'marked_for_review') markedCount += 1;
+            else if (st === 'answered_and_marked') answeredAndMarkedCount += 1;
+            else if (st === 'not_answered') notAnsweredCount += 1;
+            else notVisitedCount += 1;
+        }
+        return {
+            totalCount: indices.length,
+            answeredCount,
+            markedCount,
+            answeredAndMarkedCount,
+            notAnsweredCount,
+            notVisitedCount,
+        };
+    };
+
+    if (Array.isArray(resolvedPaperSections) && resolvedPaperSections.length > 0) {
+        const mapped = resolvedPaperSections
+            .filter((sec) => sec.indices.length > 0)
+            .map((sec) => ({
+                id: sec.id,
+                name: sec.title,
+                shortName: sec.shortTitle,
+                role: sec.role,
+                startIndex: sec.indices[0] ?? 0,
+                indices: sec.indices,
+                ...computeSectionCounts(sec.indices),
+            }));
+        if (mapped.length > 0) {
+            return mapped;
+        }
+    }
+
     const order: string[] = [];
     const byName = new Map<string, number[]>();
 
@@ -256,32 +305,12 @@ export const buildCbtSections = (
 
     return order.map((name, sIdx) => {
         const indices = byName.get(name) || [];
-        let answeredCount = 0;
-        let markedCount = 0;
-        let answeredAndMarkedCount = 0;
-        let notAnsweredCount = 0;
-        let notVisitedCount = 0;
-
-        for (const qIdx of indices) {
-            const st = resolveStatus(questions[qIdx].id, attemptState);
-            if (st === 'answered') answeredCount += 1;
-            else if (st === 'marked_for_review') markedCount += 1;
-            else if (st === 'answered_and_marked') answeredAndMarkedCount += 1;
-            else if (st === 'not_answered') notAnsweredCount += 1;
-            else notVisitedCount += 1;
-        }
-
         return {
             id: `section-${sIdx}`,
             name,
             startIndex: indices[0] ?? 0,
             indices,
-            totalCount: indices.length,
-            answeredCount,
-            markedCount,
-            answeredAndMarkedCount,
-            notAnsweredCount,
-            notVisitedCount,
+            ...computeSectionCounts(indices),
         };
     });
 };

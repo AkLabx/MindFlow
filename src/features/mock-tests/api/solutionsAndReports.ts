@@ -58,7 +58,7 @@ export const fetchPreparedMockAttemptById = async (
 
     let query = supabase
         .from(DB_TABLES.MOCK.ATTEMPTS)
-        .select('id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, answers, question_times, created_at')
+        .select('id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, section_results, answers, question_times, created_at')
         .eq('id', trimmedAttemptId);
 
     if (trimmedUserId) {
@@ -111,6 +111,12 @@ export const fetchPreparedMockAttemptById = async (
         accuracy: Number(data.accuracy ?? 0),
         status: (data.status as PreparedMockCompletedAttemptDetail['status']) || 'completed',
         attempt_mode: normalizeStudentAttemptMode((data as any).attempt_mode),
+        is_qualified: typeof (data as any).is_qualified === 'boolean' ? (data as any).is_qualified : true,
+        selected_language_track:
+            typeof (data as any).selected_language_track === 'string' && (data as any).selected_language_track.trim()
+                ? (data as any).selected_language_track.trim().toLowerCase()
+                : null,
+        section_results: Array.isArray((data as any).section_results) ? (data as any).section_results : null,
         answers: cleanAnswers,
         time_spent_by_question: resolvedTiming,
         created_at: data.created_at ?? null,

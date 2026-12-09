@@ -3,6 +3,11 @@ import {
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
 import { normalizeShiftSlot, type ShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
+import {
+    normalizeMockTestSections,
+    type MockTestSectionConfig,
+    type TestScoringMode,
+} from '@/features/mock-tests/utils/testBlueprint';
 
 export type StepNumber = 1 | 2 | 3 | 4;
 
@@ -18,6 +23,9 @@ export interface TestFormState {
     total_marks: string;
     passing_marks: string;
     negative_marks: string;
+    scoring_mode: TestScoringMode;
+    merit_total_marks: string;
+    sections: MockTestSectionConfig[];
     display_order: string;
     release_date: string;
     expiry_date: string;
@@ -37,6 +45,7 @@ export type FieldKey =
     | 'total_marks'
     | 'passing_marks'
     | 'negative_marks'
+    | 'merit_total_marks'
     | 'release_date'
     | 'expiry_date'
     | 'live_end_at';
@@ -49,6 +58,8 @@ export interface ExamPreset {
     total_marks: string;
     passing_marks: string;
     negative_marks: string;
+    scoring_mode?: TestScoringMode;
+    merit_total_marks?: string;
 }
 
 export interface TestBuilderValidation {
@@ -64,11 +75,23 @@ export interface TestBuilderValidation {
         totalMarks: number;
         passingMarks: number;
         negativeMarks: number;
+        meritTotalMarks: number | null;
         displayOrder: number;
     };
 }
 
 export const EXAM_PRESETS: ExamPreset[] = [
+    {
+        id: 'bpsc-tre',
+        label: 'BPSC TRE',
+        summary: '150m · 150 Paper / 120 Merit · Q:30% · No -ve',
+        duration_minutes: '150',
+        total_marks: '150',
+        passing_marks: '9',
+        negative_marks: '0',
+        scoring_mode: 'qualifying_plus_merit',
+        merit_total_marks: '120',
+    },
     {
         id: 'bpsc-prelims',
         label: 'BPSC Prelims',
@@ -77,6 +100,8 @@ export const EXAM_PRESETS: ExamPreset[] = [
         total_marks: '150',
         passing_marks: '95',
         negative_marks: '0.33',
+        scoring_mode: 'standard',
+        merit_total_marks: '',
     },
     {
         id: 'bpsc-sectional',
@@ -86,6 +111,8 @@ export const EXAM_PRESETS: ExamPreset[] = [
         total_marks: '50',
         passing_marks: '30',
         negative_marks: '0.33',
+        scoring_mode: 'standard',
+        merit_total_marks: '',
     },
     {
         id: 'general-ssc',
@@ -95,6 +122,8 @@ export const EXAM_PRESETS: ExamPreset[] = [
         total_marks: '100',
         passing_marks: '33',
         negative_marks: '0.25',
+        scoring_mode: 'standard',
+        merit_total_marks: '',
     },
 ];
 
@@ -104,6 +133,7 @@ export const STEP_2_FIELDS: FieldKey[] = [
     'total_marks',
     'passing_marks',
     'negative_marks',
+    'merit_total_marks',
     'expiry_date',
     'live_end_at',
 ];
@@ -215,6 +245,15 @@ export const buildFormState = (test: any | undefined, defaultSeriesId: string): 
         total_marks: String(test?.total_marks ?? 100),
         passing_marks: String(test?.passing_marks ?? (instantOnly ? 0 : 33)),
         negative_marks: String(test?.negative_marks ?? (instantOnly ? 0 : 0.25)),
+        scoring_mode:
+            test?.scoring_mode === 'qualifying_plus_merit' ? 'qualifying_plus_merit' : 'standard',
+        merit_total_marks:
+            test?.merit_total_marks !== null &&
+            test?.merit_total_marks !== undefined &&
+            Number(test.merit_total_marks) > 0
+                ? String(test.merit_total_marks)
+                : '',
+        sections: normalizeMockTestSections(test?.sections),
         display_order: String(test?.display_order ?? 0),
         release_date: toLocalDateTimeInput(test?.release_date),
         expiry_date: toLocalDateTimeInput(test?.expiry_date),
@@ -248,6 +287,15 @@ export const computeTestBuilderValidation = (
     const rawNegative = formData.negative_marks.trim();
     const negativeMarks =
         isInstantOnly && rawNegative === '' ? 0 : parseStrictNumber(formData.negative_marks);
+    const rawMerit = formData.merit_total_marks.trim();
+    const parsedMeritRaw =
+        formData.scoring_mode === 'qualifying_plus_merit' && rawMerit !== ''
+            ? parseStrictNumber(rawMerit)
+            : null;
+    const meritTotalMarks =
+        parsedMeritRaw !== null && Number.isFinite(parsedMeritRaw) && parsedMeritRaw > 0
+            ? parsedMeritRaw
+            : null;
     const displayOrder = parseStrictNumber(formData.display_order);
 
     if (!formData.name.trim()) {
@@ -276,6 +324,15 @@ export const computeTestBuilderValidation = (
     }
     if (!Number.isFinite(negativeMarks) || negativeMarks < 0) {
         fieldErrors.negative_marks = 'Negative marks must be 0 or greater.';
+    }
+    if (formData.scoring_mode === 'qualifying_plus_merit') {
+        if (parsedMeritRaw === null || !Number.isFinite(parsedMeritRaw) || parsedMeritRaw <= 0) {
+            fieldErrors.merit_total_marks =
+                'Merit total marks must be greater than 0 (e.g. 120 for BPSC TRE).';
+        } else if (Number.isFinite(totalMarks) && parsedMeritRaw > totalMarks) {
+            fieldErrors.merit_total_marks =
+                'Merit total marks cannot exceed Total Paper Marks.';
+        }
     }
     if (formData.release_date.trim() && formData.expiry_date.trim()) {
         const rel = new Date(formData.release_date);
@@ -331,6 +388,7 @@ export const computeTestBuilderValidation = (
             totalMarks,
             passingMarks,
             negativeMarks,
+            meritTotalMarks,
             displayOrder,
         },
     };

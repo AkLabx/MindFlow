@@ -7,6 +7,13 @@ import {
     normalizeShiftSlot,
     type ShiftSlot,
 } from '../utils/shiftMetadata';
+import {
+    normalizeMockTestSections,
+    resolveEffectiveMeritTotalMarks,
+    type MockTestSectionConfig,
+    type SectionScoreResult,
+    type TestScoringMode,
+} from '../utils/testBlueprint';
 
 export type MockSeriesType = 'MOCK' | 'PYQ';
 export type MockTestType = 'MOCK' | 'PYQ';
@@ -70,6 +77,9 @@ export interface PreparedMockTestItem {
     total_marks: number;
     passing_marks: number;
     negative_marks: number;
+    sections?: MockTestSectionConfig[];
+    scoring_mode?: TestScoringMode;
+    merit_total_marks?: number | null;
     question_ids: string[];
     question_count: number;
     is_published: boolean;
@@ -149,6 +159,9 @@ export interface UserTestAttemptItem {
     accuracy: number;
     status: 'in_progress' | 'completed' | 'abandoned';
     attempt_mode?: StudentAttemptMode;
+    is_qualified?: boolean;
+    selected_language_track?: string | null;
+    section_results?: SectionScoreResult[] | null;
     created_at: string | null;
 }
 
@@ -206,6 +219,7 @@ export interface PreparedMockActiveAttemptState {
     markedForReview: string[];
     visitedQuestionIds: string[];
     timeSpentByQuestion: Record<string, number>;
+    selectedLanguageTrack?: string | null;
     remotePersisted: boolean;
 }
 
@@ -225,6 +239,15 @@ export interface PreparedMockScoreSummary {
     negativeDeduction: number;
     maxPossibleMarks: number;
     passed: boolean;
+    scoringMode?: TestScoringMode;
+    meritScore?: number;
+    meritTotalMarks?: number;
+    rawTotalScore?: number;
+    rawTotalMarks?: number;
+    isQualified?: boolean;
+    qualifyingSections?: SectionScoreResult[];
+    meritSections?: SectionScoreResult[];
+    sectionResults?: SectionScoreResult[];
 }
 
 export interface PreparedMockSubmitResult {
@@ -240,6 +263,7 @@ export interface ActiveAttemptCbtMeta {
     remainingSeconds?: unknown;
     timeSpentByQuestion?: Record<string, unknown>;
     attemptMode?: unknown;
+    selectedLanguageTrack?: unknown;
     updatedAt?: unknown;
 }
 
@@ -254,6 +278,9 @@ export interface PreparedMockCompletedAttemptDetail {
     accuracy: number;
     status: 'completed' | 'in_progress' | 'abandoned';
     attempt_mode?: StudentAttemptMode;
+    is_qualified?: boolean;
+    selected_language_track?: string | null;
+    section_results?: SectionScoreResult[] | null;
     answers: Record<string, string>;
     time_spent_by_question?: Record<string, number> | null;
     created_at?: string | null;
@@ -274,6 +301,11 @@ export interface PreparedMockSubjectBreakdown {
     timeSpentSeconds: number | null;
     avgSecondsPerQuestion: number | null;
     timeSharePercent: number | null;
+    sectionId?: string;
+    sectionRole?: 'qualifying' | 'merit' | 'standard';
+    qualified?: boolean;
+    qualifyingMinMarks?: number | null;
+    subRows?: PreparedMockSubjectBreakdown[];
 }
 
 export interface ContinueLearningItem {
@@ -744,6 +776,15 @@ export const normalizeTestRecord = <T extends Record<string, any> | null | undef
         is_live: Boolean(test.is_live),
         live_start_at: test.live_start_at ?? null,
         live_end_at: test.live_end_at ?? null,
+        sections: normalizeMockTestSections(test.sections),
+        scoring_mode:
+            test.scoring_mode === 'qualifying_plus_merit' ? 'qualifying_plus_merit' : 'standard',
+        merit_total_marks:
+            test.merit_total_marks !== null &&
+            test.merit_total_marks !== undefined &&
+            Number.isFinite(Number(test.merit_total_marks))
+                ? Number(test.merit_total_marks)
+                : null,
         shift_slot: explicitShiftSlot ?? inferredShift?.slot ?? null,
         shift_timing: explicitShiftTiming ?? inferredShift?.timing ?? null,
         latest_completed_attempt_id: test.latest_completed_attempt_id
@@ -916,6 +957,12 @@ export const sanitizeUserTestAttempt = (row: any): UserTestAttemptItem => {
         accuracy: Number.isFinite(rawAccuracy) ? rawAccuracy : 0,
         status,
         attempt_mode: normalizeStudentAttemptMode(row?.attempt_mode),
+        is_qualified: typeof row?.is_qualified === 'boolean' ? row.is_qualified : true,
+        selected_language_track:
+            typeof row?.selected_language_track === 'string' && row.selected_language_track.trim()
+                ? row.selected_language_track.trim().toLowerCase()
+                : null,
+        section_results: Array.isArray(row?.section_results) ? row.section_results : null,
         created_at: row?.created_at ? String(row.created_at) : null,
     };
 };
@@ -948,6 +995,7 @@ export const extractAttemptAnswersAndMeta = (
         remainingSeconds: number | null;
         timeSpentByQuestion: Record<string, number>;
         attemptMode: StudentAttemptMode;
+        selectedLanguageTrack: string | null;
         updatedAt: string | null;
     };
 } => {
@@ -1004,6 +1052,11 @@ export const extractAttemptAnswersAndMeta = (
             remainingSeconds,
             timeSpentByQuestion,
             attemptMode: normalizeStudentAttemptMode(rawMeta.attemptMode),
+            selectedLanguageTrack:
+                typeof rawMeta.selectedLanguageTrack === 'string' &&
+                rawMeta.selectedLanguageTrack.trim()
+                    ? rawMeta.selectedLanguageTrack.trim().toLowerCase()
+                    : null,
             updatedAt: rawMeta.updatedAt ? String(rawMeta.updatedAt) : null,
         },
     };
@@ -1084,6 +1137,13 @@ export const normalizeActiveAttemptState = (
               )
             : [],
         timeSpentByQuestion,
+        selectedLanguageTrack:
+            typeof (raw.selectedLanguageTrack ?? raw.selected_language_track) === 'string' &&
+            String(raw.selectedLanguageTrack ?? raw.selected_language_track).trim()
+                ? String(raw.selectedLanguageTrack ?? raw.selected_language_track)
+                      .trim()
+                      .toLowerCase()
+                : null,
         remotePersisted: Boolean(raw.remotePersisted),
     };
 };
@@ -2009,7 +2069,7 @@ export const resolveContinueLearningTestMeta = (
         ? testObj.question_ids.length
         : Math.max(0, Number(testObj.question_count ?? 0) || 0);
     const durationMinutes = Math.max(0, Number(testObj.duration_minutes ?? 0) || 0);
-    const totalMarks = Number(testObj.total_marks ?? 0) || 0;
+    const totalMarks = resolveEffectiveMeritTotalMarks(testObj) || 0;
     const passingMarks = Number(testObj.passing_marks ?? 0) || 0;
 
     return {

@@ -6,6 +6,10 @@ import {
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
 import type { ShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
+import type {
+    MockTestSectionConfig,
+    TestScoringMode,
+} from '@/features/mock-tests/utils/testBlueprint';
 
 export const SERIES_SELECT_QUERY = `*, ${DB_TABLES.MOCK.CATEGORIES}(id, name)` as const;
 export const TEST_SELECT_QUERY = `*, ${DB_TABLES.MOCK.SERIES}(id, name, category_id, is_published, ${DB_TABLES.MOCK.CATEGORIES}(id, name))` as const;
@@ -38,6 +42,9 @@ export interface TestMutationPayload {
     total_marks: number;
     passing_marks: number;
     negative_marks: number;
+    sections?: MockTestSectionConfig[];
+    scoring_mode?: TestScoringMode;
+    merit_total_marks?: number | null;
     question_ids: string[];
     is_published?: boolean;
     is_free_demo?: boolean;

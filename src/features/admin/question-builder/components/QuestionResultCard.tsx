@@ -120,6 +120,15 @@ export const QuestionResultCard: React.FC<Props> = ({
                     <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-700 dark:text-slate-300">
                         {question.v1_id || 'NO-ID'}
                     </span>
+                    {(question.paper_question_no != null || question.paper_label) && (
+                        <span
+                            title={question.paper_part || 'Official Paper Question Order'}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 text-[10px] font-bold tabular-nums"
+                        >
+                            {question.paper_label || `Q.${question.paper_question_no}`}
+                            {question.paper_part ? ` · ${question.paper_part.split(':')[0]}` : ''}
+                        </span>
+                    )}
                     {question.subject && <span>• {question.subject}</span>}
                     {question.subTopic && <span>• {question.subTopic}</span>}
                     {question.difficulty && <span>• {question.difficulty}</span>}

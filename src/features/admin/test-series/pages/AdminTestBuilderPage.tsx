@@ -358,6 +358,8 @@ export const AdminTestBuilderPage: React.FC = () => {
                 total_marks: preset.total_marks,
                 passing_marks: preset.passing_marks,
                 negative_marks: preset.negative_marks,
+                scoring_mode: preset.scoring_mode ?? 'standard',
+                merit_total_marks: preset.merit_total_marks ?? '',
             }));
             showToast({
                 title: 'Preset Applied',
@@ -568,6 +570,9 @@ export const AdminTestBuilderPage: React.FC = () => {
                 total_marks: validation.parsed.totalMarks,
                 passing_marks: validation.parsed.passingMarks,
                 negative_marks: validation.parsed.negativeMarks,
+                scoring_mode: formData.scoring_mode,
+                merit_total_marks: validation.parsed.meritTotalMarks,
+                sections: formData.sections,
                 display_order: Math.round(validation.parsed.displayOrder),
                 question_ids: formData.question_ids,
                 is_published: publishFlag,
@@ -929,6 +934,9 @@ export const AdminTestBuilderPage: React.FC = () => {
                         stepHeadingRef={stepHeadingRef}
                         missingQuestionsBanner={renderMissingQuestionsBanner()}
                         onQuestionIdsChange={handleQuestionIdsChange}
+                        onSectionsChange={(nextSections) =>
+                            setFormData(prev => ({ ...prev, sections: nextSections }))
+                        }
                         onSyncTotalMarksToCount={(count) =>
                             setFormData(prev => ({
                                 ...prev,

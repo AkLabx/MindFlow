@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Bookmark, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
+import {
+    stripLanguageTrackStemPrefix,
+    type ResolvedExamSection,
+} from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
 
 export interface QuestionMapDrawerProps {
@@ -13,6 +17,8 @@ export interface QuestionMapDrawerProps {
     userAnswers: Record<string, string>;
     isQuestionSaved: (q: Question) => boolean;
     globalIndexById: Map<string, number>;
+    sections?: ResolvedExamSection[];
+    paperLabelByQId?: Record<string, string>;
     onSelectQuestion: (questionId: string) => void;
 }
 
@@ -52,30 +58,54 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
     userAnswers,
     isQuestionSaved,
     globalIndexById,
+    sections: blueprintSections,
+    paperLabelByQId,
     onSelectQuestion,
 }) => {
     const sections = useMemo<QuestionSectionGroup[]>(() => {
-        const subjectCounts = new Map<string, number>();
-        for (const q of questions) {
-            const label = (q.subject || q.classification?.subject || 'Test').trim() || 'Test';
-            subjectCounts.set(label, (subjectCounts.get(label) ?? 0) + 1);
-        }
+        const groupedEntries: Array<{ key: string; title: string; items: Question[] }> = [];
 
-        const hasMultipleSubjects = subjectCounts.size > 1;
-        const groupedMap = new Map<string, Question[]>();
+        if (Array.isArray(blueprintSections) && blueprintSections.length > 0) {
+            const qById = new Map(questions.map((q) => [q.id, q]));
+            for (const sec of blueprintSections) {
+                const items = sec.questionIds
+                    .map((id) => qById.get(id))
+                    .filter((q): q is Question => Boolean(q && filteredQuestionIds.has(q.id)));
+                if (items.length > 0) {
+                    groupedEntries.push({
+                        key: sec.id,
+                        title: sec.title,
+                        items,
+                    });
+                }
+            }
+        } else {
+            const subjectCounts = new Map<string, number>();
+            for (const q of questions) {
+                const label = (q.subject || q.classification?.subject || 'Test').trim() || 'Test';
+                subjectCounts.set(label, (subjectCounts.get(label) ?? 0) + 1);
+            }
 
-        for (const q of questions) {
-            if (!filteredQuestionIds.has(q.id)) continue;
-            const title = hasMultipleSubjects
-                ? (q.subject || q.classification?.subject || 'General').trim() || 'General'
-                : 'Test';
-            const list = groupedMap.get(title) ?? [];
-            list.push(q);
-            groupedMap.set(title, list);
+            const hasMultipleSubjects = subjectCounts.size > 1;
+            const groupedMap = new Map<string, Question[]>();
+
+            for (const q of questions) {
+                if (!filteredQuestionIds.has(q.id)) continue;
+                const title = hasMultipleSubjects
+                    ? (q.subject || q.classification?.subject || 'General').trim() || 'General'
+                    : 'Test';
+                const list = groupedMap.get(title) ?? [];
+                list.push(q);
+                groupedMap.set(title, list);
+            }
+
+            for (const [title, items] of groupedMap.entries()) {
+                groupedEntries.push({ key: title, title, items });
+            }
         }
 
         const result: QuestionSectionGroup[] = [];
-        for (const [title, items] of groupedMap.entries()) {
+        for (const { key, title, items } of groupedEntries) {
             let savedCount = 0;
             let correctCount = 0;
             let incorrectCount = 0;
@@ -103,7 +133,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             const progressPct = items.length > 0 ? Math.round((attempted / items.length) * 100) : 0;
 
             result.push({
-                key: title,
+                key,
                 title,
                 items,
                 savedCount,
@@ -114,7 +144,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             });
         }
         return result;
-    }, [filteredQuestionIds, isQuestionSaved, questions, userAnswers]);
+    }, [blueprintSections, filteredQuestionIds, isQuestionSaved, questions, userAnswers]);
 
     const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
 
@@ -278,7 +308,9 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                   : 'bg-rose-500 text-white';
 
                                             const isActive = activeQuestionId === q.id;
-                                            const preview = stripMarkupForPreview(q.question);
+                                            const rawStem = stripLanguageTrackStemPrefix(q.question || '') || q.question_hi || '';
+                                            const preview = stripMarkupForPreview(rawStem);
+                                            const pLabel = paperLabelByQId?.[q.id] || q.paper_label;
 
                                             return (
                                                 <button
@@ -301,9 +333,16 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                     >
                                                         {gNum}
                                                     </span>
-                                                    <span className="text-[13px] leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-3 min-w-0 flex-1">
-                                                        {preview || `Question ${gNum}`}
-                                                    </span>
+                                                    <div className="min-w-0 flex-1 space-y-0.5">
+                                                        {pLabel && (
+                                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                                                {pLabel}
+                                                            </span>
+                                                        )}
+                                                        <span className="block text-[13px] leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-3">
+                                                            {preview || `Question ${gNum}`}
+                                                        </span>
+                                                    </div>
                                                 </button>
                                             );
                                         })}

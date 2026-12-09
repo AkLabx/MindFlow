@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.1] - 09 December 2026, 07:45 PM IST
+
+Shipped end-to-end **BPSC TRE Part-Wise Fixed-Order Exam Blueprints & Qualifying + Merit Evaluation**, preserving exact official booklet order (`Q.1 -> Q.N` across `Part-I` Qualifying Language, `Part-II` General Studies, and `Part-III` Subject Concerned), adding native `A–E` 5-option UI badges, qualifying-gated `120`-mark merit scoring & leaderboard ranking, Admin Blueprint authoring tools, Custom Quiz `Official Paper Order`, and repairing the live 150-question `BPSC TRE 3.0 Class 11-12` paper.
+
+### ✨ Features Added
+- **Schema, Blueprint Utility & Live TRE Backfill (`20261209150000_v1_0_386_8_1_bpsctre_sections_and_order.sql`, `testBlueprint.ts`, `models.ts`):** Added `paper_part`, `paper_question_no` (`1..500`), and `paper_label` + `idx_questions_exam_shift_paper_order` on `public.questions`, `sections` JSONB / `scoring_mode` / `merit_total_marks` on `public.mock_tests`, `selected_language_track` / `is_qualified` / `section_results` on `public.mock_test_attempts`, and `is_qualified DESC` ranking in `get_test_leaderboard`; repaired live test `df6fa93d-392d-496e-a646-fd9a203a1ba2` and all `150` `BPSC TRE 3.0 Class 11-12 (Jul 2024)` questions.
+- **Exam Runner, Learning Mode, Result Hub, Solution Viewer & 5-Option `A–E` UI (`BpscDefaultExamShell.tsx`, `LearningSession.tsx`, `QuizOption.tsx`, `UnifiedResultHubView.tsx`, `UnifiedSolutionViewerView.tsx`, `QuestionMapDrawer.tsx`, `MockOnboardingOverlay.tsx`):** Added sticky `>=44px` Part tabs (`data-h-rail="true"`), Part-grouped navigation palettes, optional Part-I track slicing (`resolveActiveTestPaperSlice`), `Merit / 120` + `Part-I Qualifying (9/30)` scoreboards with nested GS sub-subject breakdowns, `TestDetailPage` Part-I/II/III pills, native `A–E` option badges, and clean stripped Hindi/language stems (`stripLanguageTrackStemPrefix`).
+- **Admin Authoring & Custom Quiz Official Paper Order (`AdminTestBuilderPage`, `SelectedQuestionsPanel.tsx`, `TimingScheduleStep.tsx`, `questionBuilderApi.ts`, `UniversalContentImporter.tsx`, `QuizConfig.tsx`, `CreateQuizModeSheet.tsx`, `questionService.ts`):** Added `BPSC TRE` (`150m`, `120` Merit / `150` Paper, `0` negative, `qualifying_plus_merit`) preset, `sortBy: 'paper_order'`, `Auto-Map TRE Parts`, `#Position` quick jumper, JSON importer `paper_*` validation, `Official Paper Order (Q.1 → Q.N)` switch in `CreateQuizModeSheet`, and updated `question-bank-pipeline` Stage 5 runbook.
+
+### 🐛 Bug Fixes & Architecture
+- **Deterministic Non-Scrambled Sequencing & Contract Safety (`questionBuilderApi.ts`, `scoringAndAnalytics.ts`, `MockOnboardingOverlay.tsx`, `syncService.ts`):** Replaced un-ordered PYQ pulls with `paper_question_no ASC, created_at ASC, id ASC` (`compareNaturalV1Ids` fallback), decoupled Merit (`120`) from Paper (`150`) percentage math (`resolveEffectiveMeritTotalMarks`), kept `test.question_ids` full-pool offline caching intact, omitted `languageTrack` from `MockOnboardingOverlay.onStart` when unselected, and verified `81/81` Vitest (`557/557` tests incl. `v10386_8_1_bpscTrePartOrdering.test.tsx` `5/5`).
+- **Impacted Scope:** `supabase/migrations/`, `src/features/mock-tests/`, `src/features/admin/`, `src/features/quiz/`, `src/lib/syncService.ts`, `src/types/models.ts`
+
+---
+
 ## [v1.0.386.8] - 09 December 2026, 12:48 PM IST
 
 Introduced end-to-end **Flexible Series-Level Test Modes & Mid-Test Mode Switching**: Admins set default mode policies at the Series level (`Let Student Decide (Both)` by default) with an optional bulk-apply RPC, while students maintain completely independent Mock Exam vs Learning Mode progress and can resume or switch modes seamlessly from cards, Detail screens, Continue Learning, and the active Pause dialog — with competitive leaderboards and peer statistics kept strictly Mock-only.

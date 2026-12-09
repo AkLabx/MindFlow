@@ -29,6 +29,10 @@ import {
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
 } from '../api/mockTestsApi';
+import {
+    resolveActiveTestPaperSlice,
+    resolveEffectiveMeritTotalMarks,
+} from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
 
 export const PreparedMockResultPage: React.FC = () => {
@@ -286,6 +290,26 @@ export const PreparedMockResultPage: React.FC = () => {
         });
     }, [attempt?.attempt_mode, location.state, navigate, test, testId]);
 
+    const activePaperSlice = useMemo(
+        () =>
+            test
+                ? resolveActiveTestPaperSlice(
+                      test,
+                      questions,
+                      attempt?.selected_language_track
+                  )
+                : null,
+        [attempt?.selected_language_track, questions, test]
+    );
+
+    const activeQuestions = useMemo(
+        () =>
+            activePaperSlice && activePaperSlice.activeQuestions.length > 0
+                ? activePaperSlice.activeQuestions
+                : questions,
+        [activePaperSlice, questions]
+    );
+
     const openDedicatedSolution = useCallback(
         (questionId?: string, overrideFilter?: QuestionFilterMode) => {
             if (!testId || !attemptId) return;
@@ -297,7 +321,7 @@ export const PreparedMockResultPage: React.FC = () => {
                     : undefined;
             navigate(ROUTES.TEST_SERIES.SOLUTION(testId, attemptId), {
                 state: {
-                    initialQuestionId: questionId ?? questions[0]?.id,
+                    initialQuestionId: questionId ?? activeQuestions[0]?.id,
                     initialFilter: overrideFilter ?? 'all',
                     returnTo: ROUTES.TEST_SERIES.RESULT(testId, attemptId),
                     ...(preservedResultReturnTo
@@ -306,7 +330,7 @@ export const PreparedMockResultPage: React.FC = () => {
                 },
             });
         },
-        [attemptId, location.state, navigate, questions, testId]
+        [activeQuestions, attemptId, location.state, navigate, testId]
     );
 
     const userAnswers = useMemo(() => attempt?.answers ?? {}, [attempt?.answers]);
@@ -344,11 +368,14 @@ export const PreparedMockResultPage: React.FC = () => {
             title={test.name || 'Mock Test'}
             sectionLabel={test.series_name || 'TEST'}
             completedAtIso={attempt.end_time || attempt.created_at}
-            questions={questions}
+            questions={activeQuestions}
             userAnswers={userAnswers}
             timeSpentSecondsByQId={userTimes}
             totalTimeSeconds={attempt.time_taken_seconds}
-            totalMarks={Number(test.total_marks ?? questions.length)}
+            totalMarks={
+                resolveEffectiveMeritTotalMarks(test) ||
+                Number(test.total_marks ?? activeQuestions.length)
+            }
             negativeMarks={Number(test.negative_marks ?? 0)}
             passingMarks={Number(test.passing_marks ?? 0)}
             showLeaderboard={true}
@@ -356,6 +383,11 @@ export const PreparedMockResultPage: React.FC = () => {
             test={test}
             attemptId={attempt.id}
             attemptMode={attempt.attempt_mode}
+            sections={activePaperSlice?.sections}
+            paperLabelByQId={activePaperSlice?.paperLabelByQId}
+            selectedLanguageTrack={
+                attempt.selected_language_track ?? activePaperSlice?.selectedTrackId ?? null
+            }
             peerStatsByQId={peerStatsByQId}
             initialTab={requestedInitialTab}
             backAriaLabel="Back to test details"

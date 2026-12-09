@@ -3,6 +3,7 @@ import { X, ChevronDown, CheckCircle, Flag, Bookmark } from "lucide-react";
 import { Question, QuizMode } from "../types";
 import { cn } from "../../../utils/cn";
 import { NativeDialog } from "../../../components/ui/NativeDialog";
+import type { CbtSectionSummary } from "@/features/mock-tests/components/cbt/types";
 
 /**
  * A side drawer navigation panel for the active quiz session.
@@ -31,6 +32,7 @@ export function QuizNavigationPanel({
   onSubmitAndReview,
   mode,
   onReorderQuestions,
+  sections = [],
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -43,12 +45,20 @@ export function QuizNavigationPanel({
   onSubmitAndReview: () => void;
   mode: QuizMode;
   onReorderQuestions?: (newQuestions: Question[]) => void;
+  sections?: CbtSectionSummary[];
 }) {
   const titleId = useId();
+  const hasStructuredParts = sections.length > 1;
   const [openGroups, setOpenGroups] = useState<Set<number>>(new Set([0]));
-  const [groupByMode, setGroupByMode] = useState<"default" | "subject">(
-    "default",
+  const [groupByMode, setGroupByMode] = useState<"default" | "subject" | "part">(
+    () => (sections.length > 1 ? "part" : "default"),
   );
+
+  useEffect(() => {
+    if (sections.length > 1 && groupByMode === "default") {
+      setGroupByMode("part");
+    }
+  }, [sections.length, groupByMode]);
 
   const subjects = useMemo(() => {
     const subs = new Set<string>();
@@ -63,16 +73,27 @@ export function QuizNavigationPanel({
 
   // Auto-expand the group containing the current question when opening
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    if (groupByMode === "part" && hasStructuredParts) {
+      const partIdx = sections.findIndex((s) =>
+        s.indices.includes(currentQuestionIndex),
+      );
+      setOpenGroups(new Set([partIdx >= 0 ? partIdx : 0]));
+    } else {
       const groupIdx = Math.floor(currentQuestionIndex / chunkSize);
       setOpenGroups(new Set([groupIdx]));
     }
-  }, [isOpen, currentQuestionIndex]);
+  }, [isOpen, currentQuestionIndex, groupByMode, hasStructuredParts, sections]);
 
   // Create question chunks
-  const handleGroupModeChange = (mode: "default" | "subject") => {
+  const handleGroupModeChange = (mode: "default" | "subject" | "part") => {
     setGroupByMode(mode);
-    if (mode === "subject") {
+    if (mode === "part" && hasStructuredParts) {
+      const partIdx = sections.findIndex((s) =>
+        s.indices.includes(currentQuestionIndex),
+      );
+      setOpenGroups(new Set([partIdx >= 0 ? partIdx : 0]));
+    } else if (mode === "subject") {
       // Reorder global questions array by subject
       const newSortedQuestions = [...questions].sort((a, b) => {
         const subA = a.subject || a.classification?.subject || "Unknown";
@@ -88,9 +109,6 @@ export function QuizNavigationPanel({
       );
       setOpenGroups(new Set(subjects.map((_, i) => i)));
     } else {
-      // In real implementation we don't necessarily have to "un-sort" it unless required.
-      // Re-sorting back to original is hard without a stored original order, but the user is fine
-      // keeping the subject sorted order and just paginating by 25.
       // Reset open groups
       const groupIdx = Math.floor(currentQuestionIndex / chunkSize);
       setOpenGroups(new Set([groupIdx]));
@@ -99,7 +117,20 @@ export function QuizNavigationPanel({
 
   const groups: { title: string; count: number; items: Question[] }[] = [];
 
-  if (groupByMode === "default") {
+  if (groupByMode === "part" && hasStructuredParts) {
+    sections.forEach((sec) => {
+      const groupItems = sec.indices
+        .map((idx) => questions[idx])
+        .filter((q): q is Question => Boolean(q));
+      if (groupItems.length > 0) {
+        groups.push({
+          title: sec.name,
+          count: groupItems.length,
+          items: groupItems,
+        });
+      }
+    });
+  } else if (groupByMode === "default") {
     for (let i = 0; i < questions.length; i += chunkSize) {
       const groupItems = questions.slice(i, i + chunkSize);
       groups.push({
@@ -229,11 +260,26 @@ export function QuizNavigationPanel({
         {/* Grouping Controls */}
         {(hasMultipleSubjects || true) && (
           <div className="px-5 py-3 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
-            <div className="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-1">
+            <div className="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-1 gap-1">
+              {hasStructuredParts && (
+                <button
+                  type="button"
+                  onClick={() => handleGroupModeChange("part")}
+                  className={cn(
+                    "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
+                    groupByMode === "part"
+                      ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
+                      : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
+                  )}
+                >
+                  By Part
+                </button>
+              )}
               <button
+                type="button"
                 onClick={() => handleGroupModeChange("default")}
                 className={cn(
-                  "flex-1 text-xs font-bold py-1.5 rounded-md transition-all",
+                  "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
                   groupByMode === "default"
                     ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                     : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
@@ -242,9 +288,10 @@ export function QuizNavigationPanel({
                 Group by 25
               </button>
               <button
+                type="button"
                 onClick={() => handleGroupModeChange("subject")}
                 className={cn(
-                  "flex-1 text-xs font-bold py-1.5 rounded-md transition-all",
+                  "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
                   groupByMode === "subject"
                     ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                     : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
