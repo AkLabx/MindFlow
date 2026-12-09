@@ -20,13 +20,14 @@ import { useExamContextStore } from '@/stores/useExamContextStore';
 import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
 import { useLiveAPI, VoicePersonality } from './useLiveAPI';
-import { VoiceBlobVisualizer } from './VoiceBlobVisualizer';
+import { HarmonicStringVisualizer } from './HarmonicStringVisualizer';
 import { AITalkSummary } from './AITalkSummary';
 import { MicrophoneDisclosureModal } from '../../../components/modals/MicrophoneDisclosureModal';
 import { CrewAvatarStage } from '../components/CrewAvatarStage';
 import {
     CREW_PERSONA_LIST,
     CrewAvatarId,
+    MINDY_NAME,
     resolveCrewPersona,
 } from '../config/crewPersonas';
 
@@ -154,13 +155,13 @@ export const AITalkPage: React.FC = () => {
 
     const getStatusText = () => {
         if (connectionState === 'error') return 'Connection Error';
-        if (connectionState === 'connecting') return `Connecting to ${activePersona.name}…`;
+        if (connectionState === 'connecting') return `Connecting to ${MINDY_NAME}…`;
         if (connectionState === 'connected') {
-            if (agentState === 'speaking') return `${activePersona.name} is speaking…`;
-            if (agentState === 'listening') return isMuted ? 'Microphone Muted' : `${activePersona.name} is listening…`;
+            if (agentState === 'speaking') return `${MINDY_NAME} is speaking…`;
+            if (agentState === 'listening') return isMuted ? 'Microphone Muted' : `${MINDY_NAME} is listening…`;
             return 'Ready';
         }
-        return `Tap to Talk with ${activePersona.name}`;
+        return `Talk live with ${MINDY_NAME}`;
     };
 
     const isActiveSpeaking = agentState === 'speaking';
@@ -190,18 +191,18 @@ export const AITalkPage: React.FC = () => {
     }
 
     return (
-        <div className="min-h-[100dvh] w-full bg-slate-950 flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),12px)] pb-[max(env(safe-area-inset-bottom,0px),24px)] relative overflow-x-clip font-sans text-white">
-            {/* Ambient Reactive Aura */}
+        <div className="min-h-[100dvh] w-full bg-slate-950 flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),12px)] pb-[max(env(safe-area-inset-bottom,0px),22px)] relative overflow-x-clip font-sans text-white">
+            {/* Ambient Stage Horizon Glow */}
             <div
                 className="pointer-events-none absolute inset-0 opacity-35 transition-opacity duration-700"
                 style={{
-                    background: `radial-gradient(circle at 50% 44%, ${activePersona.glowRgba} 0%, rgba(2, 6, 23, 0) 68%)`,
+                    background: `radial-gradient(circle at 50% 42%, ${activePersona.glowRgba} 0%, rgba(2, 6, 23, 0) 68%)`,
                 }}
                 aria-hidden="true"
             />
 
             {/* Header */}
-            <header className="w-full max-w-2xl mx-auto flex items-center justify-between z-20 min-h-[48px]">
+            <header className="w-full max-w-2xl mx-auto flex items-center justify-between z-20 min-h-[48px] shrink-0">
                 <button
                     type="button"
                     onClick={handleBack}
@@ -237,13 +238,13 @@ export const AITalkPage: React.FC = () => {
                     ) : (
                         <div className="text-center">
                             <div className="text-xs uppercase tracking-widest font-extrabold text-slate-300">
-                                {activePersona.name} · {activePersona.roleLabel}
+                                {MINDY_NAME} · {activePersona.focusTitle}
                             </div>
                         </div>
                     )}
                 </div>
 
-                {/* Settings Sheet Trigger (Top-Layer NativeDialog, UI/UX #8) */}
+                {/* Settings Sheet Trigger (Top-Layer NativeDialog) */}
                 <button
                     type="button"
                     onClick={() => {
@@ -252,14 +253,14 @@ export const AITalkPage: React.FC = () => {
                     }}
                     disabled={connectionState === 'connecting'}
                     className="w-11 h-11 rounded-full flex items-center justify-center bg-slate-900/90 border border-slate-700/80 text-slate-200 hover:bg-slate-800 active:scale-95 transition-all disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                    aria-label="Crew and voice settings"
+                    aria-label="Mindy focus and voice settings"
                 >
                     <Settings2 className="w-5 h-5" />
                 </button>
             </header>
 
             {/* Status Headline / Error Banner */}
-            <div className="w-full max-w-md px-4 text-center z-10 mt-3 space-y-2" aria-live="polite">
+            <div className="w-full max-w-md px-4 text-center z-10 mt-2 space-y-1.5 shrink-0" aria-live="polite">
                 {connectionState === 'error' && (
                     <div className="inline-flex items-center gap-2 text-red-300 bg-red-950/60 border border-red-800/70 px-4 py-2 rounded-full text-xs font-semibold shadow-lg">
                         <AlertCircle className="w-4 h-4 shrink-0" />
@@ -282,57 +283,77 @@ export const AITalkPage: React.FC = () => {
                 </p>
             </div>
 
-            {/* SOTA #1: Interactive 3D Claymorphic Crew Avatar Stage */}
-            <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md relative z-10 my-4">
-                <div className="relative flex items-center justify-center w-72 h-72">
-                    <VoiceBlobVisualizer
+            {/* Full-Depth 3D Studio Stage: Edge-to-edge soft vignette blend into cosmic slate */}
+            <div className="flex-1 w-full relative z-10 flex flex-col items-center justify-center min-h-[210px] my-1">
+                <div
+                    className="relative w-full flex-1 min-h-[200px] flex items-center justify-center"
+                    style={{
+                        WebkitMaskImage:
+                            'radial-gradient(ellipse 74% 70% at 50% 48%, #000 44%, rgba(0,0,0,0.42) 72%, transparent 92%)',
+                        maskImage:
+                            'radial-gradient(ellipse 74% 70% at 50% 48%, #000 44%, rgba(0,0,0,0.42) 72%, transparent 92%)',
+                    }}
+                >
+                    <CrewAvatarStage
+                        crewId={activePersona.id}
+                        agentState={avatar3DState}
+                        size={260}
+                        responsive
+                        sceneMode="stage"
                         userAnalyser={userAnalyser}
                         aiAnalyser={aiAnalyser}
-                        agentState={agentState}
-                        connectionState={connectionState}
-                        isMuted={isMuted}
+                        audioVolumeRef={audioVolumeRef}
+                        interactive
+                        onAvatarTap={() => triggerHaptic('selection')}
+                        className="w-full h-full"
                     />
-
-                    <button
-                        type="button"
-                        onClick={connectionState !== 'connected' ? handleToggleConnection : undefined}
-                        disabled={connectionState === 'connecting'}
-                        aria-label={
-                            connectionState === 'connected'
-                                ? `${activePersona.name} 3D Avatar active`
-                                : `Start voice conversation with ${activePersona.name}`
-                        }
-                        className="relative z-20 rounded-full flex items-center justify-center active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                    >
-                        <CrewAvatarStage
-                            crewId={activePersona.id}
-                            agentState={avatar3DState}
-                            size={224}
-                            userAnalyser={userAnalyser}
-                            aiAnalyser={aiAnalyser}
-                            audioVolumeRef={audioVolumeRef}
-                            interactive
-                        />
-                        {connectionState === 'connecting' && (
-                            <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/35 backdrop-blur-[1px]">
-                                <Loader2 className="w-10 h-10 animate-spin text-white" />
+                    {connectionState === 'connecting' && (
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-slate-900/80 border border-slate-700/80 backdrop-blur-md text-xs font-bold text-indigo-200 shadow-lg">
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <span>Connecting…</span>
                             </span>
-                        )}
-                    </button>
+                        </div>
+                    )}
                 </div>
+
+                {/* Subtle Interactive Hint */}
+                <p className="text-[11px] font-medium text-slate-500 tracking-wide mb-0.5 select-none">
+                    Drag to look around · Tap {MINDY_NAME} to wave or flip
+                </p>
             </div>
 
-            {/* Live Hinglish / Devanagari-Safe Subtitles Overlay (UI/UX #6 & #11) */}
-            <div className="w-full max-w-lg px-2 min-h-[76px] mb-4 flex flex-col items-center justify-end z-20">
+            {/* Gemini / NotebookLM-Style 3-Strand Harmonic Waveform Strings (User Emerald/Cyan vs AI Indigo/Violet) */}
+            <div className="w-full max-w-lg px-2 z-20 shrink-0">
+                <HarmonicStringVisualizer
+                    userAnalyser={userAnalyser}
+                    aiAnalyser={aiAnalyser}
+                    audioVolumeRef={audioVolumeRef}
+                    agentState={agentState}
+                    connectionState={connectionState}
+                    isMuted={isMuted}
+                    height={46}
+                />
+            </div>
+
+            {/* Live Hinglish / Devanagari-Safe Subtitles Overlay */}
+            <div
+                className={cn(
+                    'w-full max-w-lg px-2 flex flex-col items-center justify-end z-20 shrink-0 transition-all',
+                    showSubtitles && currentSubtitle && connectionState === 'connected'
+                        ? 'min-h-[60px] mb-2.5'
+                        : 'min-h-[10px] mb-2'
+                )}
+            >
                 {showSubtitles && currentSubtitle && connectionState === 'connected' && (
                     <div
-                        className="bg-slate-900/80 backdrop-blur-md px-5 py-3 rounded-2xl border border-white/10 text-center shadow-2xl w-full max-h-[112px] overflow-y-auto"
+                        className="bg-slate-900/85 backdrop-blur-md px-5 py-2.5 rounded-2xl border border-white/10 text-center shadow-2xl w-full max-h-[96px] overflow-y-auto"
                         aria-live="polite"
                     >
                         <p
                             lang={subtitleHasHindi ? 'hi' : 'en'}
                             className={cn(
-                                'text-white text-base font-medium whitespace-pre-wrap',
+                                'text-white text-sm sm:text-base font-medium whitespace-pre-wrap',
                                 subtitleHasHindi ? 'leading-[1.72]' : 'leading-relaxed'
                             )}
                         >
@@ -343,10 +364,9 @@ export const AITalkPage: React.FC = () => {
             </div>
 
             {/* Bottom Controls */}
-            <div className="w-full max-w-md z-20 flex flex-col items-center gap-4">
+            <div className="w-full max-w-md z-20 flex flex-col items-center gap-3 shrink-0">
                 {connectionState === 'connected' ? (
                     <div className="flex items-center justify-center gap-6 w-full px-4">
-                        {/* CC Toggle */}
                         <button
                             type="button"
                             onClick={() => {
@@ -365,7 +385,6 @@ export const AITalkPage: React.FC = () => {
                             <Captions className="w-6 h-6" />
                         </button>
 
-                        {/* End Call Button */}
                         <button
                             type="button"
                             onClick={handleToggleConnection}
@@ -375,7 +394,6 @@ export const AITalkPage: React.FC = () => {
                             <PhoneOff className="w-7 h-7" />
                         </button>
 
-                        {/* Real Mute Toggle */}
                         <button
                             type="button"
                             onClick={() => {
@@ -401,7 +419,7 @@ export const AITalkPage: React.FC = () => {
                             onClick={handleToggleConnection}
                             className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full bg-indigo-600 hover:bg-indigo-500"
                         >
-                            Retry Talking to {activePersona.name}
+                            Retry Talking to {MINDY_NAME}
                         </button>
                     </div>
                 ) : (
@@ -412,12 +430,12 @@ export const AITalkPage: React.FC = () => {
                         className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full max-w-[290px] disabled:opacity-60"
                         style={{ backgroundColor: activePersona.accentHex }}
                     >
-                        {connectionState === 'connecting' ? 'Connecting…' : `Talk to ${activePersona.name}`}
+                        {connectionState === 'connecting' ? 'Connecting…' : `Talk to ${MINDY_NAME}`}
                     </button>
                 )}
             </div>
 
-            {/* Top-Layer NativeDialog for Crew & Voice Settings (MWG DEC-0007 / DEC-0046) */}
+            {/* Top-Layer NativeDialog for Mindy Focus & Voice Settings */}
             <NativeDialog
                 isOpen={isSettingsSheetOpen}
                 onClose={() => setIsSettingsSheetOpen(false)}
@@ -427,7 +445,7 @@ export const AITalkPage: React.FC = () => {
             >
                 <div className="flex items-center justify-between">
                     <h2 id="ai-talk-settings-title" className="text-base font-black text-white">
-                        3D Crew &amp; Voice Settings
+                        {MINDY_NAME} Focus &amp; Voice Settings
                     </h2>
                     <button
                         type="button"
@@ -439,10 +457,10 @@ export const AITalkPage: React.FC = () => {
                     </button>
                 </div>
 
-                {/* Crew Selector */}
+                {/* Study Focus Selector */}
                 <div className="space-y-2">
                     <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        Active Study Companion
+                        {MINDY_NAME}&apos;s Study Focus Mode
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                         {CREW_PERSONA_LIST.map((member) => {
@@ -460,13 +478,12 @@ export const AITalkPage: React.FC = () => {
                                     )}
                                 >
                                     <span
-                                        className="w-7 h-7 rounded-xl text-xs font-black text-white inline-flex items-center justify-center shrink-0"
+                                        className="w-3 h-3 rounded-full shrink-0"
                                         style={{ backgroundColor: member.accentHex }}
-                                    >
-                                        {member.letter}
-                                    </span>
+                                        aria-hidden="true"
+                                    />
                                     <span className="min-w-0">
-                                        <span className="block text-xs font-extrabold truncate">{member.name}</span>
+                                        <span className="block text-xs font-extrabold truncate">{member.focusTitle}</span>
                                         <span className="block text-[10px] text-slate-400 truncate">{member.roleLabel}</span>
                                     </span>
                                 </button>

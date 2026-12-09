@@ -14,7 +14,8 @@ import { MODEL_CONFIGS } from './useQuota';
 import { cn } from '../../../utils/cn';
 import { AIChatConversation } from '../../../lib/db';
 import { useLiveAPI } from '../talk/useLiveAPI';
-import { VoiceBlobVisualizer } from '../talk/VoiceBlobVisualizer';
+import { CrewAvatarStage } from '../components/CrewAvatarStage';
+import { HarmonicStringVisualizer } from '../talk/HarmonicStringVisualizer';
 import { Mic, MicOff, PhoneOff, Captions, AlertCircle, User } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 
@@ -418,9 +419,9 @@ export const AIChatPage: React.FC = () => {
  </button>
 
  <div className="flex items-center gap-2 shrink-0 overflow-hidden">
- <CrewMascot id={activeCrew.id} size="xs" state={isLoading ? 'curious' : 'awake'} disableFlightAnchor />
+ <CrewMascot id={activeCrew.id} size="xs" state={isLoading ? 'curious' : 'waving'} disableFlightAnchor />
  <span className="font-semibold text-gray-900 dark:text-white truncate max-w-[200px] sm:max-w-md">
- {activeConversationTitle === 'MindFlow AI' ? `${activeCrew.name} · MindFlow AI` : activeConversationTitle}
+ {activeConversationTitle === 'MindFlow AI' ? `${activeCrew.name} · ${activeCrew.focusTitle}` : activeConversationTitle}
  </span>
  </div>
 
@@ -688,43 +689,38 @@ export const AIChatPage: React.FC = () => {
  </div>
  </div>
 
- {/* Main Visualizer Avatar Area */}
- <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md relative z-10">
- <div className="relative flex items-center justify-center w-64 h-64">
- <VoiceBlobVisualizer
+ {/* Main 3D Mindy Visualizer Stage & Harmonic Strings */}
+ <div className="flex-1 flex flex-col items-center justify-center w-full max-w-md relative z-10 gap-3 px-4">
+ <div className="relative flex items-center justify-center w-full h-64">
+ <CrewAvatarStage
+ crewId={activeCrew.id}
+ agentState={
+ connectionState === 'connecting'
+ ? 'thinking'
+ : connectionState === 'connected'
+ ? isActiveSpeaking
+ ? 'speaking'
+ : isMuted
+ ? 'idle'
+ : 'listening'
+ : 'idle'
+ }
+ size={220}
+ responsive
+ sceneMode="stage"
+ userAnalyser={userAnalyser}
+ aiAnalyser={aiAnalyser}
+ interactive
+ />
+ </div>
+ <HarmonicStringVisualizer
  userAnalyser={userAnalyser}
  aiAnalyser={aiAnalyser}
  agentState={agentState}
  connectionState={connectionState}
  isMuted={isMuted}
+ height={48}
  />
- <button
- onClick={connectionState !== 'connected' ? handleToggleConnection : undefined}
- disabled={connectionState === 'connecting'}
- className={cn(
- "relative z-20 w-32 h-32 rounded-full flex items-center justify-center shadow-2xl transition-all duration-300 transform border-4 border-stone-800/80 backdrop-blur-sm",
- connectionState === 'idle' || connectionState === 'disconnected' || connectionState === 'error'
- ? "bg-stone-800 hover:bg-stone-700 hover:scale-105 cursor-pointer text-stone-300"
- : connectionState === 'connecting'
- ? "bg-stone-800 scale-95 cursor-wait"
- : isActiveSpeaking
- ? "bg-indigo-600/20 text-indigo-100 scale-100 cursor-default border-indigo-500/30"
- : isMuted ? "bg-red-600/20 text-red-100 border-red-500/30" : "bg-emerald-600/20 text-emerald-100 border-emerald-500/30"
- )}
-  aria-label="Toggle connection">
- {connectionState === 'connecting' ? (
- <Loader2 className="w-12 h-12 animate-spin text-stone-400" />
- ) : connectionState === 'connected' ? (
- isActiveSpeaking ? (
- <User className="w-12 h-12 opacity-90" />
- ) : (
- <Mic className="w-12 h-12 opacity-90" />
- )
- ) : (
- <Mic className="w-12 h-12" />
- )}
- </button>
- </div>
  </div>
 
  {/* Subtitles Overlay */}

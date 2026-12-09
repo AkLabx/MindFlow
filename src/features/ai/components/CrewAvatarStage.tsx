@@ -10,15 +10,21 @@ function mapFallbackState(state: Avatar3DState = 'idle'): MascotVisualState {
   if (state === 'sleeping') return 'sleeping';
   if (state === 'cheering' || state === 'speaking') return 'cheering';
   if (state === 'thinking' || state === 'listening') return 'curious';
-  return 'awake';
+  return 'waving';
 }
 
 /**
- * Lazy-loaded Three.js 3D Claymorphic Crew Avatar wrapper with 0ms SVG `<CrewMascot />` fallback.
+ * Lazy-loaded Three.js 3D Mindy Avatar wrapper with 0ms SVG `<CrewMascot />` fallback.
  * Keeps `three` out of non-AI route chunks while ensuring zero flash during hydration.
  */
 export const CrewAvatarStage: React.FC<CrewAvatar3DProps> = (props) => {
-  const { crewId = 'milo', agentState = 'idle', size = 200, className = '' } = props;
+  const {
+    crewId = 'milo',
+    agentState = 'idle',
+    size = 200,
+    responsive = false,
+    className = '',
+  } = props;
   const fallbackSize =
     size >= 160 ? 'hero' : size >= 100 ? 'xl' : size >= 70 ? 'lg' : size >= 48 ? 'md' : 'sm';
 
@@ -26,8 +32,8 @@ export const CrewAvatarStage: React.FC<CrewAvatar3DProps> = (props) => {
     <Suspense
       fallback={
         <div
-          className={`inline-flex items-center justify-center ${className}`}
-          style={{ width: size, height: size }}
+          className={`inline-flex items-center justify-center ${responsive ? 'w-full h-full' : ''} ${className}`}
+          style={responsive ? undefined : { width: size, height: size }}
         >
           <CrewMascot
             id={crewId}

@@ -13,7 +13,7 @@ import { ChatWithAISVG, TalkToAISVG, GenerateQuizAISVG, AIStudyPlannerSVG } from
 import { AIAdaptiveQuizModal } from './components/AIAdaptiveQuizModal';
 import { AIStudyPlannerModal } from './components/AIStudyPlannerModal';
 import { CrewAvatarStage } from './components/CrewAvatarStage';
-import { CREW_PERSONA_LIST, CrewAvatarId, resolveCrewPersona } from './config/crewPersonas';
+import { CREW_PERSONA_LIST, CrewAvatarId, MINDY_NAME, resolveCrewPersona } from './config/crewPersonas';
 import {
   CognitiveTwinSnapshot,
   computeCognitiveTwinSnapshot,
@@ -31,11 +31,6 @@ export const AIHome: React.FC = () => {
   const [isAdaptiveModalOpen, setIsAdaptiveModalOpen] = useState(false);
   const [isPlannerModalOpen, setIsPlannerModalOpen] = useState(false);
   const [twinSnapshot, setTwinSnapshot] = useState<CognitiveTwinSnapshot | null>(null);
-
-  const awakenedCrewIds = useMemo<string[]>(() => {
-    const raw = user?.user_metadata?.onboarding_crew;
-    return Array.isArray(raw) ? raw.map(String) : ['pyqo', 'velo', 'doci'];
-  }, [user?.user_metadata?.onboarding_crew]);
 
   const activePersona = useMemo(() => resolveCrewPersona(selectedCrewId), [selectedCrewId]);
 
@@ -92,7 +87,7 @@ export const AIHome: React.FC = () => {
     <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-28 scroll-mb-28 overflow-x-clip">
       <DedicatedPageHeader
         title="MindFlow AI"
-        subtitle="3D Study Crew & Adaptive Engine"
+        subtitle={`3D ${MINDY_NAME} & Adaptive Study Engine`}
         onBack={() => {
           triggerHaptic('light');
           navigateWithViewTransition(navigate, ROUTES.DASHBOARD);
@@ -100,9 +95,9 @@ export const AIHome: React.FC = () => {
       />
 
       <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-4 space-y-5">
-        {/* SOTA #1: Interactive 3D Claymorphic Crew Hero Card */}
+        {/* Interactive 3D Mindy Hero Card */}
         <section
-          aria-label="3D AI Study Crew"
+          aria-label={`3D ${MINDY_NAME} AI Companion`}
           className="relative overflow-hidden rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/90 shadow-sm p-4 sm:p-6"
         >
           <div
@@ -112,7 +107,7 @@ export const AIHome: React.FC = () => {
           />
 
           <div className="relative z-10 flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
-            {/* 3D Claymorphic Avatar Stage */}
+            {/* 3D Mindy Avatar Stage */}
             <div
               className="relative shrink-0 flex items-center justify-center rounded-3xl bg-slate-50/90 dark:bg-slate-950/70 border border-slate-200/70 dark:border-slate-800 p-2"
               style={getViewTransitionStyle('mf-ai-crew-hero')}
@@ -120,7 +115,8 @@ export const AIHome: React.FC = () => {
               <CrewAvatarStage
                 crewId={activePersona.id}
                 agentState="idle"
-                size={156}
+                size={164}
+                sceneMode="compact"
                 interactive
               />
               <span
@@ -132,7 +128,7 @@ export const AIHome: React.FC = () => {
               </span>
             </div>
 
-            {/* Active Persona Identity & 1-Tap Launch */}
+            {/* Mindy Identity & 1-Tap Launch */}
             <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5 w-full">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
                 <Sparkles className="w-3.5 h-3.5" />
@@ -141,7 +137,7 @@ export const AIHome: React.FC = () => {
 
               <div>
                 <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                  Meet {activePersona.name}
+                  Meet {MINDY_NAME}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
                   {activePersona.tagline}
@@ -158,7 +154,7 @@ export const AIHome: React.FC = () => {
                   style={{ backgroundColor: activePersona.accentHex }}
                 >
                   <Mic className="w-4 h-4 shrink-0" />
-                  <span>Talk to {activePersona.name}</span>
+                  <span>Talk to {MINDY_NAME}</span>
                 </button>
                 <button
                   type="button"
@@ -168,22 +164,21 @@ export const AIHome: React.FC = () => {
                   className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 border border-slate-200/80 dark:border-slate-700 active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
                   <MessageSquare className="w-4 h-4 shrink-0" />
-                  <span>Ask in Chat</span>
+                  <span>Ask {MINDY_NAME}</span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Horizontal 7-Crew Selector Rail */}
+          {/* Horizontal Mindy Study Focus Selector Rail */}
           <div
             role="tablist"
-            aria-label="Choose your AI Crew Companion"
+            aria-label={`Choose ${MINDY_NAME} study focus mode`}
             data-h-rail="true"
             className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto hide-scrollbar pb-0.5"
           >
             {CREW_PERSONA_LIST.map((member) => {
               const isSelected = member.id === activePersona.id;
-              const isAwakened = member.id === 'milo' || awakenedCrewIds.includes(member.id);
               return (
                 <button
                   key={member.id}
@@ -194,34 +189,25 @@ export const AIHome: React.FC = () => {
                     triggerHaptic('selection');
                     setSelectedCrewId(member.id);
                   }}
-                  className={`min-h-[44px] px-3 py-1.5 rounded-2xl shrink-0 inline-flex items-center gap-2 text-xs font-bold border transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  className={`min-h-[44px] px-3.5 py-1.5 rounded-2xl shrink-0 inline-flex items-center gap-2 text-xs font-bold border transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                     isSelected
                       ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950 border-slate-900 dark:border-white shadow-xs'
                       : 'bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
                   }`}
                 >
                   <span
-                    className="w-5 h-5 rounded-lg text-[11px] font-black text-white inline-flex items-center justify-center shadow-2xs"
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: member.accentHex }}
                     aria-hidden="true"
-                  >
-                    {member.letter}
-                  </span>
-                  <span>{member.name}</span>
-                  {isAwakened && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                      title="Active in your crew"
-                      aria-hidden="true"
-                    />
-                  )}
+                  />
+                  <span>{member.focusTitle}</span>
                 </button>
               );
             })}
           </div>
         </section>
 
-        {/* SOTA #2: Offline-First FSRS v5 Cognitive Digital Twin & Pip's Smart Daily 15 */}
+        {/* SOTA #2: Offline-First FSRS v5 Cognitive Digital Twin & Mindy's Smart Daily 15 */}
         <section
           aria-label="Cognitive Digital Twin and Smart Daily 15"
           className="rounded-3xl border border-rose-200/70 dark:border-rose-900/50 bg-gradient-to-br from-rose-50/80 via-white to-indigo-50/60 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/40 p-4 sm:p-5 shadow-xs"
@@ -230,7 +216,7 @@ export const AIHome: React.FC = () => {
             <div className="space-y-1 min-w-0">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
                 <Flame className="w-3.5 h-3.5" />
-                <span>Pip&apos;s Forgetting-Curve Engine (FSRS v5)</span>
+                <span>{MINDY_NAME}&apos;s Forgetting-Curve Engine (FSRS v5)</span>
               </div>
               <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-snug">
                 {twinSnapshot?.smartDaily15.headline ?? 'Analyzing your local MindFlowDB memory curve…'}

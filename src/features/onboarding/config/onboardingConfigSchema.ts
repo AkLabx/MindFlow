@@ -21,6 +21,10 @@ export const ALL_ONBOARDING_STEP_IDS: OnboardingStepId[] = [
   'finale',
 ];
 
+/**
+ * Canonical study-pillar IDs retained for backward-compatible user_metadata & remote config sync,
+ * all hosted by MindFlow's single original 3D mascot: Mindy.
+ */
 export type CrewCompanionId = 'pyqo' | 'velo' | 'doci' | 'gkia' | 'lexi' | 'mocky';
 
 export interface CrewCompanionConfig {
@@ -64,105 +68,105 @@ export interface OnboardingConfig {
 }
 
 /**
- * Exact 6 Letter Companions from the reference video (Gigi 'g', Olo 'o', Pip 'p', Quinn 'q', Dex 'd', Bo 'b'),
- * mapped to pragmatic, everyday Indian competitive exam needs (Testbook PYQs, Parmar GK/GS, BlackBook Vocab, Mocks).
+ * Mindy's 6 core exam-preparation focus modules mapped to real Indian competitive exam workflows
+ * (PYQs, GK & GS, Daily Targets, English Vocab, Mock Speed, and Mistake Notebook).
  */
 export const DEFAULT_CREW_COMPANIONS: CrewCompanionConfig[] = [
   {
     id: 'pyqo',
-    name: 'Gigi',
+    name: 'PYQ Radar',
     glyph: 'g',
     colorHex: '#ff7b1c',
     pastelBg: '#fdece2',
     roleBadge: 'PYQ PAPERS',
     description:
-      'Collects shift-wise Previous Year Questions and highlights the most repeated exam questions for you.',
+      'Mindy collects shift-wise Previous Year Questions and highlights the most repeated exam traps for you.',
     bestAt: 'Repeated PYQs',
     worksIn: 'Shift Papers • Quizzes',
-    liveStatus: 'Currently sorting latest shift papers',
+    liveStatus: 'Mindy is sorting latest shift papers',
     hurdleTitle: 'Previous Year Questions (PYQs)',
-    sleepingText: 'Gigi is napping',
-    awakeText: 'Gigi is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will prioritize PYQs',
   },
   {
     id: 'velo',
-    name: 'Olo',
+    name: 'GK & GS Hooks',
     glyph: 'o',
     colorHex: '#ffc71f',
     pastelBg: '#fef6db',
     roleBadge: 'GK & GS NOTES',
     description:
-      'Turns lengthy Polity, History, Science, and Static GK topics into crisp one-liner revision points.',
+      'Mindy turns dense Polity, History, Science, and Static GK topics into crisp 5-second memory hooks.',
     bestAt: 'Static GK & GS',
     worksIn: 'Subject Hub • Notes',
-    liveStatus: 'Currently preparing high-yield GK hooks',
+    liveStatus: 'Mindy is crafting high-yield GK hooks',
     hurdleTitle: 'GK, GS & Current Affairs',
-    sleepingText: 'Olo is napping',
-    awakeText: 'Olo is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will prep GK memory hooks',
   },
   {
     id: 'doci',
-    name: 'Pip',
+    name: 'Daily Target',
     glyph: 'p',
     colorHex: '#ff4d94',
     pastelBg: '#fde8f1',
     roleBadge: 'DAILY TARGET',
     description:
-      'Plans your daily study target around what matters and guards your morning revision streak.',
+      'Mindy plans your Smart Daily 15 revision blocks around your forgetting curve and protects your streak.',
     bestAt: 'Your daily plan',
     worksIn: 'Daily Target • Streak',
-    liveStatus: 'Currently guarding your focus time',
+    liveStatus: 'Mindy is guarding your focus streak',
     hurdleTitle: 'Planning my daily study routine',
-    sleepingText: 'Pip is napping',
-    awakeText: 'Pip is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will plan daily targets',
   },
   {
     id: 'gkia',
-    name: 'Quinn',
+    name: 'Vocab Drills',
     glyph: 'q',
     colorHex: '#0dcaf0',
     pastelBg: '#e3f8fc',
     roleBadge: 'ENGLISH VOCAB',
     description:
-      'Drills BlackBook-style One Word Substitutions (OWS), Idioms, and Synonyms so you never forget them.',
+      'Mindy drills BlackBook-style One Word Substitutions (OWS), Idioms, and Synonyms with root tricks.',
     bestAt: 'OWS & Idioms',
     worksIn: 'English Hub • Flashcards',
-    liveStatus: 'Currently loading 200+ repeated words',
+    liveStatus: 'Mindy is loading 200+ repeated words',
     hurdleTitle: 'English Vocab (OWS, Idioms & Synonyms)',
-    sleepingText: 'Quinn is napping',
-    awakeText: 'Quinn is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will drill OWS & Idioms',
   },
   {
     id: 'lexi',
-    name: 'Dex',
+    name: 'Speed Coach',
     glyph: 'd',
     colorHex: '#19b36b',
     pastelBg: '#e3f9ee',
     roleBadge: 'MOCK & SPEED',
     description:
-      'Tracks your speed, accuracy, and time per question in full and sectional mock tests.',
+      'Mindy tracks your speed, accuracy, and per-question pacing across full and sectional mock tests.',
     bestAt: 'Speed & Accuracy',
     worksIn: 'Timed Mock Tests',
-    liveStatus: 'Currently calibrating exam timer',
+    liveStatus: 'Mindy is calibrating exam timer',
     hurdleTitle: 'Speed & accuracy in Mock Tests',
-    sleepingText: 'Dex is napping',
-    awakeText: 'Dex is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will coach mock pacing',
   },
   {
     id: 'mocky',
-    name: 'Bo',
+    name: 'Mistake Guard',
     glyph: 'b',
     colorHex: '#7950f2',
     pastelBg: '#eee8fd',
     roleBadge: 'MISTAKE BOOK',
     description:
-      'Saves every wrong attempt automatically into your Mistake Notebook for quick pre-exam revision.',
+      'Mindy automatically saves wrong attempts into your Mistake Notebook so you stop losing marks to traps.',
     bestAt: 'Stopping -ve Marks',
     worksIn: 'Mistake Notebook',
-    liveStatus: 'Currently watching for silly mistakes',
+    liveStatus: 'Mindy is watching for silly mistakes',
     hurdleTitle: 'Revising my wrong questions',
-    sleepingText: 'Bo is napping',
-    awakeText: 'Bo is awake',
+    sleepingText: 'Optional focus area',
+    awakeText: 'Mindy will guard against -ve marks',
   },
 ];
 
@@ -179,22 +183,22 @@ export const DEFAULT_ONBOARDING_CONFIG: OnboardingConfig = {
     finale: true,
   },
   hero: {
-    headline: 'Your exam prep, with a tiny crew.',
+    headline: 'Your exam prep, powered by Mindy.',
     subtitle:
-      'Meet the Letters: friendly study bots that drill PYQs, revise GK & Vocab, and track mock speed right alongside you.',
-    ctaText: 'Meet the crew',
-    guideName: 'Ada',
-    greetings: ["Hi! I'm Ada.", 'Need a hand?'],
+      'Meet Mindy: MindFlow’s cute 3D study companion who drills PYQs, crafts GK & Vocab tricks, and coaches your mock speed right beside you.',
+    ctaText: 'Meet Mindy',
+    guideName: 'Mindy',
+    greetings: ["Hi! I'm Mindy.", 'Ready to study?'],
   },
   prompts: {
-    hero: "Hi! I'm Ada.",
-    name: 'Hi! First things first, what should we call you?',
-    exam_wheel: 'Lovely to meet you, {name}! Tell me about your target exam.',
+    hero: "Hi! I'm Mindy.",
+    name: 'Hi! First things first, what should I call you?',
+    exam_wheel: 'Lovely to meet you, {name}! Which exam are we targeting?',
     wake_crew: 'What eats up your study week?',
-    crew_carousel: "Here's your crew. Swipe to meet everyone.",
-    first_task: 'Go on, give Gigi a quick one. No setup needed.',
-    connect_tools: 'Plug us into your study tools. Everything stays synced offline.',
-    morning_nudge: 'Calendar is in. Pip is thrilled!',
+    crew_carousel: "Here's how I help you prepare smarter every day.",
+    first_task: 'Go on, ask me for a quick PYQ trick. Zero setup needed!',
+    connect_tools: 'Plug me into your study tools. Everything stays synced offline.',
+    morning_nudge: 'Morning plan is set. I’ll keep your streak warm!',
     finale: "You're all set, {name}!",
   },
   crew: DEFAULT_CREW_COMPANIONS,
@@ -202,29 +206,42 @@ export const DEFAULT_ONBOARDING_CONFIG: OnboardingConfig = {
     {
       id: 'starter_pyq',
       crewId: 'pyqo',
-      crewHandle: '@Gigi',
+      crewHandle: '@Mindy',
       label: 'start a 10-question PYQ practice',
       route: '/quiz/config',
     },
     {
       id: 'starter_gk',
       crewId: 'velo',
-      crewHandle: '@Olo',
+      crewHandle: '@Mindy',
       label: 'revise high-yield GK & GS topics',
       route: '/dashboard',
     },
     {
       id: 'starter_vocab',
       crewId: 'doci',
-      crewHandle: '@Pip',
+      crewHandle: '@Mindy',
       label: 'practice BlackBook Vocab (OWS & Idioms)',
       route: '/english',
     },
   ],
 };
 
+const LEGACY_COPIED_NAMES = new Set(['Ada', 'Gigi', 'Olo', 'Pip', 'Quinn', 'Dex', 'Bo', 'Dexbo']);
+
+function isLegacyCrewPayload(raw?: Partial<OnboardingConfig> | null): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  if (raw.hero?.guideName && LEGACY_COPIED_NAMES.has(raw.hero.guideName)) return true;
+  if (raw.hero?.subtitle?.includes('Meet the Letters')) return true;
+  if (Array.isArray(raw.crew) && raw.crew.some((c) => c?.name && LEGACY_COPIED_NAMES.has(c.name))) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Deep-merges a partial remote or cached OnboardingConfig with DEFAULT_ONBOARDING_CONFIG.
+ * Automatically upgrades legacy copied-letter payloads (Ada/Gigi/Olo/Pip/Quinn/Dex/Bo) to Mindy.
  */
 export function mergeOnboardingConfig(
   raw?: Partial<OnboardingConfig> | null
@@ -233,6 +250,8 @@ export function mergeOnboardingConfig(
     return DEFAULT_ONBOARDING_CONFIG;
   }
 
+  const legacyTemplate = isLegacyCrewPayload(raw);
+
   const mergedEnabledSteps: Record<OnboardingStepId, boolean> = {
     ...DEFAULT_ONBOARDING_CONFIG.enabledSteps,
     ...(raw.enabledSteps || {}),
@@ -240,6 +259,13 @@ export function mergeOnboardingConfig(
     exam_wheel: true,
     finale: true,
   };
+
+  if (legacyTemplate) {
+    return {
+      ...DEFAULT_ONBOARDING_CONFIG,
+      enabledSteps: mergedEnabledSteps,
+    };
+  }
 
   const rawGreetings = Array.isArray(raw.hero?.greetings) ? raw.hero!.greetings : [];
   const mergedHero: OnboardingHeroConfig = {
@@ -299,9 +325,9 @@ export function interpolatePrompt(
   template: string,
   vars: { name?: string; exam?: string }
 ): string {
-  const safeName = vars.name?.trim() ? vars.name.trim().split(/\s+/)[0] : 'Friend';
-  const safeExam = vars.exam?.trim() || 'your exam';
-  return (template || '')
-    .replace(/\{name\}/gi, safeName)
-    .replace(/\{exam\}/gi, safeExam);
+  const cleanName = vars.name?.trim() || 'friend';
+  const cleanExam = vars.exam?.trim() || 'your exam';
+  return template
+    .replace(/\{name\}/gi, cleanName)
+    .replace(/\{exam\}/gi, cleanExam);
 }

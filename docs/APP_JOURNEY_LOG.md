@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.7] - 08 December 2026, 11:25 PM IST
+
+Replaced the 7 copied letter-shaped assistants (`Ada`, `Gigi`, `Olo`, `Pip`, `Quinn`, `Dex`, `Bo`) across Onboarding and AI surfaces with MindFlow's own cute articulated 3D companion **Mindy**, upgraded Live Talk into a full-depth 3D studio stage with ground choreography, strictly locked mouth lip-sync away from user mic speech, and added Gemini/NotebookLM-style 3-strand harmonic waveform strings.
+
+### ✨ Features Added
+- **Original Cute 3D Avatar `Mindy` & 2D Vector Parity (`CrewAvatar3D.tsx`, `MindFlowCrewMascots.tsx`):** Designed an articulated procedural Three.js Chibi Companion Bot (`0 KB` `.glb`, `0ms` offline ready) with distinct arms/hands/thumb/fingers that wave hello, distinct legs & chunky shoes, headphone ear pods, glowing top antenna, sculpted 3D smiling lips + inner tongue, and matching `<MindyMascot />` SVG fallback.
+- **Deep 3D Studio Stage & Choreography (`CrewAvatar3D.tsx`, `AITalkPage.tsx`):** Added `sceneMode="stage"` with perspective depth camera, radial-alpha-blended studio floor, horizon fog, concentric stage rings, grid spokes, dynamic ground shadow, floating sparkles, autonomous ground choreography (`wave`, `hop`, `spin`, `flip`, speaking hand gestures), and touch drag-orbit + tap reactions.
+- **Gemini / NotebookLM-Style Waveform Strings (`HarmonicStringVisualizer.tsx`, `AIChatPage.tsx`):** Replaced `VoiceBlobVisualizer` with a 3-strand fine harmonic string canvas below the 3D stage that ripples in bright Emerald/Cyan on live user speech (`userAnalyser`) and flows smoothly in Indigo/Violet when Mindy speaks (`aiAnalyser`).
+- **Mindy-First 9-Step Onboarding & Focus Modes (`OnboardingFlow.tsx`, `OnboardingInteractiveStages.tsx`, `onboardingConfigSchema.ts`, `crewPersonas.ts`, `AIHome.tsx`, `DashboardGreeting.tsx`, `OnboardingConfigPanel.tsx`):** Rebuilt all 9 onboarding steps, Admin customizer, Dashboard pill (`Ask Mindy`), AI Home focus chips, and live Supabase `app_ui_config.branding.onboarding` (`version: 9`) around Mindy while keeping `?crew=` URL deep links backward-compatible.
+
+### 🐛 Bug Fixes
+- **Strict Mouth Lip-Sync Isolation (`CrewAvatar3D.tsx`):** Fixed `CrewAvatar3D` driving mouth openness from `userAnalyser` during `listening` — `computeAvatarMouthEnergy()` now strictly returns `0` unless `agentState === 'speaking'`, keeping Mindy gently smiling and tilting attentively while the user talks.
+- **Onboarding Animation & Stage Framing (`MindFlowCrewMascots.tsx`, `AITalkPage.tsx`):** Fixed Framer Motion `type: 'spring'` 3-keyframe error on FLIP flights that previously stalled step transitions, fixed hero `"GK Hooks"` chip overlap, eliminated rectangular 3D canvas edges, and kept the primary CTA cleanly above the fold on desktop & mobile.
+
+### 🔒 Security & Architecture
+- **Impacted Scope:** `src/features/ai/`, `src/features/onboarding/`, `src/features/dashboard/`, `src/features/admin/app-config/`, `src/features/mock-tests/components/SolutionAskAiCard.tsx`, `package.json`, `package-lock.json`, `android/app/build.gradle`, live `public.app_ui_config`.
+
+---
+
 ## [v1.0.386.6] - 08 December 2026, 12:20 PM IST
 
 Eliminated the Live Talk 15-second `gemini_closed` disconnect crash and 48.57s Render cold start by deploying a Stateless Cloudflare Worker WebSocket Edge Proxy alongside Render backup server fixes, Live Audio pipeline/summary repairs, and a unified Super-Admin `Live AI` toggle & dynamic failover model controller.

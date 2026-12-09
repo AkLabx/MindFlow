@@ -161,7 +161,7 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
     <div className="relative z-10 w-full">
       {/* Hero Strip — Greeting + Action Buttons in one unified card */}
       <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)] dark:shadow-none p-3.5 sm:p-4.5">
-        {/* Compact Greeting + Subtle Ada/Pip Companion Presence (UI/UX #7, DEC-0029 4-Section Home Preserved) */}
+        {/* Compact Greeting + Subtle Mindy Companion Presence (DEC-0029 4-Section Home Preserved) */}
         <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3 pl-0.5">
           <h2 className="text-[13px] sm:text-base font-bold text-slate-700 dark:text-slate-300 tracking-tight truncate">
             {getGreeting()},{" "}
@@ -178,16 +178,16 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
               triggerHaptic('selection');
               navigateWithViewTransition(navigate, ROUTES.AI);
             }}
-            aria-label="Open Ada 3D AI Crew"
+            aria-label="Open Mindy 3D AI Companion"
             className="min-h-[44px] min-w-[44px] -my-2 -mr-1 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all shrink-0"
           >
             <CrewMascot
-              id={resumeTarget || bookmarkCount > 0 ? 'doci' : 'milo'}
+              id="milo"
               size="xs"
-              state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'awake'}
+              state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'waving'}
               disableFlightAnchor
             />
-            <span className="hidden xs:inline sm:inline">Ask Ada</span>
+            <span className="hidden xs:inline sm:inline">Ask Mindy</span>
           </button>
         </div>
 

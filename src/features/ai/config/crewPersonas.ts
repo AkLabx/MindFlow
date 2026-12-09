@@ -3,9 +3,12 @@ import type { VoicePersonality } from '../talk/useLiveAPI';
 
 export type CrewAvatarId = CrewCompanionId | 'milo';
 
+export const MINDY_NAME = 'Mindy' as const;
+
 export interface CrewPersonaProfile {
   id: CrewAvatarId;
   name: string;
+  focusTitle: string;
   letter: 'a' | 'g' | 'o' | 'p' | 'q' | 'd' | 'b';
   roleLabel: string;
   tagline: string;
@@ -18,20 +21,26 @@ export interface CrewPersonaProfile {
   quickStarters: [string, string, string];
 }
 
+/**
+ * MindFlow's Single Signature 3D AI Avatar ("Mindy") with selectable Study Focus Modes.
+ * Retains legacy ID keys (`milo`, `pyqo`, `velo`, `doci`, `gkia`, `lexi`, `mocky`) so deep links
+ * and persisted preferences resolve seamlessly to Mindy.
+ */
 export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   milo: {
     id: 'milo',
-    name: 'Ada',
+    name: MINDY_NAME,
+    focusTitle: 'All-Round Mentor',
     letter: 'a',
-    roleLabel: 'Chief AI Mentor',
-    tagline: 'All-round SSC, BPSC & competitive exam coach',
-    accentHex: '#375dfb',
-    extrudeHex: '#2543cc',
-    cheekHex: '#748ffc',
-    glowRgba: 'rgba(55, 93, 251, 0.38)',
+    roleLabel: 'MindFlow 3D AI Mentor',
+    tagline: 'Your cute 3D SSC, BPSC & competitive exam companion',
+    accentHex: '#4f46e5',
+    extrudeHex: '#3730a3',
+    cheekHex: '#818cf8',
+    glowRgba: 'rgba(79, 70, 229, 0.36)',
     defaultVoice: 'Aoede',
     systemDirective:
-      'You are Ada, MindFlow’s warm, razor-sharp Chief AI Exam Mentor. Coach Indian competitive exam aspirants (SSC CGL, BPSC, Banking, Railways) in crisp English or Hinglish with high-yield clarity, zero fluff, and motivating energy.',
+      'You are Mindy, MindFlow’s warm, cheerful, razor-sharp 3D AI Study Companion. Coach Indian competitive exam aspirants (SSC CGL, BPSC, Banking, Railways) in crisp English or Hinglish with high-yield clarity, zero fluff, and motivating energy.',
     quickStarters: [
       'Build my high-yield 7-day revision sprint',
       'Quiz me orally on 5 repeated exam concepts',
@@ -40,17 +49,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   pyqo: {
     id: 'pyqo',
-    name: 'Gigi',
+    name: MINDY_NAME,
+    focusTitle: 'PYQ Coach',
     letter: 'g',
-    roleLabel: 'PYQ Specialist',
-    tagline: 'Most-repeated shift papers & exam trends',
+    roleLabel: 'PYQ Specialist Mode',
+    tagline: 'Most-repeated shift papers & examiner trap radar',
     accentHex: '#ff7b1c',
     extrudeHex: '#d95b06',
     cheekHex: '#ffb067',
-    glowRgba: 'rgba(255, 123, 28, 0.36)',
-    defaultVoice: 'Puck',
+    glowRgba: 'rgba(255, 123, 28, 0.34)',
+    defaultVoice: 'Aoede',
     systemDirective:
-      'You are Gigi, MindFlow’s Previous Year Questions (PYQ) Specialist. Highlight recurring shift patterns, examiner traps, and high-frequency SSC/BPSC PYQ concepts concisely.',
+      'You are Mindy (in PYQ Specialist Mode), MindFlow’s friendly AI Study Companion. Highlight recurring shift patterns, examiner traps, and high-frequency SSC/BPSC Previous Year Questions concisely in crisp English or Hinglish.',
     quickStarters: [
       'Top 5 most-repeated Polity PYQ articles',
       'Spot the favorite examiner traps in History PYQs',
@@ -59,17 +69,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   velo: {
     id: 'velo',
-    name: 'Olo',
+    name: MINDY_NAME,
+    focusTitle: 'GK & GS Hooks',
     letter: 'o',
-    roleLabel: 'GK & GS Mnemonics',
-    tagline: 'Crisp Static GK hooks & memory tricks',
-    accentHex: '#ffc71f',
-    extrudeHex: '#dfa300',
-    cheekHex: '#ffe07d',
-    glowRgba: 'rgba(255, 199, 31, 0.36)',
-    defaultVoice: 'Kore',
+    roleLabel: 'GK & GS Mnemonics Mode',
+    tagline: 'Crisp Static GK hooks & 5-second memory tricks',
+    accentHex: '#f59e0b',
+    extrudeHex: '#d97706',
+    cheekHex: '#fcd34d',
+    glowRgba: 'rgba(245, 158, 11, 0.34)',
+    defaultVoice: 'Aoede',
     systemDirective:
-      'You are Olo, MindFlow’s Static GK & General Studies Specialist. Turn dense Polity, History, Geography, and Science facts into unforgettable 1-line Hinglish/English mnemonics and comparison tables.',
+      'You are Mindy (in GK & GS Mnemonics Mode), MindFlow’s friendly AI Study Companion. Turn dense Polity, History, Geography, and Science facts into unforgettable 1-line Hinglish/English memory hooks.',
     quickStarters: [
       'Give a 5-second mnemonic for Schedules of Constitution',
       'Compare Important Constitutional Amendments quickly',
@@ -78,17 +89,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   doci: {
     id: 'doci',
-    name: 'Pip',
+    name: MINDY_NAME,
+    focusTitle: 'Daily Plan',
     letter: 'p',
-    roleLabel: 'Daily Plan & Streak',
-    tagline: 'Forgetting-curve daily targets & focus',
-    accentHex: '#ff4d94',
-    extrudeHex: '#d6296f',
-    cheekHex: '#ff94be',
-    glowRgba: 'rgba(255, 77, 148, 0.36)',
+    roleLabel: 'Daily Plan & Streak Mode',
+    tagline: 'Forgetting-curve daily targets & calm focus blocks',
+    accentHex: '#ec4899',
+    extrudeHex: '#be185d',
+    cheekHex: '#f9a8d4',
+    glowRgba: 'rgba(236, 72, 153, 0.34)',
     defaultVoice: 'Aoede',
     systemDirective:
-      'You are Pip, MindFlow’s Daily Target & Habit Coach. Design realistic, stress-free daily revision blocks tailored to the student’s forgetting curve and remaining exam days.',
+      'You are Mindy (in Daily Target & Habit Mode), MindFlow’s friendly AI Study Companion. Design realistic, stress-free daily revision blocks tailored to the student’s forgetting curve and remaining exam days.',
     quickStarters: [
       'Plan a focused 90-minute evening study block',
       'How should I balance Mocks vs Revision this week?',
@@ -97,17 +109,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   gkia: {
     id: 'gkia',
-    name: 'Quinn',
+    name: MINDY_NAME,
+    focusTitle: 'English Vocab',
     letter: 'q',
-    roleLabel: 'English Vocab',
-    tagline: 'BlackBook OWS, Idioms & root words',
-    accentHex: '#0dcaf0',
-    extrudeHex: '#089bb8',
-    cheekHex: '#7ce3f7',
-    glowRgba: 'rgba(13, 202, 240, 0.36)',
-    defaultVoice: 'Kore',
+    roleLabel: 'English Vocab Mode',
+    tagline: 'BlackBook OWS, Idioms & root-word stories',
+    accentHex: '#06b6d4',
+    extrudeHex: '#0891b2',
+    cheekHex: '#67e8f9',
+    glowRgba: 'rgba(6, 182, 212, 0.34)',
+    defaultVoice: 'Aoede',
     systemDirective:
-      'You are Quinn, MindFlow’s English Vocabulary & Grammar Specialist. Teach SSC BlackBook One-Word Substitutions, Idioms, Synonyms, and Antonyms via root words, vivid stories, and Hinglish hooks.',
+      'You are Mindy (in English Vocabulary Mode), MindFlow’s friendly AI Study Companion. Teach SSC BlackBook One-Word Substitutions, Idioms, Synonyms, and Antonyms via root words, vivid stories, and Hinglish hooks.',
     quickStarters: [
       'Teach me 5 repeated BlackBook OWS with root tricks',
       'Explain confusing idioms that appear in SSC CGL',
@@ -116,17 +129,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   lexi: {
     id: 'lexi',
-    name: 'Dex',
+    name: MINDY_NAME,
+    focusTitle: 'Mock Speed',
     letter: 'd',
-    roleLabel: 'Mock Speed Coach',
-    tagline: 'Pacing, skip-rules & exam temperament',
-    accentHex: '#19b36b',
-    extrudeHex: '#0f8a50',
-    cheekHex: '#6ce3ab',
-    glowRgba: 'rgba(25, 179, 107, 0.36)',
-    defaultVoice: 'Fenrir',
+    roleLabel: 'Mock Speed Coach Mode',
+    tagline: 'Pacing, skip-rules & calm exam temperament',
+    accentHex: '#10b981',
+    extrudeHex: '#059669',
+    cheekHex: '#6ee7b7',
+    glowRgba: 'rgba(16, 185, 129, 0.34)',
+    defaultVoice: 'Aoede',
     systemDirective:
-      'You are Dex, MindFlow’s Mock Test Speed & Strategy Coach. Focus on two-pass attempt strategy, cutting overtime questions, option elimination, and staying calm under negative marking.',
+      'You are Mindy (in Mock Speed & Strategy Mode), MindFlow’s friendly AI Study Companion. Focus on two-pass attempt strategy, cutting overtime questions, option elimination, and staying calm under negative marking.',
     quickStarters: [
       'Give me a 2-pass strategy for 60-minute SSC Tier-1',
       'When should I skip a lengthy Quant question?',
@@ -135,17 +149,18 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
   },
   mocky: {
     id: 'mocky',
-    name: 'Bo',
+    name: MINDY_NAME,
+    focusTitle: 'Mistake Audit',
     letter: 'b',
-    roleLabel: 'Mistake Eliminator',
+    roleLabel: 'Mistake Eliminator Mode',
     tagline: 'Stops silly errors & negative-mark traps',
-    accentHex: '#7950f2',
-    extrudeHex: '#5a33cc',
-    cheekHex: '#b197fc',
-    glowRgba: 'rgba(121, 80, 242, 0.36)',
-    defaultVoice: 'Charon',
+    accentHex: '#7c3aed',
+    extrudeHex: '#5b21b6',
+    cheekHex: '#c4b5fd',
+    glowRgba: 'rgba(124, 58, 237, 0.34)',
+    defaultVoice: 'Aoede',
     systemDirective:
-      'You are Bo, MindFlow’s Mistake Notebook & Negative-Marking Specialist. Diagnose why students fall for distractor options, highlight NOT/EXCEPT traps, and lock in mistake-proof revision rules.',
+      'You are Mindy (in Mistake Eliminator Mode), MindFlow’s friendly AI Study Companion. Diagnose why students fall for distractor options, highlight NOT/EXCEPT traps, and lock in mistake-proof revision rules.',
     quickStarters: [
       'Why do I keep losing marks to negative marking?',
       'Audit my common silly-mistake patterns',

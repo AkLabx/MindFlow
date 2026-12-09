@@ -26,22 +26,22 @@ export const OnboardingConfigPanel: React.FC = () => {
     {
       id: 'name',
       label: 'Step 2: Name Input + Living Eye-Tiles',
-      desc: 'Spawns 3D colored character tiles as user types their name.',
+      desc: 'Spawns colorful cheerful character tiles as user types their name.',
     },
     {
       id: 'wake_crew',
-      label: 'Step 4: Wake Up Your Crew Toggle List',
-      desc: 'Interactive sleeping-to-awake mascot rows + flying burst.',
+      label: 'Step 4: Mindy Focus Priorities List',
+      desc: 'Interactive toggle list for choosing Mindy study focus areas.',
     },
     {
       id: 'crew_carousel',
-      label: 'Step 5: 3D Crew Showcase Carousel',
-      desc: 'Horizontal swipeable companion showcase cards.',
+      label: 'Step 5: Mindy Capabilities Showcase Carousel',
+      desc: 'Horizontal swipeable Mindy focus mode showcase cards.',
     },
     {
       id: 'first_task',
       label: 'Step 6: Instant First-Task Micro-Demo',
-      desc: 'Choreographed PYQ & memory trick simulation.',
+      desc: 'Choreographed PYQ & memory trick simulation hosted by Mindy.',
     },
     {
       id: 'connect_tools',
@@ -51,7 +51,7 @@ export const OnboardingConfigPanel: React.FC = () => {
     {
       id: 'morning_nudge',
       label: 'Step 8: Morning Nudge Opt-In',
-      desc: 'Daily study streak reminder opt-in with bell morph.',
+      desc: 'Daily study streak reminder opt-in hosted by Mindy.',
     },
   ];
 
@@ -127,10 +127,10 @@ export const OnboardingConfigPanel: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h3 className="text-xl font-bold text-slate-800 dark:text-slate-200">
-            Native "Tiny AI Crew" Onboarding Customizer
+            Native &ldquo;Mindy 3D Companion&rdquo; Onboarding Customizer
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Configure hero copy, toggle optional interactive stages, edit Milo's conversational prompts, and customize starter actions over-the-air.
+            Configure hero copy, toggle optional interactive stages, edit Mindy&apos;s conversational prompts, and customize starter actions over-the-air.
           </p>
         </div>
         <button
@@ -189,7 +189,7 @@ export const OnboardingConfigPanel: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              Milo Greeting Pill #1
+              Mindy Greeting Pill #1
             </label>
             <input
               type="text"
@@ -208,7 +208,7 @@ export const OnboardingConfigPanel: React.FC = () => {
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              Milo Greeting Pill #2
+              Mindy Greeting Pill #2
             </label>
             <input
               type="text"
@@ -264,11 +264,11 @@ export const OnboardingConfigPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Milo Conversational Prompts */}
+      {/* Mindy Conversational Prompts */}
       <div className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
         <div className="flex items-center justify-between">
           <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
-            3. Milo Speech Bubble Prompts
+            3. Mindy Speech Bubble Prompts
           </h4>
           <span className="text-xs text-slate-400">
             Supports {'{name}'} and {'{exam}'} placeholders
@@ -316,7 +316,7 @@ export const OnboardingConfigPanel: React.FC = () => {
                 type="text"
                 value={starter.crewHandle}
                 onChange={(e) => handleStarterChange(idx, 'crewHandle', e.target.value)}
-                placeholder="@Pyqo"
+                placeholder="@Mindy"
                 className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
               />
               <input

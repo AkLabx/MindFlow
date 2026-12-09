@@ -222,7 +222,7 @@ export const PlanetaryExamWheel: React.FC<{
 };
 
 /**
- * Step 4: "What eats up your study week?" Interactive Sleeping -> Awake List (08.40s - 10.50s).
+ * Step 4: "What should Mindy prioritize?" Interactive Study Focus List.
  */
 export const WakeUpCrewList: React.FC<{
   crew: CrewCompanionConfig[];
@@ -232,11 +232,11 @@ export const WakeUpCrewList: React.FC<{
 }> = ({ crew, awakenedIds, onToggleCrew, inFlightIds = [] }) => {
   return (
     <div className="space-y-3">
-      {/* Black Status Pill: "● 3 Letters awake" -> "● 5 Letters awake" (08.40s - 10.20s) */}
+      {/* Status Pill: "● 3 focus modes active" */}
       <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#19191c] text-white text-xs font-semibold shadow-2xs">
         <span className="w-2 h-2 rounded-full bg-[#2ecc71]" />
         <span>
-          {awakenedIds.length} {awakenedIds.length === 1 ? 'Letter' : 'Letters'} awake
+          {awakenedIds.length} {awakenedIds.length === 1 ? 'focus mode' : 'focus modes'} active
         </span>
       </div>
 
@@ -428,7 +428,7 @@ export const CrewShowcaseCarousel: React.FC<{
                     </h3>
                     <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
                       <span className="w-2 h-2 rounded-full bg-[#2ecc71]" />
-                      <span>Awake</span>
+                      <span>Powered by Mindy</span>
                     </div>
                   </div>
 
@@ -494,10 +494,10 @@ export const CrewShowcaseCarousel: React.FC<{
                   </div>
                 </div>
 
-                {/* "✓ In crew" Dark Full-Width Pill Button */}
+                {/* "✓ Active in Mindy" Dark Full-Width Pill Button */}
                 <div className="w-full py-2.5 rounded-full bg-[#141416] dark:bg-slate-950 text-white text-xs sm:text-[13px] font-bold flex items-center justify-center gap-1.5">
                   <Check className="w-4 h-4 stroke-[2.5]" />
-                  <span>In crew</span>
+                  <span>Active with Mindy</span>
                 </div>
               </div>
 
@@ -587,26 +587,26 @@ export const FirstTaskLiveDemo: React.FC<{
     <div className="space-y-2.5">
       {/* Main White Task Card (14.10s - 17.70s) */}
       <div className="rounded-[24px] bg-white dark:bg-slate-800/95 border border-slate-200/85 dark:border-slate-700 shadow-[0_6px_24px_rgba(0,0,0,0.05)] overflow-hidden">
-        {/* Card Header: Gigi ('g') + Awake */}
+        {/* Card Header: Mindy + PYQ Radar */}
         <div className="px-4 py-3 flex items-center justify-between border-b border-slate-100 dark:border-slate-700/60">
           <div className="flex items-center gap-2.5">
             <CrewMascot
               id="pyqo"
               size="xs"
-              state="awake"
+              state="waving"
               isFlightHidden={inFlightIds.includes('pyqo')}
             />
             <div>
               <div className="text-xs sm:text-sm font-extrabold text-[#141416] dark:text-white leading-tight">
-                Gigi
+                Mindy
               </div>
-              <div className="text-[11px] text-slate-400">PYQ Papers</div>
+              <div className="text-[11px] text-slate-400">PYQ Papers Mode</div>
             </div>
           </div>
 
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
             <span className="w-2 h-2 rounded-full bg-[#2ecc71]" />
-            Awake
+            Active
           </span>
         </div>
 
@@ -770,7 +770,7 @@ export const FirstTaskLiveDemo: React.FC<{
                 Your first task, done!
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-300">
-                Gigi wrote it in under a second.
+                Mindy wrote it in under a second.
               </div>
             </div>
           </motion.div>
@@ -798,9 +798,9 @@ const STUDY_TOOLS: StudyToolItem[] = [
   {
     id: 'pyq_bank',
     name: 'PYQ Shift Bank',
-    subtitle: 'Gigi sorts your shift papers',
+    subtitle: 'Mindy sorts your shift papers',
     crewId: 'pyqo',
-    crewName: 'Gigi',
+    crewName: 'Mindy',
     iconBg: '#fdece2',
     iconColor: '#ff7b1c',
     Icon: FileText,
@@ -809,14 +809,14 @@ const STUDY_TOOLS: StudyToolItem[] = [
       'Highlight questions asked 5+ times by SSC & Railway',
     ],
     wontText: 'Show irrelevant out-of-syllabus questions',
-    connectedLine: 'Gigi can sort your shift papers now.',
+    connectedLine: 'Mindy can sort your shift papers now.',
   },
   {
     id: 'daily_planner',
     name: 'Daily Study Planner',
-    subtitle: 'Pip plans your day',
+    subtitle: 'Mindy plans your day',
     crewId: 'doci',
-    crewName: 'Pip',
+    crewName: 'Mindy',
     iconBg: '#fde8f1',
     iconColor: '#ff4d94',
     Icon: Calendar,
@@ -824,15 +824,15 @@ const STUDY_TOOLS: StudyToolItem[] = [
       'See your daily study targets and free revision slots',
       'Suggest 15-minute focus blocks before mocks',
     ],
-    wontText: 'Move or delete your study targets on its own',
-    connectedLine: 'Pip can plan your days now.',
+    wontText: 'Move or delete your study targets on her own',
+    connectedLine: 'Mindy can plan your days now.',
   },
   {
     id: 'gk_notes',
     name: 'GK & GS Notes Hub',
-    subtitle: 'Olo posts revision recaps',
+    subtitle: 'Mindy posts revision recaps',
     crewId: 'velo',
-    crewName: 'Olo',
+    crewName: 'Mindy',
     iconBg: '#fef6db',
     iconColor: '#dfa300',
     Icon: BookOpen,
@@ -841,14 +841,14 @@ const STUDY_TOOLS: StudyToolItem[] = [
       'Pin high-yield static GK tables for quick recall',
     ],
     wontText: 'Modify your personal study notes without asking',
-    connectedLine: 'Olo can post your GK recaps now.',
+    connectedLine: 'Mindy can post your GK recaps now.',
   },
   {
     id: 'vocab_mocks',
     name: 'Vocab & Mock Sheets',
-    subtitle: 'Quinn and Dex track your score',
+    subtitle: 'Mindy tracks your score & speed',
     crewId: 'gkia',
-    crewName: 'Quinn',
+    crewName: 'Mindy',
     iconBg: '#e3f8fc',
     iconColor: '#089bb8',
     Icon: Gauge,
@@ -857,14 +857,14 @@ const STUDY_TOOLS: StudyToolItem[] = [
       'Track your speed and accuracy per section',
     ],
     wontText: 'Submit or end a live test without confirmation',
-    connectedLine: 'Quinn & Dex are ready to track your progress.',
+    connectedLine: 'Mindy is ready to track your progress.',
   },
   {
     id: 'mistake_book',
     name: 'Mistake Notebook',
-    subtitle: 'Bo saves your wrong attempts',
+    subtitle: 'Mindy saves your wrong attempts',
     crewId: 'mocky',
-    crewName: 'Bo',
+    crewName: 'Mindy',
     iconBg: '#eee8fd',
     iconColor: '#7950f2',
     Icon: BookmarkCheck,
@@ -873,7 +873,7 @@ const STUDY_TOOLS: StudyToolItem[] = [
       'Build a 1-tap revision quiz before exam day',
     ],
     wontText: 'Clear your mistake history unless you say so',
-    connectedLine: 'Bo can guard your mistake notebook now.',
+    connectedLine: 'Mindy can guard your mistake notebook now.',
   },
 ];
 
@@ -972,11 +972,11 @@ export const ConnectToolsStage: React.FC<{
         })}
       </div>
 
-      {/* Lavender Privacy & Offline Banner (18.00s - 21.90s) */}
+      {/* Lavender Privacy & Offline Banner */}
       <div className="px-3.5 py-2.5 rounded-[16px] bg-[#eef1ff] dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-800/50 flex items-center gap-2.5 text-[11.5px] font-medium text-[#364fc7] dark:text-indigo-300 leading-snug">
         <Lock className="w-4 h-4 shrink-0 text-[#375dfb]" />
         <span>
-          Read-only until you say so. Letters always ask before changing anything.
+          Read-only until you say so. Mindy always asks before changing anything.
         </span>
       </div>
 
@@ -1218,7 +1218,7 @@ export const MorningNudgeStage: React.FC<{
         />
       </div>
 
-      {/* 2. Notification Preview Card (Slides in at 22.50s right below Pip!) */}
+      {/* 2. Notification Preview Card */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -1227,9 +1227,9 @@ export const MorningNudgeStage: React.FC<{
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CrewMascot id="doci" size="xs" state="awake" disableFlightAnchor />
+            <CrewMascot id="doci" size="xs" state="waving" disableFlightAnchor />
             <span className="text-xs font-extrabold text-[#141416] dark:text-white">
-              Pip
+              Mindy
             </span>
           </div>
           <span className="text-xs font-medium text-slate-400">8:30 AM</span>
@@ -1240,10 +1240,10 @@ export const MorningNudgeStage: React.FC<{
         </p>
       </motion.div>
 
-      {/* 3. Left-Aligned Bold Heading & Subtitle Below Notification Card (22.50s - 23.40s) */}
+      {/* 3. Left-Aligned Bold Heading & Subtitle Below Notification Card */}
       <div className="space-y-1 pt-1">
         <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#141416] dark:text-white leading-tight">
-          Want a morning nudge from Pip?
+          Want a morning nudge from Mindy?
         </h1>
         <p className="text-xs sm:text-[13.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
           One short plan each morning. You choose what else pings you.

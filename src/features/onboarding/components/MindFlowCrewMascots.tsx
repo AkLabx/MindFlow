@@ -1,14 +1,21 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { FileText, BookOpen, Gauge, Sparkles } from 'lucide-react';
 import {
   CrewCompanionConfig,
   CrewCompanionId,
 } from '../config/onboardingConfigSchema';
 
+const LazyCrewAvatarStage = lazy(() =>
+  import('@/features/ai/components/CrewAvatarStage').then((m) => ({
+    default: m.CrewAvatarStage,
+  }))
+);
+
 export type MascotVisualState = 'awake' | 'sleeping' | 'cheering' | 'curious' | 'waving';
 
 export interface CrewMascotProps {
-  id: CrewCompanionId | 'milo';
+  id?: CrewCompanionId | 'milo';
   state?: MascotVisualState;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'hero';
   className?: string;
@@ -37,157 +44,67 @@ interface MascotPalette {
 }
 
 /**
- * Exact 7 Letter Characters from the reference video:
- * - Ada ('a', Royal Blue #375dfb) — Primary Guide
- * - Gigi ('g', Warm Orange #ff7b1c) — PYQs
- * - Olo ('o', Golden Yellow #ffc71f) — GK & GS Notes
- * - Pip ('p', Bubblegum Pink #ff4d94) — Daily Study Target
- * - Quinn ('q', Sky Cyan #0dcaf0) — English Vocab
- * - Dex ('d', Mint Green #19b36b) — Mock & Speed
- * - Bo ('b', Soft Violet #7950f2) — Mistake Book
+ * Mindy accent palette per study-focus mode (all hosted by MindFlow's single companion Mindy).
  */
 export const MASCOT_PALETTE: Record<CrewCompanionId | 'milo', MascotPalette> = {
   milo: {
-    face: '#375dfb',
-    extrude: '#2543cc',
-    cheek: '#748ffc',
+    face: '#4f46e5',
+    extrude: '#3730a3',
+    cheek: '#818cf8',
     letter: 'a',
-    name: 'Ada',
+    name: 'Mindy',
   },
   pyqo: {
     face: '#ff7b1c',
     extrude: '#d95b06',
     cheek: '#ffb067',
     letter: 'g',
-    name: 'Gigi',
+    name: 'Mindy',
   },
   velo: {
-    face: '#ffc71f',
-    extrude: '#dfa300',
-    cheek: '#ffe07d',
+    face: '#f59e0b',
+    extrude: '#d97706',
+    cheek: '#fcd34d',
     letter: 'o',
-    name: 'Olo',
+    name: 'Mindy',
   },
   doci: {
-    face: '#ff4d94',
-    extrude: '#d6296f',
-    cheek: '#ff94be',
+    face: '#ec4899',
+    extrude: '#be185d',
+    cheek: '#f9a8d4',
     letter: 'p',
-    name: 'Pip',
+    name: 'Mindy',
   },
   gkia: {
-    face: '#0dcaf0',
-    extrude: '#089bb8',
-    cheek: '#7ce3f7',
+    face: '#06b6d4',
+    extrude: '#0891b2',
+    cheek: '#67e8f9',
     letter: 'q',
-    name: 'Quinn',
+    name: 'Mindy',
   },
   lexi: {
-    face: '#19b36b',
-    extrude: '#0f8a50',
-    cheek: '#6ce3ab',
+    face: '#10b981',
+    extrude: '#059669',
+    cheek: '#6ee7b7',
     letter: 'd',
-    name: 'Dex',
+    name: 'Mindy',
   },
   mocky: {
-    face: '#7950f2',
-    extrude: '#5a33cc',
-    cheek: '#b197fc',
+    face: '#7c3aed',
+    extrude: '#5b21b6',
+    cheek: '#c4b5fd',
     letter: 'b',
-    name: 'Bo',
+    name: 'Mindy',
   },
 };
-
-interface LetterGeometry {
-  bodyPath: string;
-  glossPath: string;
-  eyeLeft: [number, number];
-  eyeRight: [number, number];
-  mouthCenter: [number, number];
-  mouthRx: number;
-  mouthRy: number;
-}
 
 /**
- * Authentic Puffy 3D Lowercase Letter Silhouettes matching the video:
- * Instead of cutting a white hole in the bowl of 'a', 'g', 'o', 'p', 'q', 'd', 'b',
- * the wide open dark mouth (`#15162b`) and pink tongue (`#ff7096`) ACT as the counter (hole) of the lowercase letter!
+ * Crisp 2D Vector Cute Chibi Companion Bot ("Mindy") matching the 3D Three.js character 1:1.
+ * Features distinct arms & waving hand, distinct legs & chunky shoes, headphone ear pods,
+ * luminous top antenna, glossy visor, sparkling eyes, blushing cheeks, and a sweet sculpted smile.
  */
-const LETTER_GEOMETRY: Record<MascotPalette['letter'], LetterGeometry> = {
-  a: {
-    bodyPath:
-      'M 48 14 C 24 14, 12 30, 12 52 C 12 75, 26 88, 47 88 C 58 88, 66 83, 70 77 C 71 84, 75 88, 81 88 C 87 88, 90 83, 90 74 L 90 36 C 90 20, 74 14, 48 14 Z',
-    glossPath: 'M 21 44 C 21 28, 32 21, 47 21',
-    eyeLeft: [38, 36],
-    eyeRight: [58, 36],
-    mouthCenter: [48, 56],
-    mouthRx: 11,
-    mouthRy: 12.5,
-  },
-  g: {
-    bodyPath:
-      'M 47 12 C 25 12, 13 25, 13 44 C 13 62, 25 74, 44 74 C 53 74, 60 71, 64 66 L 64 75 C 64 83, 57 87, 47 87 C 39 87, 33 85, 28 82 C 23 79, 17 82, 17 87 C 17 93, 29 98, 48 98 C 72 98, 87 86, 87 67 L 87 24 C 87 16, 82 12, 75 12 C 69 12, 65 15, 64 20 C 59 15, 54 12, 47 12 Z',
-    glossPath: 'M 21 39 C 21 25, 31 19, 45 19',
-    eyeLeft: [38, 32],
-    eyeRight: [57, 32],
-    mouthCenter: [48, 50],
-    mouthRx: 10,
-    mouthRy: 11,
-  },
-  o: {
-    bodyPath:
-      'M 50 13 C 25 13, 12 29, 12 51 C 12 74, 25 89, 50 89 C 75 89, 88 74, 88 51 C 88 29, 75 13, 50 13 Z',
-    glossPath: 'M 21 44 C 21 28, 32 20, 48 20',
-    eyeLeft: [39, 35],
-    eyeRight: [59, 35],
-    mouthCenter: [49, 55],
-    mouthRx: 10.5,
-    mouthRy: 12,
-  },
-  p: {
-    bodyPath:
-      'M 25 13 C 18 13, 13 18, 13 26 L 13 84 C 13 92, 18 96, 26 96 C 34 96, 39 92, 39 84 L 39 77 C 45 81, 52 83, 60 82 C 77 79, 88 65, 88 47 C 88 27, 75 13, 54 13 C 46 13, 41 16, 37 20 C 35 15, 31 13, 25 13 Z',
-    glossPath: 'M 22 41 C 22 26, 34 20, 50 20',
-    eyeLeft: [40, 34],
-    eyeRight: [60, 34],
-    mouthCenter: [51, 52],
-    mouthRx: 10.5,
-    mouthRy: 11.5,
-  },
-  q: {
-    bodyPath:
-      'M 46 13 C 25 13, 12 27, 12 47 C 12 65, 23 79, 40 82 C 48 83, 55 81, 61 77 L 61 84 C 61 92, 66 96, 74 96 C 82 96, 87 92, 87 84 L 87 26 C 87 18, 82 13, 75 13 C 69 13, 65 15, 63 20 C 59 16, 54 13, 46 13 Z',
-    glossPath: 'M 20 42 C 20 27, 31 20, 45 20',
-    eyeLeft: [39, 34],
-    eyeRight: [58, 34],
-    mouthCenter: [48, 52],
-    mouthRx: 10,
-    mouthRy: 11.5,
-  },
-  d: {
-    bodyPath:
-      'M 75 8 C 67 8, 62 13, 62 21 L 62 27 C 56 23, 49 21, 41 22 C 24 25, 12 39, 12 57 C 12 76, 26 90, 46 90 C 55 90, 61 87, 65 82 C 67 87, 71 90, 77 90 C 84 90, 88 85, 88 77 L 88 21 C 88 13, 83 8, 75 8 Z',
-    glossPath: 'M 21 52 C 21 37, 31 29, 45 29',
-    eyeLeft: [39, 42],
-    eyeRight: [58, 42],
-    mouthCenter: [48, 61],
-    mouthRx: 10,
-    mouthRy: 11,
-  },
-  b: {
-    bodyPath:
-      'M 25 8 C 17 8, 12 13, 12 21 L 12 77 C 12 85, 16 90, 23 90 C 29 90, 33 87, 35 82 C 39 87, 45 90, 54 90 C 74 90, 88 76, 88 57 C 88 39, 76 25, 59 22 C 51 21, 44 23, 38 27 L 38 21 C 38 13, 33 8, 25 8 Z',
-    glossPath: 'M 20 22 L 20 50',
-    eyeLeft: [41, 42],
-    eyeRight: [60, 42],
-    mouthCenter: [51, 61],
-    mouthRx: 10,
-    mouthRy: 11,
-  },
-};
-
 export const CrewMascot: React.FC<CrewMascotProps> = ({
-  id,
+  id = 'milo',
   state = 'awake',
   size = 'md',
   className = '',
@@ -197,18 +114,13 @@ export const CrewMascot: React.FC<CrewMascotProps> = ({
 }) => {
   const uid = useId().replace(/:/g, '');
   const palette = MASCOT_PALETTE[id] || MASCOT_PALETTE.milo;
-  const geom = LETTER_GEOMETRY[palette.letter];
   const isSleeping = state === 'sleeping';
+  const isWaving = state === 'waving' || state === 'cheering';
+  const isHappy = state === 'cheering' || state === 'waving';
 
-  // In the video (00.00s - 02.40s):
-  // - At 00.30s ("Hi! I'm Ada."): happy upward arc eyes `^ ^` + open mouth with pink tongue
-  // - At 02.40s ("Need a hand?"): round oval eyes `• •` + smaller curious mouth
-  const useRoundEyes =
-    state === 'curious' || palette.letter === 'o' || palette.letter === 'q';
-
-  const faceFill = isSleeping ? '#d0d4dc' : palette.face;
-  const extrudeFill = isSleeping ? '#aeb4c0' : palette.extrude;
-  const [mcx, mcy] = geom.mouthCenter;
+  const accent = isSleeping ? '#94a3b8' : palette.face;
+  const accentDark = isSleeping ? '#64748b' : palette.extrude;
+  const glow = isSleeping ? '#cbd5e1' : '#38bdf8';
 
   return (
     <div
@@ -217,149 +129,185 @@ export const CrewMascot: React.FC<CrewMascotProps> = ({
       style={{
         transform: tiltDeg ? `rotate(${tiltDeg}deg)` : undefined,
         opacity: isFlightHidden ? 0 : 1,
-        transition: 'opacity 0.06s ease',
+        transition: 'opacity 0.08s ease',
         filter: isSleeping
           ? 'none'
-          : 'drop-shadow(0 6px 12px rgba(20, 20, 35, 0.14))',
+          : 'drop-shadow(0 6px 12px rgba(30, 27, 75, 0.16))',
       }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
+      <svg viewBox="0 0 120 124" className="w-full h-full overflow-visible">
         <defs>
-          <clipPath id={`mouth-clip-${uid}`}>
-            <ellipse
-              cx={mcx}
-              cy={mcy}
-              rx={state === 'curious' ? geom.mouthRx * 0.78 : geom.mouthRx}
-              ry={state === 'curious' ? geom.mouthRy * 0.78 : geom.mouthRy}
-            />
-          </clipPath>
+          <linearGradient id={`shell-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="100%" stopColor="#e2e8f0" />
+          </linearGradient>
+          <linearGradient id={`visor-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1e293b" />
+            <stop offset="100%" stopColor="#090d1a" />
+          </linearGradient>
         </defs>
 
-        {/* 3D Bottom-Left Extrusion Rim */}
-        <path
-          d={geom.bodyPath}
-          fill={extrudeFill}
-          transform="translate(-1.5, 3)"
+        {/* Ground Shadow Ellipse */}
+        <ellipse cx="60" cy="116" rx="26" ry="4.5" fill="rgba(15, 23, 42, 0.14)" />
+
+        {/* Left & Right Distinct Legs + Chunky Shoes */}
+        <g>
+          {/* Left Leg */}
+          <rect x="43" y="88" width="11" height="16" rx="5.5" fill={`url(#shell-${uid})`} />
+          <ellipse cx="48" cy="107" rx="10" ry="6.5" fill={accent} />
+          <rect x="38.5" y="109" width="19" height="4" rx="2" fill="#f8fafc" />
+
+          {/* Right Leg */}
+          <rect x="66" y="88" width="11" height="16" rx="5.5" fill={`url(#shell-${uid})`} />
+          <ellipse cx="72" cy="107" rx="10" ry="6.5" fill={accent} />
+          <rect x="62.5" y="109" width="19" height="4" rx="2" fill="#f8fafc" />
+        </g>
+
+        {/* Left Arm */}
+        <g transform={isHappy ? 'rotate(18 35 72)' : 'rotate(8 35 72)'}>
+          <circle cx="34" cy="70" r="6" fill={accent} />
+          <rect x="24" y="69" width="10" height="20" rx="5" fill={`url(#shell-${uid})`} />
+          <circle cx="29" cy="90" r="6.5" fill={accent} />
+        </g>
+
+        {/* Chubby Rounded Torso + MindFlow Core */}
+        <rect
+          x="36"
+          y="63"
+          width="48"
+          height="32"
+          rx="16"
+          fill={`url(#shell-${uid})`}
+          stroke="#cbd5e1"
+          strokeWidth="1"
+        />
+        <path d="M 43 66 Q 60 72 77 66" fill="none" stroke={accent} strokeWidth="5" strokeLinecap="round" />
+        <circle cx="60" cy="80" r="8.5" fill={accentDark} />
+        <circle cx="60" cy="80" r="5.5" fill={glow} />
+
+        {/* Right Arm (Raised Waving Hello!) */}
+        <g transform={isWaving ? 'rotate(-122 86 70)' : 'rotate(-8 86 70)'}>
+          <circle cx="86" cy="70" r="6" fill={accent} />
+          <rect x="85" y="69" width="10" height="20" rx="5" fill={`url(#shell-${uid})`} />
+          <circle cx="90" cy="90" r="6.5" fill={accent} />
+          <circle cx="84.5" cy="90" r="2.6" fill={accent} />
+        </g>
+
+        {/* Top Antenna Stem & Luminous Bud */}
+        <line x1="60" y1="18" x2="60" y2="8" stroke={accentDark} strokeWidth="3.2" strokeLinecap="round" />
+        <circle cx="60" cy="7" r="5" fill={glow} />
+        <circle cx="58.5" cy="5.5" r="1.6" fill="#ffffff" />
+
+        {/* Left & Right Headphone Ear Pods */}
+        <rect x="19" y="34" width="10" height="19" rx="5" fill={accent} />
+        <rect x="91" y="34" width="10" height="19" rx="5" fill={accent} />
+        <line x1="22" y1="38" x2="22" y2="49" stroke={glow} strokeWidth="2" strokeLinecap="round" />
+        <line x1="98" y1="38" x2="98" y2="49" stroke={glow} strokeWidth="2" strokeLinecap="round" />
+
+        {/* Cute Chibi Head Shell */}
+        <rect
+          x="26"
+          y="17"
+          width="68"
+          height="50"
+          rx="24"
+          fill={`url(#shell-${uid})`}
+          stroke="#cbd5e1"
+          strokeWidth="1"
         />
 
-        {/* Main Puffy 3D Letter Body */}
-        <path d={geom.bodyPath} fill={faceFill} />
+        {/* Dark Glass Visor */}
+        <rect x="32" y="23" width="56" height="38" rx="18" fill={`url(#visor-${uid})`} />
 
-        {/* Top-Left Specular Gloss Highlight */}
+        {/* Top Specular Gloss on Head */}
         <path
-          d={geom.glossPath}
+          d="M 40 21 Q 60 17 80 21"
           fill="none"
           stroke="#ffffff"
-          strokeWidth="4.5"
+          strokeWidth="2.5"
           strokeLinecap="round"
-          opacity={isSleeping ? 0.28 : 0.52}
+          opacity="0.7"
         />
 
-        {/* Eyes & Mouth inside the Letter Counter */}
+        {/* Facial Expressions inside Visor */}
         {isSleeping ? (
           <g>
-            {/* Closed Sleeping Eye Arcs (08.40s - 09.60s) */}
             <path
-              d={`M ${geom.eyeLeft[0] - 4.5} ${geom.eyeLeft[1] + 1} Q ${geom.eyeLeft[0]} ${geom.eyeLeft[1] + 5.5} ${geom.eyeLeft[0] + 4.5} ${geom.eyeLeft[1] + 1}`}
+              d="M 42 40 Q 47 45 52 40"
               fill="none"
-              stroke="#687082"
-              strokeWidth="3.4"
+              stroke="#94a3b8"
+              strokeWidth="2.8"
               strokeLinecap="round"
             />
             <path
-              d={`M ${geom.eyeRight[0] - 4.5} ${geom.eyeRight[1] + 1} Q ${geom.eyeRight[0]} ${geom.eyeRight[1] + 5.5} ${geom.eyeRight[0] + 4.5} ${geom.eyeRight[1] + 1}`}
+              d="M 68 40 Q 73 45 78 40"
               fill="none"
-              stroke="#687082"
-              strokeWidth="3.4"
+              stroke="#94a3b8"
+              strokeWidth="2.8"
               strokeLinecap="round"
             />
-            {/* Tiny Sleeping Mouth */}
-            <ellipse
-              cx={mcx}
-              cy={mcy}
-              rx={geom.mouthRx * 0.65}
-              ry={geom.mouthRy * 0.6}
-              fill="#7c8496"
+            <path
+              d="M 55 50 Q 60 53 65 50"
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth="2.2"
+              strokeLinecap="round"
             />
           </g>
         ) : (
           <g>
-            {/* Awake / Cheering / Curious Eyes */}
-            {useRoundEyes ? (
+            {/* Rosy Cheeks */}
+            <ellipse cx="42" cy="48" rx="4.5" ry="2.6" fill="#fb7185" opacity="0.68" />
+            <ellipse cx="78" cy="48" rx="4.5" ry="2.6" fill="#fb7185" opacity="0.68" />
+
+            {/* Sparkling Eyes or Happy Curved Cheering Eyes */}
+            {state === 'cheering' ? (
               <>
-                <ellipse
-                  cx={geom.eyeLeft[0]}
-                  cy={geom.eyeLeft[1]}
-                  rx="3.8"
-                  ry="4.8"
-                  fill="#15162b"
+                <path
+                  d="M 42 40 Q 47 34 52 40"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
                 />
-                <ellipse
-                  cx={geom.eyeRight[0]}
-                  cy={geom.eyeRight[1]}
-                  rx="3.8"
-                  ry="4.8"
-                  fill="#15162b"
+                <path
+                  d="M 68 40 Q 73 34 78 40"
+                  fill="none"
+                  stroke="#38bdf8"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
                 />
               </>
             ) : (
               <>
-                <path
-                  d={`M ${geom.eyeLeft[0] - 5} ${geom.eyeLeft[1] + 2} Q ${geom.eyeLeft[0]} ${geom.eyeLeft[1] - 4.5} ${geom.eyeLeft[0] + 5} ${geom.eyeLeft[1] + 2}`}
-                  fill="none"
-                  stroke="#15162b"
-                  strokeWidth="3.8"
-                  strokeLinecap="round"
-                />
-                <path
-                  d={`M ${geom.eyeRight[0] - 5} ${geom.eyeRight[1] + 2} Q ${geom.eyeRight[0]} ${geom.eyeRight[1] - 4.5} ${geom.eyeRight[0] + 5} ${geom.eyeRight[1] + 2}`}
-                  fill="none"
-                  stroke="#15162b"
-                  strokeWidth="3.8"
-                  strokeLinecap="round"
-                />
+                <circle cx="47" cy="39" r="6" fill="#090d16" stroke="#38bdf8" strokeWidth="1.5" />
+                <circle cx="45" cy="36.8" r="2.2" fill="#ffffff" />
+                <circle cx="49" cy="41.2" r="1" fill="#ffffff" />
+
+                <circle cx="73" cy="39" r="6" fill="#090d16" stroke="#38bdf8" strokeWidth="1.5" />
+                <circle cx="71" cy="36.8" r="2.2" fill="#ffffff" />
+                <circle cx="75" cy="41.2" r="1" fill="#ffffff" />
               </>
             )}
 
-            {/* Soft Rosy Cheek Blushes */}
-            <ellipse
-              cx={mcx - geom.mouthRx - 5.5}
-              cy={mcy - 4}
-              rx="4.5"
-              ry="2.8"
-              fill={palette.cheek}
-              opacity="0.85"
-            />
-            <ellipse
-              cx={mcx + geom.mouthRx + 5.5}
-              cy={mcy - 4}
-              rx="4.5"
-              ry="2.8"
-              fill={palette.cheek}
-              opacity="0.85"
-            />
-
-            {/* Wide Open Dark Mouth (Acts as the Letter's Counter Hole!) */}
-            <ellipse
-              cx={mcx}
-              cy={mcy}
-              rx={state === 'curious' ? geom.mouthRx * 0.78 : geom.mouthRx}
-              ry={state === 'curious' ? geom.mouthRy * 0.78 : geom.mouthRy}
-              fill="#15162b"
-            />
-
-            {/* Pink Tongue Clipped Inside the Mouth Counter */}
-            {state !== 'curious' && (
-              <g clipPath={`url(#mouth-clip-${uid})`}>
-                <ellipse
-                  cx={mcx}
-                  cy={mcy + geom.mouthRy * 0.62}
-                  rx={geom.mouthRx * 0.82}
-                  ry={geom.mouthRy * 0.56}
-                  fill="#ff7096"
+            {/* Cute Sculpted Warm Smile Mouth */}
+            {state === 'cheering' ? (
+              <g>
+                <path
+                  d="M 52 49 Q 60 58 68 49 Z"
+                  fill="#fb7185"
                 />
+                <ellipse cx="60" cy="53.5" rx="4.5" ry="2.2" fill="#fda4af" />
               </g>
+            ) : (
+              <path
+                d="M 53 49.5 Q 60 55 67 49.5"
+                fill="none"
+                stroke="#fb7185"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+              />
             )}
           </g>
         )}
@@ -368,9 +316,10 @@ export const CrewMascot: React.FC<CrewMascotProps> = ({
   );
 };
 
+export const MindyMascot = CrewMascot;
+
 /**
- * Top Header Progressive Wordmark: "M I N D F L O W" (Exact match to video's "T O G E T H E R" header).
- * Lights up 1 letter per step in royal blue (`#375dfb`), and turns multi-colored rainbow with playful wave on Step 9 Finale!
+ * Top Header Progressive Wordmark: "M I N D F L O W"
  */
 export const ProgressiveBrandHeader: React.FC<{
   litCount: number;
@@ -378,14 +327,14 @@ export const ProgressiveBrandHeader: React.FC<{
 }> = ({ litCount, isFinale = false }) => {
   const letters = ['M', 'I', 'N', 'D', 'F', 'L', 'O', 'W'];
   const rainbowColors = [
-    '#375dfb',
+    '#4f46e5',
     '#ff7b1c',
-    '#ffc71f',
-    '#19b36b',
-    '#0dcaf0',
-    '#ff4d94',
-    '#7950f2',
-    '#375dfb',
+    '#f59e0b',
+    '#10b981',
+    '#06b6d4',
+    '#ec4899',
+    '#7c3aed',
+    '#4f46e5',
   ];
   const waveOffsets = [-1.5, 1, -2, 1.5, -1, 2, -1.5, 1];
 
@@ -399,7 +348,7 @@ export const ProgressiveBrandHeader: React.FC<{
         const color = isFinale
           ? rainbowColors[idx % rainbowColors.length]
           : isLit
-            ? '#375dfb'
+            ? '#4f46e5'
             : '#b8b9c2';
 
         return (
@@ -423,11 +372,8 @@ export const ProgressiveBrandHeader: React.FC<{
 };
 
 /**
- * Step 1 Hero Constellation:
- * Verified at 300ms intervals (00.00s -> 02.40s):
- * - 00.00s - 00.30s: Speech bubble pops in with `"Hi! I'm Ada."` while Ada has happy `^ ^` eyes
- * - 01.80s: Speech bubble morphs into a warm cream pill with 3 dark-brown bouncing typing dots (`•••`)
- * - 02.10s - 02.40s: Speech bubble expands to `"Need a hand?"` while Ada switches to round curious eyes (`• •`)!
+ * Step 1 Hero Stage: Live 3D Mindy Waving Hello + Study Focus Floating Pills
+ * (Zero copied letter assistants!)
  */
 export const HeroCrewConstellation: React.FC<{
   greetings: [string, string];
@@ -443,7 +389,7 @@ export const HeroCrewConstellation: React.FC<{
         if (prev === 'second') return 'first';
         return 'typing';
       });
-    }, 3200);
+    }, 3400);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -458,55 +404,39 @@ export const HeroCrewConstellation: React.FC<{
     }
   }, [phase]);
 
-  // Exact orbital positions from 00.00s - 02.40s frames:
-  // Top-left: pink 'p' (doci)
-  // Upper-right: green 'd' (lexi)
-  // Mid-left: yellow 'o' (velo)
-  // Mid-right: cyan 'q' (gkia)
-  // Bottom-left: orange 'g' (pyqo)
-  // Bottom-right: purple 'b' (mocky)
-  const orbiters: Array<{
-    id: CrewCompanionId;
-    posClass: string;
-    tilt: number;
-    delay: number;
-  }> = [
-    { id: 'doci', posClass: 'top-[10%] left-[8%]', tilt: -14, delay: 0 },
-    { id: 'lexi', posClass: 'top-[20%] right-[8%]', tilt: 12, delay: 0.35 },
-    { id: 'velo', posClass: 'top-[46%] left-[3%]', tilt: -8, delay: 0.7 },
-    { id: 'gkia', posClass: 'top-[52%] right-[5%]', tilt: 10, delay: 0.2 },
-    { id: 'pyqo', posClass: 'bottom-[8%] left-[12%]', tilt: -12, delay: 0.5 },
-    { id: 'mocky', posClass: 'bottom-[5%] right-[18%]', tilt: 15, delay: 0.85 },
+  const floatingChips = [
+    { label: 'PYQs', Icon: FileText, pos: 'top-[10%] left-[4%]', color: 'text-orange-600 bg-orange-50/95 border-orange-200/70 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-800/50', delay: 0 },
+    { label: 'GK Hooks', Icon: BookOpen, pos: 'top-[40%] right-[2%]', color: 'text-amber-700 bg-amber-50/95 border-amber-200/70 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/50', delay: 0.35 },
+    { label: 'Smart 15', Icon: Sparkles, pos: 'bottom-[12%] left-[5%]', color: 'text-indigo-700 bg-indigo-50/95 border-indigo-200/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/50', delay: 0.65 },
+    { label: 'Speed', Icon: Gauge, pos: 'bottom-[8%] right-[7%]', color: 'text-emerald-700 bg-emerald-50/95 border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/50', delay: 0.2 },
   ];
 
   return (
-    <div className="relative w-full h-[310px] sm:h-[330px] flex items-center justify-center select-none overflow-visible">
-      {/* 6 Orbiting Letter Companions */}
-      {orbiters.map((orb) => (
-        <motion.div
-          key={orb.id}
-          animate={{ y: [0, -6, 0], rotate: [orb.tilt - 2, orb.tilt + 2, orb.tilt - 2] }}
-          transition={{
-            duration: 3.1,
-            delay: orb.delay,
-            repeat: Infinity,
-            ease: 'easeInOut',
-          }}
-          className={`absolute ${orb.posClass} will-change-transform`}
-        >
-          <CrewMascot
-            id={orb.id}
-            size="sm"
-            state="awake"
-            isFlightHidden={inFlightIds.includes(orb.id)}
-          />
-        </motion.div>
-      ))}
+    <div className="relative w-full h-[296px] sm:h-[316px] flex items-center justify-center select-none overflow-visible">
+      {/* 4 Subtle MindFlow Feature Pills Orbiting Mindy */}
+      {floatingChips.map((chip) => {
+        const IconComp = chip.Icon;
+        return (
+          <motion.div
+            key={chip.label}
+            animate={{ y: [0, -6, 0] }}
+            transition={{
+              duration: 3.1,
+              delay: chip.delay,
+              repeat: Infinity,
+              ease: 'easeInOut',
+            }}
+            className={`absolute ${chip.pos} px-2.5 py-1.5 rounded-full border shadow-xs backdrop-blur-xs inline-flex items-center gap-1.5 text-[11px] font-bold pointer-events-none ${chip.color}`}
+          >
+            <IconComp className="w-3.5 h-3.5 shrink-0" />
+            <span>{chip.label}</span>
+          </motion.div>
+        );
+      })}
 
-      {/* Center Hero Mascot ('a' Ada) + Floating Speech Bubble + Ground Shadow */}
+      {/* Center Hero 3D Mindy + Speech Bubble */}
       <div className="relative z-10 flex flex-col items-center">
-        {/* Speech Bubble / Typing Dots (Top-Right of Ada, 00.30s -> 01.80s -> 02.40s) */}
-        <div className="absolute -top-6 left-[54%] z-20 whitespace-nowrap">
+        <div className="absolute -top-6 left-[48%] z-20 whitespace-nowrap">
           <AnimatePresence mode="wait">
             {phase === 'typing' ? (
               <motion.div
@@ -536,34 +466,41 @@ export const HeroCrewConstellation: React.FC<{
           </AnimatePresence>
         </div>
 
-        {/* Giant Royal Blue 'a' Mascot */}
-        <motion.div
-          animate={{ y: [0, -7, 0] }}
-          transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
-        >
-          <CrewMascot
-            id="milo"
-            size="hero"
-            state={phase === 'second' ? 'curious' : 'cheering'}
-            tiltDeg={-4}
-            isFlightHidden={inFlightIds.includes('milo')}
-          />
-        </motion.div>
-
-        {/* Soft Blue Elliptical Ground Shadow */}
+        {/* Interactive 3D Mindy Waving Hello (with 0ms SVG fallback) */}
         <div
-          className="w-24 h-3.5 rounded-full bg-[#375dfb]/15 blur-[2px] mt-1"
-          aria-hidden="true"
-        />
+          data-mascot-id="milo"
+          style={{
+            opacity: inFlightIds.includes('milo') ? 0 : 1,
+            transition: 'opacity 0.08s ease',
+          }}
+          className="relative flex items-center justify-center w-[212px] h-[212px]"
+        >
+          <Suspense
+            fallback={
+              <CrewMascot
+                id="milo"
+                size="hero"
+                state="waving"
+                disableFlightAnchor
+              />
+            }
+          >
+            <LazyCrewAvatarStage
+              crewId="milo"
+              agentState={phase === 'second' ? 'curious' : 'cheering'}
+              size={212}
+              sceneMode="compact"
+              interactive
+            />
+          </Suspense>
+        </div>
       </div>
     </div>
   );
 };
 
 /**
- * Steps 2..8 Top-Left Persistent Guide Header:
- * Verified at 300ms intervals (03.00s, 05.70s, 08.10s, 09.60s, 10.20s, 10.80s, 13.80s, 17.10s, 21.30s, 22.20s, 23.10s):
- * - Whenever `message` or `reactionBadge` changes, briefly flashes the 3-dot typing pill (`180ms`) before popping in the new bubble!
+ * Steps 2..8 Top-Left Persistent Mindy Guide Header + Speech Bubble
  */
 export const MiloGuideHeader: React.FC<{
   message: string;
@@ -584,13 +521,13 @@ export const MiloGuideHeader: React.FC<{
       <motion.div
         key={displayMessage}
         initial={{ scale: 0.92, rotate: -6 }}
-        animate={{ scale: 1, rotate: -3 }}
+        animate={{ scale: 1, rotate: -2 }}
         transition={{ type: 'spring', stiffness: 420, damping: 20 }}
       >
         <CrewMascot
           id="milo"
           size="sm"
-          state="awake"
+          state={reactionBadge ? 'cheering' : 'waving'}
           isFlightHidden={isFlightHidden}
         />
       </motion.div>
@@ -630,16 +567,6 @@ export const MiloGuideHeader: React.FC<{
   );
 };
 
-/**
- * Step 2: Living Name Squircle Tiles (Exact match to 04.20s - 05.10s frames!).
- * Look closely at frame 05.10s:
- * The typed letters (`R`, `I`, `T`, `U`) are NOT character mascots — they are rounded vertical squircle tiles (`48x58px`, `rounded-2xl`)
- * with two cute dark dot eyes (`• •`) + a tiny curved smile (`⌣`) at the top of the tile, and a bold dark uppercase letter at the bottom!
- * - Tile 1: Warm Orange (`#ff7b24`, text `#3b1700`, tilt `-6deg`)
- * - Tile 2: Golden Yellow (`#ffcc29`, text `#3b2b00`, tilt `+3deg`)
- * - Tile 3: Bubblegum Pink (`#ff6b9d`, text `#3b0519`, tilt `-3deg`)
- * - Tile 4: Sky Cyan (`#22b8cf`, text `#042f36`, tilt `+4deg`)
- */
 const NAME_TILE_STYLES = [
   { bg: '#ff7b24', text: '#3b1700', tilt: -6 },
   { bg: '#ffcc29', text: '#3b2b00', tilt: 3 },
@@ -679,7 +606,6 @@ export const LivingNameTiles: React.FC<{ name: string }> = ({ name }) => {
               style={{ backgroundColor: style.bg }}
               className="w-[48px] h-[60px] rounded-[15px] shadow-[0_6px_14px_rgba(0,0,0,0.08)] flex flex-col items-center justify-center pt-1.5 pb-1 select-none will-change-transform"
             >
-              {/* Tiny Cute Face on Top Half of Squircle Tile */}
               <svg viewBox="0 0 28 14" className="w-6 h-3 shrink-0">
                 <circle cx="9" cy="4.5" r="2" fill="#1e1b18" />
                 <circle cx="19" cy="4.5" r="2" fill="#1e1b18" />
@@ -692,7 +618,6 @@ export const LivingNameTiles: React.FC<{ name: string }> = ({ name }) => {
                 />
               </svg>
 
-              {/* Bold Uppercase Character on Bottom Half */}
               <span
                 style={{ color: style.text }}
                 className="text-[19px] font-black uppercase leading-none tracking-tight mt-0.5"
@@ -708,59 +633,41 @@ export const LivingNameTiles: React.FC<{ name: string }> = ({ name }) => {
 };
 
 /**
- * Step 9 Finale: 4-Character Celebration Lineup (`g`, giant `a`, `o`, `p`)
- * Exact match to 28.20s - 30.60s frames!
+ * Step 9 Finale: 3D Mindy Celebration Stage (replaces the 4 copied letter mascots).
  */
 export const FinaleCrewCelebration: React.FC<{
   awakenedCrew?: CrewCompanionConfig[];
   inFlightIds?: Array<CrewCompanionId | 'milo'>;
 }> = ({ inFlightIds = [] }) => {
   return (
-    <div className="relative flex items-end justify-center gap-2.5 pt-4 pb-2 select-none">
-      <motion.div
-        animate={{ y: [0, -6, 0], rotate: [-8, -3, -8] }}
-        transition={{ duration: 2.2, repeat: Infinity }}
+    <div className="relative flex flex-col items-center justify-center pt-2 pb-1 select-none">
+      <div
+        data-mascot-id="milo"
+        style={{
+          opacity: inFlightIds.includes('milo') ? 0 : 1,
+          transition: 'opacity 0.08s ease',
+        }}
+        className="w-[168px] h-[168px] flex items-center justify-center"
       >
-        <CrewMascot
-          id="pyqo"
-          size="md"
-          state="cheering"
-          isFlightHidden={inFlightIds.includes('pyqo')}
-        />
-      </motion.div>
-      <motion.div
-        animate={{ y: [0, -9, 0], rotate: [2, -3, 2] }}
-        transition={{ duration: 2.4, delay: 0.15, repeat: Infinity }}
-      >
-        <CrewMascot
-          id="milo"
-          size="lg"
-          state="cheering"
-          isFlightHidden={inFlightIds.includes('milo')}
-        />
-      </motion.div>
-      <motion.div
-        animate={{ y: [0, -6, 0], rotate: [-5, 4, -5] }}
-        transition={{ duration: 2.1, delay: 0.3, repeat: Infinity }}
-      >
-        <CrewMascot
-          id="velo"
-          size="md"
-          state="cheering"
-          isFlightHidden={inFlightIds.includes('velo')}
-        />
-      </motion.div>
-      <motion.div
-        animate={{ y: [0, -7, 0], rotate: [10, 4, 10] }}
-        transition={{ duration: 2.3, delay: 0.45, repeat: Infinity }}
-      >
-        <CrewMascot
-          id="doci"
-          size="md"
-          state="cheering"
-          isFlightHidden={inFlightIds.includes('doci')}
-        />
-      </motion.div>
+        <Suspense
+          fallback={
+            <CrewMascot
+              id="milo"
+              size="hero"
+              state="cheering"
+              disableFlightAnchor
+            />
+          }
+        >
+          <LazyCrewAvatarStage
+            crewId="milo"
+            agentState="cheering"
+            size={168}
+            sceneMode="compact"
+            interactive
+          />
+        </Suspense>
+      </div>
     </div>
   );
 };
@@ -784,9 +691,7 @@ export interface AvatarFlightItem {
 }
 
 /**
- * Real-Time Shared-Element FLIP Avatar Flight Overlay:
- * Renders each transitioning letter avatar at its exact outgoing screen bounding box (`from`)
- * and physically flies + scales it along a smooth spring curve to its exact incoming screen bounding box (`to`).
+ * Shared-Element FLIP Avatar Flight Overlay: flies Mindy smoothly across onboarding step positions.
  */
 export const AvatarFlightOverlay: React.FC<{
   flights: AvatarFlightItem[];
@@ -820,10 +725,8 @@ export const AvatarFlightOverlay: React.FC<{
             opacity: item.endOpacity ?? 1,
           }}
           transition={{
-            type: 'spring',
-            stiffness: 310,
-            damping: 26,
-            mass: 0.85,
+            duration: 0.36,
+            ease: [0.22, 1, 0.36, 1],
             delay: item.delay ?? 0,
           }}
           style={{ position: 'fixed' }}
@@ -831,7 +734,7 @@ export const AvatarFlightOverlay: React.FC<{
         >
           <CrewMascot
             id={item.id}
-            state={item.state || 'cheering'}
+            state={item.state || 'waving'}
             className="!w-full !h-full"
             disableFlightAnchor
           />
