@@ -458,6 +458,99 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
                     </div>
                 </fieldset>
 
+                <fieldset className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-700">
+                    <legend className="text-base font-bold text-slate-800 dark:text-slate-200 pb-1">
+                        Paper Evaluation Blueprint (Standard vs Qualifying + Merit)
+                    </legend>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label
+                                htmlFor="test-scoring-mode"
+                                className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
+                            >
+                                Scoring Mode
+                            </label>
+                            <select
+                                id="test-scoring-mode"
+                                data-testid="scoring-mode-select"
+                                value={formData.scoring_mode}
+                                onChange={e => {
+                                    const nextMode =
+                                        e.target.value === 'qualifying_plus_merit'
+                                            ? 'qualifying_plus_merit'
+                                            : 'standard';
+                                    setFormData(prev => ({
+                                        ...prev,
+                                        scoring_mode: nextMode,
+                                        merit_total_marks:
+                                            nextMode === 'qualifying_plus_merit' && !prev.merit_total_marks
+                                                ? '120'
+                                                : nextMode === 'standard'
+                                                  ? ''
+                                                  : prev.merit_total_marks,
+                                    }));
+                                }}
+                                className={`${INPUT_BASE_CLASS} ${VALID_BORDER_CLASS}`}
+                            >
+                                <option value="standard">Standard (All Parts Count in Score)</option>
+                                <option value="qualifying_plus_merit">
+                                    Qualifying + Merit (BPSC TRE: Part-I Qualifying, II+III Merit)
+                                </option>
+                            </select>
+                        </div>
+
+                        {formData.scoring_mode === 'qualifying_plus_merit' && (
+                            <div>
+                                <div className="flex items-center gap-1 mb-1">
+                                    <label
+                                        htmlFor="test-merit-total-marks"
+                                        className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                    >
+                                        Merit Total Marks *
+                                    </label>
+                                    <InfoHintPopover
+                                        title="Merit Total Marks"
+                                        purpose="Maximum merit score counted for rank & leaderboard (excludes Qualifying Part-I marks)."
+                                        example="120 Merit Marks (Part-II 40 + Part-III 80) out of 150 Paper Marks for BPSC TRE."
+                                        align="end"
+                                    />
+                                </div>
+                                <input
+                                    ref={el => {
+                                        fieldRefs.current.merit_total_marks = el;
+                                    }}
+                                    id="test-merit-total-marks"
+                                    name="merit_total_marks"
+                                    type="number"
+                                    inputMode="decimal"
+                                    min="1"
+                                    step="any"
+                                    value={formData.merit_total_marks}
+                                    onChange={e =>
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            merit_total_marks: e.target.value,
+                                        }))
+                                    }
+                                    onBlur={() => markTouched('merit_total_marks')}
+                                    aria-invalid={showFieldError('merit_total_marks', 2) ? 'true' : 'false'}
+                                    className={`${INPUT_BASE_CLASS} ${
+                                        showFieldError('merit_total_marks', 2)
+                                            ? ERROR_BORDER_CLASS
+                                            : VALID_BORDER_CLASS
+                                    }`}
+                                />
+                                {showFieldError('merit_total_marks', 2) && (
+                                    <p className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
+                                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{validation.fieldErrors.merit_total_marks}</span>
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </fieldset>
+
             <fieldset className="space-y-4 pt-4 border-t border-slate-200 dark:border-slate-700">
                 <legend className="text-base font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-slate-500" />

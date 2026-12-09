@@ -7,9 +7,17 @@ import {
     getCachedTestLeaderboardSnapshot,
     readTestLeaderboardIndexedDBCache,
 } from '../api/mockTestsApi';
+import { resolveEffectiveMeritTotalMarks } from '../utils/testBlueprint';
 
 interface TestLeaderboardCardProps {
-    tests: Array<{ id: string; name: string; total_marks?: number | null }>;
+    tests: Array<{
+        id: string;
+        name: string;
+        total_marks?: number | null;
+        scoring_mode?: string | null;
+        merit_total_marks?: number | null;
+        sections?: unknown;
+    }>;
     defaultTestId?: string | null;
     fixedTestId?: string | null;
     limit?: number;
@@ -166,7 +174,9 @@ export const TestLeaderboardCard: React.FC<TestLeaderboardCardProps> = ({
     };
 
     const selectedTest = tests.find((t) => t.id === activeTestId);
-    const selectedTestTotalMarks = Number(selectedTest?.total_marks ?? 0);
+    const selectedTestTotalMarks = selectedTest
+        ? resolveEffectiveMeritTotalMarks(selectedTest)
+        : 0;
 
     return (
         <div

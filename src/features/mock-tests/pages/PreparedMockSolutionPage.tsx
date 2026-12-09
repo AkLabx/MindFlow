@@ -25,6 +25,10 @@ import {
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
 } from '../api/mockTestsApi';
+import {
+    resolveActiveTestPaperSlice,
+    resolveEffectiveMeritTotalMarks,
+} from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
 
 const yieldToMainThread = async (): Promise<void> => {
@@ -233,6 +237,26 @@ export const PreparedMockSolutionPage: React.FC = () => {
         [attempt?.time_spent_by_question]
     );
 
+    const activePaperSlice = useMemo(
+        () =>
+            test
+                ? resolveActiveTestPaperSlice(
+                      test,
+                      questions,
+                      attempt?.selected_language_track
+                  )
+                : null,
+        [attempt?.selected_language_track, questions, test]
+    );
+
+    const activeQuestions = useMemo(
+        () =>
+            activePaperSlice && activePaperSlice.activeQuestions.length > 0
+                ? activePaperSlice.activeQuestions
+                : questions,
+        [activePaperSlice, questions]
+    );
+
     if (loading) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
@@ -269,12 +293,20 @@ export const PreparedMockSolutionPage: React.FC = () => {
         <UnifiedSolutionViewerView
             sessionKey={attemptId || testId || 'prepared-mock-solution'}
             title={test.name || 'Detailed Solution'}
-            questions={questions}
+            questions={activeQuestions}
             userAnswers={userAnswers}
             timeSpentSecondsByQId={userTimes}
-            totalMarks={Number(test.total_marks ?? questions.length)}
+            totalMarks={
+                resolveEffectiveMeritTotalMarks(test) ||
+                Number(test.total_marks ?? activeQuestions.length)
+            }
             negativeMarks={Number(test.negative_marks ?? 0)}
             passingMarks={Number(test.passing_marks ?? 0)}
+            sections={activePaperSlice?.sections}
+            paperLabelByQId={activePaperSlice?.paperLabelByQId}
+            selectedLanguageTrack={
+                attempt.selected_language_track ?? activePaperSlice?.selectedTrackId ?? null
+            }
             peerStatsByQId={peerStatsByQId}
             showPeerStats={true}
             testId={testId ?? null}

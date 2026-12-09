@@ -1,6 +1,7 @@
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import type { CbtSectionSummary } from '@/features/mock-tests/components/cbt/types';
 import { useNavigate } from 'react-router-dom';
 import { triggerHaptic } from '@/lib/haptics';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
@@ -100,6 +101,8 @@ interface LearningSessionProps {
     showAdminControls?: boolean;
     onReorderQuestions?: (newOrder: Question[]) => void;
     adminSortSlot?: React.ReactNode;
+    sections?: CbtSectionSummary[];
+    paperLabelByQId?: Record<string, string>;
 }
 
 const DEFAULT_LEARNING_ZOOM_REM = 0.8;
@@ -149,6 +152,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     showAdminControls = true,
     onReorderQuestions,
     adminSortSlot,
+    sections = [],
+    paperLabelByQId,
 }) => {
     const navigate = useNavigate();
     const { user, profile } = useAuth();
@@ -900,6 +905,52 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     </div>
                 </div>
             </div>
+
+            {sections.length > 1 && (
+                <nav
+                    aria-label="Exam Paper Sections"
+                    data-testid="learning-part-tabs-rail"
+                    data-h-rail="true"
+                    className="w-full bg-slate-50 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 overflow-x-auto hide-scrollbar"
+                >
+                    <div className="px-2.5 sm:px-4 py-1.5 flex items-center gap-1.5 whitespace-nowrap">
+                        {sections.map((sec) => {
+                            const isActiveTab = sec.indices.includes(currentIndex);
+                            return (
+                                <button
+                                    key={sec.id}
+                                    type="button"
+                                    data-testid={`learning-part-tab-${sec.id}`}
+                                    aria-current={isActiveTab ? 'true' : undefined}
+                                    onClick={() => {
+                                        if (isHapticEnabled) triggerHaptic('light');
+                                        playTap();
+                                        onJump(sec.startIndex);
+                                    }}
+                                    className={cn(
+                                        'min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 border',
+                                        isActiveTab
+                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                    )}
+                                >
+                                    <span>{sec.shortName || sec.name}</span>
+                                    <span
+                                        className={cn(
+                                            'px-1.5 py-0.5 rounded-full text-[10px] tabular-nums',
+                                            isActiveTab
+                                                ? 'bg-white/20 text-white'
+                                                : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                                        )}
+                                    >
+                                        {sec.totalCount}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </nav>
+            )}
         </div>
     );
 
@@ -1003,6 +1054,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 bookmarks={bookmarks}
                 onSubmitAndReview={finishSession}
                 mode="learning"
+                sections={sections}
                 onReorderQuestions={effectiveReorderQuestions}
             />
 
@@ -1185,6 +1237,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             }
         );
 
+        const slideSection =
+            sections.find((sec) => sec.indices.includes(slideIndex)) ?? null;
+        const slidePaperLabel =
+            paperLabelByQId?.[slideQuestion.id] ?? slideQuestion.paper_label ?? null;
+
         return (
             <div
                 id={isActiveSlide ? 'quiz-card-container' : undefined}
@@ -1207,6 +1264,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     showAdminControls={showAdminControls}
                     languageMode={languageMode}
                     questionNumber={slideIndex + 1}
+                    paperLabel={slidePaperLabel}
+                    sectionTitle={slideSection?.shortName || slideSection?.name || null}
                     testId={testId}
                     attemptId={attemptId}
                     allowStrikeThrough={slideAllowStrike}

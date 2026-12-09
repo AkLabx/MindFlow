@@ -7,6 +7,7 @@ import {
     FilterOptions,
     CANONICAL_EXAM_PREFIX
 } from '../types/questionBuilder.types';
+import { compareNaturalV1Ids } from '@/features/mock-tests/utils/testBlueprint';
 import { Question } from '@/types/models';
 import {
     CANONICAL_EXAMS,
@@ -256,7 +257,7 @@ const sanitizePostgrestSearch = (raw: string | undefined): string => {
 };
 
 const QUESTION_LIGHTWEIGHT_SELECT =
-    'id, v1_id, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct';
+    'id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct';
 
 const applyQuestionFilters = <T extends Record<string, any>>(
     initialQuery: T,
@@ -383,10 +384,25 @@ const applyQuestionFilters = <T extends Record<string, any>>(
         }
     }
 
-    // Deterministic sorting prevents pagination boundary drift across batch-inserted timestamps
-    query = query
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false });
+    if (params.sortBy === 'paper_order') {
+        query = query
+            .order('paper_question_no', { ascending: true, nullsFirst: false })
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true });
+    } else if (params.sortBy === 'oldest') {
+        query = query
+            .order('created_at', { ascending: true })
+            .order('id', { ascending: true });
+    } else if (params.sortBy === 'v1_id') {
+        query = query
+            .order('v1_id', { ascending: true, nullsFirst: false })
+            .order('id', { ascending: true });
+    } else {
+        // Deterministic sorting prevents pagination boundary drift across batch-inserted timestamps
+        query = query
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false });
+    }
 
     return { query, empty: false };
 };
@@ -470,11 +486,16 @@ export const fetchAllMatchingQuestions = async (
         }
     }
 
-    const effectiveTotal = Math.max(totalCount, collected.length);
+    const finalCollected =
+        params.sortBy === 'v1_id'
+            ? [...collected].sort((a, b) => compareNaturalV1Ids(a.v1_id, b.v1_id))
+            : collected;
+
+    const effectiveTotal = Math.max(totalCount, finalCollected.length);
     return {
-        data: collected,
+        data: finalCollected,
         total: effectiveTotal,
-        truncated: effectiveTotal > collected.length,
+        truncated: effectiveTotal > finalCollected.length,
     };
 };
 
@@ -579,7 +600,9 @@ export const fetchMatchingQuestionsSlice = async (
 
     if (error) throw error;
 
-    return (data || []) as unknown as QuestionLightweight[];
+    return ((data || []) as unknown as QuestionLightweight[]).sort((a, b) =>
+        params.sortBy === 'v1_id' ? compareNaturalV1Ids(a.v1_id, b.v1_id) : 0
+    );
 };
 
 export const fetchQuestionsByUUIDs = async (ids: string[]): Promise<QuestionLightweight[]> => {
@@ -595,7 +618,7 @@ export const fetchQuestionsByUUIDs = async (ids: string[]): Promise<QuestionLigh
         chunks.map(chunk =>
             supabase
                 .from(DB_TABLES.BANK.QUESTIONS)
-                .select('id, v1_id, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct')
+                .select('id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct')
                 .is('deleted_at', null)
                 .in('id', chunk)
         )

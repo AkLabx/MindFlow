@@ -48,6 +48,7 @@ import {
   quizCreationService,
   MAX_QUIZ_QUESTIONS,
 } from '../services/quizCreationService';
+import { sortQuestionsByOfficialPaperOrder } from '../services/questionService';
 import { useQuestionIndex, filterQuestionsByIndex } from '../hooks/useQuestionIndex';
 import { useOptimizedFilterCounts } from '../hooks/useOptimizedFilterCounts';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
@@ -121,6 +122,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
   const filtersRef = useRef<InitialFilters>(filters);
   filtersRef.current = filters;
   const [quizName, setQuizName] = useState('');
+  const [preservePaperOrder, setPreservePaperOrder] = useState(false);
   const [examLockReleased, setExamLockReleased] = useState(false);
 
   // Enforce Admin-only Exam Blueprints (God-Mode) reactively across auth hydration
@@ -555,11 +557,15 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
     [activeExamInfo, locState?.returnTo, navigate]
   );
 
+  const canOfferPaperOrder =
+    filters.examName.length > 0 || filters.examDateShift.length > 0;
+
   const handleCreate = useCallback(
-    (
+    async (
       countOverride?: number | null,
       modeOverride?: QuizMode,
-      nameOverride?: string
+      nameOverride?: string,
+      preserveOrderOverride?: boolean
     ) => {
       if (filteredMetadata.length === 0) {
         setShowEmptyError(true);
@@ -584,19 +590,47 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
               filteredMetadata.length
             );
 
-      const questionsToUse =
-        filteredMetadata.length <= targetCount
-          ? filteredMetadata
-          : [...filteredMetadata]
-              .sort(() => 0.5 - Math.random())
-              .slice(0, targetCount);
+      const usePaperOrder =
+        (preserveOrderOverride ?? preservePaperOrder) && canOfferPaperOrder;
+
+      let questionsToUse: Question[];
+      if (usePaperOrder) {
+        setIsStartingQuiz(true);
+        try {
+          const ordered = await sortQuestionsByOfficialPaperOrder(filteredMetadata);
+          questionsToUse =
+            ordered.length <= targetCount ? ordered : ordered.slice(0, targetCount);
+        } catch {
+          questionsToUse =
+            filteredMetadata.length <= targetCount
+              ? filteredMetadata
+              : filteredMetadata.slice(0, targetCount);
+        }
+      } else {
+        questionsToUse =
+          filteredMetadata.length <= targetCount
+            ? filteredMetadata
+            : [...filteredMetadata]
+                .sort(() => 0.5 - Math.random())
+                .slice(0, targetCount);
+      }
 
       const rawMode = modeOverride ?? mode;
       const resolvedMode: QuizMode = rawMode === 'god' && !isAdmin ? 'learning' : rawMode;
       const resolvedName = nameOverride !== undefined ? nameOverride : quizName;
-      createQuizWithQuestions(questionsToUse, filters, resolvedMode, resolvedName);
+      await createQuizWithQuestions(questionsToUse, filters, resolvedMode, resolvedName);
     },
-    [filteredMetadata, selectedQuestionCount, mode, isAdmin, quizName, filters, createQuizWithQuestions]
+    [
+      filteredMetadata,
+      selectedQuestionCount,
+      preservePaperOrder,
+      canOfferPaperOrder,
+      mode,
+      isAdmin,
+      quizName,
+      filters,
+      createQuizWithQuestions,
+    ]
   );
 
   const hasAutoStarted = useRef(false);
@@ -1466,10 +1500,21 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         quizName={quizName}
         onQuizNameChange={setQuizName}
         isStarting={isStartingQuiz}
-        onLaunch={(chosenMode, chosenName) => {
+        canOfferPaperOrder={canOfferPaperOrder}
+        preservePaperOrder={preservePaperOrder}
+        onPreservePaperOrderChange={setPreservePaperOrder}
+        onLaunch={(chosenMode, chosenName, chosenPaperOrder) => {
           setMode(chosenMode);
           setQuizName(chosenName);
-          handleCreate(selectedQuestionCount, chosenMode, chosenName);
+          if (typeof chosenPaperOrder === 'boolean') {
+            setPreservePaperOrder(chosenPaperOrder);
+          }
+          void handleCreate(
+            selectedQuestionCount,
+            chosenMode,
+            chosenName,
+            chosenPaperOrder
+          );
         }}
       />
     </div>

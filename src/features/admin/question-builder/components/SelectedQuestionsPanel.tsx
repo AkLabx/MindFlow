@@ -1,9 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { QuestionLightweight } from '../types/questionBuilder.types';
-import { Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2, Loader2, RefreshCw, GripVertical, CheckSquare, ListFilter, Undo2, Eye } from 'lucide-react';
+import { Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2, Loader2, RefreshCw, GripVertical, CheckSquare, ListFilter, Undo2, Eye, Layers } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
+import {
+    BPSC_TRE_SECTION_TEMPLATES,
+    compareNaturalV1Ids,
+    type MockTestSectionConfig,
+    type TestScoringMode,
+} from '@/features/mock-tests/utils/testBlueprint';
 import {
   DndContext,
   closestCenter,
@@ -28,6 +34,7 @@ interface SortableQuestionItemProps {
     index: number;
     totalCount: number;
     isSelected: boolean;
+    partBadge?: string | null;
     onToggleSelect: (id: string, checked: boolean) => void;
     onRemove: (id: string) => void;
     onPreview?: (id: string) => void;
@@ -39,6 +46,7 @@ const SortableQuestionItem = ({
     index,
     totalCount,
     isSelected,
+    partBadge,
     onToggleSelect,
     onRemove,
     onPreview,
@@ -157,6 +165,16 @@ const SortableQuestionItem = ({
                     <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-700 dark:text-slate-300">
                         {question.v1_id || 'NO-ID'}
                     </span>
+                    {(question.paper_label || question.paper_question_no != null) && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200 tabular-nums">
+                            {question.paper_label || `Q.${question.paper_question_no}`}
+                        </span>
+                    )}
+                    {partBadge && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200">
+                            {partBadge}
+                        </span>
+                    )}
                     {question.subject && <span>• {question.subject}</span>}
                     {warnings.length > 0 && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:border-amber-800/50">
@@ -197,6 +215,9 @@ const SortableQuestionItem = ({
 
 interface Props {
     selectedQuestions: QuestionLightweight[];
+    sections?: MockTestSectionConfig[];
+    scoringMode?: TestScoringMode;
+    onSectionsChange?: (sections: MockTestSectionConfig[]) => void;
     onRemove: (id: string) => void;
     onRemoveMultiple: (ids: string[]) => void;
     onRemoveAll: () => void;
@@ -211,6 +232,9 @@ interface Props {
 
 export const SelectedQuestionsPanel: React.FC<Props> = ({
     selectedQuestions,
+    sections = [],
+    scoringMode = 'standard',
+    onSectionsChange,
     onRemove,
     onRemoveMultiple,
     onRemoveAll,
@@ -224,6 +248,9 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
 }) => {
     const [importText, setImportText] = useState('');
     const [showImport, setShowImport] = useState(false);
+    const [showPartsOrganizer, setShowPartsOrganizer] = useState(
+        () => sections.length > 0 || scoringMode === 'qualifying_plus_merit'
+    );
     const [showQuality, setShowQuality] = useState(false);
     const [showStats, setShowStats] = useState(false);
     const [rightSelectedIds, setRightSelectedIds] = useState<Set<string>>(new Set());
@@ -321,6 +348,30 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
     };
 
     // Bulk Sort Handlers
+    const sortByPaperOrder = () => {
+        const idxById = new Map(selectedQuestions.map((q, idx) => [q.id, idx]));
+        const sorted = [...selectedQuestions].sort((a, b) => {
+            const pA = a.paper_question_no ?? Number.MAX_SAFE_INTEGER;
+            const pB = b.paper_question_no ?? Number.MAX_SAFE_INTEGER;
+            if (pA !== pB) return pA - pB;
+            const v1Cmp = compareNaturalV1Ids(a.v1_id, b.v1_id);
+            if (v1Cmp !== 0) return v1Cmp;
+            return (idxById.get(a.id) ?? 0) - (idxById.get(b.id) ?? 0);
+        });
+        onBulkSort(sorted);
+    };
+
+    const sortByNaturalV1Id = () => {
+        const sorted = [...selectedQuestions].sort((a, b) =>
+            compareNaturalV1Ids(a.v1_id, b.v1_id)
+        );
+        onBulkSort(sorted);
+    };
+
+    const reverseCurrentOrder = () => {
+        onBulkSort([...selectedQuestions].reverse());
+    };
+
     const sortBySubject = () => {
         const sorted = [...selectedQuestions].sort((a, b) => {
             const subA = a.subject || '';
@@ -338,6 +389,82 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
             return valA - valB;
         });
         onBulkSort(sorted);
+    };
+
+    const partBadgeByQId = useMemo(() => {
+        const map = new Map<string, string>();
+        for (const sec of sections) {
+            for (const qId of sec.questionIds) {
+                map.set(qId, sec.shortTitle);
+            }
+            if (sec.languageTracks?.tracks) {
+                for (const track of sec.languageTracks.tracks) {
+                    for (const qId of track.questionIds) {
+                        map.set(qId, `${sec.shortTitle} (${track.id})`);
+                    }
+                }
+            }
+        }
+        return map;
+    }, [sections]);
+
+    const handleAutoMapTreParts = () => {
+        if (!onSectionsChange || selectedQuestions.length === 0) return;
+        const hasExplicitParts = selectedQuestions.some(
+            q => typeof q.paper_part === 'string' && /part/i.test(q.paper_part)
+        );
+
+        let part1Ids: string[] = [];
+        let part2Ids: string[] = [];
+        let part3Ids: string[] = [];
+
+        if (hasExplicitParts) {
+            for (const q of selectedQuestions) {
+                const p = String(q.paper_part ?? '').toLowerCase();
+                if (p.includes('part-i:') || p.includes('part i') || p.includes('part-1')) {
+                    part1Ids.push(q.id);
+                } else if (p.includes('part-ii:') || p.includes('part ii') || p.includes('part-2')) {
+                    part2Ids.push(q.id);
+                } else {
+                    part3Ids.push(q.id);
+                }
+            }
+        } else {
+            part1Ids = selectedQuestions.slice(0, 30).map(q => q.id);
+            part2Ids = selectedQuestions.slice(30, 70).map(q => q.id);
+            part3Ids = selectedQuestions.slice(70).map(q => q.id);
+        }
+
+        const nextSections: MockTestSectionConfig[] = [
+            { ...BPSC_TRE_SECTION_TEMPLATES[0], questionIds: part1Ids },
+            { ...BPSC_TRE_SECTION_TEMPLATES[1], questionIds: part2Ids },
+            { ...BPSC_TRE_SECTION_TEMPLATES[2], questionIds: part3Ids },
+        ].filter(sec => sec.questionIds.length > 0);
+
+        onSectionsChange(nextSections);
+    };
+
+    const handleAssignCheckedToPart = (targetPartId: string) => {
+        if (!onSectionsChange || rightSelectedIds.size === 0 || sections.length === 0) return;
+        const selectedSet = rightSelectedIds;
+        const orderedChecked = selectedQuestions
+            .filter(q => selectedSet.has(q.id))
+            .map(q => q.id);
+
+        const nextSections = sections.map(sec => {
+            const stripped = sec.questionIds.filter(id => !selectedSet.has(id));
+            if (sec.id !== targetPartId) {
+                return { ...sec, questionIds: stripped };
+            }
+            const combined = new Set([...stripped, ...orderedChecked]);
+            const reordered = selectedQuestions
+                .filter(q => combined.has(q.id))
+                .map(q => q.id);
+            return { ...sec, questionIds: reordered };
+        });
+
+        onSectionsChange(nextSections);
+        setRightSelectedIds(new Set());
     };
 
     // Stats calculation
@@ -393,11 +520,23 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                         )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                        {onSectionsChange && (
+                            <button
+                                type="button"
+                                data-testid="toggle-parts-organizer-btn"
+                                onClick={() => setShowPartsOrganizer(v => !v)}
+                                className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-all active:scale-95 ${showPartsOrganizer || sections.length > 0 ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+                                title="Organize Official Exam Parts"
+                            >
+                                <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                                Parts {sections.length > 0 ? `(${sections.length})` : ''}
+                            </button>
+                        )}
                         <button
                             type="button"
                             onClick={() => setShowStats(!showStats)}
-                            className={`min-h-[44px] px-3 rounded-lg text-xs font-medium transition-all active:scale-95 ${showStats ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
+                            className={`min-h-[44px] px-2.5 rounded-lg text-xs font-medium transition-all active:scale-95 ${showStats ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700'}`}
                             title="Toggle Statistics"
                         >
                             Stats
@@ -457,7 +596,17 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                                             </button>
                                         </DropdownMenu.Trigger>
                                         <DropdownMenu.Portal>
-                                            <DropdownMenu.Content className="min-w-[140px] bg-white dark:bg-slate-800 rounded-lg p-1 shadow-xl border border-slate-200 dark:border-slate-700 z-50 text-sm">
+                                            <DropdownMenu.Content className="min-w-[190px] bg-white dark:bg-slate-800 rounded-lg p-1 shadow-xl border border-slate-200 dark:border-slate-700 z-50 text-sm">
+                                                <DropdownMenu.Item onSelect={sortByPaperOrder} className="px-3 py-2 rounded-md outline-none cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium">
+                                                    Paper Q# (1 → N)
+                                                </DropdownMenu.Item>
+                                                <DropdownMenu.Item onSelect={sortByNaturalV1Id} className="px-3 py-2 rounded-md outline-none cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200">
+                                                    v1_id (Natural 1→N)
+                                                </DropdownMenu.Item>
+                                                <DropdownMenu.Item onSelect={reverseCurrentOrder} className="px-3 py-2 rounded-md outline-none cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 text-indigo-600 dark:text-indigo-300 font-medium">
+                                                    Reverse Current Order
+                                                </DropdownMenu.Item>
+                                                <DropdownMenu.Separator className="my-1 h-px bg-slate-200 dark:bg-slate-700" />
                                                 <DropdownMenu.Item onSelect={sortBySubject} className="px-3 py-2 rounded-md outline-none cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200">
                                                     Sort by Subject
                                                 </DropdownMenu.Item>
@@ -494,6 +643,83 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                     </div>
                 )}
             </div>
+
+            {/* Part & Blueprint Organizer */}
+            {showPartsOrganizer && onSectionsChange && (
+                <div className="border-b border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 text-xs space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                            Official Exam Parts ({sections.length})
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                                type="button"
+                                data-testid="auto-map-tre-parts-btn"
+                                disabled={selectedQuestions.length === 0}
+                                onClick={handleAutoMapTreParts}
+                                className="min-h-[36px] px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold transition-all active:scale-95"
+                            >
+                                Auto-Map BPSC TRE (30 / 40 / Rest)
+                            </button>
+                            {sections.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => onSectionsChange([])}
+                                    className="min-h-[36px] px-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 font-semibold"
+                                >
+                                    Clear Parts
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {sections.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            No section blueprint configured yet. Order questions 1→N below and click{' '}
+                            <strong>Auto-Map BPSC TRE</strong> to create Part-I (Qualifying), Part-II (GS), and Part-III (Subject).
+                        </p>
+                    ) : (
+                        <div className="space-y-1.5">
+                            {sections.map(sec => (
+                                <div
+                                    key={sec.id}
+                                    className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700"
+                                >
+                                    <div className="min-w-0">
+                                        <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                            {sec.title}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                                            <span>{sec.questionIds.length} Qs</span>
+                                            <span>·</span>
+                                            <span className={sec.role === 'qualifying' ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
+                                                {sec.role === 'qualifying'
+                                                    ? `Qualifying (Min ${sec.qualifyingMinMarks ?? `${sec.qualifyingMinPercent ?? 30}%`})`
+                                                    : sec.role === 'merit'
+                                                      ? 'Merit Counting'
+                                                      : 'Standard'}
+                                            </span>
+                                            {sec.languageTracks && sec.languageTracks.tracks.length > 0 && (
+                                                <span>· {sec.languageTracks.tracks.length} Track(s)</span>
+                                            )}
+                                        </div>
+                                    </div>
+                                    {rightSelectedIds.size > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleAssignCheckedToPart(sec.id)}
+                                            className="min-h-[34px] px-2 rounded-md bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 font-bold hover:bg-indigo-100"
+                                        >
+                                            Assign {rightSelectedIds.size} Here
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Statistics Panel (Module 4) */}
             {showStats && selectedQuestions.length > 0 && (
@@ -661,6 +887,7 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
                                         index={index}
                                         totalCount={selectedQuestions.length}
                                         isSelected={rightSelectedIds.has(q.id)}
+                                        partBadge={partBadgeByQId.get(q.id) ?? q.paper_part ?? null}
                                         onToggleSelect={handleToggleRightSelect}
                                         onRemove={onRemove}
                                         onPreview={onPreview}

@@ -16,6 +16,7 @@ import { QuestionPreviewDrawer } from './QuestionPreviewDrawer';
 import { validateQuestionIds } from '../../test-series/api/adminTestSeriesApi';
 import { useNotification } from '@/stores/useNotificationStore';
 import { QuestionRecord } from '../../questions/services/adminQuestionsService';
+import type { MockTestSectionConfig, TestScoringMode } from '@/features/mock-tests/utils/testBlueprint';
 
 const EMPTY_FILTER_OPTIONS: FilterOptions = {
     subjects: [],
@@ -31,9 +32,19 @@ interface Props {
     initialQuestionIds: string[];
     onChange: (questionIds: string[]) => void;
     currentTestId?: string;
+    sections?: MockTestSectionConfig[];
+    scoringMode?: TestScoringMode;
+    onSectionsChange?: (sections: MockTestSectionConfig[]) => void;
 }
 
-export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange, currentTestId }) => {
+export const QuestionBuilder: React.FC<Props> = ({
+    initialQuestionIds,
+    onChange,
+    currentTestId,
+    sections = [],
+    scoringMode = 'standard',
+    onSectionsChange,
+}) => {
     const { showToast } = useNotification();
 
     const [filterOptions, setFilterOptions] = useState<FilterOptions>(
@@ -57,10 +68,20 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange,
     const selectedQuestionsRef = useRef<QuestionLightweight[]>([]);
     const lastSyncedIdsKeyRef = useRef<string | null>(null);
     const onChangeRef = useRef(onChange);
+    const sectionsRef = useRef<MockTestSectionConfig[]>(sections);
+    const onSectionsChangeRef = useRef(onSectionsChange);
 
     useEffect(() => {
         onChangeRef.current = onChange;
     }, [onChange]);
+
+    useEffect(() => {
+        sectionsRef.current = sections;
+    }, [sections]);
+
+    useEffect(() => {
+        onSectionsChangeRef.current = onSectionsChange;
+    }, [onSectionsChange]);
 
     // Initialize Filter Options (SWR background refresh)
     useEffect(() => {
@@ -140,10 +161,47 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange,
                 setUndoHistory(selectedQuestionsRef.current);
             }
             const nextIds = nextSelected.map(q => q.id);
+            const nextIndexMap = new Map(nextIds.map((id, idx) => [id, idx]));
             selectedQuestionsRef.current = nextSelected;
             lastSyncedIdsKeyRef.current = nextIds.join(',');
             setSelectedQuestions(nextSelected);
             onChangeRef.current(nextIds);
+
+            const currentSections = sectionsRef.current;
+            if (currentSections.length > 0 && onSectionsChangeRef.current) {
+                const syncOrderAndPrune = (ids: string[]) =>
+                    ids
+                        .filter(id => nextIndexMap.has(id))
+                        .sort((a, b) => (nextIndexMap.get(a) ?? 0) - (nextIndexMap.get(b) ?? 0));
+
+                let changed = false;
+                const nextSections = currentSections.map(sec => {
+                    const updatedQIds = syncOrderAndPrune(sec.questionIds);
+                    const updatedTracks = sec.languageTracks
+                        ? {
+                              ...sec.languageTracks,
+                              tracks: sec.languageTracks.tracks.map(track => {
+                                  const nextTrackIds = syncOrderAndPrune(track.questionIds);
+                                  if (nextTrackIds.join(',') !== track.questionIds.join(',')) {
+                                      changed = true;
+                                  }
+                                  return { ...track, questionIds: nextTrackIds };
+                              }),
+                          }
+                        : undefined;
+                    if (updatedQIds.join(',') !== sec.questionIds.join(',')) {
+                        changed = true;
+                    }
+                    return {
+                        ...sec,
+                        questionIds: updatedQIds,
+                        ...(updatedTracks ? { languageTracks: updatedTracks } : {}),
+                    };
+                });
+                if (changed) {
+                    onSectionsChangeRef.current(nextSections);
+                }
+            }
         },
         []
     );
@@ -376,9 +434,13 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange,
                 }
 
                 const importedQs = await fetchQuestionsByUUIDs(newValidIds);
+                const pasteOrderMap = new Map(newValidIds.map((id, idx) => [id, idx]));
+                const orderedImported = [...importedQs].sort(
+                    (a, b) => (pasteOrderMap.get(a.id) ?? 9999) - (pasteOrderMap.get(b.id) ?? 9999)
+                );
                 const latestCurrent = selectedQuestionsRef.current;
                 const latestIds = new Set(latestCurrent.map(q => q.id));
-                const dedupedImported = importedQs.filter(q => !latestIds.has(q.id));
+                const dedupedImported = orderedImported.filter(q => !latestIds.has(q.id));
 
                 commitSelection([...latestCurrent, ...dedupedImported], { saveHistory: true });
 
@@ -521,6 +583,9 @@ export const QuestionBuilder: React.FC<Props> = ({ initialQuestionIds, onChange,
             >
                 <SelectedQuestionsPanel
                     selectedQuestions={selectedQuestions}
+                    sections={sections}
+                    scoringMode={scoringMode}
+                    onSectionsChange={onSectionsChange}
                     onRemove={handleRemove}
                     onRemoveMultiple={handleRemoveMultiple}
                     onRemoveAll={handleRemoveAll}

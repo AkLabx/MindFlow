@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { QuestionLightweight, QuestionFilterParams, FilterOptions } from '../types/questionBuilder.types';
+import { QuestionLightweight, QuestionFilterParams, FilterOptions, QuestionSortMode } from '../types/questionBuilder.types';
 import {
     searchQuestions,
     fetchMatchingQuestionsSlice,
@@ -589,10 +589,27 @@ export const QuestionSearchPanel: React.FC<Props> = ({
                     </div>
                     <div className="flex items-center gap-2">
                         <select
+                            aria-label="Sort question bank results"
+                            data-testid="search-sort-mode-select"
+                            value={params.sortBy ?? 'newest'}
+                            onChange={e =>
+                                setParams(prev => ({
+                                    ...prev,
+                                    sortBy: (e.target.value as QuestionSortMode) || 'newest',
+                                }))
+                            }
+                            className="min-h-[44px] px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                        >
+                            <option value="newest">Sort: Newest</option>
+                            <option value="paper_order">Sort: Paper Q# (1→N)</option>
+                            <option value="oldest">Sort: Upload Order</option>
+                            <option value="v1_id">Sort: v1_id (Natural)</option>
+                        </select>
+                        <select
                             aria-label="Results per page"
                             value={pageSize}
                             onChange={e => setPageSize(Number(e.target.value) || 25)}
-                            className="min-h-[36px] px-2 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                            className="min-h-[44px] px-2 py-1 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
                         >
                             <option value={25}>25 / page</option>
                             <option value={50}>50 / page</option>

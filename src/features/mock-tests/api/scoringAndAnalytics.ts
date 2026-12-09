@@ -44,6 +44,14 @@ import {
     sanitizeUserTestAttempt,
 } from './mockCacheAndSync';
 import { getCachedSeriesBundleSnapshot } from './catalogAndBundles';
+import {
+    resolveActiveTestPaperSlice,
+    resolveEffectiveMeritTotalMarks,
+    type MockTestSectionConfig,
+    type ResolvedExamSection,
+    type SectionScoreResult,
+    type TestScoringMode,
+} from '../utils/testBlueprint';
 
 /**
  * Projects a raw leaderboard RPC row onto a strict non-sensitive DTO, stripping extraneous payloads such as `answers`.
@@ -258,7 +266,7 @@ export const fetchUserTestAttempts = async (
 
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.ATTEMPTS)
-        .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, created_at')
+        .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, section_results, created_at')
         .eq('test_id', trimmedTestId)
         .eq('user_id', trimmedUserId)
         .order('created_at', { ascending: false });
@@ -284,6 +292,11 @@ const isBetterCompletedAttempt = (
     candidate: UserTestAttemptItem,
     currentBest: UserTestAttemptItem
 ): boolean => {
+    const candQualified = candidate.is_qualified !== false;
+    const currQualified = currentBest.is_qualified !== false;
+    if (candQualified !== currQualified) {
+        return candQualified;
+    }
     if (candidate.score !== currentBest.score) {
         return candidate.score > currentBest.score;
     }
@@ -329,7 +342,7 @@ const summarizeBestAttemptsByTest = (
         for (const testId of completedTestIds) {
             const best = bestByTestId[testId];
             const testMeta = testById.get(testId);
-            const rawTotalMarks = Number(testMeta?.total_marks ?? 0);
+            const rawTotalMarks = resolveEffectiveMeritTotalMarks(testMeta);
             const totalMarks = Number.isFinite(rawTotalMarks) && rawTotalMarks > 0 ? rawTotalMarks : 0;
             completedTotalMarksSet.add(totalMarks);
 
@@ -702,7 +715,7 @@ export const fetchUserSeriesAttempts = async (
 
     let query: any = supabase
         .from(DB_TABLES.MOCK.ATTEMPTS)
-        .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, created_at')
+        .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, section_results, created_at')
         .eq('user_id', trimmedUserId);
     if (typeof query.in === 'function') {
         query = query.in('test_id', cleanTestIds);
@@ -734,7 +747,8 @@ export const fetchUserSeriesAttempts = async (
 };
 
 /**
- * Pure scoring helper supporting positive marks per question and negative marking (e.g. BPSC -0.33).
+ * Pure scoring helper supporting positive marks per question, negative marking (e.g. BPSC -0.33),
+ * and structured multi-part Qualifying + Merit scoring (e.g. BPSC TRE 30% Part-I qualifying + 120 Merit).
  */
 export const computePreparedMockScore = (params: {
     questions: Question[];
@@ -742,146 +756,471 @@ export const computePreparedMockScore = (params: {
     totalMarks: number;
     negativeMarks: number;
     passingMarks: number;
+    test?: {
+        sections?: MockTestSectionConfig[] | null;
+        scoring_mode?: TestScoringMode | null;
+        merit_total_marks?: number | null;
+        total_marks?: number | null;
+        question_ids?: string[] | null;
+    } | null;
+    selectedLanguageTrack?: string | null;
+    timeSpentByQuestion?: Record<string, number> | null;
 }): PreparedMockScoreSummary => {
-    const totalQuestions = params.questions.length;
-    const totalMarks = Number(params.totalMarks ?? 0);
+    const scoringMode: TestScoringMode =
+        params.test?.scoring_mode === 'qualifying_plus_merit' ? 'qualifying_plus_merit' : 'standard';
+    const hasBlueprintSections =
+        Array.isArray(params.test?.sections) && params.test!.sections.length > 0;
+
+    const resolvedPaper = hasBlueprintSections
+        ? resolveActiveTestPaperSlice(params.test, params.questions, params.selectedLanguageTrack)
+        : null;
+    const activeQuestions =
+        resolvedPaper && resolvedPaper.activeQuestions.length > 0
+            ? resolvedPaper.activeQuestions
+            : params.questions;
+
+    const totalQuestions = activeQuestions.length;
+    const paperTotalMarks = Number(params.test?.total_marks ?? params.totalMarks ?? 0);
+    const totalMarks = Number(params.totalMarks ?? paperTotalMarks ?? 0);
     const passingMarks = Number(params.passingMarks ?? 0);
     const negativeMarks = Math.abs(Number(params.negativeMarks ?? 0));
-    const marksPerQuestion =
-        totalQuestions > 0 && totalMarks > 0 ? totalMarks / totalQuestions : 1;
+    const defaultMarksPerQuestion =
+        totalQuestions > 0 && paperTotalMarks > 0
+            ? paperTotalMarks / totalQuestions
+            : totalQuestions > 0 && totalMarks > 0
+              ? totalMarks / totalQuestions
+              : 1;
 
-    let correctCount = 0;
-    let wrongCount = 0;
-    let unansweredCount = 0;
+    const sanitizedTiming = sanitizeTimeSpentMap(params.timeSpentByQuestion);
 
-    for (const q of params.questions) {
-        const selected = params.answers[q.id];
-        if (!selected || String(selected).trim() === '') {
-            unansweredCount += 1;
-            continue;
+    const evaluateQuestionSlice = (
+        qs: Question[],
+        marksPerQ: number,
+        negPerQ: number
+    ) => {
+        let correctCount = 0;
+        let wrongCount = 0;
+        let unansweredCount = 0;
+        let timeSpentSeconds = 0;
+        for (const q of qs) {
+            if (sanitizedTiming && Object.prototype.hasOwnProperty.call(sanitizedTiming, q.id)) {
+                timeSpentSeconds += sanitizedTiming[q.id] ?? 0;
+            }
+            const selected = params.answers[q.id];
+            if (!selected || String(selected).trim() === '') {
+                unansweredCount += 1;
+                continue;
+            }
+            if (String(selected).trim() === String(q.correct ?? '').trim()) {
+                correctCount += 1;
+            } else {
+                wrongCount += 1;
+            }
         }
-        if (String(selected).trim() === String(q.correct ?? '').trim()) {
-            correctCount += 1;
-        } else {
-            wrongCount += 1;
+        const attemptedCount = correctCount + wrongCount;
+        const positiveMarks = Number((correctCount * marksPerQ).toFixed(2));
+        const negativeDeduction = Number((wrongCount * negPerQ).toFixed(2));
+        const maxPossibleMarks = Number((qs.length * marksPerQ).toFixed(2));
+        const score = Number((correctCount * marksPerQ - wrongCount * negPerQ).toFixed(2));
+        const accuracy =
+            attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(2)) : 0;
+        return {
+            correctCount,
+            wrongCount,
+            unansweredCount,
+            attemptedCount,
+            positiveMarks,
+            negativeDeduction,
+            maxPossibleMarks,
+            score,
+            accuracy,
+            timeSpentSeconds,
+        };
+    };
+
+    if (resolvedPaper && resolvedPaper.sections.length > 0) {
+        const qMap = new Map(activeQuestions.map((q) => [q.id, q]));
+        const sectionResults: SectionScoreResult[] = [];
+        let overallCorrect = 0;
+        let overallWrong = 0;
+        let overallUnanswered = 0;
+        let overallPositive = 0;
+        let overallNegativeDeduction = 0;
+        let overallRawMax = 0;
+        let overallRawScore = 0;
+        let meritCorrect = 0;
+        let meritWrong = 0;
+        let meritUnanswered = 0;
+        let meritPositive = 0;
+        let meritNegativeDeduction = 0;
+        let meritScoreSum = 0;
+        let meritMaxSum = 0;
+
+        for (const sec of resolvedPaper.sections) {
+            const secQuestions = sec.questionIds
+                .map((id) => qMap.get(id))
+                .filter((q): q is Question => Boolean(q));
+            const secMarksPerQ =
+                typeof sec.marksPerQuestion === 'number' && sec.marksPerQuestion > 0
+                    ? sec.marksPerQuestion
+                    : defaultMarksPerQuestion;
+            const secNegMarks =
+                typeof sec.negativeMarks === 'number' && sec.negativeMarks >= 0
+                    ? sec.negativeMarks
+                    : negativeMarks;
+            const evalRes = evaluateQuestionSlice(secQuestions, secMarksPerQ, secNegMarks);
+            const qualifyingMin =
+                sec.role === 'qualifying'
+                    ? typeof sec.qualifyingMinMarks === 'number' && sec.qualifyingMinMarks > 0
+                        ? sec.qualifyingMinMarks
+                        : typeof sec.qualifyingMinPercent === 'number' && sec.qualifyingMinPercent > 0
+                          ? Math.ceil(evalRes.maxPossibleMarks * (sec.qualifyingMinPercent / 100))
+                          : passingMarks > 0
+                            ? passingMarks
+                            : 0
+                    : null;
+            const qualified =
+                sec.role === 'qualifying' && qualifyingMin !== null
+                    ? evalRes.score >= qualifyingMin
+                    : true;
+
+            sectionResults.push({
+                sectionId: sec.id,
+                title: sec.title,
+                shortTitle: sec.shortTitle,
+                role: sec.role,
+                score: evalRes.score,
+                maxMarks: evalRes.maxPossibleMarks,
+                totalQuestions: secQuestions.length,
+                correctCount: evalRes.correctCount,
+                wrongCount: evalRes.wrongCount,
+                unansweredCount: evalRes.unansweredCount,
+                accuracy: evalRes.accuracy,
+                timeSpentSeconds: evalRes.timeSpentSeconds,
+                qualified,
+                qualifyingMinMarks: qualifyingMin,
+            });
+
+            overallCorrect += evalRes.correctCount;
+            overallWrong += evalRes.wrongCount;
+            overallUnanswered += evalRes.unansweredCount;
+            overallPositive += evalRes.positiveMarks;
+            overallNegativeDeduction += evalRes.negativeDeduction;
+            overallRawMax += evalRes.maxPossibleMarks;
+            overallRawScore += evalRes.score;
+
+            if (sec.role === 'merit') {
+                meritCorrect += evalRes.correctCount;
+                meritWrong += evalRes.wrongCount;
+                meritUnanswered += evalRes.unansweredCount;
+                meritPositive += evalRes.positiveMarks;
+                meritNegativeDeduction += evalRes.negativeDeduction;
+                meritScoreSum += evalRes.score;
+                meritMaxSum += evalRes.maxPossibleMarks;
+            }
         }
+
+        const qualifyingSections = sectionResults.filter((s) => s.role === 'qualifying');
+        const meritSections = sectionResults.filter((s) => s.role === 'merit');
+        const isQualified =
+            qualifyingSections.length === 0 || qualifyingSections.every((s) => s.qualified);
+        const attemptedCount = overallCorrect + overallWrong;
+        const overallAccuracy =
+            attemptedCount > 0 ? Number(((overallCorrect / attemptedCount) * 100).toFixed(2)) : 0;
+
+        if (scoringMode === 'qualifying_plus_merit' && meritSections.length > 0) {
+            const resolvedMeritTotal =
+                resolveEffectiveMeritTotalMarks(params.test) || Number(meritMaxSum.toFixed(2));
+            const meritAttempted = meritCorrect + meritWrong;
+            const meritAccuracy =
+                meritAttempted > 0
+                    ? Number(((meritCorrect / meritAttempted) * 100).toFixed(2))
+                    : overallAccuracy;
+            const score = Number(meritScoreSum.toFixed(2));
+            const rawTotalScore = Number(overallRawScore.toFixed(2));
+            const rawTotalMarks = Number(
+                (paperTotalMarks > 0 ? paperTotalMarks : overallRawMax).toFixed(2)
+            );
+            return {
+                score,
+                accuracy: meritAccuracy,
+                correctCount: overallCorrect,
+                wrongCount: overallWrong,
+                unansweredCount: overallUnanswered,
+                attemptedCount,
+                totalQuestions,
+                totalMarks: resolvedMeritTotal,
+                passingMarks,
+                negativeMarks,
+                marksPerQuestion: defaultMarksPerQuestion,
+                positiveMarks: Number(meritPositive.toFixed(2)),
+                negativeDeduction: Number(meritNegativeDeduction.toFixed(2)),
+                maxPossibleMarks: resolvedMeritTotal,
+                passed: isQualified,
+                scoringMode,
+                meritScore: score,
+                meritTotalMarks: resolvedMeritTotal,
+                rawTotalScore,
+                rawTotalMarks,
+                isQualified,
+                qualifyingSections,
+                meritSections,
+                sectionResults,
+            };
+        }
+
+        const standardScore = Number(overallRawScore.toFixed(2));
+        const passed = passingMarks > 0 ? isQualified && standardScore >= passingMarks : isQualified;
+        return {
+            score: standardScore,
+            accuracy: overallAccuracy,
+            correctCount: overallCorrect,
+            wrongCount: overallWrong,
+            unansweredCount: overallUnanswered,
+            attemptedCount,
+            totalQuestions,
+            totalMarks,
+            passingMarks,
+            negativeMarks,
+            marksPerQuestion: defaultMarksPerQuestion,
+            positiveMarks: Number(overallPositive.toFixed(2)),
+            negativeDeduction: Number(overallNegativeDeduction.toFixed(2)),
+            maxPossibleMarks: Number(overallRawMax.toFixed(2)),
+            passed,
+            scoringMode,
+            rawTotalScore: standardScore,
+            rawTotalMarks: Number(overallRawMax.toFixed(2)),
+            isQualified,
+            qualifyingSections,
+            meritSections,
+            sectionResults,
+        };
     }
 
-    const attemptedCount = correctCount + wrongCount;
-    const positiveMarks = Number((correctCount * marksPerQuestion).toFixed(2));
-    const negativeDeduction = Number((wrongCount * negativeMarks).toFixed(2));
-    const maxPossibleMarks = Number((totalQuestions * marksPerQuestion).toFixed(2));
-    const rawScore = correctCount * marksPerQuestion - wrongCount * negativeMarks;
-    const score = Number(rawScore.toFixed(2));
-    const accuracy =
-        attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(2)) : 0;
-    const passed = passingMarks > 0 ? score >= passingMarks : true;
+    const flatEval = evaluateQuestionSlice(activeQuestions, defaultMarksPerQuestion, negativeMarks);
+    const passed = passingMarks > 0 ? flatEval.score >= passingMarks : true;
 
     return {
-        score,
-        accuracy,
-        correctCount,
-        wrongCount,
-        unansweredCount,
-        attemptedCount,
+        score: flatEval.score,
+        accuracy: flatEval.accuracy,
+        correctCount: flatEval.correctCount,
+        wrongCount: flatEval.wrongCount,
+        unansweredCount: flatEval.unansweredCount,
+        attemptedCount: flatEval.attemptedCount,
         totalQuestions,
         totalMarks,
         passingMarks,
         negativeMarks,
-        marksPerQuestion,
-        positiveMarks,
-        negativeDeduction,
-        maxPossibleMarks,
+        marksPerQuestion: defaultMarksPerQuestion,
+        positiveMarks: flatEval.positiveMarks,
+        negativeDeduction: flatEval.negativeDeduction,
+        maxPossibleMarks: flatEval.maxPossibleMarks,
         passed,
+        scoringMode,
+        isQualified: true,
     };
 };
 
 /**
- * Computes subject-wise breakdown of scores, negative-marking deductions, accuracy, and optional time-spent metrics.
+ * Computes subject-wise (or blueprint Part-wise with nested sub-subject rows) breakdown of scores,
+ * negative-marking deductions, accuracy, and optional time-spent metrics.
  */
 export const computePreparedMockSubjectBreakdown = (
     questions: Question[],
     answers: Record<string, string>,
     marksPerQuestion: number,
     negativeMarks: number,
-    timeSpentByQuestion?: Record<string, number> | null
+    timeSpentByQuestion?: Record<string, number> | null,
+    resolvedSections?: ResolvedExamSection[] | null
 ): PreparedMockSubjectBreakdown[] => {
     const parsedNeg = Math.abs(Number(negativeMarks ?? 0));
     const safeNegativeMarks = Number.isFinite(parsedNeg) ? parsedNeg : 0;
     const sanitizedTiming = sanitizeTimeSpentMap(timeSpentByQuestion);
-    const hasAnyTiming = Boolean(
-        sanitizedTiming &&
-            questions.some((q) => Object.prototype.hasOwnProperty.call(sanitizedTiming, q.id))
-    );
-    const subjectMap = new Map<
-        string,
-        { total: number; correct: number; wrong: number; unanswered: number; timeSeconds: number }
-    >();
-    let totalTrackedSeconds = 0;
 
-    for (const q of questions) {
-        const subject = (q.subject || q.classification?.subject || (q as any)?.properties?.subject || 'General').trim() || 'General';
-        let stats = subjectMap.get(subject);
-        if (!stats) {
-            stats = { total: 0, correct: 0, wrong: 0, unanswered: 0, timeSeconds: 0 };
-            subjectMap.set(subject, stats);
+    const buildGroupRows = (
+        subsetQuestions: Question[],
+        mpq: number,
+        neg: number
+    ): PreparedMockSubjectBreakdown[] => {
+        const hasAnyTiming = Boolean(
+            sanitizedTiming &&
+                subsetQuestions.some((q) => Object.prototype.hasOwnProperty.call(sanitizedTiming, q.id))
+        );
+        const subjectMap = new Map<
+            string,
+            { total: number; correct: number; wrong: number; unanswered: number; timeSeconds: number }
+        >();
+        let totalTrackedSeconds = 0;
+
+        for (const q of subsetQuestions) {
+            const subject =
+                (
+                    q.subject ||
+                    q.classification?.subject ||
+                    (q as any)?.properties?.subject ||
+                    'General'
+                ).trim() || 'General';
+            let stats = subjectMap.get(subject);
+            if (!stats) {
+                stats = { total: 0, correct: 0, wrong: 0, unanswered: 0, timeSeconds: 0 };
+                subjectMap.set(subject, stats);
+            }
+            stats.total += 1;
+
+            if (hasAnyTiming && sanitizedTiming) {
+                const qSecs = sanitizedTiming[q.id] ?? 0;
+                stats.timeSeconds += qSecs;
+                totalTrackedSeconds += qSecs;
+            }
+
+            const selected = answers[q.id];
+            if (!selected || String(selected).trim() === '') {
+                stats.unanswered += 1;
+            } else if (String(selected).trim() === String(q.correct ?? '').trim()) {
+                stats.correct += 1;
+            } else {
+                stats.wrong += 1;
+            }
         }
-        stats.total += 1;
 
-        if (hasAnyTiming && sanitizedTiming) {
-            const qSecs = sanitizedTiming[q.id] ?? 0;
-            stats.timeSeconds += qSecs;
-            totalTrackedSeconds += qSecs;
+        const result: PreparedMockSubjectBreakdown[] = [];
+        for (const [subject, stats] of subjectMap.entries()) {
+            const attempted = stats.correct + stats.wrong;
+            const positiveMarks = Number((stats.correct * mpq).toFixed(2));
+            const negativeDeduction = Number((stats.wrong * neg).toFixed(2));
+            const maxMarks = Number((stats.total * mpq).toFixed(2));
+            const marks = Number((stats.correct * mpq - stats.wrong * neg).toFixed(2));
+            const accuracy = attempted > 0 ? Number(((stats.correct / attempted) * 100).toFixed(1)) : 0;
+            const timeSpentSeconds = hasAnyTiming ? stats.timeSeconds : null;
+            const avgSecondsPerQuestion =
+                hasAnyTiming && stats.total > 0
+                    ? Number((stats.timeSeconds / stats.total).toFixed(1))
+                    : null;
+            const timeSharePercent =
+                hasAnyTiming && totalTrackedSeconds > 0
+                    ? Number(((stats.timeSeconds / totalTrackedSeconds) * 100).toFixed(1))
+                    : null;
+
+            result.push({
+                subject,
+                totalQuestions: stats.total,
+                attemptedCount: attempted,
+                correctCount: stats.correct,
+                wrongCount: stats.wrong,
+                unansweredCount: stats.unanswered,
+                marks,
+                positiveMarks,
+                negativeDeduction,
+                maxMarks,
+                accuracy,
+                timeSpentSeconds,
+                avgSecondsPerQuestion,
+                timeSharePercent,
+            });
         }
 
-        const selected = answers[q.id];
-        if (!selected || String(selected).trim() === '') {
-            stats.unanswered += 1;
-        } else if (String(selected).trim() === String(q.correct ?? '').trim()) {
-            stats.correct += 1;
-        } else {
-            stats.wrong += 1;
+        return result.sort((a, b) => b.totalQuestions - a.totalQuestions || a.subject.localeCompare(b.subject));
+    };
+
+    if (Array.isArray(resolvedSections) && resolvedSections.length > 0) {
+        const qById = new Map(questions.map((q) => [q.id, q]));
+        const hasAnyTimingOverall = Boolean(
+            sanitizedTiming &&
+                questions.some((q) => Object.prototype.hasOwnProperty.call(sanitizedTiming, q.id))
+        );
+        const totalTrackedOverall =
+            hasAnyTimingOverall && sanitizedTiming
+                ? questions.reduce((sum, q) => sum + (sanitizedTiming[q.id] ?? 0), 0)
+                : 0;
+
+        const partRows: PreparedMockSubjectBreakdown[] = [];
+        for (const sec of resolvedSections) {
+            const secQuestions = sec.questionIds
+                .map((id) => qById.get(id))
+                .filter((q): q is Question => Boolean(q));
+            if (secQuestions.length === 0) continue;
+
+            const secMpq =
+                typeof sec.marksPerQuestion === 'number' && sec.marksPerQuestion > 0
+                    ? sec.marksPerQuestion
+                    : marksPerQuestion;
+            const secNeg =
+                typeof sec.negativeMarks === 'number' && sec.negativeMarks >= 0
+                    ? sec.negativeMarks
+                    : safeNegativeMarks;
+
+            let correct = 0;
+            let wrong = 0;
+            let unanswered = 0;
+            let secTime = 0;
+            for (const q of secQuestions) {
+                if (hasAnyTimingOverall && sanitizedTiming) {
+                    secTime += sanitizedTiming[q.id] ?? 0;
+                }
+                const selected = answers[q.id];
+                if (!selected || String(selected).trim() === '') {
+                    unanswered += 1;
+                } else if (String(selected).trim() === String(q.correct ?? '').trim()) {
+                    correct += 1;
+                } else {
+                    wrong += 1;
+                }
+            }
+            const attempted = correct + wrong;
+            const positiveMarks = Number((correct * secMpq).toFixed(2));
+            const negativeDeduction = Number((wrong * secNeg).toFixed(2));
+            const maxMarks = Number((secQuestions.length * secMpq).toFixed(2));
+            const marks = Number((correct * secMpq - wrong * secNeg).toFixed(2));
+            const accuracy = attempted > 0 ? Number(((correct / attempted) * 100).toFixed(1)) : 0;
+            const qualifyingMinMarks =
+                sec.role === 'qualifying'
+                    ? typeof sec.qualifyingMinMarks === 'number' && sec.qualifyingMinMarks > 0
+                        ? sec.qualifyingMinMarks
+                        : typeof sec.qualifyingMinPercent === 'number' && sec.qualifyingMinPercent > 0
+                          ? Math.ceil(maxMarks * (sec.qualifyingMinPercent / 100))
+                          : null
+                    : null;
+            const qualified =
+                sec.role === 'qualifying' && qualifyingMinMarks !== null
+                    ? marks >= qualifyingMinMarks
+                    : true;
+
+            const subRows = buildGroupRows(secQuestions, secMpq, secNeg);
+
+            partRows.push({
+                subject: sec.title,
+                totalQuestions: secQuestions.length,
+                attemptedCount: attempted,
+                correctCount: correct,
+                wrongCount: wrong,
+                unansweredCount: unanswered,
+                marks,
+                positiveMarks,
+                negativeDeduction,
+                maxMarks,
+                accuracy,
+                timeSpentSeconds: hasAnyTimingOverall ? secTime : null,
+                avgSecondsPerQuestion:
+                    hasAnyTimingOverall && secQuestions.length > 0
+                        ? Number((secTime / secQuestions.length).toFixed(1))
+                        : null,
+                timeSharePercent:
+                    hasAnyTimingOverall && totalTrackedOverall > 0
+                        ? Number(((secTime / totalTrackedOverall) * 100).toFixed(1))
+                        : null,
+                sectionId: sec.id,
+                sectionRole: sec.role,
+                qualified,
+                qualifyingMinMarks,
+                subRows: subRows.length > 1 ? subRows : undefined,
+            });
+        }
+        if (partRows.length > 0) {
+            return partRows;
         }
     }
 
-    const result: PreparedMockSubjectBreakdown[] = [];
-    for (const [subject, stats] of subjectMap.entries()) {
-        const attempted = stats.correct + stats.wrong;
-        const positiveMarks = Number((stats.correct * marksPerQuestion).toFixed(2));
-        const negativeDeduction = Number((stats.wrong * safeNegativeMarks).toFixed(2));
-        const maxMarks = Number((stats.total * marksPerQuestion).toFixed(2));
-        const rawScore = stats.correct * marksPerQuestion - stats.wrong * safeNegativeMarks;
-        const marks = Number(rawScore.toFixed(2));
-        const accuracy = attempted > 0 ? Number(((stats.correct / attempted) * 100).toFixed(1)) : 0;
-        const timeSpentSeconds = hasAnyTiming ? stats.timeSeconds : null;
-        const avgSecondsPerQuestion =
-            hasAnyTiming && stats.total > 0
-                ? Number((stats.timeSeconds / stats.total).toFixed(1))
-                : null;
-        const timeSharePercent =
-            hasAnyTiming && totalTrackedSeconds > 0
-                ? Number(((stats.timeSeconds / totalTrackedSeconds) * 100).toFixed(1))
-                : null;
-
-        result.push({
-            subject,
-            totalQuestions: stats.total,
-            attemptedCount: attempted,
-            correctCount: stats.correct,
-            wrongCount: stats.wrong,
-            unansweredCount: stats.unanswered,
-            marks,
-            positiveMarks,
-            negativeDeduction,
-            maxMarks,
-            accuracy,
-            timeSpentSeconds,
-            avgSecondsPerQuestion,
-            timeSharePercent,
-        });
-    }
-
-    return result.sort((a, b) => b.totalQuestions - a.totalQuestions || a.subject.localeCompare(b.subject));
+    return buildGroupRows(questions, marksPerQuestion, safeNegativeMarks);
 };
 
 /**
@@ -1308,7 +1647,7 @@ export const fetchContinueLearningItems = async (
     let query: any = supabase
         .from(DB_TABLES.MOCK.ATTEMPTS)
         .select(
-            `id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, answers, created_at, ${DB_TABLES.MOCK.TESTS}!inner(id, series_id, name, attempt_mode, duration_minutes, total_marks, passing_marks, negative_marks, question_ids, is_published, release_date, expiry_date, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, is_published, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active)))`
+            `id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, answers, created_at, ${DB_TABLES.MOCK.TESTS}!inner(id, series_id, name, attempt_mode, duration_minutes, total_marks, passing_marks, negative_marks, sections, scoring_mode, merit_total_marks, question_ids, is_published, release_date, expiry_date, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, is_published, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active)))`
         )
         .eq('user_id', trimmedUserId);
     if (typeof query.in === 'function') {

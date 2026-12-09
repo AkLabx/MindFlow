@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { BookOpen, Timer, X, Loader2, Play, CheckCircle2 } from 'lucide-react';
+import { BookOpen, Timer, X, Loader2, Play, CheckCircle2, ListOrdered } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { triggerHaptic } from '@/lib/haptics';
@@ -14,7 +14,10 @@ export interface CreateQuizModeSheetProps {
   quizName: string;
   onQuizNameChange: (name: string) => void;
   isStarting: boolean;
-  onLaunch: (selectedMode: 'learning' | 'mock', quizName: string) => void;
+  canOfferPaperOrder?: boolean;
+  preservePaperOrder?: boolean;
+  onPreservePaperOrderChange?: (preserve: boolean) => void;
+  onLaunch: (selectedMode: 'learning' | 'mock', quizName: string, preservePaperOrder?: boolean) => void;
 }
 
 /**
@@ -31,6 +34,9 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
   quizName,
   onQuizNameChange,
   isStarting,
+  canOfferPaperOrder = false,
+  preservePaperOrder = false,
+  onPreservePaperOrderChange,
   onLaunch,
 }) => {
   const titleId = useId();
@@ -72,8 +78,12 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {totalMatchingCount > questionCount
-              ? `Randomly picking ${questionCount} of ${totalMatchingCount} matching questions`
-              : `Includes all ${questionCount} matching questions`}
+              ? canOfferPaperOrder && preservePaperOrder
+                ? `Selecting first ${questionCount} of ${totalMatchingCount} in official paper order (Q.1 → Q.N)`
+                : `Randomly picking ${questionCount} of ${totalMatchingCount} matching questions`
+              : canOfferPaperOrder && preservePaperOrder
+                ? `Includes all ${questionCount} matching questions in official paper order`
+                : `Includes all ${questionCount} matching questions`}
           </p>
         </div>
 
@@ -201,6 +211,51 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
           </div>
         </div>
 
+        {/* Optional Official Paper Order Switch */}
+        {canOfferPaperOrder && onPreservePaperOrderChange && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/50 p-3 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+                <ListOrdered className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                  Official Paper Order (Q.1 → Q.N)
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                  Keep exact booklet Part &amp; question sequence instead of shuffling
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={preservePaperOrder}
+              aria-label="Official Paper Order"
+              data-testid="create-quiz-paper-order-switch"
+              onClick={() => {
+                triggerHaptic('light');
+                onPreservePaperOrderChange(!preservePaperOrder);
+              }}
+              className={cn(
+                'min-h-[44px] min-w-[44px] inline-flex items-center justify-center shrink-0 touch-manipulation cursor-pointer'
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'w-11 h-6 rounded-full p-0.5 inline-flex items-center transition-colors',
+                  preservePaperOrder
+                    ? 'bg-indigo-600 justify-end'
+                    : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                )}
+              >
+                <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+              </span>
+            </button>
+          </div>
+        )}
+
         {/* Optional Quiz Name Input */}
         <div>
           <label
@@ -229,7 +284,7 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
           disabled={isStarting || questionCount === 0}
           onClick={() => {
             triggerHaptic('medium');
-            onLaunch(selectedMode, quizName);
+            onLaunch(selectedMode, quizName, preservePaperOrder);
           }}
           className={cn(
             'w-full min-h-[48px] rounded-xl font-bold text-sm text-white shadow-lg flex items-center justify-center gap-2 transition-all active:scale-[0.98] touch-manipulation cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',

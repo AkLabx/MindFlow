@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -29,6 +29,10 @@ import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQues
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
+import {
+    isLanguageTrackSubject,
+    stripLanguageTrackStemPrefix,
+} from '../../utils/testBlueprint';
 import type { Question } from '@/types/models';
 import { CbtPauseExitDialog } from './CbtPauseExitDialog';
 import {
@@ -79,6 +83,8 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     filteredPaletteItems,
     paletteFilter,
     setPaletteFilter,
+    sections,
+    paperLabelByQId,
     languageMode,
     onCycleLanguage,
     hasHindiContent,
@@ -193,6 +199,25 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             ? Number((totalMarks / questions.length).toFixed(2))
             : 1;
     const isLastQuestion = currentIndex === questions.length - 1;
+    const activeSection = useMemo(
+        () =>
+            sections.find((sec) => sec.indices.includes(currentIndex)) ??
+            sections[0] ??
+            null,
+        [sections, currentIndex]
+    );
+    const hasStructuredSections = sections.length > 1;
+    const activePaperLabel =
+        paperLabelByQId?.[activeQuestion.id] ?? activeQuestion.paper_label ?? null;
+
+    const filteredIndexSet = useMemo(
+        () => new Set(filteredPaletteItems.map((item) => item.index)),
+        [filteredPaletteItems]
+    );
+    const paletteItemByIndex = useMemo(
+        () => new Map(filteredPaletteItems.map((item) => [item.index, item])),
+        [filteredPaletteItems]
+    );
 
     const renderPaletteBody = (headingId?: string) => (
         <div className="flex flex-col h-full">
@@ -273,13 +298,55 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             </div>
 
             {/* Scrollable Question Grid */}
-            <div className="flex-1 overflow-y-auto pr-1 py-1">
+            <div className="flex-1 overflow-y-auto pr-1 py-1 space-y-4">
                 {filteredPaletteItems.length === 0 ? (
                     <div className="text-center py-8 px-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700">
                         <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                             No questions match this filter.
                         </p>
                     </div>
+                ) : hasStructuredSections ? (
+                    sections.map((sec) => {
+                        const secItems = sec.indices
+                            .filter((idx) => filteredIndexSet.has(idx))
+                            .map((idx) => paletteItemByIndex.get(idx)!)
+                            .filter(Boolean);
+                        if (secItems.length === 0) return null;
+                        return (
+                            <div key={sec.id} className="space-y-2">
+                                <div className="flex items-center justify-between gap-2 px-1">
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">
+                                        {sec.name}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                        {sec.answeredCount + sec.answeredAndMarkedCount}/{sec.totalCount}
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-5 gap-2">
+                                    {secItems.map(({ question, index, status }) => {
+                                        const isCurrent = index === currentIndex;
+                                        return (
+                                            <button
+                                                key={question.id}
+                                                type="button"
+                                                onClick={() => onJumpToIndex(index)}
+                                                aria-label={`Question ${index + 1}, ${getPaletteStatusBadgeLabel(status)}${
+                                                    isCurrent ? ', current question' : ''
+                                                }`}
+                                                aria-current={isCurrent ? 'step' : undefined}
+                                                className={`min-h-[44px] min-w-[44px] scroll-mb-32 rounded-xl border text-xs font-black inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer ${getPaletteButtonClasses(
+                                                    status,
+                                                    isCurrent
+                                                )}`}
+                                            >
+                                                {index + 1}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        );
+                    })
                 ) : (
                     <div className="grid grid-cols-5 gap-2">
                         {filteredPaletteItems.map(({ question, index, status }) => {
@@ -359,21 +426,47 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 )}
 
                 <div className="space-y-4">
-                    {(languageMode !== 'hi' || !slideQuestion.question_hi) && (
-                        <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
-                            <MarkdownRenderer
-                                content={formatQuestionText(slideQuestion.question)}
-                            />
-                        </div>
-                    )}
+                    {(() => {
+                        const isLangSubjectWithHindi =
+                            isLanguageTrackSubject(slideQuestion.subject) &&
+                            Boolean(slideQuestion.question_hi?.trim());
+                        const showEnglishStem =
+                            !isLangSubjectWithHindi &&
+                            (languageMode !== 'hi' || !slideQuestion.question_hi);
+                        const showHindiStem =
+                            isLangSubjectWithHindi ||
+                            (languageMode !== 'en' && Boolean(slideQuestion.question_hi));
+                        return (
+                            <>
+                                {showEnglishStem && (
+                                    <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
+                                        <MarkdownRenderer
+                                            content={stripLanguageTrackStemPrefix(
+                                                formatQuestionText(slideQuestion.question)
+                                            )}
+                                        />
+                                    </div>
+                                )}
 
-                    {languageMode !== 'en' && slideQuestion.question_hi && (
-                        <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-indigo-200 dark:border-indigo-800 pl-4">
-                            <MarkdownRenderer
-                                content={formatQuestionText(slideQuestion.question_hi)}
-                            />
-                        </div>
-                    )}
+                                {showHindiStem && slideQuestion.question_hi && (
+                                    <div
+                                        lang="hi"
+                                        className={
+                                            isLangSubjectWithHindi || languageMode === 'hi'
+                                                ? 'text-slate-900 dark:text-white leading-relaxed font-semibold font-hindi'
+                                                : 'text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-indigo-200 dark:border-indigo-800 pl-4'
+                                        }
+                                    >
+                                        <MarkdownRenderer
+                                            content={stripLanguageTrackStemPrefix(
+                                                formatQuestionText(slideQuestion.question_hi)
+                                            )}
+                                        />
+                                    </div>
+                                )}
+                            </>
+                        );
+                    })()}
 
                     {slideQuestion.question_image_url && (
                         <button
@@ -412,11 +505,15 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         });
                         const isSelected = visual.isSelected;
                         const optionHi = slideQuestion.options_hi?.[idx];
-                        const showEnglishOption = languageMode !== 'hi' || !optionHi;
+                        const isLangSubjectWithHindiOption =
+                            isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
+                        const showEnglishOption =
+                            !isLangSubjectWithHindiOption && (languageMode !== 'hi' || !optionHi);
                         const showHindiOption =
-                            languageMode !== 'en' &&
-                            Boolean(optionHi) &&
-                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
+                            isLangSubjectWithHindiOption ||
+                            (languageMode !== 'en' &&
+                                Boolean(optionHi) &&
+                                optionHi!.trim().toLowerCase() !== option.trim().toLowerCase());
                         const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
                         const isStruck =
@@ -611,6 +708,51 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </button>
                     </div>
                 </div>
+
+                {/* Sticky Part Tabs Bar (BPSC TRE / Multi-Part Exam Papers) */}
+                {hasStructuredSections && (
+                    <nav
+                        aria-label="Exam Paper Sections"
+                        data-testid="bpsc-part-tabs-rail"
+                        data-h-rail="true"
+                        className="w-full border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 overflow-x-auto hide-scrollbar"
+                    >
+                        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center gap-1.5 whitespace-nowrap">
+                            {sections.map((sec) => {
+                                const isActiveTab = activeSection?.id === sec.id;
+                                const answeredInSec = sec.answeredCount + sec.answeredAndMarkedCount;
+                                return (
+                                    <button
+                                        key={sec.id}
+                                        type="button"
+                                        data-testid={`bpsc-part-tab-${sec.id}`}
+                                        aria-current={isActiveTab ? 'true' : undefined}
+                                        onClick={() => {
+                                            triggerHaptic('light');
+                                            onJumpToIndex(sec.startIndex);
+                                        }}
+                                        className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 border ${
+                                            isActiveTab
+                                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                        }`}
+                                    >
+                                        <span>{sec.shortName || sec.name}</span>
+                                        <span
+                                            className={`px-1.5 py-0.5 rounded-full text-[10px] tabular-nums ${
+                                                isActiveTab
+                                                    ? 'bg-white/20 text-white'
+                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                            }`}
+                                        >
+                                            {answeredInSec}/{sec.totalCount}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </nav>
+                )}
             </header>
 
             {isOfflineMode && (
@@ -634,7 +776,23 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-black">
                                 Question {currentIndex + 1} of {questions.length}
+                                {activePaperLabel && activePaperLabel !== `Q.${currentIndex + 1}`
+                                    ? ` (${activePaperLabel})`
+                                    : ''}
                             </span>
+                            {activeSection && hasStructuredSections && (
+                                <span
+                                    data-testid="cbt-active-section-pill"
+                                    className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                        activeSection.role === 'qualifying'
+                                            ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                                            : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                    }`}
+                                >
+                                    {activeSection.shortName || activeSection.name}
+                                    {activeSection.role === 'qualifying' ? ' · Qualifying' : ''}
+                                </span>
+                            )}
                             {activeQuestion.subject && (
                                 <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold">
                                     {activeQuestion.subject}
@@ -744,7 +902,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 {/* Persistent Desktop Question Palette Sidebar */}
                 <aside
                     aria-label="Question Palette"
-                    className="hidden lg:flex lg:flex-col lg:w-80 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 pb-28 sticky top-16 h-[calc(100dvh-4rem)]"
+                    className="hidden lg:flex lg:flex-col lg:w-80 lg:shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 pb-28 sticky top-24 h-[calc(100dvh-6rem)]"
                 >
                     {renderPaletteBody()}
                 </aside>

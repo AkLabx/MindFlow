@@ -3,6 +3,7 @@ import { ListChecks, Loader2 } from 'lucide-react';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { MAX_PREPARED_MOCK_QUESTIONS } from '@/features/quiz/services/quizCreationService';
 import { QuestionBuilder } from '../../../question-builder/components';
+import type { MockTestSectionConfig } from '@/features/mock-tests/utils/testBlueprint';
 import type { TestFormState } from './testBuilderTypesAndHelpers';
 
 export interface QuestionSelectionStepProps {
@@ -13,6 +14,7 @@ export interface QuestionSelectionStepProps {
     stepHeadingRef: React.RefObject<HTMLHeadingElement | null>;
     missingQuestionsBanner: React.ReactNode;
     onQuestionIdsChange: (newIds: string[]) => void;
+    onSectionsChange?: (sections: MockTestSectionConfig[]) => void;
     onSyncTotalMarksToCount?: (count: number) => void;
 }
 
@@ -28,6 +30,7 @@ export const QuestionSelectionStep: React.FC<QuestionSelectionStepProps> = ({
     stepHeadingRef,
     missingQuestionsBanner,
     onQuestionIdsChange,
+    onSectionsChange,
     onSyncTotalMarksToCount,
 }) => (
     <section className="space-y-4">
@@ -84,7 +87,10 @@ export const QuestionSelectionStep: React.FC<QuestionSelectionStepProps> = ({
             <QuestionBuilder
                 key={`${testId ?? 'new'}-${builderSessionKey}`}
                 initialQuestionIds={formData.question_ids}
+                sections={formData.sections}
+                scoringMode={formData.scoring_mode}
                 onChange={onQuestionIdsChange}
+                onSectionsChange={onSectionsChange}
                 currentTestId={testId}
             />
         </div>

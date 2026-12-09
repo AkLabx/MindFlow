@@ -649,6 +649,9 @@ export const syncService = {
                       time_taken_seconds: Number(event.payload?.time_taken_seconds ?? 0),
                       status: 'in_progress',
                       answers: event.payload?.answers ?? {},
+                      ...(event.payload?.selected_language_track !== undefined
+                        ? { selected_language_track: event.payload.selected_language_track }
+                        : {}),
                     })
                     .eq('id', attemptId)
                     .eq('user_id', userId)
@@ -677,6 +680,7 @@ export const syncService = {
                         accuracy: 0,
                         status: 'in_progress',
                         attempt_mode: event.payload?.attempt_mode === 'instant' ? 'instant' : 'mock',
+                        selected_language_track: event.payload?.selected_language_track ?? null,
                         answers: event.payload?.answers ?? {},
                       },
                       { onConflict: 'id' }

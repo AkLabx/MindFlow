@@ -24,6 +24,7 @@ import { useQuizSounds } from '@/features/quiz/hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
+import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 import {
     MOCK_CACHE_INVALIDATED_EVENT,
     ContinueLearningItem,
@@ -207,23 +208,41 @@ export const PreparedMockExamPage: React.FC = () => {
     );
 
     const [test, setTest] = useState<any>(initialCachedTest);
-    const [questions, setQuestions] = useState<Question[]>(initialCachedQuestions);
+    const allHydratedQuestionsRef = useRef<Question[]>(initialCachedQuestions);
+    const initialPaperSlice = resolveActiveTestPaperSlice(
+        initialCachedTest,
+        initialCachedQuestions,
+        initialCachedAttempt?.selectedLanguageTrack ?? null
+    );
+    const [questions, setQuestions] = useState<Question[]>(initialPaperSlice.activeQuestions);
     const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
         DEFAULT_ADMIN_SORT_CONFIG
     );
-    const baseQuestionsRef = useRef<Question[]>(initialCachedQuestions);
+    const baseQuestionsRef = useRef<Question[]>(initialPaperSlice.activeQuestions);
     const adminSortConfigRef = useRef<AdminQuestionSortConfig>(adminSortConfig);
     adminSortConfigRef.current = adminSortConfig;
 
-    const applyIncomingBaseQuestions = useCallback((incoming: Question[]) => {
-        baseQuestionsRef.current = incoming;
-        const activeSort = adminSortConfigRef.current;
-        setQuestions(
-            activeSort.field === 'original'
-                ? incoming
-                : sortQuestionsLocally(incoming, activeSort)
-        );
-    }, []);
+    const applyIncomingBaseQuestions = useCallback(
+        (incoming: Question[], resolvedTestObj?: any, preferredTrackId?: string | null) => {
+            allHydratedQuestionsRef.current = incoming;
+            const targetTest = resolvedTestObj ?? testRef.current;
+            const targetTrack =
+                preferredTrackId ?? attemptStateRef.current?.selectedLanguageTrack ?? null;
+            const sliced = resolveActiveTestPaperSlice(
+                targetTest,
+                incoming,
+                targetTrack
+            ).activeQuestions;
+            baseQuestionsRef.current = sliced;
+            const activeSort = adminSortConfigRef.current;
+            setQuestions(
+                activeSort.field === 'original'
+                    ? sliced
+                    : sortQuestionsLocally(sliced, activeSort)
+            );
+        },
+        []
+    );
     const [attemptState, setAttemptState] = useState<PreparedMockActiveAttemptState | null>(
         initialNeedsOnboarding ? null : initialCachedAttempt
     );
@@ -402,8 +421,17 @@ export const PreparedMockExamPage: React.FC = () => {
                 (isFreshLaunchRequested || !syncAttempt)
         );
 
-        if (syncTest) setTest(syncTest);
-        if (syncQuestions && syncQuestions.length > 0) applyIncomingBaseQuestions(syncQuestions);
+        if (syncTest) {
+            testRef.current = syncTest;
+            setTest(syncTest);
+        }
+        if (syncQuestions && syncQuestions.length > 0) {
+            applyIncomingBaseQuestions(
+                syncQuestions,
+                syncTest,
+                syncAttempt?.selectedLanguageTrack ?? null
+            );
+        }
         if (syncNeedsOnboarding) {
             setShowOnboarding(true);
             setAttemptState(null);
@@ -586,7 +614,11 @@ export const PreparedMockExamPage: React.FC = () => {
         if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
 
         if (resolvedQuestions && resolvedQuestions.length > 0) {
-            applyIncomingBaseQuestions(resolvedQuestions);
+            applyIncomingBaseQuestions(
+                resolvedQuestions,
+                resolvedTest,
+                existingActiveAttempt?.selectedLanguageTrack ?? null
+            );
         }
 
         if (
@@ -596,7 +628,11 @@ export const PreparedMockExamPage: React.FC = () => {
             try {
                 resolvedQuestions = await fetchPreparedMockTestQuestions(testId, expectedIds);
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
-                applyIncomingBaseQuestions(resolvedQuestions);
+                applyIncomingBaseQuestions(
+                    resolvedQuestions,
+                    resolvedTest,
+                    existingActiveAttempt?.selectedLanguageTrack ?? null
+                );
             } catch (err: any) {
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
                 setShowOnboarding(false);
@@ -649,6 +685,11 @@ export const PreparedMockExamPage: React.FC = () => {
                 preferredAttemptMode: requestedAttemptMode,
             });
             if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+            applyIncomingBaseQuestions(
+                resolvedQuestions,
+                resolvedTest,
+                initializedAttempt.selectedLanguageTrack ?? null
+            );
             setAttemptState(initializedAttempt);
             lastTickAtMsRef.current = Date.now();
             questionEnteredAtMsRef.current = Date.now();
@@ -700,23 +741,39 @@ export const PreparedMockExamPage: React.FC = () => {
     const handleCompleteOnboarding = useCallback(
         async (payload: MockOnboardingStartPayload) => {
             const currentTest = testRef.current;
-            const currentQuestions = questionsRef.current;
-            if (!currentTest || currentQuestions.length === 0) return;
+            const rawPool =
+                allHydratedQuestionsRef.current.length > 0
+                    ? allHydratedQuestionsRef.current
+                    : questionsRef.current;
+            if (!currentTest || rawPool.length === 0) return;
 
             setIsStartingFromOnboarding(true);
             setLanguageMode(payload.languageMode);
             setSelectedCbtSkinOverride(payload.cbtSkin);
 
+            const resolvedPaper = resolveActiveTestPaperSlice(
+                currentTest,
+                rawPool,
+                payload.languageTrack ?? null
+            );
+            const activeSlice = resolvedPaper.activeQuestions;
             const effectiveUserId = userId || 'offline-student';
             try {
                 const initializedAttempt = await startOrResumePreparedMockAttempt({
                     test: currentTest,
-                    questions: currentQuestions,
+                    questions: rawPool,
                     userId: effectiveUserId,
                     resumeAttemptId: null,
                     preferredAttemptMode: payload.attemptMode,
+                    preferredLanguageTrack:
+                        payload.languageTrack ?? resolvedPaper.selectedTrackId ?? null,
                 });
                 if (!isMountedRef.current) return;
+                applyIncomingBaseQuestions(
+                    rawPool,
+                    currentTest,
+                    initializedAttempt.selectedLanguageTrack ?? payload.languageTrack ?? null
+                );
                 switchedFromAttemptRef.current = null;
                 setOnboardingModeOverride(null);
                 setHiddenOptions({});
@@ -729,7 +786,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 telemetry.emit('quiz_session_started', {
                     examId: currentTest.name,
                     mode: initializedAttempt.attemptMode === 'instant' ? 'instant' : 'mock',
-                    count: currentQuestions.length,
+                    count: activeSlice.length,
                 });
             } catch (err: any) {
                 if (!isMountedRef.current) return;
@@ -811,9 +868,14 @@ export const PreparedMockExamPage: React.FC = () => {
                 showToast({
                     variant: 'success',
                     title: isAutoSubmit ? "Time's Up — Test Submitted" : 'Mock Test Submitted',
-                    message: `Score: ${result.summary.score}/${result.summary.totalMarks} (${result.summary.accuracy}% accuracy)${
-                        result.remoteSynced ? '' : ' • Saved offline'
-                    }.`,
+                    message:
+                        result.summary.scoringMode === 'qualifying_plus_merit'
+                            ? `Merit: ${result.summary.score}/${result.summary.totalMarks} • Part-I ${
+                                  result.summary.isQualified === false ? 'Not Qualified' : 'Qualified'
+                              }${result.remoteSynced ? '' : ' • Saved offline'}.`
+                            : `Score: ${result.summary.score}/${result.summary.totalMarks} (${result.summary.accuracy}% accuracy)${
+                                  result.remoteSynced ? '' : ' • Saved offline'
+                              }.`,
                     duration: 4500,
                 });
 
@@ -1363,10 +1425,27 @@ export const PreparedMockExamPage: React.FC = () => {
             });
     }, [questions, attemptState, paletteFilter]);
 
+    const activePaperSlice = useMemo(
+        () =>
+            resolveActiveTestPaperSlice(
+                test,
+                questions,
+                attemptState?.selectedLanguageTrack ?? null
+            ),
+        [test, questions, attemptState?.selectedLanguageTrack]
+    );
+
     const sections = useMemo(() => {
         if (!attemptState || questions.length === 0) return [];
-        return buildCbtSections(questions, attemptState, resolveQuestionPaletteStatus);
-    }, [questions, attemptState]);
+        const useResolvedSections =
+            adminSortConfig.field === 'original' && activePaperSlice.sections.length > 0;
+        return buildCbtSections(
+            questions,
+            attemptState,
+            resolveQuestionPaletteStatus,
+            useResolvedSections ? activePaperSlice.sections : null
+        );
+    }, [questions, attemptState, adminSortConfig.field, activePaperSlice.sections]);
 
     const learningDisplayAnswers = useMemo(() => {
         if (!attemptState) return {};
@@ -1661,6 +1740,7 @@ export const PreparedMockExamPage: React.FC = () => {
         paletteFilter,
         setPaletteFilter,
         sections,
+        paperLabelByQId: activePaperSlice.paperLabelByQId,
         languageMode,
         onCycleLanguage: handleCycleLanguage,
         setLanguageMode,
@@ -1710,6 +1790,8 @@ export const PreparedMockExamPage: React.FC = () => {
                     testId={String(test.id ?? '')}
                     attemptId={attemptState.attemptId}
                     examContext={test}
+                    sections={sections}
+                    paperLabelByQId={activePaperSlice.paperLabelByQId}
                     currentIndex={currentIndex}
                     answers={learningDisplayAnswers}
                     bookmarks={bookmarks}

@@ -30,6 +30,10 @@ import { QuestionReportDialog } from '@/features/mock-tests/components/QuestionR
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { triggerHaptic } from '@/lib/haptics';
+import {
+    isLanguageTrackSubject,
+    stripLanguageTrackStemPrefix,
+} from '@/features/mock-tests/utils/testBlueprint';
 
 /**
  * The core component for displaying a single quiz question.
@@ -58,6 +62,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     isBookmarked = false,
     onToggleBookmark,
     isActiveSlide = true,
+    paperLabel,
+    sectionTitle,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -75,6 +81,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     isBookmarked?: boolean;
     onToggleBookmark?: () => void;
     isActiveSlide?: boolean;
+    paperLabel?: string | null;
+    sectionTitle?: string | null;
 }) {
     const isAnswered = !!selectedAnswer;
     const { speak, stop, isPlaying, isLoading, error } = useTextToSpeech();
@@ -325,8 +333,11 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
         }
     }, [error, showToast]);
 
-    const showEnglishBlock = languageMode !== 'hi' || !question.question_hi;
-    const showHindiBlock = languageMode !== 'en' && Boolean(question.question_hi);
+    const isLangTrackWithHindi =
+        isLanguageTrackSubject(question.subject) && Boolean(question.question_hi?.trim());
+    const showEnglishBlock = !isLangTrackWithHindi && (languageMode !== 'hi' || !question.question_hi);
+    const showHindiBlock =
+        isLangTrackWithHindi || (languageMode !== 'en' && Boolean(question.question_hi));
     const examName = question.examName || question.sourceInfo?.examName || '';
     const examYear = question.examYear || question.sourceInfo?.examYear || '';
     const examDateShift = question.examDateShift || question.sourceInfo?.examDateShift || '';
@@ -396,7 +407,13 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                         className="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-[11px] font-black tabular-nums bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 shrink-0"
                     >
                         Q{questionNumber}
+                        {paperLabel && paperLabel !== `Q.${questionNumber}` ? ` · ${paperLabel}` : ''}
                     </span>
+                    {sectionTitle && (
+                        <span className="hidden xs:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 truncate max-w-[110px]">
+                            {sectionTitle}
+                        </span>
+                    )}
 
                     {/* Internal Question ID strictly restricted to Admins (hidden on narrow mobile to keep single-row clearance) */}
                     {isAdmin && (
@@ -651,7 +668,11 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                 {showEnglishBlock && (
                     <div className="flex justify-between items-start gap-2.5">
                         <div className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10 min-w-0">
-                            <MarkdownRenderer content={formatQuestionText(question.question)} />
+                            <MarkdownRenderer
+                                content={stripLanguageTrackStemPrefix(
+                                    formatQuestionText(question.question)
+                                )}
+                            />
                         </div>
 
                         {userTime !== undefined && (
@@ -705,7 +726,11 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                     : 'flex-1 min-w-0 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-3.5 selectable-text'
                             }
                         >
-                            <MarkdownRenderer content={formatQuestionText(question.question_hi)} />
+                            <MarkdownRenderer
+                                content={stripLanguageTrackStemPrefix(
+                                    formatQuestionText(question.question_hi)
+                                )}
+                            />
                         </div>
                         {languageMode === 'hi' && userTime !== undefined && (
                             <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">

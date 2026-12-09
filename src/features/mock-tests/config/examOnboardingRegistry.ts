@@ -34,10 +34,14 @@ export interface ExamOnboardingConfig {
   shortDeclarationText: string;
 }
 
+import { resolveEffectiveMeritTotalMarks } from '../utils/testBlueprint';
+
 const formatTestMetricsSummary = (test: any): {
   durationMinutes: number;
   questionCount: number;
   totalMarks: number;
+  meritTotalMarks: number;
+  isQualifyingPlusMerit: boolean;
   negativeMarks: number;
 } => {
   const durationMinutes = Math.max(1, Number(test?.duration_minutes ?? 60));
@@ -49,8 +53,17 @@ const formatTestMetricsSummary = (test: any): {
     )
   );
   const totalMarks = Math.max(1, Number(test?.total_marks ?? questionCount));
+  const isQualifyingPlusMerit = test?.scoring_mode === 'qualifying_plus_merit';
+  const meritTotalMarks = resolveEffectiveMeritTotalMarks(test) || totalMarks;
   const negativeMarks = Math.max(0, Number(test?.negative_marks ?? 0));
-  return { durationMinutes, questionCount, totalMarks, negativeMarks };
+  return {
+    durationMinutes,
+    questionCount,
+    totalMarks,
+    meritTotalMarks,
+    isQualifyingPlusMerit,
+    negativeMarks,
+  };
 };
 
 export const resolveExamOnboardingConfig = (
@@ -58,20 +71,33 @@ export const resolveExamOnboardingConfig = (
   skinOverride?: CbtInterfaceSkin
 ): ExamOnboardingConfig => {
   const skin = skinOverride ?? resolveExamCbtSkin({ test });
-  const { durationMinutes, questionCount, totalMarks, negativeMarks } =
-    formatTestMetricsSummary(test);
+  const {
+    durationMinutes,
+    questionCount,
+    totalMarks,
+    meritTotalMarks,
+    isQualifyingPlusMerit,
+    negativeMarks,
+  } = formatTestMetricsSummary(test);
 
   const negativeRule =
     negativeMarks > 0
       ? `Negative marking: -${negativeMarks} per wrong answer.`
       : 'No negative marking for wrong answers.';
 
-  const compactRules = [
-    `${durationMinutes} mins · ${questionCount} questions · ${totalMarks} marks.`,
-    negativeRule,
-    'Answered & Marked questions count toward your final score.',
-    'Progress auto-saves offline; paper auto-submits at 00:00.',
-  ];
+  const compactRules = isQualifyingPlusMerit
+    ? [
+        `${durationMinutes} mins · ${questionCount} questions · ${meritTotalMarks} Merit marks (${totalMarks} Paper).`,
+        'Part-I Language requires min 30% (9/30 marks) to qualify; Merit is calculated from Part-II & Part-III.',
+        negativeRule,
+        'Progress auto-saves offline; paper auto-submits at 00:00.',
+      ]
+    : [
+        `${durationMinutes} mins · ${questionCount} questions · ${totalMarks} marks.`,
+        negativeRule,
+        'Answered & Marked questions count toward your final score.',
+        'Progress auto-saves offline; paper auto-submits at 00:00.',
+      ];
 
   if (skin === 'mindflow_quiz') {
     return {

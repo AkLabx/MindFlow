@@ -71,6 +71,12 @@ export interface Question {
   subTopic?: string;
   /** The legacy or human-readable ID of the question. */
   v1_id?: string;
+  /** Optional official question booklet part label (e.g. "Part-I: Language") */
+  paper_part?: string;
+  /** Optional 1-based official booklet question number (1..500) */
+  paper_question_no?: number;
+  /** Optional official booklet prefix/label (e.g. "E-1", "H-9", "Q.31") */
+  paper_label?: string;
   /** Source metadata for the question. */
   sourceInfo: SourceInfo;
   /** Subject classification metadata. */
