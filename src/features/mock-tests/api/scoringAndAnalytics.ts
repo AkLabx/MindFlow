@@ -17,12 +17,12 @@ import {
     PreparedMockScoreSummary,
     PreparedMockSubjectBreakdown,
     SeriesProgressStats,
+    StudentAttemptMode,
     TestLeaderboardEntry,
     UserTestAttemptItem,
     dedupeAndSortContinueLearningItems,
     extractAttemptAnswersAndMeta,
     findLocallyCompletedAttemptSnapshot,
-    getCachedActivePreparedMockAttempt,
     getCachedUserTestAttemptsSnapshot,
     isContinueLearningItemVisible,
     isMockCacheFresh,
@@ -34,6 +34,7 @@ import {
     normalizeStudentAttemptMode,
     parseContinueLearningTimestampMs,
     readCatalogFromSyncCache,
+    readLocalActiveAttemptsForTest,
     readLocalActiveAttemptsForUser,
     resolveContinueLearningTestMeta,
     safeReadLocalStorage,
@@ -302,71 +303,12 @@ const isBetterCompletedAttempt = (
  * Pure aggregation computing completion rate, best score, average score, accuracy,
  * time spent, and resume targets across a mock test series (`DEC-0018`).
  */
-export const computeSeriesProgressStats = (
-    tests: any[],
-    attempts: UserTestAttemptItem[]
-): SeriesProgressStats => {
-    const validTests = Array.isArray(tests) ? tests.filter((t) => t && t.id) : [];
-    const testById = new Map<string, any>();
-    for (const test of validTests) {
-        testById.set(String(test.id), test);
-    }
-
-    const totalTests = validTests.length;
-    const seriesAttempts = (Array.isArray(attempts) ? attempts : []).filter(
-        (attempt) => attempt && attempt.test_id && testById.has(String(attempt.test_id))
-    );
-
-    const bestAttemptByTestId: Record<string, UserTestAttemptItem> = {};
-    const inProgressAttempts: UserTestAttemptItem[] = [];
-    const completedAttempts: UserTestAttemptItem[] = [];
-    let totalTimeSpentSeconds = 0;
-
-    for (const attempt of seriesAttempts) {
-        const rawTime = Number(attempt.time_taken_seconds ?? 0);
-        if (Number.isFinite(rawTime) && rawTime > 0) {
-            totalTimeSpentSeconds += rawTime;
-        }
-
-        if (attempt.status === 'completed') {
-            completedAttempts.push(attempt);
-            const testId = String(attempt.test_id);
-            const currentBest = bestAttemptByTestId[testId];
-            if (!currentBest || isBetterCompletedAttempt(attempt, currentBest)) {
-                bestAttemptByTestId[testId] = attempt;
-            }
-        } else if (attempt.status === 'in_progress') {
-            inProgressAttempts.push(attempt);
-        }
-    }
-
-    inProgressAttempts.sort(
-        (a, b) =>
-            (Date.parse(b.created_at || b.start_time || '') || 0) -
-            (Date.parse(a.created_at || a.start_time || '') || 0)
-    );
-    const inProgressTestIds = Array.from(
-        new Set(inProgressAttempts.map((attempt) => String(attempt.test_id)))
-    );
-    const activeInProgressAttempt =
-        inProgressAttempts.length > 0
-            ? {
-                  testId: String(inProgressAttempts[0].test_id),
-                  attemptId: String(inProgressAttempts[0].id),
-              }
-            : null;
-
-    completedAttempts.sort(
-        (a, b) => getAttemptSortTimestampMs(b) - getAttemptSortTimestampMs(a)
-    );
-    const latestCompletedTestId =
-        completedAttempts.length > 0 ? String(completedAttempts[0].test_id) : null;
-
-    const completedTestIds = Object.keys(bestAttemptByTestId);
+const summarizeBestAttemptsByTest = (
+    bestByTestId: Record<string, UserTestAttemptItem>,
+    testById: Map<string, any>
+) => {
+    const completedTestIds = Object.keys(bestByTestId);
     const completedTestsCount = completedTestIds.length;
-    const completionPercent =
-        totalTests > 0 ? Math.round((completedTestsCount / totalTests) * 100) : 0;
-
     let bestScoreMarks: number | null = null;
     let bestScoreTotalMarks: number | null = null;
     let bestScorePercent: number | null = null;
@@ -385,7 +327,7 @@ export const computeSeriesProgressStats = (
         const completedTotalMarksSet = new Set<number>();
 
         for (const testId of completedTestIds) {
-            const best = bestAttemptByTestId[testId];
+            const best = bestByTestId[testId];
             const testMeta = testById.get(testId);
             const rawTotalMarks = Number(testMeta?.total_marks ?? 0);
             const totalMarks = Number.isFinite(rawTotalMarks) && rawTotalMarks > 0 ? rawTotalMarks : 0;
@@ -428,10 +370,7 @@ export const computeSeriesProgressStats = (
     }
 
     return {
-        totalTests,
         completedTestsCount,
-        inProgressTestIds,
-        completionPercent,
         bestScoreMarks,
         bestScoreTotalMarks,
         bestScorePercent,
@@ -439,10 +378,145 @@ export const computeSeriesProgressStats = (
         averageScoreMarks,
         uniformTotalMarks,
         overallAccuracyPercent,
+    };
+};
+
+export const computeSeriesProgressStats = (
+    tests: any[],
+    attempts: UserTestAttemptItem[],
+    options?: { modeFilter?: 'all' | StudentAttemptMode }
+): SeriesProgressStats => {
+    const validTests = Array.isArray(tests) ? tests.filter((t) => t && t.id) : [];
+    const testById = new Map<string, any>();
+    for (const test of validTests) {
+        testById.set(String(test.id), test);
+    }
+
+    const totalTests = validTests.length;
+    const allSeriesAttempts = (Array.isArray(attempts) ? attempts : []).filter(
+        (attempt) => attempt && attempt.test_id && testById.has(String(attempt.test_id))
+    );
+
+    const mockBestByTestId: Record<string, UserTestAttemptItem> = {};
+    const instantBestByTestId: Record<string, UserTestAttemptItem> = {};
+    const completedByTestIdAndMode: Record<string, { mock?: UserTestAttemptItem; instant?: UserTestAttemptItem }> = {};
+    const inProgressModeMap = new Map<string, { mock?: UserTestAttemptItem; instant?: UserTestAttemptItem }>();
+
+    for (const attempt of allSeriesAttempts) {
+        const testId = String(attempt.test_id);
+        const mode = normalizeStudentAttemptMode(attempt.attempt_mode);
+        if (attempt.status === 'completed') {
+            if (!completedByTestIdAndMode[testId]) completedByTestIdAndMode[testId] = {};
+            const targetBestMap = mode === 'instant' ? instantBestByTestId : mockBestByTestId;
+            const prevBest = targetBestMap[testId];
+            if (!prevBest || isBetterCompletedAttempt(attempt, prevBest)) {
+                targetBestMap[testId] = attempt;
+                completedByTestIdAndMode[testId][mode] = attempt;
+            }
+        } else if (attempt.status === 'in_progress') {
+            const currentEntry = inProgressModeMap.get(testId) ?? {};
+            const existing = currentEntry[mode];
+            if (
+                !existing ||
+                (Date.parse(attempt.created_at || attempt.start_time || '') || 0) >=
+                    (Date.parse(existing.created_at || existing.start_time || '') || 0)
+            ) {
+                currentEntry[mode] = attempt;
+                inProgressModeMap.set(testId, currentEntry);
+            }
+        }
+    }
+
+    const inProgressByTestIdAndMode: Record<string, { mock?: string; instant?: string }> = {};
+    for (const [testId, entry] of inProgressModeMap.entries()) {
+        inProgressByTestIdAndMode[testId] = {
+            ...(entry.mock ? { mock: entry.mock.id } : {}),
+            ...(entry.instant ? { instant: entry.instant.id } : {}),
+        };
+    }
+
+    const modeFilter = options?.modeFilter ?? 'all';
+    const filteredAttempts =
+        modeFilter === 'all'
+            ? allSeriesAttempts
+            : allSeriesAttempts.filter(
+                  (attempt) => normalizeStudentAttemptMode(attempt.attempt_mode) === modeFilter
+              );
+
+    const bestAttemptByTestId: Record<string, UserTestAttemptItem> = {};
+    const inProgressAttempts: UserTestAttemptItem[] = [];
+    const completedAttempts: UserTestAttemptItem[] = [];
+    let totalTimeSpentSeconds = 0;
+
+    for (const attempt of filteredAttempts) {
+        const rawTime = Number(attempt.time_taken_seconds ?? 0);
+        if (Number.isFinite(rawTime) && rawTime > 0) {
+            totalTimeSpentSeconds += rawTime;
+        }
+
+        if (attempt.status === 'completed') {
+            completedAttempts.push(attempt);
+            const testId = String(attempt.test_id);
+            const currentBest = bestAttemptByTestId[testId];
+            if (!currentBest || isBetterCompletedAttempt(attempt, currentBest)) {
+                bestAttemptByTestId[testId] = attempt;
+            }
+        } else if (attempt.status === 'in_progress') {
+            inProgressAttempts.push(attempt);
+        }
+    }
+
+    inProgressAttempts.sort(
+        (a, b) =>
+            (Date.parse(b.created_at || b.start_time || '') || 0) -
+            (Date.parse(a.created_at || a.start_time || '') || 0)
+    );
+    const inProgressTestIds = Array.from(
+        new Set(inProgressAttempts.map((attempt) => String(attempt.test_id)))
+    );
+    const activeInProgressAttempt =
+        inProgressAttempts.length > 0
+            ? {
+                  testId: String(inProgressAttempts[0].test_id),
+                  attemptId: String(inProgressAttempts[0].id),
+              }
+            : null;
+
+    completedAttempts.sort(
+        (a, b) => getAttemptSortTimestampMs(b) - getAttemptSortTimestampMs(a)
+    );
+    const latestCompletedTestId =
+        completedAttempts.length > 0 ? String(completedAttempts[0].test_id) : null;
+
+    const primarySummary = summarizeBestAttemptsByTest(bestAttemptByTestId, testById);
+    const mockSummary = summarizeBestAttemptsByTest(mockBestByTestId, testById);
+    const instantCompletedTestsCount = Object.keys(instantBestByTestId).length;
+    const completionPercent =
+        totalTests > 0 ? Math.round((primarySummary.completedTestsCount / totalTests) * 100) : 0;
+
+    return {
+        totalTests,
+        completedTestsCount: primarySummary.completedTestsCount,
+        inProgressTestIds,
+        completionPercent,
+        bestScoreMarks: primarySummary.bestScoreMarks,
+        bestScoreTotalMarks: primarySummary.bestScoreTotalMarks,
+        bestScorePercent: primarySummary.bestScorePercent,
+        averageScorePercent: primarySummary.averageScorePercent,
+        averageScoreMarks: primarySummary.averageScoreMarks,
+        uniformTotalMarks: primarySummary.uniformTotalMarks,
+        overallAccuracyPercent: primarySummary.overallAccuracyPercent,
         totalTimeSpentSeconds,
         latestCompletedTestId,
         activeInProgressAttempt,
         bestAttemptByTestId,
+        mockCompletedTestsCount: mockSummary.completedTestsCount,
+        instantCompletedTestsCount,
+        mockBestScoreMarks: mockSummary.bestScoreMarks,
+        mockAverageScorePercent: mockSummary.averageScorePercent,
+        mockOverallAccuracyPercent: mockSummary.overallAccuracyPercent,
+        inProgressByTestIdAndMode,
+        completedByTestIdAndMode,
     };
 };
 
@@ -498,12 +572,7 @@ const mergeLocalTestAttemptsIntoSeriesList = (
                 }
             }
 
-            const localActive = getCachedActivePreparedMockAttempt(testId, trimmedUserId);
-            if (
-                localActive &&
-                localActive.status === 'in_progress' &&
-                !isTestAttemptLocallyCompleted(testId, localActive.attemptId, trimmedUserId)
-            ) {
+            for (const localActive of readLocalActiveAttemptsForTest(testId, trimmedUserId)) {
                 const existing = byAttemptId.get(localActive.attemptId);
                 const localUpdatedMs = Date.parse(localActive.updatedAt || localActive.startedAt || '') || 0;
                 const existingMs = existing ? getAttemptSortTimestampMs(existing) : 0;
@@ -522,6 +591,7 @@ const mergeLocalTestAttemptsIntoSeriesList = (
                         score: 0,
                         accuracy: 0,
                         status: 'in_progress',
+                        attempt_mode: normalizeStudentAttemptMode(localActive.attemptMode),
                         created_at: localActive.startedAt,
                     });
                 }
@@ -927,6 +997,7 @@ export const buildContinueLearningItems = (params: {
             attemptMode: row?.attempt_mode
                 ? normalizeStudentAttemptMode(row.attempt_mode)
                 : extracted.meta.attemptMode,
+            testAttemptMode: meta.testAttemptMode,
             answeredCount,
             totalQuestions: meta.totalQuestions,
             remainingSeconds,
@@ -993,6 +1064,7 @@ export const buildContinueLearningItems = (params: {
             categoryName: meta.categoryName,
             status: 'in_progress',
             attemptMode: normalizeStudentAttemptMode(local.attemptMode),
+            testAttemptMode: meta.testAttemptMode,
             answeredCount: localAnsweredCount,
             totalQuestions: meta.totalQuestions,
             remainingSeconds: local.remainingSeconds,
@@ -1092,6 +1164,10 @@ const reconcileCachedContinueLearningItems = (
             seriesName: meta?.seriesName ?? cachedMeta?.seriesName ?? 'Mock Series',
             categoryName: meta?.categoryName ?? cachedMeta?.categoryName ?? 'Mock Test',
             status: 'in_progress',
+            attemptMode: normalizeStudentAttemptMode(local.attemptMode),
+            ...(meta?.testAttemptMode || cachedMeta?.testAttemptMode
+                ? { testAttemptMode: meta?.testAttemptMode ?? cachedMeta?.testAttemptMode }
+                : {}),
             answeredCount: localAnsweredCount,
             totalQuestions: meta?.totalQuestions ?? cachedMeta?.totalQuestions ?? 0,
             remainingSeconds: local.remainingSeconds,

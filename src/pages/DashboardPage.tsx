@@ -212,7 +212,11 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
   const handleResumeMockAttempt = (item: ContinueLearningItem) => {
     triggerHaptic('medium');
     navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(item.testId), {
-      state: { returnTo: ROUTES.DASHBOARD, resumeAttemptId: item.attemptId },
+      state: {
+        returnTo: ROUTES.DASHBOARD,
+        resumeAttemptId: item.attemptId,
+        attemptMode: item.attemptMode === 'instant' ? 'instant' : 'mock',
+      },
     });
   };
 

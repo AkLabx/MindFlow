@@ -832,6 +832,10 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
                                                             isInProgress={Boolean(test.active_in_progress_attempt_id)}
                                                             inProgressAttemptId={test.active_in_progress_attempt_id ?? null}
                                                             completedAttemptId={test.latest_completed_attempt_id ?? null}
+                                                            mockInProgressAttemptId={test.mock_in_progress_attempt_id ?? null}
+                                                            instantInProgressAttemptId={test.instant_in_progress_attempt_id ?? null}
+                                                            mockCompletedAttemptId={test.mock_completed_attempt_id ?? null}
+                                                            instantCompletedAttemptId={test.instant_completed_attempt_id ?? null}
                                                             isAttempted={test.is_attempted}
                                                             returnTo={location.pathname}
                                                             offscreenOptimize={index >= 6}

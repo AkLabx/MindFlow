@@ -3,7 +3,11 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { RightDrawer } from './RightDrawer';
 import { CoverImageField, useCoverImageUpload } from './CoverImageField';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
-import { normalizeIncludedSeriesIds } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    normalizeIncludedSeriesIds,
+    normalizeSeriesDefaultAttemptMode,
+    type MockTestAttemptMode,
+} from '@/features/mock-tests/api/mockTestsApi';
 import {
     fetchTestSeries,
     optimizeSeriesCoverUrl,
@@ -25,6 +29,8 @@ interface SeriesFormState {
     description: string;
     thumbnail_url: string;
     series_type: 'MOCK' | 'PYQ';
+    default_attempt_mode: MockTestAttemptMode;
+    apply_mode_to_existing_tests: boolean;
     course_type: 'mock_series' | 'bundle' | 'video' | 'pdf';
     target_route: string;
     included_series_ids: string[];
@@ -43,6 +49,8 @@ const buildInitialSeriesForm = (series: any, categories: any[]): SeriesFormState
     description: series?.description || '',
     thumbnail_url: typeof series?.thumbnail_url === 'string' ? series.thumbnail_url : '',
     series_type: series?.series_type === 'PYQ' ? 'PYQ' : 'MOCK',
+    default_attempt_mode: normalizeSeriesDefaultAttemptMode(series?.default_attempt_mode),
+    apply_mode_to_existing_tests: false,
     course_type:
         series?.course_type === 'bundle' ||
         series?.course_type === 'video' ||
@@ -237,6 +245,10 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                 description: formData.description,
                 thumbnail_url: normalizedCover,
                 series_type: formData.series_type,
+                default_attempt_mode: formData.default_attempt_mode,
+                ...(series?.id && formData.apply_mode_to_existing_tests
+                    ? { apply_mode_to_existing_tests: true }
+                    : {}),
                 course_type: formData.course_type,
                 target_route: isRouteTarget ? (trimmedRoute || null) : null,
                 included_series_ids: formData.course_type === 'bundle' ? formData.included_series_ids : [],
@@ -406,6 +418,115 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                             })}
                         </div>
                     </div>
+
+                    {formData.course_type === 'mock_series' && (
+                        <div className="space-y-2.5 p-3.5 rounded-xl bg-slate-50/80 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/70">
+                            <div className="flex items-center gap-1">
+                                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                                    Student Test Mode Policy *
+                                </label>
+                                <InfoHintPopover
+                                    title="Default Student Test Mode"
+                                    purpose="Sets whether tests in this series let students choose between Timed Mock Exam and Untimed Learning Mode (default), or restrict to one mode."
+                                    studentVisibility="When 'Let Student Decide (Both)' is active, students can attempt both modes independently and switch modes anytime — even from the in-test Pause dialog."
+                                    example="Choose 'Let Student Decide (Both)' so aspirants can learn first or test under timed CBT rules."
+                                    align="start"
+                                />
+                            </div>
+                            <div
+                                role="radiogroup"
+                                aria-label="Series Default Student Test Mode"
+                                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+                            >
+                                {(
+                                    [
+                                        {
+                                            value: 'both',
+                                            label: 'Let Student Decide (Both)',
+                                            hint: 'Mock CBT + Learning Mode',
+                                            activeClasses:
+                                                'bg-violet-600 text-white border-violet-600 shadow-sm shadow-violet-600/20',
+                                        },
+                                        {
+                                            value: 'mock_only',
+                                            label: 'Mock Exam Only',
+                                            hint: 'Timed CBT exam only',
+                                            activeClasses:
+                                                'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-600/20',
+                                        },
+                                        {
+                                            value: 'instant_only',
+                                            label: 'Learning Mode Only',
+                                            hint: 'Untimed instant review',
+                                            activeClasses:
+                                                'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
+                                        },
+                                    ] as const
+                                ).map(opt => {
+                                    const isSelected = formData.default_attempt_mode === opt.value;
+                                    return (
+                                        <button
+                                            key={opt.value}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={isSelected}
+                                            data-testid={`series-default-attempt-mode-${opt.value}`}
+                                            onClick={() =>
+                                                setFormData({ ...formData, default_attempt_mode: opt.value })
+                                            }
+                                            className={`min-h-[48px] px-3 py-2 rounded-xl border text-left transition-all active:scale-95 touch-manipulation scroll-mb-28 flex flex-col justify-center ${
+                                                isSelected
+                                                    ? opt.activeClasses
+                                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                                            }`}
+                                        >
+                                            <span className="text-xs font-bold leading-snug">{opt.label}</span>
+                                            <span
+                                                className={`text-[11px] leading-tight mt-0.5 ${
+                                                    isSelected
+                                                        ? 'text-white/90'
+                                                        : 'text-slate-500 dark:text-slate-400'
+                                                }`}
+                                            >
+                                                {opt.hint}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {Boolean(series?.id) && (
+                                <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none min-h-[44px]">
+                                    <input
+                                        type="checkbox"
+                                        data-testid="series-apply-mode-to-existing"
+                                        checked={formData.apply_mode_to_existing_tests}
+                                        onChange={e =>
+                                            setFormData({
+                                                ...formData,
+                                                apply_mode_to_existing_tests: e.target.checked,
+                                            })
+                                        }
+                                        className="mt-1 h-4 w-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500 shrink-0"
+                                    />
+                                    <span className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                        <span className="font-semibold text-slate-800 dark:text-slate-100 block">
+                                            Apply to existing tests in this series
+                                        </span>
+                                        Updates all existing tests in this series to{' '}
+                                        <strong>
+                                            {formData.default_attempt_mode === 'both'
+                                                ? 'Let Student Decide (Both)'
+                                                : formData.default_attempt_mode === 'instant_only'
+                                                  ? 'Learning Mode Only'
+                                                  : 'Mock Exam Only'}
+                                        </strong>
+                                        . Untimed (0m) tests switched to Mock/Both automatically receive a 60m default duration.
+                                    </span>
+                                </label>
+                            )}
+                        </div>
+                    )}
 
                     <div>
                         <div className="flex items-center gap-1 mb-1.5">

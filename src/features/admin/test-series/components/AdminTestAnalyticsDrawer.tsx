@@ -19,12 +19,15 @@ import { useNotification } from '@/stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import {
     MockTestAnalytics,
+    MockTestModeBreakdownSlice,
     MockTestQuestionDiagnostic,
     ScoreDistributionBucket,
     fetchMockTestAnalytics,
     getCachedMockTestAnalyticsSnapshot,
     readMockTestAnalyticsIndexedDBCache,
 } from '../api/adminTestSeriesApi';
+
+type AnalyticsModeFilter = 'all' | 'mock' | 'instant';
 
 interface AdminTestAnalyticsDrawerProps {
     isOpen: boolean;
@@ -89,6 +92,7 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
     );
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [modeFilter, setModeFilter] = useState<AnalyticsModeFilter>('all');
     const [activeTab, setActiveTab] = useState<InspectorTab>('hardest');
     const [showAllQuestions, setShowAllQuestions] = useState(false);
     const [isOffline, setIsOffline] = useState<boolean>(() =>
@@ -230,6 +234,7 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
             return;
         }
 
+        setModeFilter('all');
         setActiveTab('hardest');
         setShowAllQuestions(false);
         lastEmptyTelemetryRef.current = null;
@@ -325,14 +330,21 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
         void loadAnalytics(testId, test, true);
     }, [testId, test, loadAnalytics]);
 
+    const activeSlice = useMemo<MockTestModeBreakdownSlice | null>(() => {
+        if (!analytics) return null;
+        if (modeFilter === 'mock' && analytics.modeBreakdown) return analytics.modeBreakdown.mock;
+        if (modeFilter === 'instant' && analytics.modeBreakdown) return analytics.modeBreakdown.instant;
+        return analytics;
+    }, [analytics, modeFilter]);
+
     const visibleQuestionDiagnostics = useMemo<MockTestQuestionDiagnostic[]>(() => {
-        if (!analytics) return [];
+        if (!activeSlice) return [];
         if (!showAllQuestions) {
             return activeTab === 'hardest'
-                ? analytics.hardestQuestions
-                : analytics.mostSkippedQuestions;
+                ? activeSlice.hardestQuestions
+                : activeSlice.mostSkippedQuestions;
         }
-        const copy = [...analytics.allQuestionDiagnostics];
+        const copy = [...activeSlice.allQuestionDiagnostics];
         if (activeTab === 'hardest') {
             return copy.sort((a, b) => {
                 if ((a.attemptedCount > 0) !== (b.attemptedCount > 0)) {
@@ -348,7 +360,7 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
             if (a.skippedCount !== b.skippedCount) return b.skippedCount - a.skippedCount;
             return a.orderIndex - b.orderIndex;
         });
-    }, [analytics, activeTab, showAllQuestions]);
+    }, [activeSlice, activeTab, showAllQuestions]);
 
     const fallbackSeries = test?.mock_series ?? test?.test_series;
     const fallbackCategory = fallbackSeries?.mock_categories ?? fallbackSeries?.exam_categories;
@@ -362,10 +374,10 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
           : fallbackSeries?.name || 'Unassigned Series';
 
     const canExpandAllQuestions = Boolean(
-        analytics &&
-            analytics.allQuestionDiagnostics.length > 0 &&
+        activeSlice &&
+            activeSlice.allQuestionDiagnostics.length > 0 &&
             (showAllQuestions ||
-                visibleQuestionDiagnostics.length < analytics.allQuestionDiagnostics.length)
+                visibleQuestionDiagnostics.length < activeSlice.allQuestionDiagnostics.length)
     );
 
     return (
@@ -513,9 +525,74 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                     </div>
                 )}
 
-                {/* KPI Tiles (shown whenever totalAttempts > 0) */}
-                {analytics && analytics.totalAttempts > 0 && (
+                {/* Mode Filter + KPI Tiles (shown whenever totalAttempts > 0) */}
+                {analytics && analytics.totalAttempts > 0 && activeSlice && (
                     <>
+                        {analytics.modeBreakdown && (
+                            <div
+                                role="tablist"
+                                aria-label="Filter insights by attempt mode"
+                                className="grid grid-cols-3 gap-1.5 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl border border-slate-200 dark:border-slate-700"
+                            >
+                                {(
+                                    [
+                                        {
+                                            key: 'all',
+                                            label: `All (${analytics.totalAttempts})`,
+                                            activeCls:
+                                                'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm',
+                                        },
+                                        {
+                                            key: 'mock',
+                                            label: `Mock (${analytics.modeBreakdown.mock.totalAttempts})`,
+                                            activeCls:
+                                                'bg-indigo-600 text-white shadow-sm shadow-indigo-600/20',
+                                        },
+                                        {
+                                            key: 'instant',
+                                            label: `Learning (${analytics.modeBreakdown.instant.totalAttempts})`,
+                                            activeCls:
+                                                'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20',
+                                        },
+                                    ] as const
+                                ).map((tab) => {
+                                    const selected = modeFilter === tab.key;
+                                    return (
+                                        <button
+                                            key={tab.key}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={selected}
+                                            data-testid={`analytics-mode-filter-${tab.key}`}
+                                            onClick={() => {
+                                                setModeFilter(tab.key);
+                                                setShowAllQuestions(false);
+                                            }}
+                                            className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs font-bold transition-all active:scale-95 ${
+                                                selected
+                                                    ? tab.activeCls
+                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                            }`}
+                                        >
+                                            {tab.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {activeSlice.totalAttempts === 0 ? (
+                            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 p-6 text-center space-y-2">
+                                <BarChart3 className="w-6 h-6 text-slate-400 mx-auto" aria-hidden="true" />
+                                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                                    No {modeFilter === 'instant' ? 'Learning Mode' : 'Mock Mode'} Attempts Yet
+                                </h4>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Switch back to All to inspect attempts recorded in the other mode.
+                                </p>
+                            </div>
+                        ) : (
+                        <>
                         <section aria-label="Attempt Summary KPIs" className="grid grid-cols-2 gap-3">
                             <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 p-3.5 space-y-1">
                                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -523,10 +600,10 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                     <span>Total Attempts</span>
                                 </div>
                                 <p className="text-xl font-bold text-slate-900 dark:text-white">
-                                    {analytics.totalAttempts}
+                                    {activeSlice.totalAttempts}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {analytics.uniqueStudents} unique students
+                                    {activeSlice.uniqueStudents} unique students
                                 </p>
                             </div>
 
@@ -536,27 +613,27 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                     <span>Completion Rate</span>
                                 </div>
                                 <p className="text-xl font-bold text-slate-900 dark:text-white">
-                                    {analytics.completionRatePct}%
+                                    {activeSlice.completionRatePct}%
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {analytics.completedAttempts} completed · {analytics.inProgressAttempts} active
+                                    {activeSlice.completedAttempts} completed · {activeSlice.inProgressAttempts} active
                                 </p>
                             </div>
 
                             <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 p-3.5 space-y-1">
                                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
                                     <TrendingUp className="w-3.5 h-3.5 text-purple-500" aria-hidden="true" />
-                                    <span>Avg Score</span>
+                                    <span>{modeFilter === 'instant' ? 'Practice Score' : 'Avg Score'}</span>
                                 </div>
                                 <p className="text-xl font-bold text-slate-900 dark:text-white">
-                                    {analytics.averageScore !== null
-                                        ? `${analytics.averageScore} / ${analytics.totalMarks}`
+                                    {activeSlice.averageScore !== null
+                                        ? `${activeSlice.averageScore} / ${analytics.totalMarks}`
                                         : '—'}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {analytics.completedAttempts > 0
-                                        ? `Median ${analytics.medianScore ?? '—'} · Best ${analytics.highestScore ?? '—'}`
-                                        : analytics.hasPassCutoff
+                                    {activeSlice.completedAttempts > 0
+                                        ? `Median ${activeSlice.medianScore ?? '—'} · Best ${activeSlice.highestScore ?? '—'}`
+                                        : activeSlice.hasPassCutoff
                                           ? `Pass cutoff: ${analytics.passingMarks}`
                                           : 'Awaiting completed attempt'}
                                 </p>
@@ -568,28 +645,28 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                     <span>Avg Time</span>
                                 </div>
                                 <p className="text-xl font-bold text-slate-900 dark:text-white">
-                                    {formatDuration(analytics.averageTimeSeconds)}
+                                    {formatDuration(activeSlice.averageTimeSeconds)}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    Limit: {analytics.durationMinutes}m
-                                    {analytics.averageAccuracyPct !== null
-                                        ? ` · ${analytics.averageAccuracyPct}% acc`
+                                    {modeFilter === 'instant' ? 'Untimed practice' : `Limit: ${analytics.durationMinutes}m`}
+                                    {activeSlice.averageAccuracyPct !== null
+                                        ? ` · ${activeSlice.averageAccuracyPct}% acc`
                                         : ''}
                                 </p>
                             </div>
                         </section>
 
                         {/* In-progress only notice */}
-                        {analytics.completedAttempts === 0 ? (
+                        {activeSlice.completedAttempts === 0 ? (
                             <div className="rounded-2xl border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 p-5 text-center space-y-2">
                                 <Clock className="w-7 h-7 text-amber-500 mx-auto" aria-hidden="true" />
                                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                                     Attempts In Progress Only
                                 </h4>
                                 <p className="text-xs text-slate-600 dark:text-slate-300 max-w-sm mx-auto">
-                                    {analytics.inProgressAttempts} in-progress
-                                    {analytics.abandonedAttempts > 0
-                                        ? ` and ${analytics.abandonedAttempts} abandoned`
+                                    {activeSlice.inProgressAttempts} in-progress
+                                    {activeSlice.abandonedAttempts > 0
+                                        ? ` and ${activeSlice.abandonedAttempts} abandoned`
                                         : ''}{' '}
                                     attempt(s) recorded. Score distribution and question difficulty will populate as soon as a student submits.
                                 </p>
@@ -600,21 +677,27 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                 <section className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/70 p-4 space-y-4">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                                            Score Distribution & Pass Cutoff
+                                            {modeFilter === 'instant'
+                                                ? 'Practice Score Distribution (Unranked)'
+                                                : 'Score Distribution & Pass Cutoff'}
                                         </h4>
                                         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                                            {analytics.hasPassCutoff ? (
+                                            {modeFilter === 'instant' ? (
+                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                                                    Learning Mode Practice
+                                                </span>
+                                            ) : activeSlice.hasPassCutoff ? (
                                                 <>
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
                                                         <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                                        Pass (≥{analytics.passingMarks}): {analytics.passedCount}
-                                                        {analytics.passRatePct !== null
-                                                            ? ` (${analytics.passRatePct}%)`
+                                                        Pass (≥{analytics.passingMarks}): {activeSlice.passedCount}
+                                                        {activeSlice.passRatePct !== null
+                                                            ? ` (${activeSlice.passRatePct}%)`
                                                             : ''}
                                                     </span>
                                                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">
                                                         <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                                        Below Cutoff: {analytics.failedCount}
+                                                        Below Cutoff: {activeSlice.failedCount}
                                                     </span>
                                                 </>
                                             ) : (
@@ -626,7 +709,7 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                     </div>
 
                                     <div className="space-y-3">
-                                        {analytics.scoreDistribution.map((bucket) => (
+                                        {activeSlice.scoreDistribution.map((bucket) => (
                                             <div key={bucket.key} className="space-y-1">
                                                 <div className="flex items-center justify-between text-xs font-medium">
                                                     <span className="text-slate-700 dark:text-slate-200 font-semibold">
@@ -824,12 +907,14 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                             >
                                                 {showAllQuestions
                                                     ? 'Show top 5'
-                                                    : `Show all ${analytics.allQuestionDiagnostics.length} questions`}
+                                                    : `Show all ${activeSlice.allQuestionDiagnostics.length} questions`}
                                             </button>
                                         </div>
                                     )}
                                 </section>
                             </>
+                        )}
+                        </>
                         )}
                     </>
                 )}

@@ -139,9 +139,18 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
     onResumeQuiz(resumeTarget.quiz);
   };
 
+  const mockModeLabel =
+    resumeTarget?.kind === 'mock'
+      ? resumeTarget.item.attemptMode === 'instant'
+        ? 'Learning'
+        : 'Mock'
+      : null;
+
   const resumeBadgeLabel =
     resumeTarget?.kind === 'mock'
-      ? resumeTarget.item.categoryName || 'Mock'
+      ? resumeTarget.item.categoryName
+        ? `${resumeTarget.item.categoryName} • ${mockModeLabel}`
+        : mockModeLabel || 'Mock'
       : resumeTarget?.kind === 'quiz'
       ? latestQuizExam?.shortCode || null
       : null;
@@ -149,8 +158,8 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
   const resumeSubtitle =
     resumeTarget?.kind === 'mock'
       ? resumeTarget.item.categoryName
-        ? `${resumeTarget.item.categoryName} • ${resumeTarget.item.testName}`
-        : resumeTarget.item.testName
+        ? `${resumeTarget.item.categoryName} • ${resumeTarget.item.testName} (${mockModeLabel})`
+        : `${resumeTarget.item.testName} (${mockModeLabel})`
       : resumeTarget?.kind === 'quiz'
       ? latestQuizExam
         ? `${latestQuizExam.shortCode} • ${resumeTarget.quiz.name || "Paused Quiz"}`

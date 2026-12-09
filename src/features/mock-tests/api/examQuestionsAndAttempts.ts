@@ -17,6 +17,7 @@ import {
     UUID_PATTERN,
     UserTestAttemptItem,
     buildActiveAttemptCacheKey,
+    buildModeScopedActiveAttemptCacheKey,
     cachePreparedMockAttemptDetail,
     cachePreparedMockAttemptTiming,
     extractAttemptAnswersAndMeta,
@@ -29,6 +30,7 @@ import {
     normalizeMockTestAttemptMode,
     normalizeQuestionIdsList,
     normalizeStudentAttemptMode,
+    parseContinueLearningTimestampMs,
     resolveAllowedStudentAttemptMode,
     safeReadLocalStorage,
     safeRemoveLocalStorage,
@@ -359,65 +361,113 @@ export const resolveQuestionPaletteStatus = (
 export const readActivePreparedMockAttemptIndexedDB = async (
     testId: string,
     userId?: string | null,
-    resumeAttemptId?: string | null
+    resumeAttemptId?: string | null,
+    preferredMode?: StudentAttemptMode | null
 ): Promise<PreparedMockActiveAttemptState | null> => {
-    const syncSnapshot = getCachedActivePreparedMockAttempt(testId, userId, resumeAttemptId);
+    const syncSnapshot = getCachedActivePreparedMockAttempt(
+        testId,
+        userId,
+        resumeAttemptId,
+        preferredMode
+    );
     if (syncSnapshot) return syncSnapshot;
 
     const trimmedTestId = String(testId ?? '').trim();
     const trimmedUserId = String(userId ?? '').trim();
     if (!trimmedTestId || !trimmedUserId) return null;
 
-    const cacheKey = buildActiveAttemptCacheKey(trimmedTestId, trimmedUserId);
+    const normalizedPreferredMode = preferredMode
+        ? normalizeStudentAttemptMode(preferredMode)
+        : null;
+    const legacyKey = buildActiveAttemptCacheKey(trimmedTestId, trimmedUserId);
+    const candidateKeys = normalizedPreferredMode
+        ? [
+              buildModeScopedActiveAttemptCacheKey(
+                  trimmedTestId,
+                  trimmedUserId,
+                  normalizedPreferredMode
+              ),
+              legacyKey,
+          ]
+        : [
+              buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'mock'),
+              buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'instant'),
+              legacyKey,
+          ];
 
-    try {
-        const activeSessionRaw = await db.getActiveSession?.(`mock_exam_${cacheKey}`);
-        const fromActiveStore = normalizeActiveAttemptState(activeSessionRaw, {
-            testId: trimmedTestId,
-            userId: trimmedUserId,
-        });
-        if (
-            fromActiveStore &&
-            fromActiveStore.status === 'in_progress' &&
-            !isTestAttemptLocallyCompleted(trimmedTestId, fromActiveStore.attemptId, trimmedUserId) &&
-            (!resumeAttemptId || fromActiveStore.attemptId === resumeAttemptId)
-        ) {
-            memoryActiveAttemptCache.set(cacheKey, fromActiveStore);
-            safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`, fromActiveStore);
-            return fromActiveStore;
+    const matchesFilter = (candidate: PreparedMockActiveAttemptState | null): boolean => {
+        if (!candidate || candidate.status !== 'in_progress') return false;
+        if (isTestAttemptLocallyCompleted(trimmedTestId, candidate.attemptId, trimmedUserId)) {
+            return false;
         }
-    } catch {
-        // Ignore active_test_session lookup errors
+        if (resumeAttemptId && candidate.attemptId !== resumeAttemptId) return false;
+        if (
+            !resumeAttemptId &&
+            normalizedPreferredMode &&
+            normalizeStudentAttemptMode(candidate.attemptMode) !== normalizedPreferredMode
+        ) {
+            return false;
+        }
+        return true;
+    };
+
+    const hydratedCandidates: PreparedMockActiveAttemptState[] = [];
+
+    for (const candidateKey of candidateKeys) {
+        try {
+            const activeSessionRaw = await db.getActiveSession?.(`mock_exam_${candidateKey}`);
+            const fromActiveStore = normalizeActiveAttemptState(activeSessionRaw, {
+                testId: trimmedTestId,
+                userId: trimmedUserId,
+            });
+            if (matchesFilter(fromActiveStore) && fromActiveStore) {
+                const scopedKey = buildModeScopedActiveAttemptCacheKey(
+                    trimmedTestId,
+                    trimmedUserId,
+                    normalizeStudentAttemptMode(fromActiveStore.attemptMode)
+                );
+                memoryActiveAttemptCache.set(scopedKey, fromActiveStore);
+                safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${scopedKey}`, fromActiveStore);
+                hydratedCandidates.push(fromActiveStore);
+                continue;
+            }
+        } catch {
+            // Ignore active_test_session lookup errors
+        }
+
+        try {
+            const idbEntry = await db.getCacheEntry<unknown>(
+                `${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${candidateKey}`
+            );
+            const fromCacheStore = normalizeActiveAttemptState(idbEntry?.data, {
+                testId: trimmedTestId,
+                userId: trimmedUserId,
+            });
+            if (matchesFilter(fromCacheStore) && fromCacheStore) {
+                const scopedKey = buildModeScopedActiveAttemptCacheKey(
+                    trimmedTestId,
+                    trimmedUserId,
+                    normalizeStudentAttemptMode(fromCacheStore.attemptMode)
+                );
+                memoryActiveAttemptCache.set(scopedKey, fromCacheStore);
+                safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${scopedKey}`, fromCacheStore);
+                hydratedCandidates.push(fromCacheStore);
+            }
+        } catch {
+            // Ignore IndexedDB unavailability
+        }
     }
 
-    try {
-        const idbEntry = await db.getCacheEntry<unknown>(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`);
-        const fromCacheStore = normalizeActiveAttemptState(idbEntry?.data, {
-            testId: trimmedTestId,
-            userId: trimmedUserId,
-        });
-        if (
-            fromCacheStore &&
-            fromCacheStore.status === 'in_progress' &&
-            !isTestAttemptLocallyCompleted(trimmedTestId, fromCacheStore.attemptId, trimmedUserId) &&
-            (!resumeAttemptId || fromCacheStore.attemptId === resumeAttemptId)
-        ) {
-            memoryActiveAttemptCache.set(cacheKey, fromCacheStore);
-            safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`, fromCacheStore);
-            return fromCacheStore;
-        }
-    } catch {
-        // Ignore IndexedDB unavailability
-    }
-
-    return null;
+    if (hydratedCandidates.length === 0) return null;
+    hydratedCandidates.sort(
+        (a, b) =>
+            parseContinueLearningTimestampMs(b.updatedAt || b.startedAt) -
+            parseContinueLearningTimestampMs(a.updatedAt || a.startedAt)
+    );
+    return hydratedCandidates[0];
 };
 
-const clearActivePreparedMockAttemptCache = async (
-    testId: string,
-    userId: string
-): Promise<void> => {
-    const cacheKey = buildActiveAttemptCacheKey(testId, userId);
+const clearActiveCacheKeyEverywhere = async (cacheKey: string): Promise<void> => {
     memoryActiveAttemptCache.delete(cacheKey);
     safeRemoveLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`);
     await Promise.allSettled([
@@ -425,6 +475,47 @@ const clearActivePreparedMockAttemptCache = async (
         db.deleteCacheEntriesByPrefix?.([`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`]) ??
             Promise.resolve(),
     ]);
+};
+
+const clearActivePreparedMockAttemptCache = async (
+    testId: string,
+    userId: string,
+    attemptMode?: StudentAttemptMode,
+    targetAttemptId?: string | null
+): Promise<void> => {
+    const legacyKey = buildActiveAttemptCacheKey(testId, userId);
+
+    if (!attemptMode) {
+        await Promise.all([
+            clearActiveCacheKeyEverywhere(legacyKey),
+            clearActiveCacheKeyEverywhere(buildModeScopedActiveAttemptCacheKey(testId, userId, 'mock')),
+            clearActiveCacheKeyEverywhere(buildModeScopedActiveAttemptCacheKey(testId, userId, 'instant')),
+        ]);
+        return;
+    }
+
+    const normalizedMode = normalizeStudentAttemptMode(attemptMode);
+    const scopedKey = buildModeScopedActiveAttemptCacheKey(testId, userId, normalizedMode);
+    const promises: Promise<void>[] = [clearActiveCacheKeyEverywhere(scopedKey)];
+
+    // Remove legacy un-suffixed entry only when it belongs to this same attempt or mode
+    const legacyMem = memoryActiveAttemptCache.get(legacyKey) ?? null;
+    const legacyStored = !legacyMem
+        ? normalizeActiveAttemptState(
+              safeReadLocalStorage<unknown>(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${legacyKey}`),
+              { testId, userId }
+          )
+        : null;
+    const legacyCandidate = legacyMem ?? legacyStored;
+    if (
+        !legacyCandidate ||
+        (targetAttemptId && legacyCandidate.attemptId === targetAttemptId) ||
+        normalizeStudentAttemptMode(legacyCandidate.attemptMode) === normalizedMode
+    ) {
+        promises.push(clearActiveCacheKeyEverywhere(legacyKey));
+    }
+
+    await Promise.all(promises);
 };
 
 const buildRemoteAttemptPayloadAnswers = (state: PreparedMockActiveAttemptState) => ({
@@ -528,14 +619,23 @@ export const savePreparedMockAttemptProgress = async (
     state: PreparedMockActiveAttemptState,
     options?: { syncRemote?: boolean; backgroundRemoteSync?: boolean }
 ): Promise<PreparedMockActiveAttemptState> => {
+    const normalizedMode = normalizeStudentAttemptMode(state.attemptMode);
     const nextState: PreparedMockActiveAttemptState = {
         ...state,
+        attemptMode: normalizedMode,
         updatedAt: new Date().toISOString(),
     };
 
-    const cacheKey = buildActiveAttemptCacheKey(nextState.testId, nextState.userId);
+    const cacheKey = buildModeScopedActiveAttemptCacheKey(
+        nextState.testId,
+        nextState.userId,
+        normalizedMode
+    );
+    const legacyKey = buildActiveAttemptCacheKey(nextState.testId, nextState.userId);
     memoryActiveAttemptCache.set(cacheKey, nextState);
     safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`, nextState);
+    memoryActiveAttemptCache.set(legacyKey, nextState);
+    safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${legacyKey}`, nextState);
 
     upsertCachedUserAttemptSummary(nextState.userId, nextState.testId, {
         id: nextState.attemptId,
@@ -554,6 +654,8 @@ export const savePreparedMockAttemptProgress = async (
     await Promise.allSettled([
         Promise.resolve(db.saveActiveSession?.(`mock_exam_${cacheKey}`, nextState)),
         Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`, nextState)),
+        Promise.resolve(db.saveActiveSession?.(`mock_exam_${legacyKey}`, nextState)),
+        Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${legacyKey}`, nextState)),
     ]);
 
     if (options?.syncRemote) {
@@ -594,13 +696,20 @@ export const startOrResumePreparedMockAttempt = async (params: {
         params.preferredAttemptMode
     );
 
+    const explicitModeRequested = Boolean(params.preferredAttemptMode);
     let localCandidate = await readActivePreparedMockAttemptIndexedDB(
         testId,
         userId,
-        requestedResumeId
+        requestedResumeId,
+        requestedResumeId ? undefined : params.preferredAttemptMode ?? undefined
     );
     if (localCandidate && isTestAttemptLocallyCompleted(testId, localCandidate.attemptId, userId)) {
-        await clearActivePreparedMockAttemptCache(testId, userId);
+        await clearActivePreparedMockAttemptCache(
+            testId,
+            userId,
+            localCandidate.attemptMode,
+            localCandidate.attemptId
+        );
         localCandidate = null;
     }
 
@@ -618,7 +727,12 @@ export const startOrResumePreparedMockAttempt = async (params: {
                     if (data.status === 'in_progress') {
                         remoteRow = data;
                     } else if (localCandidate?.attemptId === requestedResumeId) {
-                        await clearActivePreparedMockAttemptCache(testId, userId);
+                        await clearActivePreparedMockAttemptCache(
+                            testId,
+                            userId,
+                            localCandidate.attemptMode,
+                            localCandidate.attemptId
+                        );
                         localCandidate = null;
                     }
                 }
@@ -631,16 +745,25 @@ export const startOrResumePreparedMockAttempt = async (params: {
                         .eq('user_id', userId)
                         .maybeSingle();
                     if (!localStatusErr && localStatusRow && localStatusRow.status !== 'in_progress') {
-                        await clearActivePreparedMockAttemptCache(testId, userId);
+                        await clearActivePreparedMockAttemptCache(
+                            testId,
+                            userId,
+                            localCandidate.attemptMode,
+                            localCandidate.attemptId
+                        );
                         localCandidate = null;
                     }
                 }
-                const { data, error } = await supabase
+                let activeRemoteQuery: any = supabase
                     .from(DB_TABLES.MOCK.ATTEMPTS)
                     .select('id, test_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, answers, created_at')
                     .eq('test_id', testId)
                     .eq('user_id', userId)
-                    .eq('status', 'in_progress')
+                    .eq('status', 'in_progress');
+                if (explicitModeRequested || testPolicyMode !== 'both') {
+                    activeRemoteQuery = activeRemoteQuery.eq('attempt_mode', desiredAttemptMode);
+                }
+                const { data, error } = await activeRemoteQuery
                     .order('created_at', { ascending: false })
                     .limit(1)
                     .maybeSingle();
@@ -924,7 +1047,12 @@ export const submitPreparedMockAttempt = async (params: {
         });
     }
 
-    await clearActivePreparedMockAttemptCache(state.testId, state.userId);
+    await clearActivePreparedMockAttemptCache(
+        state.testId,
+        state.userId,
+        attemptMode,
+        state.attemptId
+    );
 
     const completedAttempt: UserTestAttemptItem = {
         id: state.attemptId,

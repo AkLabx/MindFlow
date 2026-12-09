@@ -5,6 +5,7 @@ import { Clipboard } from '@capacitor/clipboard';
 import { Share } from '@capacitor/share';
 import {
     AlertTriangle,
+    ArrowLeftRight,
     Award,
     BookmarkCheck,
     BookmarkPlus,
@@ -18,6 +19,7 @@ import {
     PlayCircle,
     RefreshCw,
     Share2,
+    Sparkles,
     Target,
     Trophy,
     WifiOff,
@@ -35,6 +37,7 @@ import {
     MOCK_CACHE_INVALIDATED_EVENT,
     UserCourseEntitlementItem,
     UserTestAttemptItem,
+    type StudentAttemptMode,
     doesTextMatchCanonicalExam,
     fetchPublishedTests,
     fetchTestDetails,
@@ -46,6 +49,7 @@ import {
     getCachedUserTestAttemptsSnapshot,
     isMockSeriesPaid,
     isMockTestSaved,
+    isStudentAttemptModeAllowed,
     normalizeMockSeriesType,
     normalizeMockTestAttemptMode,
     normalizeMockTestType,
@@ -61,6 +65,7 @@ import { Breadcrumbs } from '../components/Breadcrumbs';
 import { CourseCheckoutDialog } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
 import { HeroSkeleton } from '../components/Skeletons';
+import { TestModeChooserDialog } from '../components/TestModeChooserDialog';
 import { extractShiftBadgeInfo } from '../utils/shiftMetadata';
 
 const PRODUCTION_TEST_BASE_URL = 'https://aklabx.github.io/MindFlow/#/mcqs/test-series/test';
@@ -193,6 +198,8 @@ export const TestDetailPage: React.FC = () => {
     });
 
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
+    const [isModeChooserOpen, setIsModeChooserOpen] = useState<boolean>(false);
+    const [historyModeFilter, setHistoryModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [attemptsLoading, setAttemptsLoading] = useState<boolean>(() =>
         Boolean(testId && userId && getCachedUserTestAttemptsSnapshot(testId, userId) === null)
     );
@@ -205,6 +212,11 @@ export const TestDetailPage: React.FC = () => {
     const isMountedRef = useRef<boolean>(true);
     const hasTestRef = useRef<boolean>(Boolean(test));
     hasTestRef.current = Boolean(test);
+
+    useEffect(() => {
+        setHistoryModeFilter('all');
+        setIsModeChooserOpen(false);
+    }, [testId]);
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -411,34 +423,95 @@ export const TestDetailPage: React.FC = () => {
     const shiftInfo = useMemo(() => extractShiftBadgeInfo(test), [test]);
     const partsSummary = useMemo(() => derivePartsSummary(test), [test]);
 
+    const testAttemptPolicy = useMemo(
+        () => normalizeMockTestAttemptMode(test?.attempt_mode),
+        [test?.attempt_mode]
+    );
+    const isInstantOnly = testAttemptPolicy === 'instant_only';
+
     const attemptStats = useMemo(() => {
         const totalAttempts = attempts.length;
-        const inProgressAttempt = attempts.find((a) => a.status === 'in_progress') ?? null;
+        const rawInProgressMock =
+            attempts.find(
+                (a) => a.status === 'in_progress' && normalizeStudentAttemptMode(a.attempt_mode) === 'mock'
+            ) ?? null;
+        const rawInProgressInstant =
+            attempts.find(
+                (a) =>
+                    a.status === 'in_progress' &&
+                    normalizeStudentAttemptMode(a.attempt_mode) === 'instant'
+            ) ?? null;
+
+        const inProgressMockAttempt =
+            testAttemptPolicy === 'instant_only' ? null : rawInProgressMock;
+        const inProgressInstantAttempt =
+            testAttemptPolicy === 'mock_only' ? null : rawInProgressInstant;
+        const hasDisallowedPausedAttempt = Boolean(
+            (rawInProgressMock && testAttemptPolicy === 'instant_only') ||
+                (rawInProgressInstant && testAttemptPolicy === 'mock_only')
+        );
+
+        const inProgressAttempt =
+            attempts.find(
+                (a) =>
+                    a.status === 'in_progress' &&
+                    isStudentAttemptModeAllowed(testAttemptPolicy, a.attempt_mode)
+            ) ?? null;
+
         const completedAttempts = attempts.filter((a) => a.status === 'completed');
+        const completedMockAttempts = completedAttempts.filter(
+            (a) => normalizeStudentAttemptMode(a.attempt_mode) === 'mock'
+        );
+        const completedInstantAttempts = completedAttempts.filter(
+            (a) => normalizeStudentAttemptMode(a.attempt_mode) === 'instant'
+        );
+        const bestScoreSource =
+            completedMockAttempts.length > 0 ? completedMockAttempts : completedAttempts;
         const bestScore =
-            completedAttempts.length > 0
-                ? Math.max(...completedAttempts.map((a) => a.score))
+            bestScoreSource.length > 0
+                ? Math.max(...bestScoreSource.map((a) => a.score))
                 : null;
         const bestAccuracy =
-            completedAttempts.length > 0
-                ? Math.max(...completedAttempts.map((a) => a.accuracy))
+            bestScoreSource.length > 0
+                ? Math.max(...bestScoreSource.map((a) => a.accuracy))
                 : null;
+        const hasMockCompleted = completedMockAttempts.length > 0;
+        const hasBothModesInHistory =
+            (completedMockAttempts.length > 0 || Boolean(rawInProgressMock)) &&
+            (completedInstantAttempts.length > 0 || Boolean(rawInProgressInstant));
+
         const latestAttempt = attempts[0] ?? null;
         const latestCompleted = completedAttempts[0] ?? null;
+        const latestCompletedMock = completedMockAttempts[0] ?? null;
+        const latestCompletedInstant = completedInstantAttempts[0] ?? null;
         return {
             totalAttempts,
             inProgressAttempt,
+            inProgressMockAttempt,
+            inProgressInstantAttempt,
+            hasDisallowedPausedAttempt,
             completedAttempts,
+            hasMockCompleted,
+            hasBothModesInHistory,
             bestScore,
             bestAccuracy,
             latestAttempt,
             latestCompleted,
+            latestCompletedMock,
+            latestCompletedInstant,
         };
-    }, [attempts]);
+    }, [attempts, testAttemptPolicy]);
+
+    const filteredHistoryAttempts = useMemo(() => {
+        if (historyModeFilter === 'all') return attempts;
+        return attempts.filter(
+            (a) => normalizeStudentAttemptMode(a.attempt_mode) === historyModeFilter
+        );
+    }, [attempts, historyModeFilter]);
 
     const visibleAttempts = useMemo(
-        () => (showAllAttempts ? attempts : attempts.slice(0, 5)),
-        [attempts, showAllAttempts]
+        () => (showAllAttempts ? filteredHistoryAttempts : filteredHistoryAttempts.slice(0, 5)),
+        [filteredHistoryAttempts, showAllAttempts]
     );
 
     const testAccess = useMemo(
@@ -451,12 +524,6 @@ export const TestDetailPage: React.FC = () => {
             }),
         [test, series, entitlements, orderedSeriesTests]
     );
-
-    const testAttemptPolicy = useMemo(
-        () => normalizeMockTestAttemptMode(test?.attempt_mode),
-        [test?.attempt_mode]
-    );
-    const isInstantOnly = testAttemptPolicy === 'instant_only';
 
     const handleLogicalBack = () => {
         navigate(resolveTestDetailBackTarget(location.state, test));
@@ -574,8 +641,8 @@ export const TestDetailPage: React.FC = () => {
         }
     };
 
-    const handleResumeInProgress = () => {
-        if (!test?.id || !attemptStats.inProgressAttempt) return;
+    const handleResumeSpecificAttempt = (attempt: UserTestAttemptItem | null) => {
+        if (!test?.id || !attempt) return;
         if (!testAccess.unlocked) {
             triggerHaptic('light');
             setIsCheckoutOpen(true);
@@ -585,15 +652,19 @@ export const TestDetailPage: React.FC = () => {
         navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(test.id), {
             state: {
                 returnTo: location.pathname,
-                resumeAttemptId: attemptStats.inProgressAttempt.id,
+                resumeAttemptId: attempt.id,
                 attemptMode:
                     testAttemptPolicy === 'instant_only'
                         ? 'instant'
                         : testAttemptPolicy === 'mock_only'
                           ? 'mock'
-                          : normalizeStudentAttemptMode(attemptStats.inProgressAttempt.attempt_mode),
+                          : normalizeStudentAttemptMode(attempt.attempt_mode),
             },
         });
+    };
+
+    const handleResumeInProgress = () => {
+        handleResumeSpecificAttempt(attemptStats.inProgressAttempt);
     };
 
     const handleStartFresh = () => {
@@ -608,6 +679,31 @@ export const TestDetailPage: React.FC = () => {
             state: {
                 returnTo: location.pathname,
                 startFresh: true,
+            },
+        });
+    };
+
+    const handleLaunchPreferredMode = (targetMode: StudentAttemptMode) => {
+        if (!test?.id) return;
+        if (!testAccess.unlocked) {
+            triggerHaptic('light');
+            setIsCheckoutOpen(true);
+            return;
+        }
+        const existingInTarget =
+            targetMode === 'instant'
+                ? attemptStats.inProgressInstantAttempt
+                : attemptStats.inProgressMockAttempt;
+        if (existingInTarget) {
+            handleResumeSpecificAttempt(existingInTarget);
+            return;
+        }
+        triggerHaptic('medium');
+        navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(test.id), {
+            state: {
+                returnTo: location.pathname,
+                startFresh: true,
+                attemptMode: targetMode,
             },
         });
     };
@@ -762,37 +858,107 @@ export const TestDetailPage: React.FC = () => {
                 )}
 
                 {/* Active Attempt / Latest Result Quick Banner */}
-                {(attemptStats.inProgressAttempt || attemptStats.latestCompleted) && (
+                {(attemptStats.inProgressAttempt ||
+                    attemptStats.latestCompleted ||
+                    attemptStats.hasDisallowedPausedAttempt) && (
                     <div
                         data-testid="test-detail-attempt-banner"
                         className="rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                         <div className="min-w-0 space-y-0.5">
                             <p className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-100">
-                                {attemptStats.inProgressAttempt
-                                    ? `Active attempt in progress${
-                                          attemptStats.inProgressAttempt.attempt_mode === 'instant'
-                                              ? ' (Learning Mode)'
-                                              : ''
-                                      }`
-                                    : `Latest Score: ${attemptStats.latestCompleted?.score}/${totalMarks} (${attemptStats.latestCompleted?.accuracy}%)`}
+                                {attemptStats.inProgressMockAttempt && attemptStats.inProgressInstantAttempt
+                                    ? 'Paused Sessions in Both Mock Exam & Learning Mode'
+                                    : attemptStats.inProgressAttempt
+                                      ? `Active attempt in progress${
+                                            normalizeStudentAttemptMode(
+                                                attemptStats.inProgressAttempt.attempt_mode
+                                            ) === 'instant'
+                                                ? ' (Learning Mode)'
+                                                : testAttemptPolicy === 'both'
+                                                  ? ' (Mock Exam)'
+                                                  : ''
+                                        }`
+                                      : attemptStats.latestCompleted
+                                        ? `Latest Score: ${attemptStats.latestCompleted?.score}/${totalMarks} (${attemptStats.latestCompleted?.accuracy}%)`
+                                        : 'Mode Policy Updated'}
                             </p>
                             <p className="text-xs font-medium text-indigo-800/80 dark:text-indigo-300/85">
-                                {attemptStats.inProgressAttempt
-                                    ? 'Continue right where you left off without repeating onboarding.'
-                                    : 'Review your detailed scorecard & solutions, or start a fresh attempt.'}
+                                {attemptStats.hasDisallowedPausedAttempt && !attemptStats.inProgressAttempt
+                                    ? `This test is now configured for ${isInstantOnly ? 'Learning Mode' : 'Mock Exam'} only. Older history remains archived below.`
+                                    : attemptStats.inProgressAttempt
+                                      ? testAttemptPolicy === 'both'
+                                          ? 'Resume where you left off, or switch modes anytime without losing progress.'
+                                          : 'Continue right where you left off without repeating onboarding.'
+                                      : 'Review your detailed scorecard & solutions, or start a fresh attempt.'}
                             </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            {attemptStats.inProgressAttempt && testAccess.unlocked && (
-                                <button
-                                    type="button"
-                                    onClick={handleResumeInProgress}
-                                    className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
-                                >
-                                    <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                    <span>Resume Attempt</span>
-                                </button>
+                            {attemptStats.inProgressMockAttempt &&
+                            attemptStats.inProgressInstantAttempt &&
+                            testAccess.unlocked ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            handleResumeSpecificAttempt(attemptStats.inProgressMockAttempt)
+                                        }
+                                        className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                    >
+                                        <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                        <span>Resume Mock</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            handleResumeSpecificAttempt(
+                                                attemptStats.inProgressInstantAttempt
+                                            )
+                                        }
+                                        className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                    >
+                                        <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                        <span>Resume Learning</span>
+                                    </button>
+                                </>
+                            ) : (
+                                <>
+                                    {attemptStats.inProgressAttempt && testAccess.unlocked && (
+                                        <button
+                                            type="button"
+                                            onClick={handleResumeInProgress}
+                                            className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                        >
+                                            <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                            <span>Resume Attempt</span>
+                                        </button>
+                                    )}
+                                    {attemptStats.inProgressAttempt &&
+                                        testAttemptPolicy === 'both' &&
+                                        testAccess.unlocked && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const currentMode = normalizeStudentAttemptMode(
+                                                        attemptStats.inProgressAttempt?.attempt_mode
+                                                    );
+                                                    handleLaunchPreferredMode(
+                                                        currentMode === 'instant' ? 'mock' : 'instant'
+                                                    );
+                                                }}
+                                                className="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-violet-200 dark:border-violet-700 text-violet-700 dark:text-violet-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                            >
+                                                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                                <span>
+                                                    {normalizeStudentAttemptMode(
+                                                        attemptStats.inProgressAttempt.attempt_mode
+                                                    ) === 'instant'
+                                                        ? 'Try Mock Exam'
+                                                        : 'Try Learning Mode'}
+                                                </span>
+                                            </button>
+                                        )}
+                                </>
                             )}
                             {attemptStats.latestCompleted && (
                                 <button
@@ -966,17 +1132,61 @@ export const TestDetailPage: React.FC = () => {
 
                     {/* Real Attempt History */}
                     <section className="border-t border-slate-100 dark:border-slate-700/50 pt-5">
-                        <div className="flex items-center justify-between gap-2 mb-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
                             <h2 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg inline-flex items-center gap-2">
                                 <History className="w-4 h-4 text-indigo-500" aria-hidden="true" />
                                 <span>Your Attempt History</span>
                             </h2>
-                            {attemptStats.totalAttempts > 0 && (
-                                <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                                    {attemptStats.totalAttempts}{' '}
-                                    {attemptStats.totalAttempts === 1 ? 'Attempt' : 'Attempts'}
-                                </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                                {attempts.length > 0 &&
+                                    (attemptStats.hasBothModesInHistory || testAttemptPolicy === 'both') && (
+                                        <div
+                                            role="tablist"
+                                            aria-label="Filter attempts by mode"
+                                            className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/60"
+                                        >
+                                            {(
+                                                [
+                                                    { id: 'all', label: 'All' },
+                                                    { id: 'mock', label: 'Mock' },
+                                                    { id: 'instant', label: 'Learning' },
+                                                ] as const
+                                            ).map((tab) => {
+                                                const active = historyModeFilter === tab.id;
+                                                return (
+                                                    <button
+                                                        key={tab.id}
+                                                        type="button"
+                                                        role="tab"
+                                                        aria-selected={active}
+                                                        data-testid={`attempt-history-filter-${tab.id}`}
+                                                        onClick={() => {
+                                                            triggerHaptic('light');
+                                                            setHistoryModeFilter(tab.id);
+                                                        }}
+                                                        className={`min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                            active
+                                                                ? tab.id === 'instant'
+                                                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                                                    : tab.id === 'mock'
+                                                                      ? 'bg-indigo-600 text-white shadow-xs'
+                                                                      : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                                        }`}
+                                                    >
+                                                        {tab.label}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                {attemptStats.totalAttempts > 0 && (
+                                    <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                                        {attemptStats.totalAttempts}{' '}
+                                        {attemptStats.totalAttempts === 1 ? 'Attempt' : 'Attempts'}
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
                         {attemptsLoading && attempts.length === 0 ? (
@@ -1009,7 +1219,7 @@ export const TestDetailPage: React.FC = () => {
                                     </div>
                                     <div className="bg-slate-50 dark:bg-slate-900/50 rounded-xl p-3 border border-slate-100 dark:border-slate-700/60">
                                         <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Best Score
+                                            {attemptStats.hasMockCompleted ? 'Best Mock Score' : 'Best Score'}
                                         </dt>
                                         <dd className="mt-1 text-base sm:text-lg font-black text-slate-900 dark:text-white">
                                             {attemptStats.bestScore !== null
@@ -1038,107 +1248,147 @@ export const TestDetailPage: React.FC = () => {
                                 </dl>
 
                                 <ul className="space-y-2">
-                                    {visibleAttempts.map((attempt, idx) => {
-                                        const attemptNumber = attempts.length - idx;
-                                        const isCompleted = attempt.status === 'completed';
-                                        const passedCutoff =
-                                            isCompleted &&
-                                            passingMarks > 0 &&
-                                            attempt.score >= passingMarks;
-                                        const belowCutoff =
-                                            isCompleted &&
-                                            passingMarks > 0 &&
-                                            attempt.score < passingMarks;
+                                    {visibleAttempts.length === 0 ? (
+                                        <li className="rounded-2xl p-4 bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-200 dark:border-slate-700 text-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                            No attempts recorded in this mode yet.
+                                        </li>
+                                    ) : (
+                                        visibleAttempts.map((attempt, idx) => {
+                                            const attemptIndexInAll = attempts.indexOf(attempt);
+                                            const attemptNumber =
+                                                attemptIndexInAll >= 0
+                                                    ? attempts.length - attemptIndexInAll
+                                                    : filteredHistoryAttempts.length - idx;
+                                            const attemptMode = normalizeStudentAttemptMode(attempt.attempt_mode);
+                                            const isLearningRow = attemptMode === 'instant';
+                                            const isCompleted = attempt.status === 'completed';
+                                            const isRowInProgress = attempt.status === 'in_progress';
+                                            const canResumeRow =
+                                                isRowInProgress &&
+                                                testAccess.unlocked &&
+                                                isStudentAttemptModeAllowed(testAttemptPolicy, attemptMode);
+                                            const passedCutoff =
+                                                isCompleted &&
+                                                !isLearningRow &&
+                                                passingMarks > 0 &&
+                                                attempt.score >= passingMarks;
+                                            const belowCutoff =
+                                                isCompleted &&
+                                                !isLearningRow &&
+                                                passingMarks > 0 &&
+                                                attempt.score < passingMarks;
 
-                                        return (
-                                            <li
-                                                key={attempt.id || idx}
-                                                className="bg-slate-50 dark:bg-slate-900/50 rounded-2xl px-4 py-3 border border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                                            >
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="text-xs font-black text-slate-700 dark:text-slate-200">
-                                                        Attempt #{attemptNumber}
-                                                    </span>
-                                                    <span
-                                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                                            attempt.status === 'completed'
-                                                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                                                                : attempt.status === 'abandoned'
-                                                                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
-                                                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                                                        }`}
-                                                    >
-                                                        {attempt.status === 'completed' && (
-                                                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                                                        )}
-                                                        {formatAttemptStatusLabel(attempt.status)}
-                                                    </span>
-                                                    {passedCutoff && (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
-                                                            Passed
+                                            return (
+                                                <li
+                                                    key={attempt.id || idx}
+                                                    className="bg-slate-50 dark:bg-slate-900/50 rounded-2xl px-4 py-3 border border-slate-200/70 dark:border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                                >
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="text-xs font-black text-slate-700 dark:text-slate-200">
+                                                            Attempt #{attemptNumber}
                                                         </span>
-                                                    )}
-                                                    {belowCutoff && (
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
-                                                            Below Cutoff
+                                                        <span
+                                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide border ${
+                                                                isLearningRow
+                                                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60'
+                                                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200/70 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/60'
+                                                            }`}
+                                                        >
+                                                            {isLearningRow ? 'Learning' : 'Mock Exam'}
                                                         </span>
-                                                    )}
-                                                </div>
-
-                                                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-4 gap-y-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                                        <span>
-                                                            Score:{' '}
-                                                            <strong className="text-slate-900 dark:text-white">
-                                                                {attempt.score} / {totalMarks}
-                                                            </strong>
-                                                        </span>
-                                                        <span>
-                                                            Accuracy:{' '}
-                                                            <strong className="text-slate-900 dark:text-white">
-                                                                {attempt.accuracy}%
-                                                            </strong>
-                                                        </span>
-                                                        <span>{formatDurationSeconds(attempt.time_taken_seconds)}</span>
-                                                        <span className="text-slate-500 dark:text-slate-400">
-                                                            {formatAttemptDate(
-                                                                attempt.end_time ??
-                                                                    attempt.start_time ??
-                                                                    attempt.created_at
+                                                        <span
+                                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                                                attempt.status === 'completed'
+                                                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                                                    : attempt.status === 'abandoned'
+                                                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
+                                                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                                            }`}
+                                                        >
+                                                            {attempt.status === 'completed' && (
+                                                                <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                                                             )}
+                                                            {formatAttemptStatusLabel(attempt.status)}
                                                         </span>
+                                                        {passedCutoff && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
+                                                                Passed
+                                                            </span>
+                                                        )}
+                                                        {belowCutoff && (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300">
+                                                                Below Cutoff
+                                                            </span>
+                                                        )}
                                                     </div>
 
-                                                    {isCompleted && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                triggerHaptic('light');
-                                                                navigate(
-                                                                    ROUTES.TEST_SERIES.RESULT(
-                                                                        test.id,
-                                                                        attempt.id
-                                                                    ),
-                                                                    {
-                                                                        state: {
-                                                                            returnTo: location.pathname,
-                                                                        },
-                                                                    }
-                                                                );
-                                                            }}
-                                                            className="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 dark:text-indigo-300 transition-all active:scale-95 inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                                                            aria-label={`View solutions for Attempt #${attemptNumber}`}
-                                                        >
-                                                            <span>View Solution</span>
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </li>
-                                        );
-                                    })}
+                                                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-4 gap-y-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                            <span>
+                                                                Score:{' '}
+                                                                <strong className="text-slate-900 dark:text-white">
+                                                                    {attempt.score} / {totalMarks}
+                                                                </strong>
+                                                            </span>
+                                                            <span>
+                                                                Accuracy:{' '}
+                                                                <strong className="text-slate-900 dark:text-white">
+                                                                    {attempt.accuracy}%
+                                                                </strong>
+                                                            </span>
+                                                            <span>{formatDurationSeconds(attempt.time_taken_seconds)}</span>
+                                                            <span className="text-slate-500 dark:text-slate-400">
+                                                                {formatAttemptDate(
+                                                                    attempt.end_time ??
+                                                                        attempt.start_time ??
+                                                                        attempt.created_at
+                                                                )}
+                                                            </span>
+                                                        </div>
+
+                                                        {canResumeRow && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleResumeSpecificAttempt(attempt)}
+                                                                className="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition-all active:scale-95 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                                                aria-label={`Resume Attempt #${attemptNumber}`}
+                                                            >
+                                                                <PlayCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                                                <span>Resume</span>
+                                                            </button>
+                                                        )}
+
+                                                        {isCompleted && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    triggerHaptic('light');
+                                                                    navigate(
+                                                                        ROUTES.TEST_SERIES.RESULT(
+                                                                            test.id,
+                                                                            attempt.id
+                                                                        ),
+                                                                        {
+                                                                            state: {
+                                                                                returnTo: location.pathname,
+                                                                            },
+                                                                        }
+                                                                    );
+                                                                }}
+                                                                className="px-3 py-1.5 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 dark:text-indigo-300 transition-all active:scale-95 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                                                aria-label={`View solutions for Attempt #${attemptNumber}`}
+                                                            >
+                                                                <span>View Solution</span>
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </li>
+                                            );
+                                        })
+                                    )}
                                 </ul>
 
-                                {attempts.length > 5 && (
+                                {filteredHistoryAttempts.length > 5 && (
                                     <div className="flex justify-center pt-1">
                                         <button
                                             type="button"
@@ -1147,7 +1397,7 @@ export const TestDetailPage: React.FC = () => {
                                         >
                                             {showAllAttempts
                                                 ? 'Show less'
-                                                : `Show all (${attempts.length})`}
+                                                : `Show all (${filteredHistoryAttempts.length})`}
                                         </button>
                                     </div>
                                 )}
@@ -1187,6 +1437,21 @@ export const TestDetailPage: React.FC = () => {
                             >
                                 Start New
                             </button>
+                            {testAttemptPolicy === 'both' && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        triggerHaptic('light');
+                                        setIsModeChooserOpen(true);
+                                    }}
+                                    data-testid="test-detail-switch-cta"
+                                    aria-label="Switch mode"
+                                    className="min-h-[44px] min-w-[44px] px-3.5 py-3 rounded-xl bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/60 dark:hover:bg-violet-900/50 border border-violet-200 dark:border-violet-800/60 text-violet-700 dark:text-violet-200 font-bold text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                >
+                                    <ArrowLeftRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Switch Mode</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 onClick={handleResumeInProgress}
@@ -1198,28 +1463,64 @@ export const TestDetailPage: React.FC = () => {
                             </button>
                         </>
                     ) : (
-                        <button
-                            type="button"
-                            onClick={handleStartFresh}
-                            data-testid="test-detail-primary-cta"
-                            className={`w-full min-h-[44px] min-w-[44px] px-6 py-3 rounded-xl text-white font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md ${
-                                isInstantOnly
-                                    ? 'bg-emerald-600 hover:bg-emerald-500'
-                                    : 'bg-indigo-600 hover:bg-indigo-500'
-                            }`}
-                        >
-                            <PlayCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
-                            <span>
-                                {isInstantOnly
-                                    ? 'Start Learning Mode'
-                                    : attemptStats.completedAttempts.length > 0
-                                      ? 'Re-attempt Test'
-                                      : 'Start Test'}
-                            </span>
-                        </button>
+                        <>
+                            {testAttemptPolicy === 'both' && attemptStats.completedAttempts.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        triggerHaptic('light');
+                                        setIsModeChooserOpen(true);
+                                    }}
+                                    data-testid="test-detail-switch-cta"
+                                    className="min-h-[44px] min-w-[44px] px-4 py-3 rounded-xl bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/60 dark:hover:bg-violet-900/50 border border-violet-200 dark:border-violet-800/60 text-violet-700 dark:text-violet-200 font-bold text-sm inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                >
+                                    <ArrowLeftRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    <span>Modes</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleStartFresh}
+                                data-testid="test-detail-primary-cta"
+                                className={`flex-1 min-h-[44px] min-w-[44px] px-6 py-3 rounded-xl text-white font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md ${
+                                    isInstantOnly
+                                        ? 'bg-emerald-600 hover:bg-emerald-500'
+                                        : 'bg-indigo-600 hover:bg-indigo-500'
+                                }`}
+                            >
+                                <PlayCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                                <span>
+                                    {isInstantOnly
+                                        ? 'Start Learning Mode'
+                                        : attemptStats.completedAttempts.length > 0
+                                          ? 'Re-attempt Test'
+                                          : 'Start Test'}
+                                </span>
+                            </button>
+                        </>
                     )}
                 </div>
             </KeyboardAwareBottomBar>
+
+            {test?.id && testAttemptPolicy === 'both' && (
+                <TestModeChooserDialog
+                    isOpen={isModeChooserOpen}
+                    onClose={() => setIsModeChooserOpen(false)}
+                    testId={String(test.id)}
+                    testName={String(test.name ?? 'Mock Test')}
+                    returnTo={location.pathname}
+                    testAttemptPolicy={testAttemptPolicy}
+                    mockInProgressAttemptId={attemptStats.inProgressMockAttempt?.id ?? null}
+                    instantInProgressAttemptId={attemptStats.inProgressInstantAttempt?.id ?? null}
+                    mockCompletedAttemptId={attemptStats.latestCompletedMock?.id ?? null}
+                    instantCompletedAttemptId={attemptStats.latestCompletedInstant?.id ?? null}
+                    activeMode={
+                        attemptStats.inProgressAttempt
+                            ? normalizeStudentAttemptMode(attemptStats.inProgressAttempt.attempt_mode)
+                            : null
+                    }
+                />
+            )}
 
             {series?.id && (
                 <CourseCheckoutDialog

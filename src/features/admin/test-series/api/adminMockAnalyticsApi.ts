@@ -7,6 +7,7 @@ import {
     ATTEMPTS_PAGE_SIZE,
     MAX_ANALYTICS_ATTEMPTS,
     MockTestAnalytics,
+    MockTestModeBreakdownSlice,
     MockTestQuestionDiagnostic,
     QUESTION_ID_CHUNK_SIZE,
     ScoreDistributionBucket,
@@ -17,6 +18,7 @@ import {
     safeWriteAnalyticsStorage,
     stripHtmlToSnippet,
 } from './cmsCacheAndConstants';
+import { normalizeStudentAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
 import { fetchTestById } from './cmsTestsAndBundlesApi';
 
 const nowMs = (): number =>
@@ -121,21 +123,12 @@ const toNullableFiniteNumber = (val: unknown): number | null => {
     return null;
 };
 
-const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null => {
+const sanitizeModeAnalyticsSlice = (raw: unknown): MockTestModeBreakdownSlice | null => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
     if (hasForbiddenPiiKeys(obj)) return null;
 
     if (
-        typeof obj.testId !== 'string' ||
-        !obj.testId.trim() ||
-        typeof obj.testName !== 'string' ||
-        typeof obj.seriesName !== 'string' ||
-        typeof obj.totalQuestions !== 'number' ||
-        typeof obj.totalMarks !== 'number' ||
-        typeof obj.passingMarks !== 'number' ||
-        typeof obj.negativeMarks !== 'number' ||
-        typeof obj.durationMinutes !== 'number' ||
         typeof obj.totalAttempts !== 'number' ||
         typeof obj.completedAttempts !== 'number' ||
         typeof obj.inProgressAttempts !== 'number' ||
@@ -144,8 +137,6 @@ const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null
         typeof obj.completionRatePct !== 'number' ||
         typeof obj.passedCount !== 'number' ||
         typeof obj.failedCount !== 'number' ||
-        typeof obj.computedAt !== 'number' ||
-        !Number.isFinite(obj.computedAt) ||
         !Array.isArray(obj.scoreDistribution) ||
         !Array.isArray(obj.hardestQuestions) ||
         !Array.isArray(obj.mostSkippedQuestions) ||
@@ -179,16 +170,6 @@ const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null
     }
 
     return {
-        testId: obj.testId.trim(),
-        testName: obj.testName,
-        seriesName: obj.seriesName,
-        categoryName: typeof obj.categoryName === 'string' ? obj.categoryName : null,
-        isPublished: Boolean(obj.isPublished),
-        totalQuestions: obj.totalQuestions,
-        totalMarks: obj.totalMarks,
-        passingMarks: obj.passingMarks,
-        negativeMarks: obj.negativeMarks,
-        durationMinutes: obj.durationMinutes,
         totalAttempts: obj.totalAttempts,
         completedAttempts: obj.completedAttempts,
         inProgressAttempts: obj.inProgressAttempts,
@@ -209,6 +190,57 @@ const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null
         hardestQuestions,
         mostSkippedQuestions,
         allQuestionDiagnostics,
+    };
+};
+
+const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    if (hasForbiddenPiiKeys(obj)) return null;
+
+    if (
+        typeof obj.testId !== 'string' ||
+        !obj.testId.trim() ||
+        typeof obj.testName !== 'string' ||
+        typeof obj.seriesName !== 'string' ||
+        typeof obj.totalQuestions !== 'number' ||
+        typeof obj.totalMarks !== 'number' ||
+        typeof obj.passingMarks !== 'number' ||
+        typeof obj.negativeMarks !== 'number' ||
+        typeof obj.durationMinutes !== 'number' ||
+        typeof obj.computedAt !== 'number' ||
+        !Number.isFinite(obj.computedAt)
+    ) {
+        return null;
+    }
+
+    const baseSlice = sanitizeModeAnalyticsSlice(obj);
+    if (!baseSlice) return null;
+
+    let modeBreakdown: MockTestAnalytics['modeBreakdown'];
+    if (obj.modeBreakdown && typeof obj.modeBreakdown === 'object' && !Array.isArray(obj.modeBreakdown)) {
+        const mbObj = obj.modeBreakdown as Record<string, unknown>;
+        if (hasForbiddenPiiKeys(mbObj)) return null;
+        const mockSlice = sanitizeModeAnalyticsSlice(mbObj.mock);
+        const instantSlice = sanitizeModeAnalyticsSlice(mbObj.instant);
+        if (mockSlice && instantSlice) {
+            modeBreakdown = { mock: mockSlice, instant: instantSlice };
+        }
+    }
+
+    return {
+        testId: obj.testId.trim(),
+        testName: obj.testName,
+        seriesName: obj.seriesName,
+        categoryName: typeof obj.categoryName === 'string' ? obj.categoryName : null,
+        isPublished: Boolean(obj.isPublished),
+        totalQuestions: obj.totalQuestions,
+        totalMarks: obj.totalMarks,
+        passingMarks: obj.passingMarks,
+        negativeMarks: obj.negativeMarks,
+        durationMinutes: obj.durationMinutes,
+        ...baseSlice,
+        ...(modeBreakdown ? { modeBreakdown } : {}),
         computedAt: obj.computedAt,
         isSampled: Boolean(obj.isSampled),
         sampledLimit:
@@ -218,58 +250,30 @@ const sanitizeCachedMockTestAnalytics = (raw: unknown): MockTestAnalytics | null
     };
 };
 
-/**
- * Pure async analytics aggregator converting raw mock test metadata, attempts, and hydrated questions
- * into a strictly PII-free `MockTestAnalytics` DTO with cooperative 50ms main-thread yielding.
- */
-export const computeMockTestAnalytics = async ({
-    test,
-    attempts,
-    questions,
-    isSampled = false,
-    sampledLimit = MAX_ANALYTICS_ATTEMPTS,
-    computedAt = Date.now(),
+interface QuestionAnalyticsMeta {
+    qid: string;
+    orderIndex: number;
+    v1Id: string | null;
+    questionText: string;
+    subject: string | null;
+    difficulty: string | null;
+    correctOption: string | null;
+    isMissingFromBank: boolean;
+}
+
+const aggregateAnalyticsSlice = async ({
+    attemptsSlice,
+    questionMetaList,
+    totalMarks,
+    passingMarks,
+    respectPassCutoff,
 }: {
-    test: any;
-    attempts: any[];
-    questions: any[];
-    isSampled?: boolean;
-    sampledLimit?: number;
-    computedAt?: number;
-}): Promise<MockTestAnalytics> => {
-    const testId = String(test?.id ?? '').trim();
-    const testName = String(test?.name ?? '').trim() || 'Untitled Test';
-    const parentSeries = test?.mock_series ?? test?.test_series;
-    const parentCategory = parentSeries?.mock_categories ?? parentSeries?.exam_categories;
-    const seriesName = String(parentSeries?.name ?? '').trim() || 'Unassigned Series';
-    const categoryName = parentCategory?.name ? String(parentCategory.name).trim() : null;
-
-    const totalMarks = Number.isFinite(Number(test?.total_marks)) ? Number(test.total_marks) : 0;
-    const passingMarks = Number.isFinite(Number(test?.passing_marks)) ? Number(test.passing_marks) : 0;
-    const negativeMarks = Number.isFinite(Number(test?.negative_marks)) ? Number(test.negative_marks) : 0;
-    const durationMinutes = Number.isFinite(Number(test?.duration_minutes)) ? Number(test.duration_minutes) : 0;
-
-    const rawQuestionIds = Array.isArray(test?.question_ids) ? test.question_ids : [];
-    const orderedQuestionIds: string[] = [];
-    const seenQIds = new Set<string>();
-    for (const rawId of rawQuestionIds) {
-        const qid = typeof rawId === 'string' ? rawId.trim() : String(rawId ?? '').trim();
-        if (!qid || qid === '__cbt_meta' || seenQIds.has(qid)) continue;
-        seenQIds.add(qid);
-        orderedQuestionIds.push(qid);
-    }
-
-    const safeAttempts = Array.isArray(attempts) ? attempts : [];
-    const safeQuestions = Array.isArray(questions) ? questions : [];
-
-    const questionMap = new Map<string, any>();
-    for (const q of safeQuestions) {
-        const qid = typeof q?.id === 'string' ? q.id.trim() : String(q?.id ?? '').trim();
-        if (qid) {
-            questionMap.set(qid, q);
-        }
-    }
-
+    attemptsSlice: any[];
+    questionMetaList: QuestionAnalyticsMeta[];
+    totalMarks: number;
+    passingMarks: number;
+    respectPassCutoff: boolean;
+}): Promise<MockTestModeBreakdownSlice> => {
     const uniqueStudentSet = new Set<string>();
     const completedRows: any[] = [];
     let totalAttempts = 0;
@@ -284,7 +288,7 @@ export const computeMockTestAnalytics = async ({
     let timeSum = 0;
     let timeCount = 0;
 
-    const hasPassCutoff = passingMarks > 0;
+    const hasPassCutoff = respectPassCutoff && passingMarks > 0;
     let passedCount = 0;
 
     let bucketUnder40 = 0;
@@ -294,13 +298,13 @@ export const computeMockTestAnalytics = async ({
 
     let deadline = nowMs() + 50;
 
-    for (let i = 0; i < safeAttempts.length; i++) {
+    for (let i = 0; i < attemptsSlice.length; i++) {
         if (nowMs() >= deadline) {
             await yieldToMain();
             deadline = nowMs() + 50;
         }
 
-        const attempt = safeAttempts[i];
+        const attempt = attemptsSlice[i];
         if (!attempt || typeof attempt !== 'object') continue;
         totalAttempts += 1;
 
@@ -426,21 +430,11 @@ export const computeMockTestAnalytics = async ({
         },
     ];
 
-    const questionStats = orderedQuestionIds.map(() => ({
+    const questionStats = questionMetaList.map(() => ({
         correctCount: 0,
         incorrectCount: 0,
         skippedCount: 0,
     }));
-
-    const questionMetaList = orderedQuestionIds.map((qid) => {
-        const q = questionMap.get(qid);
-        const isMissingFromBank = !q || Boolean(q.deleted_at);
-        const correctOption =
-            !isMissingFromBank && q?.correct !== null && q?.correct !== undefined
-                ? String(q.correct).trim() || null
-                : null;
-        return { qid, q, isMissingFromBank, correctOption };
-    });
 
     for (let aIdx = 0; aIdx < completedRows.length; aIdx++) {
         if (nowMs() >= deadline) {
@@ -454,7 +448,7 @@ export const computeMockTestAnalytics = async ({
                 ? (rawAnswers as Record<string, unknown>)
                 : null;
 
-        for (let qIdx = 0; qIdx < orderedQuestionIds.length; qIdx++) {
+        for (let qIdx = 0; qIdx < questionMetaList.length; qIdx++) {
             const { qid, correctOption } = questionMetaList[qIdx];
             if (qid === '__cbt_meta') continue;
 
@@ -476,28 +470,19 @@ export const computeMockTestAnalytics = async ({
         }
     }
 
-    const allQuestionDiagnostics: MockTestQuestionDiagnostic[] = [];
-    for (let qIdx = 0; qIdx < orderedQuestionIds.length; qIdx++) {
-        if (nowMs() >= deadline) {
-            await yieldToMain();
-            deadline = nowMs() + 50;
-        }
-
-        const { qid, q, isMissingFromBank, correctOption } = questionMetaList[qIdx];
+    const allQuestionDiagnostics: MockTestQuestionDiagnostic[] = questionMetaList.map((meta, qIdx) => {
         const { correctCount, incorrectCount, skippedCount } = questionStats[qIdx];
         const attemptedCount = correctCount + incorrectCount;
         const totalEvaluated = completedAttempts;
 
-        allQuestionDiagnostics.push({
-            questionId: qid,
-            orderIndex: qIdx,
-            v1Id: !isMissingFromBank && q?.v1_id ? String(q.v1_id).trim() : null,
-            questionText: isMissingFromBank
-                ? 'Question unavailable or archived in question bank'
-                : stripHtmlToSnippet(q?.question) || 'Untitled question',
-            subject: !isMissingFromBank && q?.subject ? String(q.subject).trim() : null,
-            difficulty: !isMissingFromBank && q?.difficulty ? String(q.difficulty).trim() : null,
-            correctOption,
+        return {
+            questionId: meta.qid,
+            orderIndex: meta.orderIndex,
+            v1Id: meta.v1Id,
+            questionText: meta.questionText,
+            subject: meta.subject,
+            difficulty: meta.difficulty,
+            correctOption: meta.correctOption,
             correctCount,
             incorrectCount,
             skippedCount,
@@ -506,9 +491,9 @@ export const computeMockTestAnalytics = async ({
             accuracyPct: attemptedCount > 0 ? toRounded((correctCount / attemptedCount) * 100, 1) : 0,
             incorrectRatePct: totalEvaluated > 0 ? toRounded((incorrectCount / totalEvaluated) * 100, 1) : 0,
             skipRatePct: totalEvaluated > 0 ? toRounded((skippedCount / totalEvaluated) * 100, 1) : 0,
-            isMissingFromBank,
-        });
-    }
+            isMissingFromBank: meta.isMissingFromBank,
+        };
+    });
 
     const hardestQuestions = allQuestionDiagnostics
         .filter((item) => item.attemptedCount > 0)
@@ -529,16 +514,6 @@ export const computeMockTestAnalytics = async ({
         .slice(0, 5);
 
     return {
-        testId,
-        testName,
-        seriesName,
-        categoryName,
-        isPublished: Boolean(test?.is_published),
-        totalQuestions: orderedQuestionIds.length,
-        totalMarks,
-        passingMarks,
-        negativeMarks,
-        durationMinutes,
         totalAttempts,
         completedAttempts,
         inProgressAttempts,
@@ -559,6 +534,141 @@ export const computeMockTestAnalytics = async ({
         hardestQuestions,
         mostSkippedQuestions,
         allQuestionDiagnostics,
+    };
+};
+
+/**
+ * Pure async analytics aggregator converting raw mock test metadata, attempts, and hydrated questions
+ * into a strictly PII-free `MockTestAnalytics` DTO with cooperative 50ms main-thread yielding.
+ */
+export const computeMockTestAnalytics = async ({
+    test,
+    attempts,
+    questions,
+    isSampled = false,
+    sampledLimit = MAX_ANALYTICS_ATTEMPTS,
+    computedAt = Date.now(),
+}: {
+    test: any;
+    attempts: any[];
+    questions: any[];
+    isSampled?: boolean;
+    sampledLimit?: number;
+    computedAt?: number;
+}): Promise<MockTestAnalytics> => {
+    const testId = String(test?.id ?? '').trim();
+    const testName = String(test?.name ?? '').trim() || 'Untitled Test';
+    const parentSeries = test?.mock_series ?? test?.test_series;
+    const parentCategory = parentSeries?.mock_categories ?? parentSeries?.exam_categories;
+    const seriesName = String(parentSeries?.name ?? '').trim() || 'Unassigned Series';
+    const categoryName = parentCategory?.name ? String(parentCategory.name).trim() : null;
+
+    const totalMarks = Number.isFinite(Number(test?.total_marks)) ? Number(test.total_marks) : 0;
+    const passingMarks = Number.isFinite(Number(test?.passing_marks)) ? Number(test.passing_marks) : 0;
+    const negativeMarks = Number.isFinite(Number(test?.negative_marks)) ? Number(test.negative_marks) : 0;
+    const durationMinutes = Number.isFinite(Number(test?.duration_minutes)) ? Number(test.duration_minutes) : 0;
+
+    const rawQuestionIds = Array.isArray(test?.question_ids) ? test.question_ids : [];
+    const orderedQuestionIds: string[] = [];
+    const seenQIds = new Set<string>();
+    for (const rawId of rawQuestionIds) {
+        const qid = typeof rawId === 'string' ? rawId.trim() : String(rawId ?? '').trim();
+        if (!qid || qid === '__cbt_meta' || seenQIds.has(qid)) continue;
+        seenQIds.add(qid);
+        orderedQuestionIds.push(qid);
+    }
+
+    const safeAttempts = Array.isArray(attempts) ? attempts : [];
+    const safeQuestions = Array.isArray(questions) ? questions : [];
+
+    const questionMap = new Map<string, any>();
+    for (const q of safeQuestions) {
+        const qid = typeof q?.id === 'string' ? q.id.trim() : String(q?.id ?? '').trim();
+        if (qid) {
+            questionMap.set(qid, q);
+        }
+    }
+
+    const questionMetaList: QuestionAnalyticsMeta[] = orderedQuestionIds.map((qid, orderIndex) => {
+        const q = questionMap.get(qid);
+        const isMissingFromBank = !q || Boolean(q.deleted_at);
+        const correctOption =
+            !isMissingFromBank && q?.correct !== null && q?.correct !== undefined
+                ? String(q.correct).trim() || null
+                : null;
+        return {
+            qid,
+            orderIndex,
+            v1Id: !isMissingFromBank && q?.v1_id ? String(q.v1_id).trim() : null,
+            questionText: isMissingFromBank
+                ? 'Question unavailable or archived in question bank'
+                : stripHtmlToSnippet(q?.question) || 'Untitled question',
+            subject: !isMissingFromBank && q?.subject ? String(q.subject).trim() : null,
+            difficulty: !isMissingFromBank && q?.difficulty ? String(q.difficulty).trim() : null,
+            correctOption,
+            isMissingFromBank,
+        };
+    });
+
+    const mockAttempts = safeAttempts.filter(
+        (attempt) => normalizeStudentAttemptMode(attempt?.attempt_mode) === 'mock'
+    );
+    const instantAttempts = safeAttempts.filter(
+        (attempt) => normalizeStudentAttemptMode(attempt?.attempt_mode) === 'instant'
+    );
+
+    const overallSlice = await aggregateAnalyticsSlice({
+        attemptsSlice: safeAttempts,
+        questionMetaList,
+        totalMarks,
+        passingMarks,
+        respectPassCutoff: true,
+    });
+
+    const mockSlice =
+        instantAttempts.length === 0
+            ? overallSlice
+            : await aggregateAnalyticsSlice({
+                  attemptsSlice: mockAttempts,
+                  questionMetaList,
+                  totalMarks,
+                  passingMarks,
+                  respectPassCutoff: true,
+              });
+
+    const instantSlice =
+        instantAttempts.length === 0
+            ? await aggregateAnalyticsSlice({
+                  attemptsSlice: [],
+                  questionMetaList,
+                  totalMarks,
+                  passingMarks,
+                  respectPassCutoff: false,
+              })
+            : await aggregateAnalyticsSlice({
+                  attemptsSlice: instantAttempts,
+                  questionMetaList,
+                  totalMarks,
+                  passingMarks,
+                  respectPassCutoff: false,
+              });
+
+    return {
+        testId,
+        testName,
+        seriesName,
+        categoryName,
+        isPublished: Boolean(test?.is_published),
+        totalQuestions: orderedQuestionIds.length,
+        totalMarks,
+        passingMarks,
+        negativeMarks,
+        durationMinutes,
+        ...overallSlice,
+        modeBreakdown: {
+            mock: mockSlice,
+            instant: instantSlice,
+        },
         computedAt,
         isSampled,
         sampledLimit,
@@ -656,7 +766,7 @@ export const fetchMockTestAnalytics = async (
         const pageLimit = Math.min(ATTEMPTS_PAGE_SIZE, remaining);
         const { data, error } = await supabase
             .from(DB_TABLES.MOCK.ATTEMPTS)
-            .select('id, user_id, status, score, accuracy, time_taken_seconds, answers, end_time, created_at')
+            .select('id, user_id, status, attempt_mode, score, accuracy, time_taken_seconds, answers, end_time, created_at')
             .eq('test_id', trimmedTestId)
             .order('created_at', { ascending: false })
             .range(offset, offset + pageLimit - 1);

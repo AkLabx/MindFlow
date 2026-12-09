@@ -19,6 +19,7 @@ import {
     MOCK_CACHE_INVALIDATED_EVENT,
     MockTestType,
     SeriesProgressStats,
+    StudentAttemptMode,
     UserCourseEntitlementItem,
     UserTestAttemptItem,
     computeSeriesProgressStats,
@@ -34,6 +35,7 @@ import {
     normalizeCourseType,
     normalizeMockSeriesType,
     normalizeMockTestType,
+    normalizeStudentAttemptMode,
     readAllPublishedMockSeriesCatalogIndexedDBCache,
     readSeriesBundleIndexedDBCache,
     readUserCourseEntitlementsIndexedDBCache,
@@ -112,6 +114,7 @@ export const TestsListPage: React.FC = () => {
     );
     const [sourceFilter, setSourceFilter] = useState<SeriesSourceTypeFilter>('all');
     const [statusFilter, setStatusFilter] = useState<SeriesAttemptStatusFilter>('all');
+    const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [searchQuery, setSearchQuery] = useState<string>('');
     const deferredSearchQuery = useDeferredValue(searchQuery);
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
@@ -292,6 +295,7 @@ export const TestsListPage: React.FC = () => {
     useEffect(() => {
         setSourceFilter('all');
         setStatusFilter('all');
+        setProgressModeFilter('all');
         setSearchQuery('');
     }, [seriesId]);
 
@@ -327,8 +331,8 @@ export const TestsListPage: React.FC = () => {
     }, [loadSeriesData, userId]);
 
     const progressStats: SeriesProgressStats = useMemo(
-        () => computeSeriesProgressStats(tests, attempts),
-        [tests, attempts]
+        () => computeSeriesProgressStats(tests, attempts, { modeFilter: progressModeFilter }),
+        [tests, attempts, progressModeFilter]
     );
 
     const category = series?.mock_categories ?? series?.exam_categories;
@@ -357,6 +361,14 @@ export const TestsListPage: React.FC = () => {
                 completedTimestamp: number;
                 inProgressAttemptId: string | null;
                 inProgressTimestamp: number;
+                mockCompletedAttemptId: string | null;
+                mockCompletedTimestamp: number;
+                instantCompletedAttemptId: string | null;
+                instantCompletedTimestamp: number;
+                mockInProgressAttemptId: string | null;
+                mockInProgressTimestamp: number;
+                instantInProgressAttemptId: string | null;
+                instantInProgressTimestamp: number;
             }
         >();
 
@@ -368,8 +380,17 @@ export const TestsListPage: React.FC = () => {
                 completedTimestamp: -1,
                 inProgressAttemptId: null,
                 inProgressTimestamp: -1,
+                mockCompletedAttemptId: null,
+                mockCompletedTimestamp: -1,
+                instantCompletedAttemptId: null,
+                instantCompletedTimestamp: -1,
+                mockInProgressAttemptId: null,
+                mockInProgressTimestamp: -1,
+                instantInProgressAttemptId: null,
+                instantInProgressTimestamp: -1,
             };
 
+            const mode = normalizeStudentAttemptMode(attempt.attempt_mode);
             const rawTs =
                 attempt.status === 'completed'
                     ? attempt.end_time || attempt.created_at || attempt.start_time || ''
@@ -377,12 +398,34 @@ export const TestsListPage: React.FC = () => {
             const parsedTs = rawTs ? Date.parse(rawTs) : 0;
             const ts = Number.isFinite(parsedTs) ? parsedTs : 0;
 
-            if (attempt.status === 'completed' && ts >= current.completedTimestamp) {
-                current.completedAttemptId = String(attempt.id);
-                current.completedTimestamp = ts;
-            } else if (attempt.status === 'in_progress' && ts >= current.inProgressTimestamp) {
-                current.inProgressAttemptId = String(attempt.id);
-                current.inProgressTimestamp = ts;
+            if (attempt.status === 'completed') {
+                if (ts >= current.completedTimestamp) {
+                    current.completedAttemptId = String(attempt.id);
+                    current.completedTimestamp = ts;
+                }
+                if (mode === 'instant') {
+                    if (ts >= current.instantCompletedTimestamp) {
+                        current.instantCompletedAttemptId = String(attempt.id);
+                        current.instantCompletedTimestamp = ts;
+                    }
+                } else if (ts >= current.mockCompletedTimestamp) {
+                    current.mockCompletedAttemptId = String(attempt.id);
+                    current.mockCompletedTimestamp = ts;
+                }
+            } else if (attempt.status === 'in_progress') {
+                if (ts >= current.inProgressTimestamp) {
+                    current.inProgressAttemptId = String(attempt.id);
+                    current.inProgressTimestamp = ts;
+                }
+                if (mode === 'instant') {
+                    if (ts >= current.instantInProgressTimestamp) {
+                        current.instantInProgressAttemptId = String(attempt.id);
+                        current.instantInProgressTimestamp = ts;
+                    }
+                } else if (ts >= current.mockInProgressTimestamp) {
+                    current.mockInProgressAttemptId = String(attempt.id);
+                    current.mockInProgressTimestamp = ts;
+                }
             }
 
             map.set(testId, current);
@@ -465,6 +508,7 @@ export const TestsListPage: React.FC = () => {
     const handleResumeInProgress = () => {
         const active = progressStats.activeInProgressAttempt;
         if (!active) return;
+        const matchedAttempt = attempts.find((a) => String(a.id) === active.attemptId);
         triggerHaptic('medium');
         telemetry.emit('resume_quiz', {
             quizId: active.testId,
@@ -747,6 +791,10 @@ export const TestsListPage: React.FC = () => {
                                                         isInProgress={isInProgress}
                                                         inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
                                                         completedAttemptId={attemptIds?.completedAttemptId ?? null}
+                                                        mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
+                                                        instantInProgressAttemptId={attemptIds?.instantInProgressAttemptId ?? null}
+                                                        mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
+                                                        instantCompletedAttemptId={attemptIds?.instantCompletedAttemptId ?? null}
                                                         bestScore={bestAttempt?.score ?? null}
                                                         returnTo={location.pathname}
                                                         offscreenOptimize={index >= 6}
@@ -768,7 +816,7 @@ export const TestsListPage: React.FC = () => {
                         >
                             {/* Your Progress Card */}
                             <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-xs border border-slate-200/80 dark:border-slate-700/70 space-y-4">
-                                <div className="flex items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
                                         Your Progress
                                     </h2>
@@ -776,6 +824,48 @@ export const TestsListPage: React.FC = () => {
                                         {progressStats.completionPercent}%
                                     </span>
                                 </div>
+
+                                {(attempts.length > 0 || tests.some((t) => t?.attempt_mode === 'both')) && (
+                                    <div
+                                        role="tablist"
+                                        aria-label="Filter series progress by attempt mode"
+                                        className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700/60"
+                                    >
+                                        {(
+                                            [
+                                                { id: 'all', label: 'All' },
+                                                { id: 'mock', label: 'Mock' },
+                                                { id: 'instant', label: 'Learning' },
+                                            ] as const
+                                        ).map((tab) => {
+                                            const active = progressModeFilter === tab.id;
+                                            return (
+                                                <button
+                                                    key={tab.id}
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={active}
+                                                    data-testid={`series-progress-mode-${tab.id}`}
+                                                    onClick={() => {
+                                                        triggerHaptic('light');
+                                                        setProgressModeFilter(tab.id);
+                                                    }}
+                                                    className={`min-h-[44px] min-w-[44px] px-2 py-1.5 rounded-lg text-[11px] font-bold transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                        active
+                                                            ? tab.id === 'instant'
+                                                                ? 'bg-emerald-600 text-white shadow-xs'
+                                                                : tab.id === 'mock'
+                                                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                                                  : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                                                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
 
                                 <div className="space-y-1.5">
                                     <progress

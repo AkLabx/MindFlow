@@ -1,6 +1,7 @@
 import React from 'react';
 import { Edit2, Trash2, Layers, Crown } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { normalizeSeriesDefaultAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
 import { StatusBadge } from './StatusBadge';
 
 interface SeriesCardProps {
@@ -11,6 +12,26 @@ interface SeriesCardProps {
 }
 
 export const SeriesCard: React.FC<SeriesCardProps> = ({ series, onEdit, onDelete, testsCount }) => {
+    const defaultAttemptMode = normalizeSeriesDefaultAttemptMode(series?.default_attempt_mode);
+    const modeBadgeConfig =
+        defaultAttemptMode === 'both'
+            ? {
+                  label: 'Mock + Learning',
+                  classes:
+                      'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800',
+              }
+            : defaultAttemptMode === 'instant_only'
+              ? {
+                    label: 'Learning Only',
+                    classes:
+                        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+                }
+              : {
+                    label: 'Mock Only',
+                    classes:
+                        'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800',
+                };
+
     return (
         <motion.div
             initial={{ opacity: 0, y: 10 }}
@@ -26,7 +47,12 @@ export const SeriesCard: React.FC<SeriesCardProps> = ({ series, onEdit, onDelete
                         </div>
                     )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                    <span
+                        className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide border ${modeBadgeConfig.classes}`}
+                    >
+                        {modeBadgeConfig.label}
+                    </span>
                     <StatusBadge status={series.is_published ? 'published' : 'draft'} />
                 </div>
             </div>

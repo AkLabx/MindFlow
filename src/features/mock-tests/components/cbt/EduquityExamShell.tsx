@@ -9,7 +9,6 @@ import {
     Eraser,
     Flag,
     LayoutGrid,
-    PauseCircle,
     RotateCcw,
     Send,
     ShieldCheck,
@@ -34,6 +33,7 @@ import {
     type PreparedMockPaletteStatus,
 } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
+import { CbtPauseExitDialog } from './CbtPauseExitDialog';
 import type { Question } from '@/types/models';
 import {
     InstantAnswerReveal,
@@ -103,6 +103,10 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
+    canSwitchMode,
+    otherModeHasPausedAttempt,
+    isSwitchingMode,
+    onSwitchAttemptMode,
     adminSortSlot,
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -774,46 +778,22 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
             </NativeDialog>
 
             {/* Exit Dialog */}
-            <NativeDialog
+            <CbtPauseExitDialog
                 isOpen={isExitDialogOpen}
                 onClose={() => setIsExitDialogOpen(false)}
-                role="alertdialog"
-                ariaLabelledBy="cbt-exit-dialog-title"
-                dataTestId="cbt-exit-dialog"
-                className="max-w-md"
-                panelClassName="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-5"
-            >
-                <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 flex items-center justify-center shrink-0">
-                        <PauseCircle className="w-6 h-6" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <h2 id="cbt-exit-dialog-title" className="text-lg font-black text-slate-900 dark:text-white">
-                            Pause &amp; Exit Assessment?
-                        </h2>
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                            {totalAnsweredCount} answered responses and {formatCountdown(attemptState.remainingSeconds)} remaining time are saved.
-                        </p>
-                    </div>
-                </div>
-                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
-                    <button
-                        type="button"
-                        onClick={() => setIsExitDialogOpen(false)}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold text-sm active:scale-95 touch-manipulation cursor-pointer"
-                    >
-                        Continue
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onConfirmPauseAndExit}
-                        data-testid="cbt-confirm-exit-btn"
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-600 text-white font-black text-sm active:scale-95 touch-manipulation cursor-pointer"
-                    >
-                        Save &amp; Exit
-                    </button>
-                </div>
-            </NativeDialog>
+                onConfirmPauseAndExit={onConfirmPauseAndExit}
+                answeredCount={totalAnsweredCount}
+                remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
+                title="Pause & Exit Assessment?"
+                subtitle={`${totalAnsweredCount} answered responses and ${formatCountdown(attemptState.remainingSeconds)} remaining time are saved.`}
+                accentTone="teal"
+                continueLabel="Continue"
+                canSwitchMode={canSwitchMode}
+                currentMode="mock"
+                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
+                isSwitchingMode={isSwitchingMode}
+                onSwitchAttemptMode={onSwitchAttemptMode}
+            />
 
             {/* Submit Dialog */}
             <NativeDialog

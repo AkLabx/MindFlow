@@ -34,6 +34,7 @@ export interface PreparedMockSeriesItem {
     description?: string | null;
     thumbnail_url?: string | null;
     series_type: MockSeriesType;
+    default_attempt_mode?: MockTestAttemptMode;
     course_type?: CourseType;
     price_inr?: number;
     mrp_inr?: number | null;
@@ -50,6 +51,11 @@ export interface PreparedMockSeriesItem {
 export interface AttemptStatusLookupEntry {
     latestCompletedAttemptId?: string | null;
     activeInProgressAttemptId?: string | null;
+    activeInProgressMode?: StudentAttemptMode | null;
+    mockInProgressAttemptId?: string | null;
+    instantInProgressAttemptId?: string | null;
+    mockCompletedAttemptId?: string | null;
+    instantCompletedAttemptId?: string | null;
 }
 
 export interface PreparedMockTestItem {
@@ -78,6 +84,11 @@ export interface PreparedMockTestItem {
     shift_timing: string | null;
     latest_completed_attempt_id?: string | null;
     active_in_progress_attempt_id?: string | null;
+    active_in_progress_mode?: StudentAttemptMode | null;
+    mock_in_progress_attempt_id?: string | null;
+    instant_in_progress_attempt_id?: string | null;
+    mock_completed_attempt_id?: string | null;
+    instant_completed_attempt_id?: string | null;
     series_name: string;
     series_is_premium: boolean;
     series_price_inr?: number;
@@ -163,6 +174,13 @@ export interface SeriesProgressStats {
     latestCompletedTestId: string | null;
     activeInProgressAttempt: { testId: string; attemptId: string } | null;
     bestAttemptByTestId: Record<string, UserTestAttemptItem>;
+    mockCompletedTestsCount?: number;
+    instantCompletedTestsCount?: number;
+    mockBestScoreMarks?: number | null;
+    mockAverageScorePercent?: number | null;
+    mockOverallAccuracyPercent?: number | null;
+    inProgressByTestIdAndMode?: Record<string, { mock?: string; instant?: string }>;
+    completedByTestIdAndMode?: Record<string, { mock?: UserTestAttemptItem; instant?: UserTestAttemptItem }>;
 }
 
 export type PreparedMockPaletteStatus =
@@ -270,6 +288,7 @@ export interface ContinueLearningItem {
     answeredCount: number;
     totalQuestions: number;
     attemptMode?: StudentAttemptMode;
+    testAttemptMode?: MockTestAttemptMode;
     remainingSeconds: number | null;
     durationMinutes: number;
     score: number;
@@ -295,6 +314,7 @@ export interface ResolvedContinueLearningTestMeta {
     durationMinutes: number;
     totalMarks: number;
     passingMarks: number;
+    testAttemptMode?: MockTestAttemptMode;
     release_date: string | null;
     expiry_date: string | null;
     is_published: boolean;
@@ -320,6 +340,7 @@ export interface PublishedMockSeriesCatalogItem {
     created_at?: string | null;
     category_name: string;
     published_test_count: number;
+    default_attempt_mode?: MockTestAttemptMode;
     target_route: string | null;
     included_series_ids: string[];
     [DB_TABLES.MOCK.CATEGORIES]?: {
@@ -584,8 +605,23 @@ export const normalizeMockTestAttemptMode = (raw: unknown): MockTestAttemptMode 
     return 'mock_only';
 };
 
+export const normalizeSeriesDefaultAttemptMode = (raw: unknown): MockTestAttemptMode => {
+    if (raw === 'mock_only' || raw === 'instant_only' || raw === 'both') return raw;
+    return 'both';
+};
+
 export const normalizeStudentAttemptMode = (raw: unknown): StudentAttemptMode =>
     raw === 'instant' ? 'instant' : 'mock';
+
+export const isStudentAttemptModeAllowed = (
+    testAttemptMode: unknown,
+    candidateMode: unknown
+): boolean => {
+    const policy = normalizeMockTestAttemptMode(testAttemptMode);
+    const mode = normalizeStudentAttemptMode(candidateMode);
+    if (policy === 'both') return true;
+    return policy === 'instant_only' ? mode === 'instant' : mode === 'mock';
+};
 
 export const resolveAllowedStudentAttemptMode = (
     testAttemptMode: unknown,
@@ -672,6 +708,7 @@ export const normalizeSeriesRecord = <T extends Record<string, any> | null | und
     return {
         ...series,
         series_type: normalizeMockSeriesType(series.series_type),
+        default_attempt_mode: normalizeSeriesDefaultAttemptMode(series.default_attempt_mode),
         course_type: normalizeCourseType(series.course_type),
         price_inr: priceInr,
         mrp_inr: mrpInr,
@@ -714,6 +751,21 @@ export const normalizeTestRecord = <T extends Record<string, any> | null | undef
             : null,
         active_in_progress_attempt_id: test.active_in_progress_attempt_id
             ? String(test.active_in_progress_attempt_id)
+            : null,
+        active_in_progress_mode: test.active_in_progress_mode
+            ? normalizeStudentAttemptMode(test.active_in_progress_mode)
+            : null,
+        mock_in_progress_attempt_id: test.mock_in_progress_attempt_id
+            ? String(test.mock_in_progress_attempt_id)
+            : null,
+        instant_in_progress_attempt_id: test.instant_in_progress_attempt_id
+            ? String(test.instant_in_progress_attempt_id)
+            : null,
+        mock_completed_attempt_id: test.mock_completed_attempt_id
+            ? String(test.mock_completed_attempt_id)
+            : null,
+        instant_completed_attempt_id: test.instant_completed_attempt_id
+            ? String(test.instant_completed_attempt_id)
             : null,
     };
     if (test[DB_TABLES.MOCK.SERIES]) {
@@ -1038,6 +1090,15 @@ export const normalizeActiveAttemptState = (
 
 export const buildActiveAttemptCacheKey = (testId: string, userId: string): string =>
     `${userId.trim()}_${testId.trim()}`;
+
+export const buildModeScopedActiveAttemptCacheKey = (
+    testId: string,
+    userId: string,
+    attemptMode: StudentAttemptMode
+): string => `${buildActiveAttemptCacheKey(testId, userId)}__${normalizeStudentAttemptMode(attemptMode)}`;
+
+export const stripModeSuffixFromActiveCacheKey = (rawSuffix: string): string =>
+    String(rawSuffix ?? '').replace(/__(?:mock|instant)$/, '');
 
 export const sanitizeTimeSpentMap = (raw: unknown): Record<string, number> | null => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -1423,10 +1484,33 @@ export const buildAttemptLookupFromRows = (
         }
 
         const status = String(row?.status ?? '').trim();
-        if (status === 'completed' && !attemptLookup[testId].latestCompletedAttemptId) {
-            attemptLookup[testId].latestCompletedAttemptId = attemptId;
-        } else if (status === 'in_progress' && !attemptLookup[testId].activeInProgressAttemptId) {
-            attemptLookup[testId].activeInProgressAttemptId = attemptId;
+        const attemptMode: StudentAttemptMode = row?.attempt_mode
+            ? normalizeStudentAttemptMode(row.attempt_mode)
+            : extractAttemptAnswersAndMeta(row?.answers).meta.attemptMode;
+
+        if (status === 'completed') {
+            if (!attemptLookup[testId].latestCompletedAttemptId) {
+                attemptLookup[testId].latestCompletedAttemptId = attemptId;
+            }
+            if (attemptMode === 'instant') {
+                if (!attemptLookup[testId].instantCompletedAttemptId) {
+                    attemptLookup[testId].instantCompletedAttemptId = attemptId;
+                }
+            } else if (!attemptLookup[testId].mockCompletedAttemptId) {
+                attemptLookup[testId].mockCompletedAttemptId = attemptId;
+            }
+        } else if (status === 'in_progress') {
+            if (!attemptLookup[testId].activeInProgressAttemptId) {
+                attemptLookup[testId].activeInProgressAttemptId = attemptId;
+                attemptLookup[testId].activeInProgressMode = attemptMode;
+            }
+            if (attemptMode === 'instant') {
+                if (!attemptLookup[testId].instantInProgressAttemptId) {
+                    attemptLookup[testId].instantInProgressAttemptId = attemptId;
+                }
+            } else if (!attemptLookup[testId].mockInProgressAttemptId) {
+                attemptLookup[testId].mockInProgressAttemptId = attemptId;
+            }
         }
     }
 
@@ -1613,39 +1697,124 @@ export const findLocallyCompletedAttemptSnapshot = (
 
 /**
  * Synchronous 0ms cache lookup for an active `in_progress` mock-test session (`DEC-0004`).
+ * Checks mode-scoped cache keys (`__mock`, `__instant`) alongside legacy un-suffixed keys.
  */
 export const getCachedActivePreparedMockAttempt = (
     testId: string,
     userId?: string | null,
-    resumeAttemptId?: string | null
+    resumeAttemptId?: string | null,
+    preferredMode?: StudentAttemptMode | null
 ): PreparedMockActiveAttemptState | null => {
     const trimmedTestId = String(testId ?? '').trim();
     const trimmedUserId = String(userId ?? '').trim();
     if (!trimmedTestId || !trimmedUserId) return null;
 
-    const cacheKey = buildActiveAttemptCacheKey(trimmedTestId, trimmedUserId);
+    const normalizedPreferredMode = preferredMode
+        ? normalizeStudentAttemptMode(preferredMode)
+        : null;
+    const legacyKey = buildActiveAttemptCacheKey(trimmedTestId, trimmedUserId);
+    const candidateKeys = normalizedPreferredMode
+        ? [
+              buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, normalizedPreferredMode),
+              legacyKey,
+          ]
+        : [
+              buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'mock'),
+              buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'instant'),
+              legacyKey,
+          ];
+
     const matchesResume = (candidate: PreparedMockActiveAttemptState | null): boolean => {
         if (!candidate || candidate.status !== 'in_progress') return false;
         if (isTestAttemptLocallyCompleted(trimmedTestId, candidate.attemptId, trimmedUserId)) {
             return false;
         }
         if (resumeAttemptId && candidate.attemptId !== resumeAttemptId) return false;
+        if (
+            !resumeAttemptId &&
+            normalizedPreferredMode &&
+            normalizeStudentAttemptMode(candidate.attemptMode) !== normalizedPreferredMode
+        ) {
+            return false;
+        }
         return true;
     };
 
-    const mem = memoryActiveAttemptCache.get(cacheKey) ?? null;
-    if (matchesResume(mem)) return mem;
-
-    const stored = normalizeActiveAttemptState(
-        safeReadLocalStorage<unknown>(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`),
-        { testId: trimmedTestId, userId: trimmedUserId }
-    );
-    if (matchesResume(stored) && stored) {
-        memoryActiveAttemptCache.set(cacheKey, stored);
-        return stored;
+    const candidates: PreparedMockActiveAttemptState[] = [];
+    for (const candidateKey of candidateKeys) {
+        const mem = memoryActiveAttemptCache.get(candidateKey) ?? null;
+        if (matchesResume(mem) && mem) {
+            candidates.push(mem);
+            continue;
+        }
+        const stored = normalizeActiveAttemptState(
+            safeReadLocalStorage<unknown>(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${candidateKey}`),
+            { testId: trimmedTestId, userId: trimmedUserId }
+        );
+        if (matchesResume(stored) && stored) {
+            memoryActiveAttemptCache.set(candidateKey, stored);
+            candidates.push(stored);
+        }
     }
 
-    return null;
+    if (candidates.length === 0) return null;
+    candidates.sort(
+        (a, b) =>
+            parseContinueLearningTimestampMs(b.updatedAt || b.startedAt) -
+            parseContinueLearningTimestampMs(a.updatedAt || a.startedAt)
+    );
+    return candidates[0];
+};
+
+/**
+ * Synchronous 0ms lookup returning all active `in_progress` modes (`mock` & `instant`) for a single test.
+ */
+export const readLocalActiveAttemptsForTest = (
+    testId: string,
+    userId?: string | null
+): PreparedMockActiveAttemptState[] => {
+    const trimmedTestId = String(testId ?? '').trim();
+    const trimmedUserId = String(userId ?? '').trim();
+    if (!trimmedTestId || !trimmedUserId) return [];
+
+    const byAttemptId = new Map<string, PreparedMockActiveAttemptState>();
+    const candidateKeys = [
+        buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'mock'),
+        buildModeScopedActiveAttemptCacheKey(trimmedTestId, trimmedUserId, 'instant'),
+        buildActiveAttemptCacheKey(trimmedTestId, trimmedUserId),
+    ];
+
+    for (const candidateKey of candidateKeys) {
+        const mem = memoryActiveAttemptCache.get(candidateKey) ?? null;
+        const stored = !mem
+            ? normalizeActiveAttemptState(
+                  safeReadLocalStorage<unknown>(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${candidateKey}`),
+                  { testId: trimmedTestId, userId: trimmedUserId }
+              )
+            : null;
+        const candidate = mem ?? stored;
+        if (
+            candidate &&
+            candidate.status === 'in_progress' &&
+            candidate.userId === trimmedUserId &&
+            candidate.testId === trimmedTestId &&
+            !isTestAttemptLocallyCompleted(trimmedTestId, candidate.attemptId, trimmedUserId)
+        ) {
+            if (stored && !mem) {
+                memoryActiveAttemptCache.set(candidateKey, stored);
+            }
+            const existing = byAttemptId.get(candidate.attemptId);
+            if (
+                !existing ||
+                parseContinueLearningTimestampMs(candidate.updatedAt || candidate.startedAt) >=
+                    parseContinueLearningTimestampMs(existing.updatedAt || existing.startedAt)
+            ) {
+                byAttemptId.set(candidate.attemptId, candidate);
+            }
+        }
+    }
+
+    return Array.from(byAttemptId.values());
 };
 
 export const parseContinueLearningTimestampMs = (raw?: string | null): number => {
@@ -1701,7 +1870,9 @@ export const readLocalActiveAttemptsForUser = (
             for (let i = 0; i < window.localStorage.length; i += 1) {
                 const storageKey = window.localStorage.key(i);
                 if (storageKey && storageKey.startsWith(storagePrefix)) {
-                    const fallbackTestId = storageKey.slice(storagePrefix.length);
+                    const fallbackTestId = stripModeSuffixFromActiveCacheKey(
+                        storageKey.slice(storagePrefix.length)
+                    );
                     considerCandidate(safeReadLocalStorage<unknown>(storageKey), fallbackTestId);
                 }
             }
@@ -1747,6 +1918,9 @@ export const sanitizeContinueLearningItem = (raw: any): ContinueLearningItem | n
         categoryName: String(raw.categoryName ?? 'Mock Test'),
         status,
         attemptMode: normalizeStudentAttemptMode(raw.attemptMode ?? raw.attempt_mode),
+        ...(raw.testAttemptMode || raw.test_attempt_mode
+            ? { testAttemptMode: normalizeMockTestAttemptMode(raw.testAttemptMode ?? raw.test_attempt_mode) }
+            : {}),
         answeredCount: Number.isFinite(rawAnswered) && rawAnswered >= 0 ? Math.trunc(rawAnswered) : 0,
         totalQuestions: Number.isFinite(rawTotalQ) && rawTotalQ >= 0 ? Math.trunc(rawTotalQ) : 0,
         remainingSeconds:
@@ -1848,6 +2022,7 @@ export const resolveContinueLearningTestMeta = (
         durationMinutes,
         totalMarks,
         passingMarks,
+        testAttemptMode: normalizeMockTestAttemptMode(testObj.attempt_mode ?? testObj.testAttemptMode),
         release_date: release_date ? String(release_date) : null,
         expiry_date: expiry_date ? String(expiry_date) : null,
         is_published,
@@ -1860,15 +2035,16 @@ export const dedupeAndSortContinueLearningItems = (
     items: ContinueLearningItem[],
     limit: number
 ): ContinueLearningItem[] => {
-    const dedupedByTestId = new Map<string, ContinueLearningItem>();
+    const dedupedByTestAndMode = new Map<string, ContinueLearningItem>();
     for (const item of items) {
-        const current = dedupedByTestId.get(item.testId);
+        const modeKey = `${item.testId}::${normalizeStudentAttemptMode(item.attemptMode)}`;
+        const current = dedupedByTestAndMode.get(modeKey);
         if (!current) {
-            dedupedByTestId.set(item.testId, item);
+            dedupedByTestAndMode.set(modeKey, item);
             continue;
         }
         if (item.status === 'in_progress' && current.status !== 'in_progress') {
-            dedupedByTestId.set(item.testId, item);
+            dedupedByTestAndMode.set(modeKey, item);
             continue;
         }
         if (item.status === current.status) {
@@ -1876,12 +2052,12 @@ export const dedupeAndSortContinueLearningItems = (
                 parseContinueLearningTimestampMs(item.activityAt) >
                 parseContinueLearningTimestampMs(current.activityAt)
             ) {
-                dedupedByTestId.set(item.testId, item);
+                dedupedByTestAndMode.set(modeKey, item);
             }
         }
     }
 
-    const sorted = Array.from(dedupedByTestId.values()).sort((a, b) => {
+    const sorted = Array.from(dedupedByTestAndMode.values()).sort((a, b) => {
         if (a.status !== b.status) {
             return a.status === 'in_progress' ? -1 : 1;
         }
@@ -1930,6 +2106,7 @@ export const syncContinueLearningOnLocalSubmit = (params: {
 
     if (!resolvedMeta && !existingForTest) return;
 
+    const submittedMode = normalizeStudentAttemptMode(params.attempt.attempt_mode);
     const completedEntry: ContinueLearningItem = {
         attemptId: params.attempt.id,
         testId: trimmedTestId,
@@ -1939,7 +2116,10 @@ export const syncContinueLearningOnLocalSubmit = (params: {
         seriesName: resolvedMeta?.seriesName ?? existingForTest?.seriesName ?? 'Mock Series',
         categoryName: resolvedMeta?.categoryName ?? existingForTest?.categoryName ?? 'Mock Test',
         status: 'completed',
-        attemptMode: normalizeStudentAttemptMode(params.attempt.attempt_mode),
+        attemptMode: submittedMode,
+        ...(resolvedMeta?.testAttemptMode || existingForTest?.testAttemptMode
+            ? { testAttemptMode: resolvedMeta?.testAttemptMode ?? existingForTest?.testAttemptMode }
+            : {}),
         answeredCount: params.answeredCount,
         totalQuestions: resolvedMeta?.totalQuestions ?? existingForTest?.totalQuestions ?? 0,
         remainingSeconds: null,
@@ -1964,7 +2144,16 @@ export const syncContinueLearningOnLocalSubmit = (params: {
     };
 
     const nextItems = dedupeAndSortContinueLearningItems(
-        [completedEntry, ...existingItems.filter((item) => item.testId !== trimmedTestId)],
+        [
+            completedEntry,
+            ...existingItems.filter(
+                (item) =>
+                    !(
+                        item.testId === trimmedTestId &&
+                        normalizeStudentAttemptMode(item.attemptMode) === submittedMode
+                    )
+            ),
+        ],
         12
     );
     const payload = { items: nextItems, fetchedAt: Date.now() };
