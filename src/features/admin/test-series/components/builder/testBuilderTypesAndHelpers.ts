@@ -152,6 +152,54 @@ export const parseStrictNumber = (raw: string): number => {
 export const isInstantOnlyAttemptMode = (mode?: string | null): boolean =>
     normalizeMockTestAttemptMode(mode) === 'instant_only';
 
+export const applySeriesDefaultsToTestForm = (
+    prev: TestFormState,
+    matchedSeries: { series_type?: string | null; default_attempt_mode?: string | null } | null | undefined,
+    extraPatch?: Partial<TestFormState>
+): TestFormState => {
+    if (!matchedSeries) return { ...prev, ...extraPatch };
+    const nextTestType: 'MOCK' | 'PYQ' = matchedSeries.series_type === 'PYQ' ? 'PYQ' : 'MOCK';
+    const rawDefaultMode = matchedSeries.default_attempt_mode;
+    const hasExplicitMode =
+        rawDefaultMode === 'mock_only' ||
+        rawDefaultMode === 'instant_only' ||
+        rawDefaultMode === 'both';
+
+    if (!hasExplicitMode) {
+        return { ...prev, ...extraPatch, test_type: nextTestType };
+    }
+
+    const nextMode = rawDefaultMode as MockTestAttemptMode;
+    if (nextMode === 'instant_only') {
+        return {
+            ...prev,
+            ...extraPatch,
+            test_type: nextTestType,
+            attempt_mode: nextMode,
+            duration_minutes: '0',
+            passing_marks: '0',
+            negative_marks: '0',
+        };
+    }
+
+    return {
+        ...prev,
+        ...extraPatch,
+        test_type: nextTestType,
+        attempt_mode: nextMode,
+        duration_minutes:
+            !prev.duration_minutes || Number(prev.duration_minutes) <= 0 ? '60' : prev.duration_minutes,
+        passing_marks:
+            prev.attempt_mode === 'instant_only' && Number(prev.passing_marks) === 0
+                ? '33'
+                : prev.passing_marks,
+        negative_marks:
+            prev.attempt_mode === 'instant_only' && Number(prev.negative_marks) === 0
+                ? '0.25'
+                : prev.negative_marks,
+    };
+};
+
 export const buildFormState = (test: any | undefined, defaultSeriesId: string): TestFormState => {
     const attemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
     const instantOnly = attemptMode === 'instant_only';

@@ -25,6 +25,7 @@ export type {
     TestMutationPayload,
     ScoreDistributionBucket,
     MockTestQuestionDiagnostic,
+    MockTestModeBreakdownSlice,
     MockTestAnalytics,
 } from './cmsCacheAndConstants';
 

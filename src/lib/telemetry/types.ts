@@ -23,6 +23,7 @@ export interface TelemetryPayloads {
   auth_signup_attempted: { provider: 'google' | 'email' };
   auth_login_succeeded: { provider: 'google' | 'email' };
   quiz_session_started: { examId?: string; mode: string; count: number };
+  attempt_mode_switched: { testId: string; fromMode: 'mock' | 'instant'; toMode: 'mock' | 'instant'; resumedExisting: boolean };
   question_reported: { questionNumber: number; reason: string; deduplicated: boolean };
   solution_reattempt_toggled: { enabled: boolean; testId: string | null };
   solution_filters_applied: { statuses: string[]; onlyOvertime: boolean; testId: string | null };

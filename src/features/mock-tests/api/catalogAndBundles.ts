@@ -46,6 +46,7 @@ import {
     normalizeIncludedSeriesIds,
     normalizeMockSeriesType,
     normalizeMockTestAttemptMode,
+    normalizeSeriesDefaultAttemptMode,
     normalizeMockTestType,
     normalizeSeriesRecord,
     normalizeTestRecord,
@@ -773,6 +774,20 @@ export const materializePreparedMockTests = (
         const activeInProgressAttemptId =
             attemptInfo?.activeInProgressAttemptId ??
             (t.active_in_progress_attempt_id ? String(t.active_in_progress_attempt_id) : null);
+        const activeInProgressMode =
+            attemptInfo?.activeInProgressMode ?? (t.active_in_progress_mode ?? null);
+        const mockInProgressAttemptId =
+            attemptInfo?.mockInProgressAttemptId ??
+            (t.mock_in_progress_attempt_id ? String(t.mock_in_progress_attempt_id) : null);
+        const instantInProgressAttemptId =
+            attemptInfo?.instantInProgressAttemptId ??
+            (t.instant_in_progress_attempt_id ? String(t.instant_in_progress_attempt_id) : null);
+        const mockCompletedAttemptId =
+            attemptInfo?.mockCompletedAttemptId ??
+            (t.mock_completed_attempt_id ? String(t.mock_completed_attempt_id) : null);
+        const instantCompletedAttemptId =
+            attemptInfo?.instantCompletedAttemptId ??
+            (t.instant_completed_attempt_id ? String(t.instant_completed_attempt_id) : null);
         const isAttempted =
             attemptedSet.has(t.id) ||
             Boolean(latestCompletedAttemptId || activeInProgressAttemptId);
@@ -818,6 +833,11 @@ export const materializePreparedMockTests = (
             shift_timing: explicitShiftTiming ?? inferredShift?.timing ?? null,
             latest_completed_attempt_id: latestCompletedAttemptId,
             active_in_progress_attempt_id: activeInProgressAttemptId,
+            active_in_progress_mode: activeInProgressMode,
+            mock_in_progress_attempt_id: mockInProgressAttemptId,
+            instant_in_progress_attempt_id: instantInProgressAttemptId,
+            mock_completed_attempt_id: mockCompletedAttemptId,
+            instant_completed_attempt_id: instantCompletedAttemptId,
             series_name: String(seriesObj.name ?? 'Prepared Series'),
             series_is_premium: isPremiumSeries,
             series_price_inr: seriesPriceInr,
@@ -850,6 +870,7 @@ export const materializePreparedMockTests = (
             description: s.description ?? null,
             thumbnail_url: s.thumbnail_url ?? null,
             series_type: normalizeMockSeriesType(s.series_type),
+            default_attempt_mode: normalizeSeriesDefaultAttemptMode(s.default_attempt_mode),
             course_type: normalizeCourseType(s.course_type),
             price_inr: priceInr,
             mrp_inr: s.mrp_inr != null ? Number(s.mrp_inr) : null,
@@ -1030,7 +1051,7 @@ export const fetchPreparedMockTestsByExam = async (
     const testsPromise = supabase
         .from(DB_TABLES.MOCK.TESTS)
         .select(
-            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, slug, description, thumbnail_url, is_premium, is_published, series_type, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
+            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, slug, description, thumbnail_url, is_premium, is_published, series_type, default_attempt_mode, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
         )
         .eq('is_published', true)
         .eq(`${DB_TABLES.MOCK.SERIES}.is_published`, true)
@@ -1041,7 +1062,7 @@ export const fetchPreparedMockTestsByExam = async (
     const attemptsPromise = userId
         ? supabase
               .from(DB_TABLES.MOCK.ATTEMPTS)
-              .select('id, test_id, status, created_at, end_time')
+              .select('id, test_id, status, attempt_mode, created_at, end_time')
               .eq('user_id', userId)
               .order('created_at', { ascending: false })
         : Promise.resolve({ data: [] as any[], error: null });
@@ -1220,6 +1241,7 @@ export const materializePublishedMockSeriesCatalog = (
                 description: raw.description ?? null,
                 thumbnail_url: raw.thumbnail_url ?? null,
                 series_type: normalizeMockSeriesType(raw?.series_type),
+                default_attempt_mode: normalizeSeriesDefaultAttemptMode(raw?.default_attempt_mode),
                 course_type: normalizeCourseType(raw?.course_type),
                 price_inr: priceInr,
                 mrp_inr: mrpInr,

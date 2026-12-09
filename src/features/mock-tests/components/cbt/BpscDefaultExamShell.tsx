@@ -10,7 +10,6 @@ import {
     Flag,
     Languages,
     LayoutGrid,
-    PauseCircle,
     Send,
     Strikethrough,
     WifiOff,
@@ -31,6 +30,7 @@ import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import type { Question } from '@/types/models';
+import { CbtPauseExitDialog } from './CbtPauseExitDialog';
 import {
     getPaletteStatusBadgeLabel,
     isPenPaperExamContext,
@@ -102,6 +102,10 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
+    canSwitchMode,
+    otherModeHasPausedAttempt,
+    isSwitchingMode,
+    onSwitchAttemptMode,
     adminSortSlot,
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -826,52 +830,21 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             </NativeDialog>
 
             {/* Pause & Exit Confirmation Dialog */}
-            <NativeDialog
+            <CbtPauseExitDialog
                 isOpen={isExitDialogOpen}
                 onClose={() => setIsExitDialogOpen(false)}
-                role="alertdialog"
-                ariaLabelledBy="cbt-exit-dialog-title"
-                dataTestId="cbt-exit-dialog"
-                className="max-w-md"
-                panelClassName="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-5"
-            >
-                <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                        <PauseCircle className="w-6 h-6" aria-hidden="true" />
-                    </div>
-                    <div>
-                        <h2
-                            id="cbt-exit-dialog-title"
-                            className="text-lg font-black text-slate-900 dark:text-white"
-                        >
-                            Pause &amp; Exit Mock Test?
-                        </h2>
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                            Your {totalAnsweredCount} answered responses and{' '}
-                            {formatCountdown(attemptState.remainingSeconds)} remaining time are
-                            saved safely so you can resume anytime.
-                        </p>
-                    </div>
-                </div>
-
-                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-2">
-                    <button
-                        type="button"
-                        onClick={() => setIsExitDialogOpen(false)}
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
-                    >
-                        Continue Test
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onConfirmPauseAndExit}
-                        data-testid="cbt-confirm-exit-btn"
-                        className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm"
-                    >
-                        Save &amp; Exit
-                    </button>
-                </div>
-            </NativeDialog>
+                onConfirmPauseAndExit={onConfirmPauseAndExit}
+                answeredCount={totalAnsweredCount}
+                remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
+                title="Pause & Exit Mock Test?"
+                accentTone="indigo"
+                continueLabel="Continue Test"
+                canSwitchMode={canSwitchMode}
+                currentMode="mock"
+                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
+                isSwitchingMode={isSwitchingMode}
+                onSwitchAttemptMode={onSwitchAttemptMode}
+            />
 
             {/* Submit Test Confirmation Dialog */}
             <NativeDialog

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     AlertTriangle,
+    ArrowLeftRight,
     Award,
     BarChart3,
     CheckCircle2,
@@ -20,6 +21,7 @@ import {
     normalizeMockTestType,
 } from '../api/mockTestsApi';
 import { extractShiftBadgeInfo, type ShiftSlot } from '../utils/shiftMetadata';
+import { TestModeChooserDialog } from './TestModeChooserDialog';
 
 export interface MockTestListCardProps {
     test: any;
@@ -31,6 +33,10 @@ export interface MockTestListCardProps {
     isInProgress?: boolean;
     inProgressAttemptId?: string | null;
     completedAttemptId?: string | null;
+    mockInProgressAttemptId?: string | null;
+    instantInProgressAttemptId?: string | null;
+    mockCompletedAttemptId?: string | null;
+    instantCompletedAttemptId?: string | null;
     bestScore?: number | null;
     isAttempted?: boolean;
     returnTo: string;
@@ -57,6 +63,10 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     isInProgress = false,
     inProgressAttemptId,
     completedAttemptId,
+    mockInProgressAttemptId,
+    instantInProgressAttemptId,
+    mockCompletedAttemptId,
+    instantCompletedAttemptId,
     bestScore,
     isAttempted = false,
     returnTo,
@@ -64,6 +74,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     onUnlock,
 }) => {
     const navigate = useNavigate();
+    const [isModeChooserOpen, setIsModeChooserOpen] = useState(false);
 
     const testId = String(test?.id ?? '');
     const testName = String(test?.name ?? 'Untitled Test');
@@ -88,8 +99,35 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
               : shiftInfo.slotLabel
         : null;
 
-    const showInProgress = Boolean(isInProgress || inProgressAttemptId);
-    const hasCompleted = Boolean(completedAttemptId || isAttempted || bestScore != null);
+    const allowedMockIpId = testAttemptMode === 'instant_only' ? null : (mockInProgressAttemptId ?? null);
+    const allowedInstantIpId = testAttemptMode === 'mock_only' ? null : (instantInProgressAttemptId ?? null);
+    const effectiveInProgressId =
+        allowedMockIpId ??
+        allowedInstantIpId ??
+        (inProgressAttemptId ?? null);
+    const effectiveCompletedId =
+        completedAttemptId ??
+        (testAttemptMode === 'instant_only'
+            ? instantCompletedAttemptId ?? null
+            : mockCompletedAttemptId ?? instantCompletedAttemptId ?? null);
+
+    const showInProgress = Boolean(isInProgress || effectiveInProgressId);
+    const hasCompleted = Boolean(effectiveCompletedId || isAttempted || bestScore != null);
+    const showSwitchModeButton =
+        access.unlocked &&
+        testAttemptMode === 'both' &&
+        Boolean(effectiveInProgressId || hasCompleted);
+
+    const primaryInProgressMode =
+        allowedMockIpId && !allowedInstantIpId
+            ? 'mock'
+            : allowedInstantIpId && !allowedMockIpId
+              ? 'instant'
+              : testAttemptMode === 'instant_only'
+                ? 'instant'
+                : testAttemptMode === 'mock_only'
+                  ? 'mock'
+                  : undefined;
 
     const handleOpenDetails = () => {
         if (!testId) return;
@@ -105,20 +143,20 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
             onUnlock?.(test);
             return;
         }
-        if (inProgressAttemptId && testId) {
+        if (effectiveInProgressId && testId) {
             triggerHaptic('medium');
             telemetry.emit('resume_quiz', { quizId: testId });
             navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(testId), {
                 state: {
                     returnTo,
-                    resumeAttemptId: inProgressAttemptId,
+                    resumeAttemptId: effectiveInProgressId,
                 },
             });
             return;
         }
-        if (completedAttemptId && testId) {
+        if (effectiveCompletedId && testId) {
             triggerHaptic('light');
-            navigate(ROUTES.TEST_SERIES.RESULT(testId, completedAttemptId), {
+            navigate(ROUTES.TEST_SERIES.RESULT(testId, effectiveCompletedId), {
                 state: { returnTo },
             });
             return;
@@ -213,11 +251,26 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                         </span>
                     )}
 
-                    {showInProgress ? (
+                    {allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId)) && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50">
+                            Mock Paused
+                        </span>
+                    )}
+                    {allowedInstantIpId && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50">
+                            Learning Paused
+                        </span>
+                    )}
+                    {!(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
+                    !allowedInstantIpId &&
+                    showInProgress ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50">
                             In Progress
                         </span>
-                    ) : bestScore !== null && bestScore !== undefined ? (
+                    ) : !(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
+                      !allowedInstantIpId &&
+                      bestScore !== null &&
+                      bestScore !== undefined ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50">
                             <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                             Best: {bestScore}
@@ -269,7 +322,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 </dl>
             </div>
 
-            <div className="w-full sm:w-auto flex shrink-0">
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 shrink-0">
                 {!access.unlocked ? (
                     <button
                         type="button"
@@ -280,21 +333,21 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                         <span>Unlock</span>
                         <span className="sr-only"> {testName}</span>
                     </button>
-                ) : inProgressAttemptId ? (
+                ) : effectiveInProgressId ? (
                     <button
                         type="button"
                         onClick={handlePrimaryCta}
-                        className="w-full sm:w-auto min-h-[44px] min-w-[44px] scroll-mb-28 active:scale-95 touch-manipulation cursor-pointer bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                        className="flex-1 sm:flex-initial min-h-[44px] min-w-[44px] scroll-mb-28 active:scale-95 touch-manipulation cursor-pointer bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
                         <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>Resume Test</span>
                         <span className="sr-only"> {testName}</span>
                     </button>
-                ) : completedAttemptId ? (
+                ) : effectiveCompletedId ? (
                     <button
                         type="button"
                         onClick={handlePrimaryCta}
-                        className="w-full sm:w-auto min-h-[44px] min-w-[44px] scroll-mb-28 active:scale-95 touch-manipulation cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                        className="flex-1 sm:flex-initial min-h-[44px] min-w-[44px] scroll-mb-28 active:scale-95 touch-manipulation cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
                         <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>View Result</span>
@@ -311,7 +364,39 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                         <span className="sr-only"> {testName}</span>
                     </button>
                 )}
+
+                {showSwitchModeButton && (
+                    <button
+                        type="button"
+                        data-testid={`mock-test-switch-mode-${testId}`}
+                        onClick={() => {
+                            triggerHaptic('light');
+                            setIsModeChooserOpen(true);
+                        }}
+                        className="min-h-[44px] min-w-[44px] scroll-mb-28 active:scale-95 touch-manipulation cursor-pointer px-3.5 py-2.5 rounded-xl bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/60 dark:hover:bg-violet-900/50 border border-violet-200 dark:border-violet-800/60 text-violet-700 dark:text-violet-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all"
+                    >
+                        <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Switch Mode</span>
+                        <span className="sr-only"> for {testName}</span>
+                    </button>
+                )}
             </div>
+
+            {showSwitchModeButton && (
+                <TestModeChooserDialog
+                    isOpen={isModeChooserOpen}
+                    onClose={() => setIsModeChooserOpen(false)}
+                    testId={testId}
+                    testName={testName}
+                    returnTo={returnTo}
+                    testAttemptPolicy={testAttemptMode}
+                    mockInProgressAttemptId={allowedMockIpId}
+                    instantInProgressAttemptId={allowedInstantIpId}
+                    mockCompletedAttemptId={mockCompletedAttemptId ?? null}
+                    instantCompletedAttemptId={instantCompletedAttemptId ?? null}
+                    activeMode={primaryInProgressMode ?? null}
+                />
+            )}
         </article>
     );
 };

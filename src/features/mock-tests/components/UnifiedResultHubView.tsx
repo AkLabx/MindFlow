@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     ArrowLeft,
+    ArrowLeftRight,
     BarChart2,
     Bookmark,
     BookOpen,
@@ -11,7 +12,9 @@ import {
     Grid,
     HelpCircle,
     MinusCircle,
+    PlayCircle,
     RotateCcw,
+    Sparkles,
     Target,
     Trophy,
     X,
@@ -35,6 +38,7 @@ import {
     computePreparedMockScore,
     computePreparedMockSubjectBreakdown,
     isQuestionOvertime,
+    normalizeMockTestAttemptMode,
     resolvePaceSmileyStatus,
     type PreparedMockSubjectBreakdown,
 } from '../api/mockTestsApi';
@@ -76,6 +80,7 @@ export interface UnifiedResultHubViewProps {
     backAriaLabel?: string;
     onBack: () => void;
     onReattempt: () => void;
+    onSwitchMode?: (targetMode: 'mock' | 'instant') => void;
     onOpenSolution: (questionId?: string, overrideFilter?: QuestionFilterMode) => void;
 }
 
@@ -151,6 +156,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     backAriaLabel = 'Back to test details',
     onBack,
     onReattempt,
+    onSwitchMode,
     onOpenSolution,
 }) => {
     const { user } = useAuth();
@@ -412,6 +418,15 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     const marksPerQ = scoreSummary.marksPerQuestion;
     const negMarks = scoreSummary.negativeMarks;
     const passed = scoreSummary.passed;
+    const normalizedAttemptMode: 'mock' | 'instant' | null =
+        attemptMode === 'instant' ? 'instant' : attemptMode === 'mock' ? 'mock' : null;
+    const isLearningResult = normalizedAttemptMode === 'instant';
+    const testAttemptPolicy = test?.attempt_mode
+        ? normalizeMockTestAttemptMode(test.attempt_mode)
+        : 'mock_only';
+    const canSwitchResultMode = Boolean(
+        onSwitchMode && testAttemptPolicy === 'both' && normalizedAttemptMode
+    );
 
     const renderAnalysisTab = () => (
         <div className="space-y-6">
@@ -420,10 +435,33 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                 <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                     <div>
                         <div className="flex flex-wrap items-center gap-2 mb-3">
+                            {normalizedAttemptMode && (
+                                <span
+                                    data-testid="result-attempt-mode-badge"
+                                    className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider border ${
+                                        isLearningResult
+                                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35'
+                                            : 'bg-indigo-500/25 text-indigo-200 border-indigo-400/35'
+                                    }`}
+                                >
+                                    {isLearningResult && (
+                                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                    )}
+                                    {isLearningResult ? 'Learning Mode' : 'Mock Exam Mode'}
+                                </span>
+                            )}
+
                             {cutoffBadgeMode === 'custom_summary' ? (
                                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-indigo-500/25 text-indigo-200 border border-indigo-400/35">
                                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                                     {subtitle || 'Completed'}
+                                </span>
+                            ) : isLearningResult ? (
+                                <span
+                                    data-testid="result-practice-framing-badge"
+                                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold tracking-wide bg-white/10 text-emerald-100 border border-white/15"
+                                >
+                                    Self-Paced Practice · Unranked
                                 </span>
                             ) : (
                                 <>
@@ -450,6 +488,11 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             )}
                         </div>
 
+                        {isLearningResult && (
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300/90 mb-0.5">
+                                Practice Score
+                            </p>
+                        )}
                         <div className="flex items-baseline gap-2">
                             <span className="text-4xl sm:text-5xl font-black tracking-tight text-white">
                                 {scoreSummary.score}
@@ -460,10 +503,13 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                         </div>
 
                         <p className="mt-2 text-xs sm:text-sm text-slate-300">
-                            Marking Scheme: +{marksPerQ.toFixed(2)} for correct •{' '}
-                            {negMarks > 0
-                                ? `-${negMarks.toFixed(2)} negative for wrong`
-                                : 'Zero negative'}
+                            {isLearningResult
+                                ? 'Untimed Learning Session • Progress saved independently from Mock Exams'
+                                : `Marking Scheme: +${marksPerQ.toFixed(2)} for correct • ${
+                                      negMarks > 0
+                                          ? `-${negMarks.toFixed(2)} negative for wrong`
+                                          : 'Zero negative'
+                                  }`}
                         </p>
                     </div>
 
@@ -487,6 +533,58 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     </div>
                 </div>
             </div>
+
+            {canSwitchResultMode && (
+                <div
+                    data-testid="result-cross-mode-banner"
+                    className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isLearningResult
+                            ? 'bg-indigo-50/90 dark:bg-indigo-950/35 border-indigo-200/80 dark:border-indigo-800/60'
+                            : 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200/80 dark:border-emerald-800/60'
+                    }`}
+                >
+                    <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                            {isLearningResult
+                                ? 'Ready to test yourself under exam conditions?'
+                                : 'Want untimed revision with instant explanations?'}
+                        </p>
+                        <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-0.5">
+                            {isLearningResult
+                                ? 'Take Timed Mock Exam to earn your official Leaderboard rank.'
+                                : 'Practice this test in Learning Mode without affecting your Mock Leaderboard score.'}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        data-testid={
+                            isLearningResult
+                                ? 'result-switch-to-mock-btn'
+                                : 'result-switch-to-instant-btn'
+                        }
+                        onClick={() => {
+                            triggerHaptic('medium');
+                            onSwitchMode?.(isLearningResult ? 'mock' : 'instant');
+                        }}
+                        className={`min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
+                            isLearningResult
+                                ? 'bg-indigo-600 hover:bg-indigo-500'
+                                : 'bg-emerald-600 hover:bg-emerald-500'
+                        }`}
+                    >
+                        {isLearningResult ? (
+                            <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        ) : (
+                            <ArrowLeftRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>
+                            {isLearningResult
+                                ? 'Try Timed Mock Mode'
+                                : 'Practice in Learning Mode'}
+                        </span>
+                    </button>
+                </div>
+            )}
 
             {/* 3 Metric Tiles (Correct, Incorrect, Skipped) */}
             <div className="grid grid-cols-3 gap-3">
@@ -1177,12 +1275,27 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                 <div
                     role="status"
                     data-testid="instant-mode-leaderboard-notice"
-                    className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 px-4 py-3 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200"
+                    className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 px-4 py-3 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                    <p className="font-extrabold">Instant Answer Mode Attempt</p>
-                    <p className="mt-0.5 text-xs opacity-90">
-                        Your score and solutions are saved in your Review &amp; Continue Learning history. Competitive leaderboards rank only standard Timed Mock Test Mode attempts.
-                    </p>
+                    <div>
+                        <p className="font-extrabold">Instant Answer Mode Attempt</p>
+                        <p className="mt-0.5 text-xs opacity-90">
+                            Your score and solutions are saved in your Review &amp; Continue Learning history. Competitive leaderboards rank only standard Timed Mock Test Mode attempts.
+                        </p>
+                    </div>
+                    {canSwitchResultMode && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('medium');
+                                onSwitchMode?.('mock');
+                            }}
+                            className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                        >
+                            <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>Attempt Mock Mode</span>
+                        </button>
+                    )}
                 </div>
             )}
             {test && (

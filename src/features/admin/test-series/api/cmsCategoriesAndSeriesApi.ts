@@ -1,9 +1,11 @@
 import { supabase } from '@/lib/supabase';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import {
     isMockCacheFresh,
     normalizeIncludedSeriesIds,
+    normalizeSeriesDefaultAttemptMode,
     sanitizeTargetRoute,
+    type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
 import {
     ADMIN_CMS_ALL_SCOPE_KEY,
@@ -358,6 +360,7 @@ export const createTestSeries = async (payload: {
     description?: string;
     thumbnail_url?: string | null;
     series_type?: 'MOCK' | 'PYQ';
+    default_attempt_mode?: MockTestAttemptMode;
     is_premium?: boolean;
     is_published?: boolean;
     price_inr?: number;
@@ -374,6 +377,12 @@ export const createTestSeries = async (payload: {
 
     if (thumbnail_url !== undefined) {
         dbInsertPayload.thumbnail_url = sanitizeSeriesThumbnailUrl(thumbnail_url);
+    }
+
+    if (seriesPayload.default_attempt_mode !== undefined) {
+        dbInsertPayload.default_attempt_mode = normalizeSeriesDefaultAttemptMode(
+            seriesPayload.default_attempt_mode
+        );
     }
 
     if (courseType === 'video' || courseType === 'pdf') {
@@ -404,10 +413,22 @@ export const createTestSeries = async (payload: {
 };
 
 export const updateTestSeries = async (id: string, payload: any) => {
-    const { included_series_ids, target_route, thumbnail_url, ...seriesPayload } = payload ?? {};
+    const {
+        included_series_ids,
+        target_route,
+        thumbnail_url,
+        apply_mode_to_existing_tests,
+        ...seriesPayload
+    } = payload ?? {};
     const dbUpdatePayload: Record<string, any> = { ...seriesPayload };
     const hasTargetRoute = Object.prototype.hasOwnProperty.call(payload ?? {}, 'target_route');
     const hasThumbnailUrl = Object.prototype.hasOwnProperty.call(payload ?? {}, 'thumbnail_url');
+
+    if (seriesPayload.default_attempt_mode !== undefined) {
+        dbUpdatePayload.default_attempt_mode = normalizeSeriesDefaultAttemptMode(
+            seriesPayload.default_attempt_mode
+        );
+    }
 
     if (hasThumbnailUrl) {
         dbUpdatePayload.thumbnail_url = sanitizeSeriesThumbnailUrl(thumbnail_url);
@@ -450,6 +471,20 @@ export const updateTestSeries = async (id: string, payload: any) => {
     }
 
     invalidateAdminCmsCatalogCaches({ seriesId: id, includeAnalytics: true });
+    if (apply_mode_to_existing_tests === true && id) {
+        const appliedMode = normalizeSeriesDefaultAttemptMode(
+            dbUpdatePayload.default_attempt_mode ?? data?.default_attempt_mode
+        );
+        const { error: applyModeError } = await supabase.rpc(
+            DB_RPCS.APPLY_SERIES_ATTEMPT_MODE_TO_TESTS,
+            {
+                p_series_id: id,
+                p_attempt_mode: appliedMode,
+            }
+        );
+        if (applyModeError) throw applyModeError;
+        invalidateAdminCmsCatalogCaches({ seriesId: id, includeAnalytics: true });
+    }
     return {
         ...data,
         target_route: sanitizeTargetRoute(data?.target_route),

@@ -76,17 +76,7 @@ export interface MockTestQuestionDiagnostic {
     isMissingFromBank: boolean;
 }
 
-export interface MockTestAnalytics {
-    testId: string;
-    testName: string;
-    seriesName: string;
-    categoryName: string | null;
-    isPublished: boolean;
-    totalQuestions: number;
-    totalMarks: number;
-    passingMarks: number;
-    negativeMarks: number;
-    durationMinutes: number;
+export interface MockTestModeBreakdownSlice {
     totalAttempts: number;
     completedAttempts: number;
     inProgressAttempts: number;
@@ -107,9 +97,26 @@ export interface MockTestAnalytics {
     hardestQuestions: MockTestQuestionDiagnostic[];
     mostSkippedQuestions: MockTestQuestionDiagnostic[];
     allQuestionDiagnostics: MockTestQuestionDiagnostic[];
+}
+
+export interface MockTestAnalytics extends MockTestModeBreakdownSlice {
+    testId: string;
+    testName: string;
+    seriesName: string;
+    categoryName: string | null;
+    isPublished: boolean;
+    totalQuestions: number;
+    totalMarks: number;
+    passingMarks: number;
+    negativeMarks: number;
+    durationMinutes: number;
     computedAt: number;
     isSampled: boolean;
     sampledLimit: number;
+    modeBreakdown?: {
+        mock: MockTestModeBreakdownSlice;
+        instant: MockTestModeBreakdownSlice;
+    };
 }
 
 export interface AdminCmsListCachePayload {

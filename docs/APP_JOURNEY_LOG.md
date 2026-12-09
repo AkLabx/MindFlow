@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8] - 09 December 2026, 12:48 PM IST
+
+Introduced end-to-end **Flexible Series-Level Test Modes & Mid-Test Mode Switching**: Admins set default mode policies at the Series level (`Let Student Decide (Both)` by default) with an optional bulk-apply RPC, while students maintain completely independent Mock Exam vs Learning Mode progress and can resume or switch modes seamlessly from cards, Detail screens, Continue Learning, and the active Pause dialog — with competitive leaderboards and peer statistics kept strictly Mock-only.
+
+### ✨ Features Added
+- **Admin Series Mode Policy & Bulk-Apply (`SeriesDrawer.tsx`, `SeriesCard.tsx`, `cmsCategoriesAndSeriesApi.ts`, `AdminTestBuilderPage.tsx`, `AdminTestAnalyticsDrawer.tsx`):** Added `mock_series.default_attempt_mode` (`'both'` default) and `apply_series_attempt_mode_to_tests` `SECURITY INVOKER` RPC in PostgreSQL, wired `"Student Test Mode Policy"` + `"Apply to existing tests in this series"` into `SeriesDrawer`, displayed mode pills on `SeriesCard`, inherited explicit Series policies on new test creation, and added `All | Mock | Learning` tabs inside `AdminTestAnalyticsDrawer`.
+- **Independent Mode-Scoped Storage & Progress Engine (`mockCacheAndSync.ts`, `catalogAndBundles.ts`, `examQuestionsAndAttempts.ts`, `scoringAndAnalytics.ts`):** Scoped local IndexedDB / `localStorage` active caches (`${userId}_${testId}__${mode}` with backwards-compatible legacy mirroring), separated `mock_*` vs `instant_*` active and completed attempt IDs on `PreparedMockTestItem`, keyed Continue Learning items by `testId::attemptMode`, and added `{ modeFilter }` slicing to `computeSeriesProgressStats`.
+- **Outside & In-Session Mode Switchers (`TestModeChooserDialog.tsx`, `CbtPauseExitDialog.tsx`, `MockTestListCard.tsx`, `TestDetailPage.tsx`, `PreparedMockExamPage.tsx`, `UnifiedResultHubView.tsx`):** Built `<TestModeChooserDialog />` for instant outside switching across cards, `TestDetailPage`, `ContinueLearningSection`, and `QuizLibrary`; unified all 4 CBT shells and Learning Mode pause prompts onto `<CbtPauseExitDialog />` with crash-safe mid-test mode switching + Mock onboarding Cancel rollback; isolated competitive `get_mock_test_question_stats` & leaderboards to `'mock'` attempts; and added cross-mode switches + unranked Learning framing inside `UnifiedResultHubView`.
+
+### 🐛 Bug Fixes & Architecture
+- **Database Migration & Registry (`20261209120000_v1_0_386_8_series_mode_and_pure_mock_stats.sql`, `dbTables.ts`, `telemetry/types.ts`):** Added covering partial index `idx_mock_test_attempts_user_test_mode_status`, hardened `get_mock_test_question_stats` against untimed Learning contamination, preserved 107 existing `mock_only` tests untouched unless Admin opts in, and registered `attempt_mode_switched` telemetry.
+- **Impacted Scope:** `supabase/migrations/`, `src/features/admin/test-series/`, `src/features/mock-tests/`, `src/features/quiz/`, `src/features/dashboard/`, `src/config/dbTables.ts`, `src/lib/telemetry/`
+
+---
+
 ## [v1.0.386.7] - 08 December 2026, 11:25 PM IST
 
 Replaced the 7 copied letter-shaped assistants (`Ada`, `Gigi`, `Olo`, `Pip`, `Quinn`, `Dex`, `Bo`) across Onboarding and AI surfaces with MindFlow's own cute articulated 3D companion **Mindy**, upgraded Live Talk into a full-depth 3D studio stage with ground choreography, strictly locked mouth lip-sync away from user mic speech, and added Gemini/NotebookLM-style 3-strand harmonic waveform strings.

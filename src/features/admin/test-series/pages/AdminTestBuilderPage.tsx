@@ -26,6 +26,7 @@ import {
 import { invalidatePreparedMockQuestionCaches } from '@/features/mock-tests/api/mockTestsApi';
 import { ConfirmDialog, StatusBadge } from '../components';
 import {
+    applySeriesDefaultsToTestForm,
     buildFormState,
     computeTestBuilderValidation,
     fromLocalDateTimeInput,
@@ -200,9 +201,16 @@ export const AdminTestBuilderPage: React.FC = () => {
         if (!isEditMode && series.length > 0 && formData.series_id === '' && !touched.series_id) {
             const firstSeries = series[0];
             const defaultId = firstSeries.id;
-            const defaultType: 'MOCK' | 'PYQ' = firstSeries?.series_type === 'PYQ' ? 'PYQ' : 'MOCK';
-            setFormData(prev => (prev.series_id === '' ? { ...prev, series_id: defaultId, test_type: defaultType } : prev));
-            setInitialData(prev => (prev.series_id === '' ? { ...prev, series_id: defaultId, test_type: defaultType } : prev));
+            setFormData(prev =>
+                prev.series_id === ''
+                    ? applySeriesDefaultsToTestForm(prev, firstSeries, { series_id: defaultId })
+                    : prev
+            );
+            setInitialData(prev =>
+                prev.series_id === ''
+                    ? applySeriesDefaultsToTestForm(prev, firstSeries, { series_id: defaultId })
+                    : prev
+            );
         }
     }, [isEditMode, series, formData.series_id, touched.series_id]);
 

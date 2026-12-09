@@ -13,6 +13,7 @@ import {
 import {
     MockQuestionPeerStat,
     PreparedMockCompletedAttemptDetail,
+    type StudentAttemptMode,
     fetchMockTestQuestionStats,
     fetchPreparedMockAttemptById,
     fetchPreparedMockTestQuestions,
@@ -21,6 +22,10 @@ import {
     getCachedPreparedMockAttemptByIdSnapshot,
     getCachedPreparedTestQuestionsSnapshot,
     getCachedTestDetailsSnapshot,
+    getCachedUserTestAttemptsSnapshot,
+    normalizeMockTestAttemptMode,
+    normalizeStudentAttemptMode,
+    readLocalActiveAttemptsForTest,
     readPreparedMockAttemptByIdIndexedDBCache,
     readTestDetailsIndexedDBCache,
 } from '../api/mockTestsApi';
@@ -199,6 +204,58 @@ export const PreparedMockResultPage: React.FC = () => {
         }
     }, [location.state, navigate, test, testId]);
 
+    const handleSwitchMode = useCallback(
+        (targetMode: StudentAttemptMode) => {
+            triggerHaptic('medium');
+            if (!testId) return;
+            const state = location.state as { returnTo?: unknown; from?: unknown } | null;
+            const candidate = state?.returnTo ?? state?.from;
+            const resolvedSeriesId = String(
+                test?.series_id ?? test?.mock_series?.id ?? test?.test_series?.id ?? ''
+            ).trim();
+            const returnTo =
+                typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')
+                    ? candidate
+                    : resolvedSeriesId
+                      ? ROUTES.TEST_SERIES.SERIES(resolvedSeriesId)
+                      : ROUTES.TEST_SERIES.TEST(testId);
+
+            let pausedTargetId: string | null = null;
+            if (userId) {
+                const localTarget = readLocalActiveAttemptsForTest(testId, userId).find(
+                    (a) => normalizeStudentAttemptMode(a.attemptMode) === targetMode
+                );
+                if (localTarget?.attemptId) {
+                    pausedTargetId = localTarget.attemptId;
+                } else {
+                    const cachedTarget = (getCachedUserTestAttemptsSnapshot(testId, userId) ?? []).find(
+                        (a) =>
+                            a.status === 'in_progress' &&
+                            normalizeStudentAttemptMode(a.attempt_mode) === targetMode
+                    );
+                    if (cachedTarget?.id) {
+                        pausedTargetId = cachedTarget.id;
+                    }
+                }
+            }
+
+            navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(testId), {
+                state: pausedTargetId
+                    ? {
+                          returnTo,
+                          resumeAttemptId: pausedTargetId,
+                          attemptMode: targetMode,
+                      }
+                    : {
+                          returnTo,
+                          startFresh: true,
+                          attemptMode: targetMode,
+                      },
+            });
+        },
+        [location.state, navigate, test, testId, userId]
+    );
+
     const handleReattempt = useCallback(() => {
         triggerHaptic();
         if (!testId) return;
@@ -213,13 +270,21 @@ export const PreparedMockResultPage: React.FC = () => {
                 : resolvedSeriesId
                   ? ROUTES.TEST_SERIES.SERIES(resolvedSeriesId)
                   : ROUTES.TEST_SERIES.TEST(testId);
+        const testPolicy = normalizeMockTestAttemptMode(test?.attempt_mode);
+        const preferredRetakeMode =
+            testPolicy === 'both'
+                ? normalizeStudentAttemptMode(attempt?.attempt_mode)
+                : testPolicy === 'instant_only'
+                  ? 'instant'
+                  : 'mock';
         navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(testId), {
             state: {
                 returnTo,
                 startFresh: true,
+                attemptMode: preferredRetakeMode,
             },
         });
-    }, [location.state, navigate, test, testId]);
+    }, [attempt?.attempt_mode, location.state, navigate, test, testId]);
 
     const openDedicatedSolution = useCallback(
         (questionId?: string, overrideFilter?: QuestionFilterMode) => {
@@ -296,6 +361,7 @@ export const PreparedMockResultPage: React.FC = () => {
             backAriaLabel="Back to test details"
             onBack={handleBack}
             onReattempt={handleReattempt}
+            onSwitchMode={handleSwitchMode}
             onOpenSolution={openDedicatedSolution}
         />
     );

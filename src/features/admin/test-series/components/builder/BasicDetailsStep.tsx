@@ -6,6 +6,7 @@ import {
     ERROR_BORDER_CLASS,
     INPUT_BASE_CLASS,
     VALID_BORDER_CLASS,
+    applySeriesDefaultsToTestForm,
     type FieldKey,
     type StepNumber,
     type TestBuilderValidation,
@@ -143,13 +144,13 @@ export const BasicDetailsStep: React.FC<BasicDetailsStepProps> = ({
                             onChange={e => {
                                 const nextSeriesId = e.target.value;
                                 const matchedSeries = series.find(s => s.id === nextSeriesId);
-                                setFormData(prev => ({
-                                    ...prev,
-                                    series_id: nextSeriesId,
-                                    ...(!isEditMode && matchedSeries
-                                        ? { test_type: matchedSeries.series_type === 'PYQ' ? 'PYQ' : 'MOCK' }
-                                        : {}),
-                                }));
+                                setFormData(prev =>
+                                    !isEditMode && matchedSeries
+                                        ? applySeriesDefaultsToTestForm(prev, matchedSeries, {
+                                              series_id: nextSeriesId,
+                                          })
+                                        : { ...prev, series_id: nextSeriesId }
+                                );
                             }}
                             onBlur={() => markTouched('series_id')}
                             aria-invalid={showFieldError('series_id', 1) ? 'true' : 'false'}
@@ -322,8 +323,8 @@ export const BasicDetailsStep: React.FC<BasicDetailsStepProps> = ({
                         </span>
                         <InfoHintPopover
                             title="Student Attempt Mode"
-                            purpose="Controls whether candidates take a standard timed exam, practice in Instant Answer Learning Mode with live answer locking & explanations, or choose before starting."
-                            studentVisibility="Instant Answer Mode attempts are tracked in Results & Continue Learning while competitive test leaderboards strictly rank Mock Test Mode attempts."
+                            purpose="Controls whether candidates take a standard timed exam, practice in Instant Answer Learning Mode with live answer locking & explanations, or choose and switch between both."
+                            studentVisibility="Defaults to your Test Series policy. When 'Both Modes' is selected, students keep independent Mock & Learning progress and can switch anytime."
                             example="Select Both Modes to let learners choose between Timed Exam and Instant Answer practice."
                             align="start"
                         />

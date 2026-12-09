@@ -43,6 +43,7 @@ interface MockOnboardingOverlayProps {
   initialLanguage?: LanguageViewMode;
   initialCbtSkin?: CbtInterfaceSkin;
   initialAttemptMode?: StudentAttemptMode | null;
+  hasOtherModePausedAttempt?: StudentAttemptMode | null;
   studentId?: string | null;
   onStart: (payload: MockOnboardingStartPayload) => void;
   onCancel: () => void;
@@ -66,6 +67,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
   initialLanguage = 'bilingual',
   initialCbtSkin,
   initialAttemptMode = null,
+  hasOtherModePausedAttempt = null,
   studentId,
   onStart,
   onCancel,
@@ -91,6 +93,18 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
   );
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageViewMode>(initialLanguage);
   const [declarationAccepted, setDeclarationAccepted] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    if (testAttemptPolicy === 'instant_only') {
+      setSelectedAttemptMode('instant');
+    } else if (testAttemptPolicy === 'mock_only') {
+      setSelectedAttemptMode('mock');
+    } else {
+      setSelectedAttemptMode(initialAttemptMode ?? 'mock');
+    }
+    setDeclarationAccepted(false);
+  }, [isOpen, initialAttemptMode, testAttemptPolicy]);
 
   const effectiveAttemptMode: StudentAttemptMode =
     testAttemptPolicy === 'instant_only'
@@ -293,6 +307,20 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
                 </button>
               </div>
             </section>
+          )}
+
+          {hasOtherModePausedAttempt && hasOtherModePausedAttempt !== effectiveAttemptMode && (
+            <p
+              data-testid="mock-onboarding-other-mode-saved-note"
+              className="text-xs font-semibold px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              Your paused{' '}
+              <strong>
+                {hasOtherModePausedAttempt === 'mock' ? 'Mock Exam' : 'Learning Mode'}
+              </strong>{' '}
+              attempt stays safely saved separately while you{' '}
+              {isLearningMode ? 'practice in Learning Mode' : 'take Mock Exam'}.
+            </p>
           )}
 
           {/* Inline CBT Pattern Selector (when multiple skins exist in Mock Mode) */}

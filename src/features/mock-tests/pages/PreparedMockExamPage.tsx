@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Lock, PauseCircle, Send } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Lock, Send } from 'lucide-react';
 import { DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import { queryClient } from '@/lib/queryClient';
+import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth';
 import { useBookmarkStore } from '@/features/quiz/stores/useBookmarkStore';
 import { LearningSession } from '@/features/quiz/learning/LearningSession';
@@ -37,10 +38,13 @@ import {
     getCachedSeriesBundleSnapshot,
     getCachedTestDetailsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
+    getCachedUserTestAttemptsSnapshot,
     isMockSeriesPaid,
     normalizeMockTestAttemptMode,
+    normalizeStudentAttemptMode,
     purgeLockedTestQuestionPayload,
     readActivePreparedMockAttemptIndexedDB,
+    readLocalActiveAttemptsForTest,
     readPreparedTestQuestionsIndexedDBCache,
     readSeriesBundleIndexedDBCache,
     readTestDetailsIndexedDBCache,
@@ -62,6 +66,7 @@ import {
 } from '../components/MockOnboardingOverlay';
 import { HeroSkeleton } from '../components/Skeletons';
 import { BpscDefaultExamShell } from '../components/cbt/BpscDefaultExamShell';
+import { CbtPauseExitDialog } from '../components/cbt/CbtPauseExitDialog';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
 import { TcsIonExamShell } from '../components/cbt/TcsIonExamShell';
 import {
@@ -185,7 +190,12 @@ export const PreparedMockExamPage: React.FC = () => {
             : [];
     const initialCachedAttempt =
         testId && userId && initialSyncAccessUnlocked && !isFreshLaunchRequested
-            ? getCachedActivePreparedMockAttempt(testId, userId, resumeAttemptId)
+            ? getCachedActivePreparedMockAttempt(
+                  testId,
+                  userId,
+                  resumeAttemptId,
+                  resumeAttemptId ? undefined : requestedAttemptMode
+              )
             : null;
     const initialNeedsOnboarding = Boolean(
         !shouldSkipOnboardingFlag &&
@@ -218,7 +228,13 @@ export const PreparedMockExamPage: React.FC = () => {
         initialNeedsOnboarding ? null : initialCachedAttempt
     );
     const [showOnboarding, setShowOnboarding] = useState<boolean>(initialNeedsOnboarding);
+    const [onboardingModeOverride, setOnboardingModeOverride] = useState<StudentAttemptMode | null>(
+        requestedAttemptMode
+    );
     const [isStartingFromOnboarding, setIsStartingFromOnboarding] = useState<boolean>(false);
+    const [isSwitchingMode, setIsSwitchingMode] = useState<boolean>(false);
+    const isSwitchingModeRef = useRef<boolean>(false);
+    const switchedFromAttemptRef = useRef<PreparedMockActiveAttemptState | null>(null);
     const [selectedCbtSkinOverride, setSelectedCbtSkinOverride] = useState<
         CbtInterfaceSkin | undefined
     >(requestedSkinFromRoute);
@@ -367,7 +383,12 @@ export const PreparedMockExamPage: React.FC = () => {
                 : null;
         const syncAttempt =
             userId && syncAccessUnlocked && !isFreshLaunchRequested
-                ? getCachedActivePreparedMockAttempt(testId, userId, resumeAttemptId)
+                ? getCachedActivePreparedMockAttempt(
+                      testId,
+                      userId,
+                      resumeAttemptId,
+                      resumeAttemptId ? undefined : requestedAttemptMode
+                  )
                 : null;
         const syncPolicy = syncTest
             ? normalizeMockTestAttemptMode(syncTest?.attempt_mode)
@@ -534,7 +555,8 @@ export const PreparedMockExamPage: React.FC = () => {
                   (await readActivePreparedMockAttemptIndexedDB(
                       testId,
                       effectiveUserId,
-                      resumeAttemptId
+                      resumeAttemptId,
+                      resumeAttemptId ? undefined : requestedAttemptMode
                   ))
                 : null;
 
@@ -663,6 +685,12 @@ export const PreparedMockExamPage: React.FC = () => {
     ]);
 
     const handleCancelOnboarding = useCallback(() => {
+        if (switchedFromAttemptRef.current) {
+            switchedFromAttemptRef.current = null;
+            setOnboardingModeOverride(null);
+            setShowOnboarding(false);
+            return;
+        }
         setShowOnboarding(false);
         navigate(resolvePreparedExamBackTarget(location.state, testId, testRef.current), {
             replace: true,
@@ -689,6 +717,9 @@ export const PreparedMockExamPage: React.FC = () => {
                     preferredAttemptMode: payload.attemptMode,
                 });
                 if (!isMountedRef.current) return;
+                switchedFromAttemptRef.current = null;
+                setOnboardingModeOverride(null);
+                setHiddenOptions({});
                 attemptStateRef.current = initializedAttempt;
                 setAttemptState(initializedAttempt);
                 lastTickAtMsRef.current = Date.now();
@@ -1127,6 +1158,134 @@ export const PreparedMockExamPage: React.FC = () => {
         });
     };
 
+    const handleSwitchAttemptMode = async () => {
+        const current = attemptStateRef.current;
+        const currentTest = testRef.current;
+        const currentQuestions = questionsRef.current;
+        if (
+            !current ||
+            !currentTest ||
+            currentQuestions.length === 0 ||
+            isSwitchingModeRef.current
+        ) {
+            return;
+        }
+        if (normalizeMockTestAttemptMode(currentTest?.attempt_mode) !== 'both') {
+            return;
+        }
+
+        const currentMode = normalizeStudentAttemptMode(current.attemptMode);
+        const targetMode: StudentAttemptMode = currentMode === 'instant' ? 'mock' : 'instant';
+        const effectiveUserId = userId || 'offline-student';
+
+        isSwitchingModeRef.current = true;
+        setIsSwitchingMode(true);
+        try {
+            const flushed = withCurrentQuestionTimeFlushed(current);
+            attemptStateRef.current = flushed;
+            await savePreparedMockAttemptProgress(flushed, {
+                syncRemote: true,
+                backgroundRemoteSync: true,
+            });
+            setIsExitDialogOpen(false);
+            setHiddenOptions({});
+
+            let targetPausedAttemptId: string | null = null;
+            const localTarget = await readActivePreparedMockAttemptIndexedDB(
+                String(currentTest.id),
+                effectiveUserId,
+                null,
+                targetMode
+            );
+            if (localTarget?.attemptId) {
+                targetPausedAttemptId = localTarget.attemptId;
+            } else if (
+                userId &&
+                (typeof navigator === 'undefined' || navigator.onLine !== false)
+            ) {
+                try {
+                    const { data } = await supabase
+                        .from(DB_TABLES.MOCK.ATTEMPTS)
+                        .select('id')
+                        .eq('test_id', String(currentTest.id))
+                        .eq('user_id', userId)
+                        .eq('status', 'in_progress')
+                        .eq('attempt_mode', targetMode)
+                        .order('created_at', { ascending: false })
+                        .limit(1)
+                        .maybeSingle();
+                    if (data?.id) {
+                        targetPausedAttemptId = String(data.id);
+                    }
+                } catch {
+                    // Fallback gracefully offline
+                }
+            }
+
+            // Fresh Timed Mock Exam launch requires explicit CBT skin & integrity declaration (DEC-0034)
+            if (targetMode === 'mock' && !targetPausedAttemptId) {
+                switchedFromAttemptRef.current = flushed;
+                setOnboardingModeOverride('mock');
+                setShowOnboarding(true);
+                telemetry.emit('attempt_mode_switched', {
+                    testId: String(currentTest.id),
+                    fromMode: currentMode,
+                    toMode: targetMode,
+                    resumedExisting: false,
+                });
+                return;
+            }
+
+            const nextAttempt = await startOrResumePreparedMockAttempt({
+                test: currentTest,
+                questions: currentQuestions,
+                userId: effectiveUserId,
+                resumeAttemptId: targetPausedAttemptId,
+                preferredAttemptMode: targetMode,
+            });
+            if (!isMountedRef.current) return;
+
+            switchedFromAttemptRef.current = null;
+            setOnboardingModeOverride(null);
+            attemptStateRef.current = nextAttempt;
+            setAttemptState(nextAttempt);
+            lastTickAtMsRef.current = Date.now();
+            questionEnteredAtMsRef.current = Date.now();
+
+            telemetry.emit('attempt_mode_switched', {
+                testId: String(currentTest.id),
+                fromMode: currentMode,
+                toMode: targetMode,
+                resumedExisting: Boolean(targetPausedAttemptId),
+            });
+            showToast({
+                variant: 'info',
+                title:
+                    targetMode === 'instant'
+                        ? 'Switched to Learning Mode'
+                        : 'Resumed Mock Exam Mode',
+                message:
+                    currentMode === 'mock'
+                        ? 'Your Mock Exam timer & answers stay safely paused.'
+                        : 'Your Learning Mode progress stays safely saved.',
+                duration: 3500,
+            });
+        } catch (err: any) {
+            if (isMountedRef.current) {
+                showToast({
+                    variant: 'error',
+                    title: 'Could Not Switch Mode',
+                    message: err?.message || 'Unable to switch modes right now.',
+                });
+            }
+        } finally {
+            isSwitchingModeRef.current = false;
+            if (isMountedRef.current) {
+                setIsSwitchingMode(false);
+            }
+        }
+    };
+
     const handleAdminSortChange = useCallback(
         (nextConfig: AdminQuestionSortConfig, sorted: Question[]) => {
             adminSortConfigRef.current = nextConfig;
@@ -1358,6 +1517,22 @@ export const PreparedMockExamPage: React.FC = () => {
     }
 
     if (showOnboarding && test && !blockedCourseSeries && !loadError) {
+        const effectiveOnboardingMode = onboardingModeOverride ?? requestedAttemptMode;
+        const pausedOtherForOnboarding: StudentAttemptMode | null = (() => {
+            if (!testId || !userId) return null;
+            const localActives = readLocalActiveAttemptsForTest(testId, userId);
+            const otherLocal = localActives.find(
+                (a) =>
+                    !effectiveOnboardingMode ||
+                    normalizeStudentAttemptMode(a.attemptMode) !== effectiveOnboardingMode
+            );
+            if (otherLocal) return normalizeStudentAttemptMode(otherLocal.attemptMode);
+            if (switchedFromAttemptRef.current) {
+                return normalizeStudentAttemptMode(switchedFromAttemptRef.current.attemptMode);
+            }
+            return null;
+        })();
+
         return (
             <MockOnboardingOverlay
                 isOpen={showOnboarding}
@@ -1366,7 +1541,8 @@ export const PreparedMockExamPage: React.FC = () => {
                 isStarting={isStartingFromOnboarding}
                 initialLanguage={languageMode}
                 initialCbtSkin={selectedCbtSkinOverride}
-                initialAttemptMode={requestedAttemptMode}
+                initialAttemptMode={effectiveOnboardingMode}
+                hasOtherModePausedAttempt={pausedOtherForOnboarding}
                 studentId={profile?.student_id ?? null}
                 onStart={handleCompleteOnboarding}
                 onCancel={handleCancelOnboarding}
@@ -1453,6 +1629,21 @@ export const PreparedMockExamPage: React.FC = () => {
     );
     const studentName = getUserDisplayName(profile, user, 'Student');
     const studentId = profile?.student_id ?? null;
+    const canSwitchMode = normalizeMockTestAttemptMode(test?.attempt_mode) === 'both';
+    const otherTargetMode: StudentAttemptMode = isInstantAnswerMode ? 'mock' : 'instant';
+    const otherModeHasPausedAttempt = Boolean(
+        testId &&
+            (userId || 'offline-student') &&
+            (readLocalActiveAttemptsForTest(testId, userId || 'offline-student').some(
+                (a) => normalizeStudentAttemptMode(a.attemptMode) === otherTargetMode
+            ) ||
+                (userId &&
+                    (getCachedUserTestAttemptsSnapshot(testId, userId) ?? []).some(
+                        (a) =>
+                            a.status === 'in_progress' &&
+                            normalizeStudentAttemptMode(a.attempt_mode) === otherTargetMode
+                    )))
+    );
 
     const skinProps = {
         test,
@@ -1495,6 +1686,10 @@ export const PreparedMockExamPage: React.FC = () => {
         onJumpToIndex: handleJumpToIndex,
         onConfirmPauseAndExit: handleConfirmPauseAndExit,
         onConfirmSubmit: handleConfirmSubmit,
+        canSwitchMode,
+        otherModeHasPausedAttempt,
+        isSwitchingMode,
+        onSwitchAttemptMode: handleSwitchAttemptMode,
         adminSortSlot,
     };
 
@@ -1549,48 +1744,25 @@ export const PreparedMockExamPage: React.FC = () => {
                     }}
                 />
 
-                <NativeDialog
+                <CbtPauseExitDialog
                     isOpen={isExitDialogOpen}
                     onClose={() => setIsExitDialogOpen(false)}
-                    variant="center"
+                    onConfirmPauseAndExit={handleConfirmPauseAndExit}
+                    answeredCount={answeredCount}
+                    title="Pause Learning Session?"
+                    subtitle="Your answers are saved locally and synced. You can resume anytime from where you left off."
+                    accentTone="indigo"
+                    continueLabel="Continue Learning"
+                    exitLabel="Pause & Exit"
+                    variant="dialog"
                     ariaLabelledBy="learning-exam-exit-title"
-                    className="max-w-md"
-                    panelClassName="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4"
-                >
-                    <div className="flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
-                            <PauseCircle className="w-6 h-6" aria-hidden="true" />
-                        </div>
-                        <div>
-                            <h2
-                                id="learning-exam-exit-title"
-                                className="text-lg font-black text-slate-900 dark:text-white"
-                            >
-                                Pause Learning Session?
-                            </h2>
-                            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-                                Your answers are saved locally and synced. You can resume anytime from where you left off.
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-                        <button
-                            type="button"
-                            onClick={() => setIsExitDialogOpen(false)}
-                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
-                        >
-                            Continue Learning
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleConfirmPauseAndExit}
-                            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
-                        >
-                            Pause &amp; Exit
-                        </button>
-                    </div>
-                </NativeDialog>
+                    dataTestId="learning-exit-dialog"
+                    canSwitchMode={canSwitchMode}
+                    currentMode="instant"
+                    otherModeHasPausedAttempt={otherModeHasPausedAttempt}
+                    isSwitchingMode={isSwitchingMode}
+                    onSwitchAttemptMode={handleSwitchAttemptMode}
+                />
 
                 <NativeDialog
                     isOpen={isSubmitDialogOpen}

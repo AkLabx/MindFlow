@@ -4,9 +4,11 @@ export {
     MOCK_CACHE_VERSION_KEY,
     normalizeMockSeriesType,
     normalizeMockTestAttemptMode,
+    normalizeSeriesDefaultAttemptMode,
     normalizeMockTestType,
     normalizeStudentAttemptMode,
     normalizeCourseType,
+    isStudentAttemptModeAllowed,
     resolveAllowedStudentAttemptMode,
     isMockSeriesPaid,
     sanitizeTargetRoute,
@@ -26,6 +28,8 @@ export {
     purgeLockedTestQuestionPayload,
     clearPreparedMockTestsCache,
     extractAttemptAnswersAndMeta,
+    buildAttemptLookupFromRows,
+    buildModeScopedActiveAttemptCacheKey,
     getCachedActivePreparedMockAttempt,
     sanitizeTimeSpentMap,
     cachePreparedMockAttemptTiming,
@@ -34,6 +38,7 @@ export {
     getCachedPreparedMockAttemptByIdSnapshot,
     readPreparedMockAttemptByIdIndexedDBCache,
     isTestAttemptLocallyCompleted,
+    readLocalActiveAttemptsForTest,
     readLocalActiveAttemptsForUser,
 } from './mockCacheAndSync';
 
