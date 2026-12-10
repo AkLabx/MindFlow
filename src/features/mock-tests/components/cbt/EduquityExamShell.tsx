@@ -107,6 +107,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     otherModeHasPausedAttempt,
     isSwitchingMode,
     onSwitchAttemptMode,
+    learningTimerLabel,
     adminSortSlot,
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -793,6 +794,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 otherModeHasPausedAttempt={otherModeHasPausedAttempt}
                 isSwitchingMode={isSwitchingMode}
                 onSwitchAttemptMode={onSwitchAttemptMode}
+                learningTimerLabel={learningTimerLabel}
             />
 
             {/* Submit Dialog */}

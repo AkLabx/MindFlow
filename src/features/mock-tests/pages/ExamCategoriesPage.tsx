@@ -38,6 +38,7 @@ import { ROUTES } from '@/config/routes';
 import { triggerHaptic } from '@/lib/haptics';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
+import { formatLearningTimerBadge } from '../utils/learningTimerPolicy';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { SwipeableTabViewport } from '@/components/ui/SwipeableTabViewport';
 import { BrandedThumbnail } from '../components/BrandedThumbnail';
@@ -975,7 +976,7 @@ export const ExamCategoriesPage: React.FC = () => {
                                         <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-semibold">
                                             {normalizeMockTestAttemptMode(t.attempt_mode) === 'instant_only' ? (
                                                 <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                                                    Instant Learning
+                                                    Learning · {formatLearningTimerBadge(t)}
                                                 </span>
                                             ) : (
                                                 <span className="inline-flex items-center gap-1">

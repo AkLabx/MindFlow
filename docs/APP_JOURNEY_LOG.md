@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.2] - 10 December 2026, 12:51 PM IST
+
+### ✨ Features
+- **Admin-Controlled Learning Mode Timer Policy (`DEC-0073`):** Replaced the hardcoded `60s` Learning countdown in Prepared Mock Tests with two Admin-controlled modes configured per Series and per Test:
+  - **No Timer (Untimed)** (`'untimed'`): Disables per-question and overall timers cleanly (`Untimed` session badge) without triggering `50:50` zero-second lockouts.
+  - **Fixed Per-Question Timer** (`'per_question'`): Supports preset durations (`30s`, `1m`, `1.5m`, `2m`, `3m`, `5m`) plus custom `0.5`-minute increments (`15`–`1800` integer seconds).
+- **Series-Level Defaults & Bulk Propagation:** Added `default_learning_timer_mode` and `default_learning_question_time_seconds` to `SeriesDrawer` and upgraded the SQL `apply_series_attempt_mode_to_tests` RPC to propagate both attempt mode and Learning timer policy across series tests when opted in by Admin.
+- **Unified Discovery, Chooser, Pause & Settings Sync:** Synchronized Learning timer badges, preset hints, and descriptions across `AdminTestBuilderPage` (Steps 1–4), `TestCard`, `AdminTestAnalyticsDrawer`, `MockTestListCard`, `TestDetailPage`, `TestModeChooserDialog`, `ContinueLearningSection`, `MockOnboardingOverlay`, `QuizLibrary`, and all 4 CBT shells' mode-switch pause dialogs.
+
+### 🐛 Bug Fixes
+- **Admin Lock Precedence in `QuizSettingsModal`:** Prepared Mock Tests in Learning Mode now display a read-only `Locked by Test Admin for this test` timer indicator (`quiz-settings-admin-timer-lock`), while Custom Quizzes retain unlocked student `Timer` toggling.
+- **Progress Bar Scaling, Pause Recovery & `Badge` Attribute Forwarding:** Scaled `LearningSession` countdown bar width proportionally to `configuredSecondsPerQuestion`, persisted `learningRemainingTimes` and `timedOutQuestionIds` inside `__cbt_meta` across pause/visibility/autosave/mode-switch cycles, and forwarded HTML attributes (`...rest`) in `Badge.tsx`.
+
+### 🔒 Security & Architecture
+- Applied live Supabase migration `20261210123000_v1_0_386_8_2_learning_timer_policy.sql` with 4 strict `CHECK` constraints, backward-compatible `'untimed'` row backfills, and `SECURITY INVOKER` `apply_series_attempt_mode_to_tests` RPC (`0` advisor errors).
+- Consolidated parsing, formatting, preset constants, and DB validation into a single pure helper (`src/features/mock-tests/utils/learningTimerPolicy.ts`), verified across `82/82` Vitest files (`563/563` tests), `tsc --noEmit` (`0` errors), and production Vite build (`5602` modules, `219` PWA precache entries).
+
+---
+
 ## [v1.0.386.8.1] - 09 December 2026, 07:45 PM IST
 
 Shipped end-to-end **BPSC TRE Part-Wise Fixed-Order Exam Blueprints & Qualifying + Merit Evaluation**, preserving exact official booklet order (`Q.1 -> Q.N` across `Part-I` Qualifying Language, `Part-II` General Studies, and `Part-III` Subject Concerned), adding native `A–E` 5-option UI badges, qualifying-gated `120`-mark merit scoring & leaderboard ranking, Admin Blueprint authoring tools, Custom Quiz `Official Paper Order`, and repairing the live 150-question `BPSC TRE 3.0 Class 11-12` paper.

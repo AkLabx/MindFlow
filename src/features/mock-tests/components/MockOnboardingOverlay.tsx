@@ -32,6 +32,11 @@ import {
   resolveActiveTestPaperSlice,
   resolveEffectiveMeritTotalMarks,
 } from '../utils/testBlueprint';
+import {
+  formatLearningTimerBadge,
+  formatLearningTimerLongLabel,
+  normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
 
 export interface MockOnboardingStartPayload {
   attemptMode: StudentAttemptMode;
@@ -126,6 +131,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
         : selectedAttemptMode;
 
   const isLearningMode = effectiveAttemptMode === 'instant';
+  const learningTimerPolicy = useMemo(() => normalizeLearningTimerPolicy(test), [test]);
 
   const onboardingConfig = useMemo(
     () => resolveExamOnboardingConfig(test, selectedCbtSkin),
@@ -322,7 +328,9 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
                   }`}
                 >
                   <span className="block text-xs sm:text-sm font-black">Learning Mode</span>
-                  <span className="block text-[11px] opacity-75">Instant Answer · Untimed</span>
+                  <span className="block text-[11px] opacity-75">
+                    Instant Answer · {formatLearningTimerBadge(learningTimerPolicy)}
+                  </span>
                 </button>
               </div>
             </section>
@@ -391,7 +399,9 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
             >
               <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
               <p className="text-xs sm:text-sm font-semibold text-emerald-950 dark:text-emerald-100">
-                Instant right/wrong feedback, explanations, 50:50 lifeline &amp; AI tutor — untimed practice.
+                {learningTimerPolicy.mode === 'per_question'
+                  ? `Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — ${formatLearningTimerLongLabel(learningTimerPolicy)}.`
+                  : 'Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — untimed practice (no per-question or overall timer).'}
               </p>
             </div>
           ) : (

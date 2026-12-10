@@ -2,6 +2,7 @@ import React from 'react';
 import { Edit2, Trash2, CheckSquare, Clock, Globe, EyeOff, Copy, Loader2, BarChart3, Sparkles } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { normalizeMockTestAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
+import { formatLearningTimerBadge } from '@/features/mock-tests/utils/learningTimerPolicy';
 import { StatusBadge } from './StatusBadge';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 
@@ -93,12 +94,16 @@ export const TestCard: React.FC<TestCardProps> = ({
                 {isInstantOnly ? (
                     <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold">
                         <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>Untimed</span>
+                        <span>{formatLearningTimerBadge(test)}</span>
                     </div>
                 ) : (
-                    <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                        <span>{test.duration_minutes} min</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Clock className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                            {attemptMode === 'both'
+                                ? `${test.duration_minutes} min · Learn: ${formatLearningTimerBadge(test)}`
+                                : `${test.duration_minutes} min`}
+                        </span>
                     </div>
                 )}
                 <div>

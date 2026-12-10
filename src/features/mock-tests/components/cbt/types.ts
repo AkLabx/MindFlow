@@ -97,6 +97,7 @@ export interface ExamRunnerSkinProps {
     otherModeHasPausedAttempt?: boolean;
     isSwitchingMode?: boolean;
     onSwitchAttemptMode?: () => void;
+    learningTimerLabel?: string;
     adminSortSlot?: React.ReactNode;
 }
 

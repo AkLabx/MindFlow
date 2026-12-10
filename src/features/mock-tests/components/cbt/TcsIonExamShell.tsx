@@ -110,6 +110,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     otherModeHasPausedAttempt,
     isSwitchingMode,
     onSwitchAttemptMode,
+    learningTimerLabel,
     adminSortSlot,
 }) => {
     const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
@@ -929,6 +930,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                 otherModeHasPausedAttempt={otherModeHasPausedAttempt}
                 isSwitchingMode={isSwitchingMode}
                 onSwitchAttemptMode={onSwitchAttemptMode}
+                learningTimerLabel={learningTimerLabel}
             />
 
             {/* TCS iON Section Summary Submit Dialog */}

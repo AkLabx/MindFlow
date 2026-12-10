@@ -8,6 +8,11 @@ import {
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
 import {
+    normalizeLearningTimerPolicy,
+    resolveValidatedLearningTimerDbFields,
+    type LearningTimerMode,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
+import {
     ADMIN_CMS_ALL_SCOPE_KEY,
     ADMIN_CMS_CATEGORIES_IDB_PREFIX,
     ADMIN_CMS_CATEGORIES_STORAGE_PREFIX,
@@ -361,6 +366,8 @@ export const createTestSeries = async (payload: {
     thumbnail_url?: string | null;
     series_type?: 'MOCK' | 'PYQ';
     default_attempt_mode?: MockTestAttemptMode;
+    default_learning_timer_mode?: LearningTimerMode;
+    default_learning_question_time_seconds?: number | null;
     is_premium?: boolean;
     is_published?: boolean;
     price_inr?: number;
@@ -383,6 +390,26 @@ export const createTestSeries = async (payload: {
         dbInsertPayload.default_attempt_mode = normalizeSeriesDefaultAttemptMode(
             seriesPayload.default_attempt_mode
         );
+    }
+
+    const effectiveInsertAttemptMode =
+        dbInsertPayload.default_attempt_mode !== undefined
+            ? dbInsertPayload.default_attempt_mode
+            : 'both';
+
+    if (
+        seriesPayload.default_learning_timer_mode !== undefined ||
+        seriesPayload.default_learning_question_time_seconds !== undefined
+    ) {
+        const resolved = resolveValidatedLearningTimerDbFields({
+            attemptMode: effectiveInsertAttemptMode,
+            rawTimerMode: seriesPayload.default_learning_timer_mode,
+            rawSeconds: seriesPayload.default_learning_question_time_seconds,
+            errorMessage:
+                'Default Learning Mode per-question timer must be between 0.25 mins (15s) and 30 mins (1800s).',
+        });
+        dbInsertPayload.default_learning_timer_mode = resolved.mode;
+        dbInsertPayload.default_learning_question_time_seconds = resolved.secondsPerQuestion;
     }
 
     if (courseType === 'video' || courseType === 'pdf') {
@@ -430,6 +457,21 @@ export const updateTestSeries = async (id: string, payload: any) => {
         );
     }
 
+    if (
+        seriesPayload.default_learning_timer_mode !== undefined ||
+        seriesPayload.default_learning_question_time_seconds !== undefined
+    ) {
+        const resolved = resolveValidatedLearningTimerDbFields({
+            attemptMode: dbUpdatePayload.default_attempt_mode,
+            rawTimerMode: seriesPayload.default_learning_timer_mode,
+            rawSeconds: seriesPayload.default_learning_question_time_seconds,
+            errorMessage:
+                'Default Learning Mode per-question timer must be between 0.25 mins (15s) and 30 mins (1800s).',
+        });
+        dbUpdatePayload.default_learning_timer_mode = resolved.mode;
+        dbUpdatePayload.default_learning_question_time_seconds = resolved.secondsPerQuestion;
+    }
+
     if (hasThumbnailUrl) {
         dbUpdatePayload.thumbnail_url = sanitizeSeriesThumbnailUrl(thumbnail_url);
     }
@@ -475,12 +517,32 @@ export const updateTestSeries = async (id: string, payload: any) => {
         const appliedMode = normalizeSeriesDefaultAttemptMode(
             dbUpdatePayload.default_attempt_mode ?? data?.default_attempt_mode
         );
+        const rpcParams: Record<string, any> = {
+            p_series_id: id,
+            p_attempt_mode: appliedMode,
+        };
+        if (
+            seriesPayload.default_learning_timer_mode !== undefined ||
+            seriesPayload.default_learning_question_time_seconds !== undefined
+        ) {
+            const appliedTimerPolicy = normalizeLearningTimerPolicy(
+                {
+                    attempt_mode: appliedMode,
+                    default_learning_timer_mode:
+                        dbUpdatePayload.default_learning_timer_mode ??
+                        data?.default_learning_timer_mode,
+                    default_learning_question_time_seconds:
+                        dbUpdatePayload.default_learning_question_time_seconds ??
+                        data?.default_learning_question_time_seconds,
+                },
+                { fromSeriesDefaults: true }
+            );
+            rpcParams.p_learning_timer_mode = appliedTimerPolicy.mode;
+            rpcParams.p_learning_question_time_seconds = appliedTimerPolicy.secondsPerQuestion;
+        }
         const { error: applyModeError } = await supabase.rpc(
             DB_RPCS.APPLY_SERIES_ATTEMPT_MODE_TO_TESTS,
-            {
-                p_series_id: id,
-                p_attempt_mode: appliedMode,
-            }
+            rpcParams
         );
         if (applyModeError) throw applyModeError;
         invalidateAdminCmsCatalogCaches({ seriesId: id, includeAnalytics: true });

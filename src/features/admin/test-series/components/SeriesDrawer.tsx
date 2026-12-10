@@ -1,4 +1,4 @@
-import { Crown, Search, Layers, Route } from 'lucide-react';
+import { Crown, Search, Layers, Route, Timer } from 'lucide-react';
 import React, { useState, useEffect, useMemo } from 'react';
 import { RightDrawer } from './RightDrawer';
 import { CoverImageField, useCoverImageUpload } from './CoverImageField';
@@ -8,6 +8,15 @@ import {
     normalizeSeriesDefaultAttemptMode,
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    LEARNING_TIMER_PRESETS_SECONDS,
+    formatLearningTimerBadge,
+    formatLearningTimerDuration,
+    normalizeLearningTimerPolicy,
+    parseAdminMinutesToSeconds,
+    secondsToAdminMinutesInput,
+    type LearningTimerMode,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import {
     fetchTestSeries,
     optimizeSeriesCoverUrl,
@@ -30,6 +39,8 @@ interface SeriesFormState {
     thumbnail_url: string;
     series_type: 'MOCK' | 'PYQ';
     default_attempt_mode: MockTestAttemptMode;
+    default_learning_timer_mode: LearningTimerMode;
+    default_learning_question_time_minutes: string;
     apply_mode_to_existing_tests: boolean;
     course_type: 'mock_series' | 'bundle' | 'video' | 'pdf';
     target_route: string;
@@ -42,30 +53,40 @@ interface SeriesFormState {
     free_demo_count: string;
 }
 
-const buildInitialSeriesForm = (series: any, categories: any[]): SeriesFormState => ({
-    category_id: series?.category_id || categories[0]?.id || '',
-    name: series?.name || '',
-    slug: series?.slug || '',
-    description: series?.description || '',
-    thumbnail_url: typeof series?.thumbnail_url === 'string' ? series.thumbnail_url : '',
-    series_type: series?.series_type === 'PYQ' ? 'PYQ' : 'MOCK',
-    default_attempt_mode: normalizeSeriesDefaultAttemptMode(series?.default_attempt_mode),
-    apply_mode_to_existing_tests: false,
-    course_type:
-        series?.course_type === 'bundle' ||
-        series?.course_type === 'video' ||
-        series?.course_type === 'pdf'
-            ? series.course_type
-            : 'mock_series',
-    target_route: typeof series?.target_route === 'string' ? series.target_route : '',
-    included_series_ids: normalizeIncludedSeriesIds(series),
-    is_premium: Boolean(series?.is_premium) || Number(series?.price_inr ?? 0) > 0,
-    is_published: series?.is_published ?? false,
-    price_inr: String(series?.price_inr ?? 0),
-    mrp_inr: series?.mrp_inr != null ? String(series.mrp_inr) : '',
-    validity_days: String(series?.validity_days ?? 365),
-    free_demo_count: String(series?.free_demo_count ?? 1),
-});
+const buildInitialSeriesForm = (series: any, categories: any[]): SeriesFormState => {
+    const defaultLearningPolicy = normalizeLearningTimerPolicy(series, {
+        fromSeriesDefaults: true,
+    });
+    return {
+        category_id: series?.category_id || categories[0]?.id || '',
+        name: series?.name || '',
+        slug: series?.slug || '',
+        description: series?.description || '',
+        thumbnail_url: typeof series?.thumbnail_url === 'string' ? series.thumbnail_url : '',
+        series_type: series?.series_type === 'PYQ' ? 'PYQ' : 'MOCK',
+        default_attempt_mode: normalizeSeriesDefaultAttemptMode(series?.default_attempt_mode),
+        default_learning_timer_mode: defaultLearningPolicy.mode,
+        default_learning_question_time_minutes:
+            defaultLearningPolicy.mode === 'per_question'
+                ? secondsToAdminMinutesInput(defaultLearningPolicy.secondsPerQuestion)
+                : '1',
+        apply_mode_to_existing_tests: false,
+        course_type:
+            series?.course_type === 'bundle' ||
+            series?.course_type === 'video' ||
+            series?.course_type === 'pdf'
+                ? series.course_type
+                : 'mock_series',
+        target_route: typeof series?.target_route === 'string' ? series.target_route : '',
+        included_series_ids: normalizeIncludedSeriesIds(series),
+        is_premium: Boolean(series?.is_premium) || Number(series?.price_inr ?? 0) > 0,
+        is_published: series?.is_published ?? false,
+        price_inr: String(series?.price_inr ?? 0),
+        mrp_inr: series?.mrp_inr != null ? String(series.mrp_inr) : '',
+        validity_days: String(series?.validity_days ?? 365),
+        free_demo_count: String(series?.free_demo_count ?? 1),
+    };
+};
 
 export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
     isOpen,
@@ -233,6 +254,25 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
             return;
         }
 
+        const supportsSeriesLearningTimer =
+            formData.course_type === 'mock_series' && formData.default_attempt_mode !== 'mock_only';
+        let defaultLearningTimerMode: LearningTimerMode = 'untimed';
+        let defaultLearningQuestionTimeSeconds: number | null = null;
+        if (supportsSeriesLearningTimer && formData.default_learning_timer_mode === 'per_question') {
+            const parsedLearningTimer = parseAdminMinutesToSeconds(
+                formData.default_learning_question_time_minutes
+            );
+            if (!parsedLearningTimer.valid || !parsedLearningTimer.seconds) {
+                setFormError(
+                    parsedLearningTimer.error ||
+                        'Default Learning Mode per-question time must be between 0.25 and 30 minutes.'
+                );
+                return;
+            }
+            defaultLearningTimerMode = 'per_question';
+            defaultLearningQuestionTimeSeconds = parsedLearningTimer.seconds;
+        }
+
         const trimmedCover = formData.thumbnail_url.trim();
         const normalizedCover = trimmedCover ? optimizeSeriesCoverUrl(trimmedCover) || trimmedCover : null;
 
@@ -246,6 +286,8 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                 thumbnail_url: normalizedCover,
                 series_type: formData.series_type,
                 default_attempt_mode: formData.default_attempt_mode,
+                default_learning_timer_mode: defaultLearningTimerMode,
+                default_learning_question_time_seconds: defaultLearningQuestionTimeSeconds,
                 ...(series?.id && formData.apply_mode_to_existing_tests
                     ? { apply_mode_to_existing_tests: true }
                     : {}),
@@ -427,7 +469,7 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                                 </label>
                                 <InfoHintPopover
                                     title="Default Student Test Mode"
-                                    purpose="Sets whether tests in this series let students choose between Timed Mock Exam and Untimed Learning Mode (default), or restrict to one mode."
+                                    purpose="Sets default attempt mode (Mock Exam, Instant Learning, or Both) and Learning Mode timer policy for tests in this series."
                                     studentVisibility="When 'Let Student Decide (Both)' is active, students can attempt both modes independently and switch modes anytime — even from the in-test Pause dialog."
                                     example="Choose 'Let Student Decide (Both)' so aspirants can learn first or test under timed CBT rules."
                                     align="start"
@@ -457,7 +499,7 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                                         {
                                             value: 'instant_only',
                                             label: 'Learning Mode Only',
-                                            hint: 'Untimed instant review',
+                                            hint: 'Instant check & solution review',
                                             activeClasses:
                                                 'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
                                         },
@@ -495,6 +537,147 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                                 })}
                             </div>
 
+                            {formData.default_attempt_mode !== 'mock_only' && (
+                                <div className="space-y-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/70">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                            <Timer className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                                Default Learning Mode Timer
+                                            </span>
+                                            <InfoHintPopover
+                                                title="Default Learning Mode Timer"
+                                                purpose="Controls whether Learning Mode tests in this series run with No Timer (Untimed) or a fixed per-question countdown."
+                                                example="Pick 1m or 2m / Q to inherit across new tests, or keep No Timer (Untimed)."
+                                                align="start"
+                                            />
+                                        </div>
+                                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                            {(() => {
+                                                if (formData.default_learning_timer_mode !== 'per_question') {
+                                                    return 'Untimed';
+                                                }
+                                                const parsed = parseAdminMinutesToSeconds(
+                                                    formData.default_learning_question_time_minutes
+                                                );
+                                                return parsed.valid && parsed.seconds
+                                                    ? formatLearningTimerBadge({
+                                                          mode: 'per_question',
+                                                          secondsPerQuestion: parsed.seconds,
+                                                      })
+                                                    : 'Per-Question';
+                                            })()}
+                                        </span>
+                                    </div>
+
+                                    <div
+                                        role="radiogroup"
+                                        aria-label="Series Default Learning Timer Mode"
+                                        className="grid grid-cols-2 gap-2"
+                                    >
+                                        {(
+                                            [
+                                                {
+                                                    value: 'untimed',
+                                                    label: 'No Timer (Untimed)',
+                                                },
+                                                {
+                                                    value: 'per_question',
+                                                    label: 'Per-Question Timer',
+                                                },
+                                            ] as const
+                                        ).map(opt => {
+                                            const active = formData.default_learning_timer_mode === opt.value;
+                                            return (
+                                                <button
+                                                    key={opt.value}
+                                                    type="button"
+                                                    role="radio"
+                                                    aria-checked={active}
+                                                    data-testid={`series-default-learning-timer-${opt.value}`}
+                                                    onClick={() =>
+                                                        setFormData(prev => ({
+                                                            ...prev,
+                                                            default_learning_timer_mode: opt.value,
+                                                            default_learning_question_time_minutes:
+                                                                opt.value === 'per_question' &&
+                                                                !prev.default_learning_question_time_minutes
+                                                                    ? '1'
+                                                                    : prev.default_learning_question_time_minutes,
+                                                        }))
+                                                    }
+                                                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold transition-all active:scale-95 touch-manipulation ${
+                                                        active
+                                                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                                    }`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {formData.default_learning_timer_mode === 'per_question' && (
+                                        <div className="space-y-2">
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {LEARNING_TIMER_PRESETS_SECONDS.map(secs => {
+                                                    const minsStr = secondsToAdminMinutesInput(secs);
+                                                    const parsed = parseAdminMinutesToSeconds(
+                                                        formData.default_learning_question_time_minutes
+                                                    );
+                                                    const active = parsed.valid && parsed.seconds === secs;
+                                                    return (
+                                                        <button
+                                                            key={secs}
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setFormData(prev => ({
+                                                                    ...prev,
+                                                                    default_learning_question_time_minutes: minsStr,
+                                                                }))
+                                                            }
+                                                            className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all active:scale-95 ${
+                                                                active
+                                                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                                                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                                            }`}
+                                                        >
+                                                            {formatLearningTimerDuration(secs)}
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <label
+                                                    htmlFor="series-learning-minutes"
+                                                    className="text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                                                >
+                                                    Mins / Q:
+                                                </label>
+                                                <input
+                                                    id="series-learning-minutes"
+                                                    data-testid="series-default-learning-question-minutes"
+                                                    type="number"
+                                                    inputMode="decimal"
+                                                    min="0.25"
+                                                    max="30"
+                                                    step="0.5"
+                                                    value={formData.default_learning_question_time_minutes}
+                                                    onChange={e =>
+                                                        setFormData(prev => ({
+                                                            ...prev,
+                                                            default_learning_question_time_minutes: e.target.value,
+                                                        }))
+                                                    }
+                                                    className="w-28 min-h-[44px] px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
                             {Boolean(series?.id) && (
                                 <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none min-h-[44px]">
                                     <input
@@ -521,7 +704,24 @@ export const SeriesDrawer: React.FC<SeriesDrawerProps> = ({
                                                   ? 'Learning Mode Only'
                                                   : 'Mock Exam Only'}
                                         </strong>
-                                        . Untimed (0m) tests switched to Mock/Both automatically receive a 60m default duration.
+                                        {formData.default_attempt_mode !== 'mock_only' && (
+                                            <>
+                                                {' '}
+                                                with Learning Timer{' '}
+                                                <strong>
+                                                    {formData.default_learning_timer_mode === 'per_question'
+                                                        ? formatLearningTimerBadge({
+                                                              mode: 'per_question',
+                                                              secondsPerQuestion:
+                                                                  parseAdminMinutesToSeconds(
+                                                                      formData.default_learning_question_time_minutes
+                                                                  ).seconds,
+                                                          })
+                                                        : 'No Timer (Untimed)'}
+                                                </strong>
+                                            </>
+                                        )}
+                                        . 0m tests switched to Mock/Both automatically receive a 60m default Mock duration.
                                     </span>
                                 </label>
                             )}

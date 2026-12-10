@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
-import { AlertCircle, BookOpen, Calendar, ChevronDown, Clock, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { AlertCircle, BookOpen, Calendar, ChevronDown, Clock, SlidersHorizontal, Sparkles, Timer } from 'lucide-react';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
+import {
+    LEARNING_TIMER_PRESETS_SECONDS,
+    formatLearningTimerBadge,
+    formatLearningTimerDuration,
+    formatLearningTimerLongLabel,
+    parseAdminMinutesToSeconds,
+    secondsToAdminMinutesInput,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import {
     ERROR_BORDER_CLASS,
     EXAM_PRESETS,
@@ -39,6 +47,19 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
 }) => {
     const isInstantOnly = isInstantOnlyAttemptMode(formData.attempt_mode);
     const isBothModes = formData.attempt_mode === 'both';
+    const supportsLearningMode = isInstantOnly || isBothModes;
+    const parsedLearningInput = parseAdminMinutesToSeconds(formData.learning_question_time_minutes);
+    const activeLearningPolicy =
+        formData.learning_timer_mode === 'per_question'
+            ? {
+                  mode: 'per_question' as const,
+                  secondsPerQuestion: parsedLearningInput.valid ? parsedLearningInput.seconds : null,
+              }
+            : { mode: 'untimed' as const, secondsPerQuestion: null };
+    const learningTimerBadgeLabel =
+        activeLearningPolicy.mode === 'per_question' && activeLearningPolicy.secondsPerQuestion
+            ? formatLearningTimerBadge(activeLearningPolicy)
+            : 'Untimed Self-Paced';
     const [showOptionalInstantRules, setShowOptionalInstantRules] = useState(
         () => Number(formData.passing_marks) > 0 || Number(formData.negative_marks) > 0
     );
@@ -67,7 +88,7 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
                         data-testid="instant-mode-untimed-pill"
                         className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60"
                     >
-                        Untimed Self-Paced
+                        {learningTimerBadgeLabel}
                     </span>
                 )}
             </div>
@@ -89,10 +110,14 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
                         <div className="flex items-start justify-between gap-3 flex-wrap">
                             <div className="space-y-1">
                                 <p className="text-sm font-bold text-emerald-950 dark:text-emerald-100">
-                                    Untimed Instant Learning Mode Active
+                                    {formData.learning_timer_mode === 'per_question' && activeLearningPolicy.secondsPerQuestion
+                                        ? `Fixed Per-Question Timer Active (${formatLearningTimerBadge(activeLearningPolicy)})`
+                                        : 'Untimed Instant Learning Mode Active'}
                                 </p>
                                 <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
-                                    Countdown timer, timed exam presets, negative penalty, and passing cutoff are turned off by default so learners can check solutions calmly question-by-question.
+                                    {formData.learning_timer_mode === 'per_question' && activeLearningPolicy.secondsPerQuestion
+                                        ? `Each question gives ${formatLearningTimerDuration(activeLearningPolicy.secondsPerQuestion)} to answer before auto-locking as Time Up. Mock exam penalty and passing cutoff remain optional below.`
+                                        : 'No per-question or overall countdown timer is active, and mock penalty/passing cutoff are off by default so learners can check solutions calmly.'}
                                 </p>
                             </div>
                             <button
@@ -123,7 +148,12 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
                                 data-testid="both-modes-timing-note"
                                 className="rounded-xl bg-violet-50/70 dark:bg-violet-950/25 border border-violet-200 dark:border-violet-800/60 px-4 py-3 text-xs text-violet-900 dark:text-violet-200 font-medium"
                             >
-                                <strong>Both Modes Selected:</strong> Duration countdown, passing cutoff, and negative marking apply only when students choose <strong>Timed Mock Mode</strong>. Instant Answer Mode remains untimed.
+                                <strong>Both Modes Selected:</strong> Duration countdown, passing cutoff, and negative marking apply in <strong>Timed Mock Mode</strong>. <strong>Learning Mode</strong> uses{' '}
+                                <strong>
+                                    {activeLearningPolicy.mode === 'per_question' && activeLearningPolicy.secondsPerQuestion
+                                        ? formatLearningTimerLongLabel(activeLearningPolicy)
+                                        : 'No Timer (Untimed)'}
+                                </strong>.
                             </div>
                         )}
                         {/* Preset Bar */}
@@ -154,6 +184,212 @@ export const TimingScheduleStep: React.FC<TimingScheduleStepProps> = ({
                             ))}
                         </div>
                     </>
+                )}
+
+                {supportsLearningMode && (
+                    <fieldset
+                        data-testid="learning-timer-policy-section"
+                        className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 sm:p-5 space-y-4"
+                    >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                                <Timer className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                                <legend className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                                    Learning Mode Timer Control
+                                </legend>
+                                <InfoHintPopover
+                                    title="Learning Mode Timer Control"
+                                    purpose="Control whether Learning Mode runs completely without any timer (Untimed) or gives a fixed countdown per question."
+                                    studentVisibility="Displayed on test cards, mode chooser, instructions, and strictly enforced inside Learning Mode."
+                                    example="Choose No Timer for calm conceptual revision, or 1.5m / Q for timed question drills."
+                                    align="start"
+                                />
+                            </div>
+                            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                {activeLearningPolicy.mode === 'per_question' && activeLearningPolicy.secondsPerQuestion
+                                    ? `Current: ${formatLearningTimerBadge(activeLearningPolicy)}`
+                                    : 'Current: No Timer (Untimed)'}
+                            </span>
+                        </div>
+
+                        <div
+                            role="radiogroup"
+                            aria-label="Learning Mode Timer Policy"
+                            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                        >
+                            {(
+                                [
+                                    {
+                                        value: 'untimed',
+                                        label: 'No Timer (Untimed)',
+                                        hint: 'No per-question countdown & no overall time limit — calm self-paced study.',
+                                        activeClasses:
+                                            'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
+                                    },
+                                    {
+                                        value: 'per_question',
+                                        label: 'Fixed Per-Question Timer',
+                                        hint: 'Set exact minutes/seconds per question; unanswered timeout locks as Time Up.',
+                                        activeClasses:
+                                            'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-600/20',
+                                    },
+                                ] as const
+                            ).map(opt => {
+                                const isSelected = formData.learning_timer_mode === opt.value;
+                                return (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={isSelected}
+                                        data-testid={`learning-timer-mode-${opt.value}`}
+                                        onClick={() =>
+                                            setFormData(prev => ({
+                                                ...prev,
+                                                learning_timer_mode: opt.value,
+                                                learning_question_time_minutes:
+                                                    opt.value === 'per_question' &&
+                                                    (!prev.learning_question_time_minutes ||
+                                                        !parseAdminMinutesToSeconds(prev.learning_question_time_minutes).valid)
+                                                        ? '1'
+                                                        : prev.learning_question_time_minutes,
+                                            }))
+                                        }
+                                        className={`min-h-[56px] px-4 py-3 rounded-xl border text-left transition-all active:scale-95 touch-manipulation scroll-mb-28 flex flex-col justify-center ${
+                                            isSelected
+                                                ? opt.activeClasses
+                                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                                        }`}
+                                    >
+                                        <span className="text-xs sm:text-sm font-bold leading-snug">
+                                            {opt.label}
+                                        </span>
+                                        <span
+                                            className={`text-[11px] leading-tight mt-0.5 ${
+                                                isSelected
+                                                    ? 'text-white/90'
+                                                    : 'text-slate-500 dark:text-slate-400'
+                                            }`}
+                                        >
+                                            {opt.hint}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {formData.learning_timer_mode === 'per_question' && (
+                            <div className="space-y-3 pt-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 mr-1">
+                                        Quick Presets:
+                                    </span>
+                                    {LEARNING_TIMER_PRESETS_SECONDS.map(secs => {
+                                        const presetMins = secondsToAdminMinutesInput(secs);
+                                        const isActivePreset =
+                                            parsedLearningInput.valid && parsedLearningInput.seconds === secs;
+                                        return (
+                                            <button
+                                                key={secs}
+                                                type="button"
+                                                data-testid={`learning-timer-preset-${secs}`}
+                                                onClick={() => {
+                                                    markTouched('learning_question_time_minutes');
+                                                    setFormData(prev => ({
+                                                        ...prev,
+                                                        learning_question_time_minutes: presetMins,
+                                                    }));
+                                                }}
+                                                className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-bold transition-all active:scale-95 touch-manipulation ${
+                                                    isActivePreset
+                                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                                }`}
+                                            >
+                                                {secs < 60
+                                                    ? `${secs}s (${presetMins}m)`
+                                                    : formatLearningTimerDuration(secs)}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <div className="max-w-sm">
+                                    <div className="flex items-center gap-1 mb-1">
+                                        <label
+                                            htmlFor="test-learning-question-minutes"
+                                            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                                        >
+                                            Time per Question (mins) *
+                                        </label>
+                                        <InfoHintPopover
+                                            title="Time per Question (Minutes)"
+                                            purpose="Sets the countdown per question in minutes (supports decimals like 0.5 for 30s or 1.5 for 90s; range 0.25m to 30m)."
+                                            example="Enter 2 for 2 minutes (120s) per question."
+                                            align="start"
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-2.5">
+                                        <input
+                                            ref={el => {
+                                                fieldRefs.current.learning_question_time_minutes = el;
+                                            }}
+                                            id="test-learning-question-minutes"
+                                            data-testid="learning-question-minutes-input"
+                                            name="learning_question_time_minutes"
+                                            type="number"
+                                            inputMode="decimal"
+                                            min="0.25"
+                                            max="30"
+                                            step="0.5"
+                                            required
+                                            value={formData.learning_question_time_minutes}
+                                            onChange={e =>
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    learning_question_time_minutes: e.target.value,
+                                                }))
+                                            }
+                                            onBlur={() => markTouched('learning_question_time_minutes')}
+                                            aria-invalid={
+                                                showFieldError('learning_question_time_minutes', 2)
+                                                    ? 'true'
+                                                    : 'false'
+                                            }
+                                            aria-describedby={
+                                                showFieldError('learning_question_time_minutes', 2)
+                                                    ? 'test-learning-question-minutes-error'
+                                                    : 'test-learning-question-minutes-preview'
+                                            }
+                                            className={`${INPUT_BASE_CLASS} ${
+                                                showFieldError('learning_question_time_minutes', 2)
+                                                    ? ERROR_BORDER_CLASS
+                                                    : VALID_BORDER_CLASS
+                                            }`}
+                                        />
+                                        {parsedLearningInput.valid && parsedLearningInput.seconds && (
+                                            <span
+                                                id="test-learning-question-minutes-preview"
+                                                className="px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-xs font-bold whitespace-nowrap"
+                                            >
+                                                = {parsedLearningInput.seconds}s / Q
+                                            </span>
+                                        )}
+                                    </div>
+                                    {showFieldError('learning_question_time_minutes', 2) && (
+                                        <p
+                                            id="test-learning-question-minutes-error"
+                                            role="alert"
+                                            className="mt-1.5 text-xs text-red-600 dark:text-red-400 flex items-center gap-1"
+                                        >
+                                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                            <span>{validation.fieldErrors.learning_question_time_minutes}</span>
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </fieldset>
                 )}
 
                 <fieldset className="space-y-4">

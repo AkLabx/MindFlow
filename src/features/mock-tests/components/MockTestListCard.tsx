@@ -21,6 +21,10 @@ import {
     normalizeMockTestType,
 } from '../api/mockTestsApi';
 import { extractShiftBadgeInfo, type ShiftSlot } from '../utils/shiftMetadata';
+import {
+    formatLearningTimerBadge,
+    normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
 import { TestModeChooserDialog } from './TestModeChooserDialog';
 
 export interface MockTestListCardProps {
@@ -80,6 +84,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     const testName = String(test?.name ?? 'Untitled Test');
     const isTestPyq = normalizeMockTestType(test?.test_type) === 'PYQ' || isSeriesPyq;
     const testAttemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
+    const learningTimerPolicy = normalizeLearningTimerPolicy(test);
     const questionCount =
         typeof test?.question_count === 'number'
             ? test.question_count
@@ -295,13 +300,34 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 </h3>
 
                 <dl className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                    {testAttemptMode !== 'instant_only' && (
-                        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
-                            <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                            <dt className="sr-only">Duration</dt>
-                            <dd>{durationMinutes}m</dd>
+                    {testAttemptMode !== 'instant_only' ? (
+                        <>
+                            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
+                                <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                                <dt className="sr-only">Duration</dt>
+                                <dd>{durationMinutes}m</dd>
+                            </div>
+                            {testAttemptMode === 'both' && learningTimerPolicy.mode === 'per_question' && (
+                                <div
+                                    data-testid={`mock-test-learning-timer-${testId}`}
+                                    className="flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-md text-emerald-700 dark:text-emerald-300"
+                                >
+                                    <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <dt className="sr-only">Learning Timer</dt>
+                                    <dd>Learn: {formatLearningTimerBadge(learningTimerPolicy)}</dd>
+                                </div>
+                            )}
+                        </>
+                    ) : learningTimerPolicy.mode === 'per_question' ? (
+                        <div
+                            data-testid={`mock-test-learning-timer-${testId}`}
+                            className="flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-md text-emerald-700 dark:text-emerald-300"
+                        >
+                            <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <dt className="sr-only">Learning Timer</dt>
+                            <dd>{formatLearningTimerBadge(learningTimerPolicy)}</dd>
                         </div>
-                    )}
+                    ) : null}
                     <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
                         <CheckSquare className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                         <dt className="sr-only">Questions</dt>
@@ -390,6 +416,8 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                     testName={testName}
                     returnTo={returnTo}
                     testAttemptPolicy={testAttemptMode}
+                    learningTimerMode={learningTimerPolicy.mode}
+                    learningQuestionTimeSeconds={learningTimerPolicy.secondsPerQuestion}
                     mockInProgressAttemptId={allowedMockIpId}
                     instantInProgressAttemptId={allowedInstantIpId}
                     mockCompletedAttemptId={mockCompletedAttemptId ?? null}

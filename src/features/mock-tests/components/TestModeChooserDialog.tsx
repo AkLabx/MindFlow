@@ -14,6 +14,12 @@ import {
     type MockTestAttemptMode,
     type StudentAttemptMode,
 } from '../api/mockTestsApi';
+import {
+    formatLearningTimerBadge,
+    formatLearningTimerHintText,
+    normalizeLearningTimerPolicy,
+    type LearningTimerMode,
+} from '../utils/learningTimerPolicy';
 
 export interface TestModeChooserDialogProps {
     isOpen: boolean;
@@ -22,6 +28,8 @@ export interface TestModeChooserDialogProps {
     testName: string;
     returnTo: string;
     testAttemptPolicy?: MockTestAttemptMode | null;
+    learningTimerMode?: LearningTimerMode | null;
+    learningQuestionTimeSeconds?: number | null;
     mockInProgressAttemptId?: string | null;
     instantInProgressAttemptId?: string | null;
     mockCompletedAttemptId?: string | null;
@@ -36,6 +44,8 @@ export const TestModeChooserDialog: React.FC<TestModeChooserDialogProps> = ({
     testName,
     returnTo,
     testAttemptPolicy = 'both',
+    learningTimerMode = 'untimed',
+    learningQuestionTimeSeconds = null,
     mockInProgressAttemptId = null,
     instantInProgressAttemptId = null,
     mockCompletedAttemptId = null,
@@ -47,6 +57,15 @@ export const TestModeChooserDialog: React.FC<TestModeChooserDialogProps> = ({
     const userId = user?.id ?? null;
 
     const policy = normalizeMockTestAttemptMode(testAttemptPolicy);
+    const learningTimerPolicy = useMemo(
+        () =>
+            normalizeLearningTimerPolicy({
+                attempt_mode: policy,
+                learning_timer_mode: learningTimerMode,
+                learning_question_time_seconds: learningQuestionTimeSeconds,
+            }),
+        [policy, learningTimerMode, learningQuestionTimeSeconds]
+    );
     const allowMock = policy !== 'instant_only';
     const allowInstant = policy !== 'mock_only';
 
@@ -277,8 +296,8 @@ export const TestModeChooserDialog: React.FC<TestModeChooserDialogProps> = ({
                             </div>
                             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                                 {resolvedState.instantInProgressId
-                                    ? 'Continue your paused untimed practice session anytime.'
-                                    : 'Untimed practice with instant answer check, explanations & AI tutor.'}
+                                    ? `Continue your paused Learning Mode session (${formatLearningTimerBadge(learningTimerPolicy)}).`
+                                    : formatLearningTimerHintText(learningTimerPolicy)}
                             </p>
                         </div>
 

@@ -14,6 +14,10 @@ import {
     type SectionScoreResult,
     type TestScoringMode,
 } from '../utils/testBlueprint';
+import {
+    normalizeLearningTimerPolicy,
+    type LearningTimerMode,
+} from '../utils/learningTimerPolicy';
 
 export type MockSeriesType = 'MOCK' | 'PYQ';
 export type MockTestType = 'MOCK' | 'PYQ';
@@ -42,6 +46,8 @@ export interface PreparedMockSeriesItem {
     thumbnail_url?: string | null;
     series_type: MockSeriesType;
     default_attempt_mode?: MockTestAttemptMode;
+    default_learning_timer_mode?: LearningTimerMode;
+    default_learning_question_time_seconds?: number | null;
     course_type?: CourseType;
     price_inr?: number;
     mrp_inr?: number | null;
@@ -72,6 +78,8 @@ export interface PreparedMockTestItem {
     description?: string | null;
     test_type: MockTestType;
     attempt_mode?: MockTestAttemptMode;
+    learning_timer_mode?: LearningTimerMode;
+    learning_question_time_seconds?: number | null;
     display_order: number;
     duration_minutes: number;
     total_marks: number;
@@ -219,6 +227,8 @@ export interface PreparedMockActiveAttemptState {
     markedForReview: string[];
     visitedQuestionIds: string[];
     timeSpentByQuestion: Record<string, number>;
+    learningRemainingTimes?: Record<string, number>;
+    timedOutQuestionIds?: Record<string, boolean>;
     selectedLanguageTrack?: string | null;
     remotePersisted: boolean;
 }
@@ -262,6 +272,8 @@ export interface ActiveAttemptCbtMeta {
     currentIndex?: unknown;
     remainingSeconds?: unknown;
     timeSpentByQuestion?: Record<string, unknown>;
+    learningRemainingTimes?: Record<string, unknown>;
+    timedOutQuestionIds?: Record<string, unknown> | unknown[];
     attemptMode?: unknown;
     selectedLanguageTrack?: unknown;
     updatedAt?: unknown;
@@ -321,6 +333,8 @@ export interface ContinueLearningItem {
     totalQuestions: number;
     attemptMode?: StudentAttemptMode;
     testAttemptMode?: MockTestAttemptMode;
+    learningTimerMode?: LearningTimerMode;
+    learningQuestionTimeSeconds?: number | null;
     remainingSeconds: number | null;
     durationMinutes: number;
     score: number;
@@ -347,6 +361,8 @@ export interface ResolvedContinueLearningTestMeta {
     totalMarks: number;
     passingMarks: number;
     testAttemptMode?: MockTestAttemptMode;
+    learningTimerMode?: LearningTimerMode;
+    learningQuestionTimeSeconds?: number | null;
     release_date: string | null;
     expiry_date: string | null;
     is_published: boolean;
@@ -373,6 +389,8 @@ export interface PublishedMockSeriesCatalogItem {
     category_name: string;
     published_test_count: number;
     default_attempt_mode?: MockTestAttemptMode;
+    default_learning_timer_mode?: LearningTimerMode;
+    default_learning_question_time_seconds?: number | null;
     target_route: string | null;
     included_series_ids: string[];
     [DB_TABLES.MOCK.CATEGORIES]?: {
@@ -741,6 +759,13 @@ export const normalizeSeriesRecord = <T extends Record<string, any> | null | und
         ...series,
         series_type: normalizeMockSeriesType(series.series_type),
         default_attempt_mode: normalizeSeriesDefaultAttemptMode(series.default_attempt_mode),
+        ...(() => {
+            const defaultPolicy = normalizeLearningTimerPolicy(series, { fromSeriesDefaults: true });
+            return {
+                default_learning_timer_mode: defaultPolicy.mode,
+                default_learning_question_time_seconds: defaultPolicy.secondsPerQuestion,
+            };
+        })(),
         course_type: normalizeCourseType(series.course_type),
         price_inr: priceInr,
         mrp_inr: mrpInr,
@@ -768,10 +793,13 @@ export const normalizeTestRecord = <T extends Record<string, any> | null | undef
                   name: test.name,
                   description: test.description,
               });
+    const learningPolicy = normalizeLearningTimerPolicy(test);
     const next: Record<string, any> = {
         ...test,
         test_type: normalizeMockTestType(test.test_type),
         attempt_mode: normalizeMockTestAttemptMode(test.attempt_mode),
+        learning_timer_mode: learningPolicy.mode,
+        learning_question_time_seconds: learningPolicy.secondsPerQuestion,
         is_free_demo: Boolean(test.is_free_demo),
         is_live: Boolean(test.is_live),
         live_start_at: test.live_start_at ?? null,
@@ -994,6 +1022,8 @@ export const extractAttemptAnswersAndMeta = (
         currentIndex: number;
         remainingSeconds: number | null;
         timeSpentByQuestion: Record<string, number>;
+        learningRemainingTimes: Record<string, number>;
+        timedOutQuestionIds: Record<string, boolean>;
         attemptMode: StudentAttemptMode;
         selectedLanguageTrack: string | null;
         updatedAt: string | null;
@@ -1043,6 +1073,28 @@ export const extractAttemptAnswersAndMeta = (
         }
     }
 
+    const learningRemainingTimes: Record<string, number> = {};
+    if (rawMeta.learningRemainingTimes && typeof rawMeta.learningRemainingTimes === 'object') {
+        for (const [qId, secs] of Object.entries(rawMeta.learningRemainingTimes)) {
+            const num = Number(secs);
+            if (Number.isFinite(num) && num >= 0) {
+                learningRemainingTimes[qId] = Math.trunc(num);
+            }
+        }
+    }
+
+    const timedOutQuestionIds: Record<string, boolean> = {};
+    if (Array.isArray(rawMeta.timedOutQuestionIds)) {
+        for (const rawId of rawMeta.timedOutQuestionIds) {
+            const qId = String(rawId ?? '').trim();
+            if (qId) timedOutQuestionIds[qId] = true;
+        }
+    } else if (rawMeta.timedOutQuestionIds && typeof rawMeta.timedOutQuestionIds === 'object') {
+        for (const [qId, flagged] of Object.entries(rawMeta.timedOutQuestionIds)) {
+            if (flagged) timedOutQuestionIds[qId] = true;
+        }
+    }
+
     return {
         answers: cleanAnswers,
         meta: {
@@ -1051,6 +1103,8 @@ export const extractAttemptAnswersAndMeta = (
             currentIndex,
             remainingSeconds,
             timeSpentByQuestion,
+            learningRemainingTimes,
+            timedOutQuestionIds,
             attemptMode: normalizeStudentAttemptMode(rawMeta.attemptMode),
             selectedLanguageTrack:
                 typeof rawMeta.selectedLanguageTrack === 'string' &&
@@ -1110,6 +1164,23 @@ export const normalizeActiveAttemptState = (
         }
     }
 
+    const learningRemainingTimes: Record<string, number> = {};
+    if (raw.learningRemainingTimes && typeof raw.learningRemainingTimes === 'object') {
+        for (const [qId, secs] of Object.entries(raw.learningRemainingTimes)) {
+            const num = Number(secs);
+            if (Number.isFinite(num) && num >= 0) {
+                learningRemainingTimes[qId] = Math.trunc(num);
+            }
+        }
+    }
+
+    const timedOutQuestionIds: Record<string, boolean> = {};
+    if (raw.timedOutQuestionIds && typeof raw.timedOutQuestionIds === 'object') {
+        for (const [qId, flagged] of Object.entries(raw.timedOutQuestionIds)) {
+            if (flagged) timedOutQuestionIds[qId] = true;
+        }
+    }
+
     const status =
         raw.status === 'completed' || raw.status === 'abandoned' || raw.status === 'in_progress'
             ? raw.status
@@ -1137,6 +1208,8 @@ export const normalizeActiveAttemptState = (
               )
             : [],
         timeSpentByQuestion,
+        learningRemainingTimes,
+        timedOutQuestionIds,
         selectedLanguageTrack:
             typeof (raw.selectedLanguageTrack ?? raw.selected_language_track) === 'string' &&
             String(raw.selectedLanguageTrack ?? raw.selected_language_track).trim()
@@ -1981,6 +2054,18 @@ export const sanitizeContinueLearningItem = (raw: any): ContinueLearningItem | n
         ...(raw.testAttemptMode || raw.test_attempt_mode
             ? { testAttemptMode: normalizeMockTestAttemptMode(raw.testAttemptMode ?? raw.test_attempt_mode) }
             : {}),
+        ...(() => {
+            const policy = normalizeLearningTimerPolicy({
+                attempt_mode: raw.testAttemptMode ?? raw.test_attempt_mode,
+                learning_timer_mode: raw.learningTimerMode ?? raw.learning_timer_mode,
+                learning_question_time_seconds:
+                    raw.learningQuestionTimeSeconds ?? raw.learning_question_time_seconds,
+            });
+            return {
+                learningTimerMode: policy.mode,
+                learningQuestionTimeSeconds: policy.secondsPerQuestion,
+            };
+        })(),
         answeredCount: Number.isFinite(rawAnswered) && rawAnswered >= 0 ? Math.trunc(rawAnswered) : 0,
         totalQuestions: Number.isFinite(rawTotalQ) && rawTotalQ >= 0 ? Math.trunc(rawTotalQ) : 0,
         remainingSeconds:
@@ -2083,6 +2168,13 @@ export const resolveContinueLearningTestMeta = (
         totalMarks,
         passingMarks,
         testAttemptMode: normalizeMockTestAttemptMode(testObj.attempt_mode ?? testObj.testAttemptMode),
+        ...(() => {
+            const policy = normalizeLearningTimerPolicy(testObj);
+            return {
+                learningTimerMode: policy.mode,
+                learningQuestionTimeSeconds: policy.secondsPerQuestion,
+            };
+        })(),
         release_date: release_date ? String(release_date) : null,
         expiry_date: expiry_date ? String(expiry_date) : null,
         is_published,
@@ -2180,6 +2272,12 @@ export const syncContinueLearningOnLocalSubmit = (params: {
         ...(resolvedMeta?.testAttemptMode || existingForTest?.testAttemptMode
             ? { testAttemptMode: resolvedMeta?.testAttemptMode ?? existingForTest?.testAttemptMode }
             : {}),
+        learningTimerMode:
+            resolvedMeta?.learningTimerMode ?? existingForTest?.learningTimerMode ?? 'untimed',
+        learningQuestionTimeSeconds:
+            resolvedMeta?.learningQuestionTimeSeconds ??
+            existingForTest?.learningQuestionTimeSeconds ??
+            null,
         answeredCount: params.answeredCount,
         totalQuestions: resolvedMeta?.totalQuestions ?? existingForTest?.totalQuestions ?? 0,
         remainingSeconds: null,

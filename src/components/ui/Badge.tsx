@@ -9,7 +9,7 @@ type BadgeVariant = 'primary' | 'success' | 'warning' | 'danger' | 'neutral' | '
 /**
  * Props for the Badge component.
  */
-interface BadgeProps {
+interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   /** The content to display inside the badge. */
   children: React.ReactNode;
   /** The visual style variant of the badge. Defaults to 'neutral'. */
@@ -43,10 +43,12 @@ export const Badge: React.FC<BadgeProps> = ({
   children, 
   variant = 'neutral', 
   className,
-  icon
+  icon,
+  ...rest
 }) => {
   return (
     <span 
+      {...rest}
       className={cn(
         "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold border transition-colors",
         variantStyles[variant],

@@ -544,6 +544,8 @@ export const QuizLibrary: React.FC = () => {
                     testName={modeSwitchItem.testName}
                     returnTo={`${ROUTES.QUIZ.LIBRARY}?tab=${activeTab}`}
                     testAttemptPolicy={modeSwitchItem.testAttemptMode ?? 'both'}
+                    learningTimerMode={modeSwitchItem.learningTimerMode ?? 'untimed'}
+                    learningQuestionTimeSeconds={modeSwitchItem.learningQuestionTimeSeconds ?? null}
                     activeMode={normalizeStudentAttemptMode(modeSwitchItem.attemptMode)}
                 />
             )}

@@ -72,6 +72,10 @@ import {
     resolveActiveTestPaperSlice,
     resolveEffectiveMeritTotalMarks,
 } from '../utils/testBlueprint';
+import {
+    formatLearningTimerBadge,
+    normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
 
 const PRODUCTION_TEST_BASE_URL = 'https://aklabx.github.io/MindFlow/#/mcqs/test-series/test';
 
@@ -462,6 +466,7 @@ export const TestDetailPage: React.FC = () => {
         [test?.attempt_mode]
     );
     const isInstantOnly = testAttemptPolicy === 'instant_only';
+    const learningTimerPolicy = useMemo(() => normalizeLearningTimerPolicy(test), [test]);
 
     const attemptStats = useMemo(() => {
         const totalAttempts = attempts.length;
@@ -1111,11 +1116,22 @@ export const TestDetailPage: React.FC = () => {
                             <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
                                 <Clock className="w-4 h-4 text-indigo-500 mb-1.5" aria-hidden="true" />
                                 <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                    {isInstantOnly ? 'Untimed' : `${durationMinutes} mins`}
+                                    {isInstantOnly
+                                        ? formatLearningTimerBadge(learningTimerPolicy)
+                                        : `${durationMinutes} mins`}
                                 </dd>
                                 <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    {isInstantOnly ? 'Pace' : 'Duration'}
+                                    {isInstantOnly
+                                        ? learningTimerPolicy.mode === 'per_question'
+                                            ? 'Learning Timer'
+                                            : 'Pace'
+                                        : 'Duration'}
                                 </dt>
+                                {testAttemptPolicy === 'both' && learningTimerPolicy.mode === 'per_question' && (
+                                    <span className="mt-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        Learn: {formatLearningTimerBadge(learningTimerPolicy)}
+                                    </span>
+                                )}
                             </div>
 
                             <div className="bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
@@ -1556,6 +1572,8 @@ export const TestDetailPage: React.FC = () => {
                     testName={String(test.name ?? 'Mock Test')}
                     returnTo={location.pathname}
                     testAttemptPolicy={testAttemptPolicy}
+                    learningTimerMode={learningTimerPolicy.mode}
+                    learningQuestionTimeSeconds={learningTimerPolicy.secondsPerQuestion}
                     mockInProgressAttemptId={attemptStats.inProgressMockAttempt?.id ?? null}
                     instantInProgressAttemptId={attemptStats.inProgressInstantAttempt?.id ?? null}
                     mockCompletedAttemptId={attemptStats.latestCompletedMock?.id ?? null}

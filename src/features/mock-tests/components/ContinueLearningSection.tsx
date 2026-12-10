@@ -430,6 +430,8 @@ export const ContinueLearningSection: React.FC<ContinueLearningSectionProps> = (
                     testName={modeSwitchItem.testName}
                     returnTo={returnTo}
                     testAttemptPolicy={modeSwitchItem.testAttemptMode ?? 'both'}
+                    learningTimerMode={modeSwitchItem.learningTimerMode ?? 'untimed'}
+                    learningQuestionTimeSeconds={modeSwitchItem.learningQuestionTimeSeconds ?? null}
                     activeMode={normalizeStudentAttemptMode(modeSwitchItem.attemptMode)}
                 />
             )}
