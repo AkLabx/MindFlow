@@ -535,6 +535,8 @@ const buildRemoteAttemptPayloadAnswers = (state: PreparedMockActiveAttemptState)
         currentIndex: state.currentIndex,
         remainingSeconds: state.remainingSeconds,
         timeSpentByQuestion: state.timeSpentByQuestion,
+        learningRemainingTimes: state.learningRemainingTimes ?? {},
+        timedOutQuestionIds: state.timedOutQuestionIds ?? {},
         attemptMode: normalizeStudentAttemptMode(state.attemptMode),
         selectedLanguageTrack: state.selectedLanguageTrack ?? null,
         updatedAt: state.updatedAt,
@@ -822,6 +824,8 @@ export const startOrResumePreparedMockAttempt = async (params: {
             markedForReview: extracted.meta.markedForReview,
             visitedQuestionIds: extracted.meta.visitedQuestionIds,
             timeSpentByQuestion: extracted.meta.timeSpentByQuestion,
+            learningRemainingTimes: extracted.meta.learningRemainingTimes,
+            timedOutQuestionIds: extracted.meta.timedOutQuestionIds,
             selectedLanguageTrack:
                 typeof remoteRow.selected_language_track === 'string' &&
                 remoteRow.selected_language_track.trim()
@@ -863,6 +867,24 @@ export const startOrResumePreparedMockAttempt = async (params: {
                         : []),
                 ])
             ),
+            learningRemainingTimes: (() => {
+                const merged: Record<string, number> = {
+                    ...(primary.learningRemainingTimes ?? {}),
+                };
+                if (primary.attemptId === secondary.attemptId && secondary.learningRemainingTimes) {
+                    for (const [qId, secs] of Object.entries(secondary.learningRemainingTimes)) {
+                        merged[qId] =
+                            merged[qId] !== undefined ? Math.min(merged[qId], secs) : secs;
+                    }
+                }
+                return merged;
+            })(),
+            timedOutQuestionIds: {
+                ...(primary.timedOutQuestionIds ?? {}),
+                ...(primary.attemptId === secondary.attemptId
+                    ? (secondary.timedOutQuestionIds ?? {})
+                    : {}),
+            },
         };
     } else if (localCandidate) {
         resolved = {
@@ -925,6 +947,8 @@ export const startOrResumePreparedMockAttempt = async (params: {
         currentIndex: 0,
         remainingSeconds: totalDurationSeconds,
         timeSpentByQuestion: {},
+        learningRemainingTimes: {},
+        timedOutQuestionIds: {},
         attemptMode: desiredAttemptMode,
         selectedLanguageTrack: resolvedTrack,
         updatedAt: nowIso,
@@ -974,6 +998,8 @@ export const startOrResumePreparedMockAttempt = async (params: {
         markedForReview: [],
         visitedQuestionIds: resolvedFirstQuestionId ? [resolvedFirstQuestionId] : [],
         timeSpentByQuestion: {},
+        learningRemainingTimes: {},
+        timedOutQuestionIds: {},
         selectedLanguageTrack: resolvedTrack,
         remotePersisted,
     };

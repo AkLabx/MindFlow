@@ -46,6 +46,11 @@ import {
     stripLanguageTrackStemPrefix,
     type ResolvedExamSection,
 } from '../utils/testBlueprint';
+import {
+    formatLearningTimerBadge,
+    formatLearningTimerLongLabel,
+    normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
 import type { Question } from '@/types/models';
 
 export type ResultTabId = 'analysis' | 'solutions' | 'leaderboard';
@@ -437,6 +442,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     const normalizedAttemptMode: 'mock' | 'instant' | null =
         attemptMode === 'instant' ? 'instant' : attemptMode === 'mock' ? 'mock' : null;
     const isLearningResult = normalizedAttemptMode === 'instant';
+    const learningTimerPolicy = useMemo(() => normalizeLearningTimerPolicy(test), [test]);
     const testAttemptPolicy = test?.attempt_mode
         ? normalizeMockTestAttemptMode(test.attempt_mode)
         : 'mock_only';
@@ -569,7 +575,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
 
                         <p className="mt-2 text-xs sm:text-sm text-slate-300">
                             {isLearningResult
-                                ? 'Untimed Learning Session • Progress saved independently from Mock Exams'
+                                ? `${learningTimerPolicy.mode === 'per_question' ? `${formatLearningTimerBadge(learningTimerPolicy)} Learning Session` : 'Untimed Learning Session'} • Progress saved independently from Mock Exams`
                                 : `Marking Scheme: +${marksPerQ.toFixed(2)} for correct • ${
                                       negMarks > 0
                                           ? `-${negMarks.toFixed(2)} negative for wrong`
@@ -612,7 +618,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                         <p className="text-xs sm:text-sm font-black text-slate-900 dark:text-white">
                             {isLearningResult
                                 ? 'Ready to test yourself under exam conditions?'
-                                : 'Want untimed revision with instant explanations?'}
+                                : `Want ${learningTimerPolicy.mode === 'per_question' ? `${formatLearningTimerLongLabel(learningTimerPolicy)} revision` : 'untimed revision'} with instant explanations?`}
                         </p>
                         <p className="text-xs font-medium text-slate-600 dark:text-slate-300 mt-0.5">
                             {isLearningResult

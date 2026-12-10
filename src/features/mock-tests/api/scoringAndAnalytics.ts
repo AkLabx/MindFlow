@@ -1337,6 +1337,8 @@ export const buildContinueLearningItems = (params: {
                 ? normalizeStudentAttemptMode(row.attempt_mode)
                 : extracted.meta.attemptMode,
             testAttemptMode: meta.testAttemptMode,
+            learningTimerMode: meta.learningTimerMode ?? 'untimed',
+            learningQuestionTimeSeconds: meta.learningQuestionTimeSeconds ?? null,
             answeredCount,
             totalQuestions: meta.totalQuestions,
             remainingSeconds,
@@ -1404,6 +1406,8 @@ export const buildContinueLearningItems = (params: {
             status: 'in_progress',
             attemptMode: normalizeStudentAttemptMode(local.attemptMode),
             testAttemptMode: meta.testAttemptMode,
+            learningTimerMode: meta.learningTimerMode ?? 'untimed',
+            learningQuestionTimeSeconds: meta.learningQuestionTimeSeconds ?? null,
             answeredCount: localAnsweredCount,
             totalQuestions: meta.totalQuestions,
             remainingSeconds: local.remainingSeconds,
@@ -1507,6 +1511,12 @@ const reconcileCachedContinueLearningItems = (
             ...(meta?.testAttemptMode || cachedMeta?.testAttemptMode
                 ? { testAttemptMode: meta?.testAttemptMode ?? cachedMeta?.testAttemptMode }
                 : {}),
+            learningTimerMode:
+                meta?.learningTimerMode ?? cachedMeta?.learningTimerMode ?? 'untimed',
+            learningQuestionTimeSeconds:
+                meta?.learningQuestionTimeSeconds ??
+                cachedMeta?.learningQuestionTimeSeconds ??
+                null,
             answeredCount: localAnsweredCount,
             totalQuestions: meta?.totalQuestions ?? cachedMeta?.totalQuestions ?? 0,
             remainingSeconds: local.remainingSeconds,
@@ -1647,7 +1657,7 @@ export const fetchContinueLearningItems = async (
     let query: any = supabase
         .from(DB_TABLES.MOCK.ATTEMPTS)
         .select(
-            `id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, answers, created_at, ${DB_TABLES.MOCK.TESTS}!inner(id, series_id, name, attempt_mode, duration_minutes, total_marks, passing_marks, negative_marks, sections, scoring_mode, merit_total_marks, question_ids, is_published, release_date, expiry_date, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, is_published, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active)))`
+            `id, test_id, user_id, start_time, end_time, time_taken_seconds, score, accuracy, status, attempt_mode, is_qualified, selected_language_track, answers, created_at, ${DB_TABLES.MOCK.TESTS}!inner(id, series_id, name, attempt_mode, learning_timer_mode, learning_question_time_seconds, duration_minutes, total_marks, passing_marks, negative_marks, sections, scoring_mode, merit_total_marks, question_ids, is_published, release_date, expiry_date, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, is_published, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active)))`
         )
         .eq('user_id', trimmedUserId);
     if (typeof query.in === 'function') {

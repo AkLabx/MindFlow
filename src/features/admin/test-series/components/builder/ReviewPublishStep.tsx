@@ -1,6 +1,10 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, Edit2, Send, XCircle } from 'lucide-react';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
+import {
+    formatLearningTimerBadge,
+    formatLearningTimerLongLabel,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import type { StepNumber, TestBuilderValidation, TestFormState } from './testBuilderTypesAndHelpers';
 
 export interface ReviewPublishStepProps {
@@ -144,19 +148,42 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                         {formData.attempt_mode === 'instant_only' ? (
                             <div>
-                                <dt className="text-slate-400">Session Pace</dt>
+                                <dt className="text-slate-400">Learning Timer</dt>
                                 <dd
                                     data-testid="review-untimed-learning-label"
                                     className="font-semibold text-emerald-700 dark:text-emerald-300"
                                 >
-                                    Untimed (Instant Learning)
+                                    {formData.learning_timer_mode === 'per_question'
+                                        ? `${formatLearningTimerBadge({
+                                              mode: 'per_question',
+                                              secondsPerQuestion: validation.parsed.learningQuestionTimeSeconds,
+                                          })} (Instant Learning)`
+                                        : 'Untimed (Instant Learning)'}
                                 </dd>
                             </div>
                         ) : (
                             <div>
-                                <dt className="text-slate-400">Duration</dt>
+                                <dt className="text-slate-400">
+                                    {formData.attempt_mode === 'both' ? 'Mock Duration' : 'Duration'}
+                                </dt>
                                 <dd className="font-semibold text-slate-900 dark:text-white">
                                     {formData.duration_minutes} mins
+                                </dd>
+                            </div>
+                        )}
+                        {formData.attempt_mode === 'both' && (
+                            <div>
+                                <dt className="text-slate-400">Learning Timer</dt>
+                                <dd
+                                    data-testid="review-both-learning-timer-label"
+                                    className="font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                    {formData.learning_timer_mode === 'per_question'
+                                        ? formatLearningTimerLongLabel({
+                                              mode: 'per_question',
+                                              secondsPerQuestion: validation.parsed.learningQuestionTimeSeconds,
+                                          })
+                                        : 'No Timer (Untimed)'}
                                 </dd>
                             </div>
                         )}
@@ -275,19 +302,34 @@ export const ReviewPublishStep: React.FC<ReviewPublishStepProps> = ({
                             <span>Test Information</span>
                         </div>
                         <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                            {!validation.fieldErrors.duration_minutes ? (
+                            {!validation.fieldErrors.duration_minutes &&
+                            !validation.fieldErrors.learning_question_time_minutes ? (
                                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                             ) : (
                                 <XCircle className="w-4 h-4 text-red-500 shrink-0" />
                             )}
                             <span>
                                 {formData.attempt_mode === 'instant_only'
-                                    ? 'Session Mode (Untimed Instant Learning)'
-                                    : `Duration (${
-                                          Number.isFinite(validation.parsed.durationMinutes)
-                                              ? `${validation.parsed.durationMinutes}m`
-                                              : '—'
-                                      })`}
+                                    ? formData.learning_timer_mode === 'per_question'
+                                        ? `Learning Timer (${formatLearningTimerBadge({
+                                              mode: 'per_question',
+                                              secondsPerQuestion: validation.parsed.learningQuestionTimeSeconds,
+                                          })})`
+                                        : 'Session Mode (Untimed Instant Learning)'
+                                    : formData.attempt_mode === 'both'
+                                      ? `Mock (${
+                                            Number.isFinite(validation.parsed.durationMinutes)
+                                                ? `${validation.parsed.durationMinutes}m`
+                                                : '—'
+                                        }) · Learn (${formatLearningTimerBadge({
+                                            mode: formData.learning_timer_mode,
+                                            secondsPerQuestion: validation.parsed.learningQuestionTimeSeconds,
+                                        })})`
+                                      : `Duration (${
+                                            Number.isFinite(validation.parsed.durationMinutes)
+                                                ? `${validation.parsed.durationMinutes}m`
+                                                : '—'
+                                        })`}
                             </span>
                         </div>
                     </div>

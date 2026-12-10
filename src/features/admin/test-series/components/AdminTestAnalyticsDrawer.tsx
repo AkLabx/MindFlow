@@ -17,6 +17,11 @@ import { RightDrawer } from './RightDrawer';
 import { StatusBadge } from './StatusBadge';
 import { useNotification } from '@/stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
+import { normalizeMockTestAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    formatLearningTimerBadge,
+    normalizeLearningTimerPolicy,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import {
     MockTestAnalytics,
     MockTestModeBreakdownSlice,
@@ -101,6 +106,13 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
 
     const isMountedRef = useRef(true);
     const requestSeqRef = useRef(0);
+    const learningTimerPolicy = useMemo(() => normalizeLearningTimerPolicy(test), [test]);
+    const isInstantOnlyTest = normalizeMockTestAttemptMode(test?.attempt_mode) === 'instant_only';
+    const instantTimerLabel =
+        learningTimerPolicy.mode === 'per_question'
+            ? `${formatLearningTimerBadge(learningTimerPolicy)} Learning`
+            : 'Untimed practice';
+
     const activeTestIdRef = useRef(testId);
     const analyticsRef = useRef<MockTestAnalytics | null>(analytics);
     const lastEmptyTelemetryRef = useRef<string | null>(null);
@@ -447,7 +459,9 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                             {analytics?.totalMarks ?? (test?.total_marks ?? 0)} Marks
                         </span>
                         <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                            {analytics?.durationMinutes ?? (test?.duration_minutes ?? 0)} min
+                            {isInstantOnlyTest
+                                ? instantTimerLabel
+                                : `${analytics?.durationMinutes ?? (test?.duration_minutes ?? 0)} min`}
                         </span>
                         <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                             {Number(analytics?.negativeMarks ?? test?.negative_marks ?? 0) > 0
@@ -648,7 +662,11 @@ export const AdminTestAnalyticsDrawer: React.FC<AdminTestAnalyticsDrawerProps> =
                                     {formatDuration(activeSlice.averageTimeSeconds)}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {modeFilter === 'instant' ? 'Untimed practice' : `Limit: ${analytics.durationMinutes}m`}
+                                    {modeFilter === 'instant'
+                                        ? instantTimerLabel
+                                        : isInstantOnlyTest
+                                          ? instantTimerLabel
+                                          : `Limit: ${analytics.durationMinutes}m`}
                                     {activeSlice.averageAccuracyPct !== null
                                         ? ` · ${activeSlice.averageAccuracyPct}% acc`
                                         : ''}

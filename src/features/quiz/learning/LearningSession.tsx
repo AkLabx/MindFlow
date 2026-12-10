@@ -2,6 +2,7 @@ import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { CbtSectionSummary } from '@/features/mock-tests/components/cbt/types';
+import { type LearningTimerPolicy } from '@/features/mock-tests/utils/learningTimerPolicy';
 import { useNavigate } from 'react-router-dom';
 import { triggerHaptic } from '@/lib/haptics';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
@@ -95,6 +96,7 @@ interface LearningSessionProps {
     onResume: () => void;
     onSaveTimer: (questionId: string, time: number) => void;
     modeBadgeLabel?: string;
+    learningTimerPolicy?: LearningTimerPolicy;
     pauseBehavior?: 'navigate_dashboard' | 'custom_callback';
     finishButtonLabel?: string;
     initialLanguageMode?: 'bilingual' | 'english' | 'hindi';
@@ -146,6 +148,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     onResume,
     onSaveTimer,
     modeBadgeLabel,
+    learningTimerPolicy,
     pauseBehavior = 'navigate_dashboard',
     finishButtonLabel,
     initialLanguageMode,
@@ -170,6 +173,19 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const isExplanationEnabled = useQuizSettingsStore((s) => s.isExplanationEnabled);
     const isTimerEnabled = useQuizSettingsStore((s) => s.isTimerEnabled);
     const autoScrollToExplanation = useQuizSettingsStore((s) => s.autoScrollToExplanation);
+
+    const configuredSecondsPerQuestion =
+        learningTimerPolicy?.mode === 'untimed'
+            ? 0
+            : learningTimerPolicy?.mode === 'per_question'
+              ? learningTimerPolicy.secondsPerQuestion ?? APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT
+              : APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT;
+    const effectiveTimerEnabled =
+        learningTimerPolicy?.mode === 'untimed'
+            ? false
+            : learningTimerPolicy?.mode === 'per_question'
+              ? true
+              : isTimerEnabled;
 
     // Synthesized Sounds (singleton AudioContext)
     const { playTap, playCorrect, playWrong, playTick, playSubmit } = useQuizSounds(isSoundEnabled);
@@ -514,37 +530,46 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         }
     }, [showTimeUpModal]);
 
+    const rawSavedRemaining = remainingTimes[currentQuestion.id];
+    const resolvedInitialTime =
+        !effectiveTimerEnabled || configuredSecondsPerQuestion <= 0
+            ? 0
+            : rawSavedRemaining !== undefined && Number.isFinite(rawSavedRemaining)
+              ? Math.min(configuredSecondsPerQuestion, Math.max(0, Math.trunc(rawSavedRemaining)))
+              : configuredSecondsPerQuestion;
+
     // Dedicated Learning Timer
     const { timeLeft, timeLeftRef, formatTime } = useLearningTimer({
-        initialTime: remainingTimes[currentQuestion.id] ?? APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT,
+        initialTime: resolvedInitialTime,
         questionId: currentQuestion.id,
-        isPaused: isPaused || isAnswered || !isTimerEnabled,
+        isPaused: isPaused || isAnswered || !effectiveTimerEnabled,
         onTimeUp: handleTimeUp,
         onTick: (time) => {
             if (time <= 5 && time > 0) playTick();
         },
     });
 
-    // Save timer when unmounting or changing questions
+    // Save timer when unmounting, pausing, or changing questions (only when countdown is active)
     const onSaveTimerRef = useRef(onSaveTimer);
     onSaveTimerRef.current = onSaveTimer;
     useEffect(() => {
         return () => {
-            if (!isAnswered && !isPaused) {
+            if (effectiveTimerEnabled && !isAnswered && !isPaused) {
                 onSaveTimerRef.current(currentQuestion.id, timeLeftRef.current);
             }
         };
-    }, [currentQuestion.id, isAnswered, isPaused]);
+    }, [currentQuestion.id, effectiveTimerEnabled, isAnswered, isPaused]);
 
     const handlePause = async () => {
         if (isHapticEnabled) triggerHaptic('light');
         playTap();
+        const remainingArg = effectiveTimerEnabled ? timeLeftRef.current : undefined;
         if (pauseBehavior === 'custom_callback') {
-            await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
+            await Promise.resolve(onPause(currentQuestion.id, remainingArg));
             return;
         }
         setIsExitingOnPause(true);
-        await Promise.resolve(onPause(currentQuestion.id, timeLeftRef.current));
+        await Promise.resolve(onPause(currentQuestion.id, remainingArg));
         navigate('/dashboard');
     };
 
@@ -555,7 +580,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     };
 
     const handleFiftyFifty = () => {
-        if (isAnswered || isTimeOut || isFiftyFiftyUsed || timeLeft === 0) return;
+        const isTimerExpired = effectiveTimerEnabled && timeLeft === 0;
+        if (isAnswered || isTimeOut || isFiftyFiftyUsed || isTimerExpired) return;
         if (isHapticEnabled) triggerHaptic('medium');
         playTap();
 
@@ -767,7 +793,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
                 {/* Embedded Timer / Progress Bar */}
                 <div className="absolute bottom-0 left-0 w-full h-[3px] bg-black/10 dark:bg-black/20">
-                    {isTimerEnabled ? (
+                    {effectiveTimerEnabled ? (
                         <div
                             className={cn(
                                 'h-full transition-all duration-1000 ease-linear',
@@ -778,7 +804,17 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                       : 'bg-white/90'
                             )}
                             style={{
-                                width: `${(timeLeft / APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT) * 100}%`,
+                                width: `${
+                                    configuredSecondsPerQuestion > 0
+                                        ? Math.min(
+                                              100,
+                                              Math.max(
+                                                  0,
+                                                  (timeLeft / configuredSecondsPerQuestion) * 100
+                                              )
+                                          )
+                                        : 100
+                                }%`,
                             }}
                         />
                     ) : (
@@ -821,7 +857,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                 {currentIndex + 1}/{questions.length}
                             </span>
 
-                            {isTimerEnabled && (
+                            {effectiveTimerEnabled ? (
                                 <Badge
                                     variant="neutral"
                                     icon={<Clock className="w-3 h-3" />}
@@ -836,7 +872,15 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                 >
                                     {formatTime(timeLeft)}
                                 </Badge>
-                            )}
+                            ) : learningTimerPolicy?.mode === 'untimed' ? (
+                                <Badge
+                                    variant="neutral"
+                                    data-testid="learning-untimed-badge"
+                                    className="text-[11px] font-bold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 shrink-0"
+                                >
+                                    Untimed
+                                </Badge>
+                            ) : null}
                         </div>
 
                         {/* Right tools: Single Cycling Language Button + Zoom + Fullscreen + Bookmark */}
@@ -1039,7 +1083,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const overlays = (
         <>
-            <QuizSettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+            <QuizSettingsModal
+                isOpen={isSettingsOpen}
+                onClose={() => setIsSettingsOpen(false)}
+                learningTimerPolicy={learningTimerPolicy}
+            />
             <QuizNavigationPanel
                 isOpen={isNavOpen}
                 onClose={() => setIsNavOpen(false)}

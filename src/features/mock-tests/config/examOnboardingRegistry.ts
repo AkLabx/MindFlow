@@ -35,6 +35,10 @@ export interface ExamOnboardingConfig {
 }
 
 import { resolveEffectiveMeritTotalMarks } from '../utils/testBlueprint';
+import {
+  formatLearningTimerLongLabel,
+  normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
 
 const formatTestMetricsSummary = (test: any): {
   durationMinutes: number;
@@ -85,18 +89,28 @@ export const resolveExamOnboardingConfig = (
       ? `Negative marking: -${negativeMarks} per wrong answer.`
       : 'No negative marking for wrong answers.';
 
+  const isInstantOnly = test?.attempt_mode === 'instant_only';
+  const learningPolicy = normalizeLearningTimerPolicy(test);
+  const timingSummaryPrefix = isInstantOnly
+    ? formatLearningTimerLongLabel(learningPolicy)
+    : `${durationMinutes} mins`;
+
   const compactRules = isQualifyingPlusMerit
     ? [
-        `${durationMinutes} mins · ${questionCount} questions · ${meritTotalMarks} Merit marks (${totalMarks} Paper).`,
+        `${timingSummaryPrefix} · ${questionCount} questions · ${meritTotalMarks} Merit marks (${totalMarks} Paper).`,
         'Part-I Language requires min 30% (9/30 marks) to qualify; Merit is calculated from Part-II & Part-III.',
         negativeRule,
-        'Progress auto-saves offline; paper auto-submits at 00:00.',
+        isInstantOnly
+          ? 'Progress auto-saves offline with instant answer feedback.'
+          : 'Progress auto-saves offline; paper auto-submits at 00:00.',
       ]
     : [
-        `${durationMinutes} mins · ${questionCount} questions · ${totalMarks} marks.`,
+        `${timingSummaryPrefix} · ${questionCount} questions · ${totalMarks} marks.`,
         negativeRule,
         'Answered & Marked questions count toward your final score.',
-        'Progress auto-saves offline; paper auto-submits at 00:00.',
+        isInstantOnly
+          ? 'Progress auto-saves offline with instant answer feedback.'
+          : 'Progress auto-saves offline; paper auto-submits at 00:00.',
       ];
 
   if (skin === 'mindflow_quiz') {

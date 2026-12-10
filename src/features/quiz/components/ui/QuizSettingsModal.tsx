@@ -1,12 +1,23 @@
 import React, { useId } from 'react';
-import { X, Volume2, Smartphone, Clock, BookOpen, ArrowDownCircle } from 'lucide-react';
+import { X, Volume2, Smartphone, Clock, BookOpen, ArrowDownCircle, Lock } from 'lucide-react';
 import { useQuizSettingsStore } from '../../stores/useQuizSettingsStore';
 import { useSettingsStore } from '../../../../stores/useSettingsStore';
 import { SettingsToggle } from './SettingsToggle';
 import { NativeDialog } from '../../../../components/ui/NativeDialog';
+import {
+  formatLearningTimerBadge,
+  type LearningTimerPolicy,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 
-export function QuizSettingsModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+interface QuizSettingsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  learningTimerPolicy?: LearningTimerPolicy;
+}
+
+export function QuizSettingsModal({ isOpen, onClose, learningTimerPolicy }: QuizSettingsModalProps) {
   const titleId = useId();
+  const isAdminControlledTimer = Boolean(learningTimerPolicy?.isAdminControlled);
   const {
     isTimerEnabled,
     toggleTimer,
@@ -43,12 +54,37 @@ export function QuizSettingsModal({ isOpen, onClose }: { isOpen: boolean; onClos
         <div>
           <h3 className="text-xs font-bold text-gray-400 dark:text-slate-500 uppercase tracking-wider mb-3">Gameplay</h3>
           <div className="space-y-1">
-            <SettingsToggle
-              label="Timer"
-              checked={isTimerEnabled}
-              onChange={toggleTimer}
-              icon={<Clock className="w-4 h-4" />}
-            />
+            {isAdminControlledTimer && learningTimerPolicy ? (
+              <div
+                data-testid="quiz-settings-admin-timer-lock"
+                className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                    <Clock className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-gray-800 dark:text-slate-100">
+                      Timer
+                    </p>
+                    <p className="text-[11px] text-gray-500 dark:text-slate-400 leading-tight">
+                      Locked by Test Admin for this test
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  <span>{formatLearningTimerBadge(learningTimerPolicy)}</span>
+                </span>
+              </div>
+            ) : (
+              <SettingsToggle
+                label="Timer"
+                checked={isTimerEnabled}
+                onChange={toggleTimer}
+                icon={<Clock className="w-4 h-4" />}
+              />
+            )}
             <SettingsToggle
               label="Show Explanation"
               checked={isExplanationEnabled}

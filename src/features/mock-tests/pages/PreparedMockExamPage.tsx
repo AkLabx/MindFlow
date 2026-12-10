@@ -26,6 +26,10 @@ import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 import {
+    formatLearningTimerBadge,
+    normalizeLearningTimerPolicy,
+} from '../utils/learningTimerPolicy';
+import {
     MOCK_CACHE_INVALIDATED_EVENT,
     ContinueLearningItem,
     PreparedMockActiveAttemptState,
@@ -328,6 +332,8 @@ export const PreparedMockExamPage: React.FC = () => {
     const [hiddenOptions, setHiddenOptions] = useState<Record<string, string[]>>({});
     const [learningRemainingTimes, setLearningRemainingTimes] = useState<Record<string, number>>({});
     const [timedOutQuestionIds, setTimedOutQuestionIds] = useState<Record<string, boolean>>({});
+    const learningRemainingTimesRef = useRef<Record<string, number>>({});
+    const timedOutQuestionIdsRef = useRef<Record<string, boolean>>({});
     const bookmarks = useBookmarkStore((s) => s.bookmarks);
     const toggleBookmark = useBookmarkStore((s) => s.toggleBookmark);
 
@@ -345,6 +351,38 @@ export const PreparedMockExamPage: React.FC = () => {
     attemptStateRef.current = attemptState;
     testRef.current = test;
     questionsRef.current = questions;
+
+    const hydrateLearningAttemptTimers = useCallback(
+        (nextAttempt: PreparedMockActiveAttemptState | null, resolvedTestObj?: any) => {
+            const activeTest = resolvedTestObj ?? testRef.current;
+            const policy = normalizeLearningTimerPolicy(activeTest);
+            const maxSecs =
+                policy.mode === 'per_question' && policy.secondsPerQuestion
+                    ? policy.secondsPerQuestion
+                    : null;
+            const rawTimes = nextAttempt?.learningRemainingTimes ?? {};
+            const normalizedTimes: Record<string, number> = {};
+            for (const [qId, secs] of Object.entries(rawTimes)) {
+                const num = Number(secs);
+                if (Number.isFinite(num) && num >= 0) {
+                    normalizedTimes[qId] =
+                        maxSecs !== null ? Math.min(maxSecs, Math.trunc(num)) : Math.trunc(num);
+                }
+            }
+            const rawTimedOut = nextAttempt?.timedOutQuestionIds ?? {};
+            const normalizedTimedOut: Record<string, boolean> =
+                policy.mode === 'untimed'
+                    ? {}
+                    : Object.fromEntries(
+                          Object.entries(rawTimedOut).filter(([, flagged]) => Boolean(flagged))
+                      );
+            learningRemainingTimesRef.current = normalizedTimes;
+            timedOutQuestionIdsRef.current = normalizedTimedOut;
+            setLearningRemainingTimes(normalizedTimes);
+            setTimedOutQuestionIds(normalizedTimedOut);
+        },
+        []
+    );
 
     useEffect(() => {
         isMountedRef.current = true;
@@ -672,6 +710,7 @@ export const PreparedMockExamPage: React.FC = () => {
         const cachedAttempt = existingActiveAttempt;
 
         if (cachedAttempt) {
+            hydrateLearningAttemptTimers(cachedAttempt, resolvedTest);
             setAttemptState(cachedAttempt);
             setLoading(false);
         }
@@ -690,6 +729,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 resolvedTest,
                 initializedAttempt.selectedLanguageTrack ?? null
             );
+            hydrateLearningAttemptTimers(initializedAttempt, resolvedTest);
             setAttemptState(initializedAttempt);
             lastTickAtMsRef.current = Date.now();
             questionEnteredAtMsRef.current = Date.now();
@@ -777,6 +817,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 switchedFromAttemptRef.current = null;
                 setOnboardingModeOverride(null);
                 setHiddenOptions({});
+                hydrateLearningAttemptTimers(initializedAttempt, currentTest);
                 attemptStateRef.current = initializedAttempt;
                 setAttemptState(initializedAttempt);
                 lastTickAtMsRef.current = Date.now();
@@ -816,20 +857,28 @@ export const PreparedMockExamPage: React.FC = () => {
         };
     }, [blockedCourseSeries, loadExamSession]);
 
-    // Helper: accumulate time spent on current question
+    // Helper: accumulate time spent on current question and attach latest learning timer metadata
     const withCurrentQuestionTimeFlushed = useCallback(
         (prev: PreparedMockActiveAttemptState): PreparedMockActiveAttemptState => {
             const now = Date.now();
             const deltaSecs = Math.max(0, Math.floor((now - questionEnteredAtMsRef.current) / 1000));
             questionEnteredAtMsRef.current = now;
             const activeQ = questionsRef.current[prev.currentIndex];
-            if (!activeQ || deltaSecs === 0) return prev;
+            const flushedBase =
+                !activeQ || deltaSecs === 0
+                    ? prev
+                    : {
+                          ...prev,
+                          timeSpentByQuestion: {
+                              ...prev.timeSpentByQuestion,
+                              [activeQ.id]: (prev.timeSpentByQuestion[activeQ.id] || 0) + deltaSecs,
+                          },
+                      };
+            if (flushedBase.attemptMode !== 'instant') return flushedBase;
             return {
-                ...prev,
-                timeSpentByQuestion: {
-                    ...prev.timeSpentByQuestion,
-                    [activeQ.id]: (prev.timeSpentByQuestion[activeQ.id] || 0) + deltaSecs,
-                },
+                ...flushedBase,
+                learningRemainingTimes: { ...learningRemainingTimesRef.current },
+                timedOutQuestionIds: { ...timedOutQuestionIdsRef.current },
             };
         },
         []
@@ -934,6 +983,12 @@ export const PreparedMockExamPage: React.FC = () => {
                 ...current,
                 remainingSeconds: nextRemaining,
                 elapsedSeconds: nextElapsed,
+                ...(isInstantAttempt
+                    ? {
+                          learningRemainingTimes: { ...learningRemainingTimesRef.current },
+                          timedOutQuestionIds: { ...timedOutQuestionIdsRef.current },
+                      }
+                    : {}),
                 updatedAt: new Date(now).toISOString(),
             };
             attemptStateRef.current = updated;
@@ -1188,6 +1243,14 @@ export const PreparedMockExamPage: React.FC = () => {
                         Array.isArray(currentTest.question_ids) ? currentTest.question_ids.length : 0
                     ),
                     attemptMode: persisted.attemptMode,
+                    testAttemptMode: normalizeMockTestAttemptMode(currentTest.attempt_mode),
+                    ...(() => {
+                        const timerPolicy = normalizeLearningTimerPolicy(currentTest);
+                        return {
+                            learningTimerMode: timerPolicy.mode,
+                            learningQuestionTimeSeconds: timerPolicy.secondsPerQuestion,
+                        };
+                    })(),
                     remainingSeconds: persisted.remainingSeconds,
                     durationMinutes: Number(currentTest.duration_minutes ?? 60),
                     score: 0,
@@ -1309,6 +1372,7 @@ export const PreparedMockExamPage: React.FC = () => {
 
             switchedFromAttemptRef.current = null;
             setOnboardingModeOverride(null);
+            hydrateLearningAttemptTimers(nextAttempt, currentTest);
             attemptStateRef.current = nextAttempt;
             setAttemptState(nextAttempt);
             lastTickAtMsRef.current = Date.now();
@@ -1489,20 +1553,35 @@ export const PreparedMockExamPage: React.FC = () => {
     );
 
     const handleLearningSaveTimer = useCallback((qId: string, secs: number) => {
-        setLearningRemainingTimes((prev) =>
-            prev[qId] === secs ? prev : { ...prev, [qId]: secs }
-        );
+        const normalizedSecs = Math.max(0, Math.trunc(secs));
+        if (learningRemainingTimesRef.current[qId] === normalizedSecs) return;
+        const nextTimes = { ...learningRemainingTimesRef.current, [qId]: normalizedSecs };
+        learningRemainingTimesRef.current = nextTimes;
+        setLearningRemainingTimes(nextTimes);
     }, []);
 
     const handleLearningAnswer = useCallback(
         (questionId: string, option: string) => {
             if (option === 'TIME_UP') {
-                setTimedOutQuestionIds((prev) => ({ ...prev, [questionId]: true }));
+                const nextTimedOut = { ...timedOutQuestionIdsRef.current, [questionId]: true };
+                const nextTimes = { ...learningRemainingTimesRef.current, [questionId]: 0 };
+                timedOutQuestionIdsRef.current = nextTimedOut;
+                learningRemainingTimesRef.current = nextTimes;
+                setTimedOutQuestionIds(nextTimedOut);
+                setLearningRemainingTimes(nextTimes);
+                commitAttemptMutation(
+                    (prev) => ({
+                        ...withCurrentQuestionTimeFlushed(prev),
+                        learningRemainingTimes: nextTimes,
+                        timedOutQuestionIds: nextTimedOut,
+                    }),
+                    { syncRemote: false }
+                );
                 return;
             }
             handleSelectOption(option);
         },
-        [handleSelectOption]
+        [commitAttemptMutation, handleSelectOption, withCurrentQuestionTimeFlushed]
     );
 
     if (loading) {
@@ -1770,6 +1849,9 @@ export const PreparedMockExamPage: React.FC = () => {
         otherModeHasPausedAttempt,
         isSwitchingMode,
         onSwitchAttemptMode: handleSwitchAttemptMode,
+        learningTimerLabel: formatLearningTimerBadge(
+            normalizeLearningTimerPolicy(test, { isAdminControlled: true })
+        ),
         adminSortSlot,
     };
 
@@ -1778,6 +1860,9 @@ export const PreparedMockExamPage: React.FC = () => {
             languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
         const answeredCount = Object.keys(attemptState.answers).length;
         const unansweredCount = Math.max(0, questions.length - answeredCount);
+        const resolvedLearningTimerPolicy = normalizeLearningTimerPolicy(test, {
+            isAdminControlled: true,
+        });
 
         return (
             <>
@@ -1811,10 +1896,16 @@ export const PreparedMockExamPage: React.FC = () => {
                     }
                     onComplete={() => setIsSubmitDialogOpen(true)}
                     onGoHome={() => setIsExitDialogOpen(true)}
-                    onPause={() => setIsExitDialogOpen(true)}
+                    onPause={(qId, remainingSecs) => {
+                        if (qId && remainingSecs !== undefined) {
+                            handleLearningSaveTimer(qId, remainingSecs);
+                        }
+                        setIsExitDialogOpen(true);
+                    }}
                     onResume={() => setIsExitDialogOpen(false)}
                     onSaveTimer={handleLearningSaveTimer}
                     modeBadgeLabel="Learning Mode"
+                    learningTimerPolicy={resolvedLearningTimerPolicy}
                     pauseBehavior="custom_callback"
                     finishButtonLabel="Finish & View Result"
                     initialLanguageMode={learningLang}

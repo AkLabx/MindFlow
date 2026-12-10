@@ -10,6 +10,7 @@ import {
 } from '@/features/dashboard/constants/examRegistry';
 import { extractShiftBadgeInfo, normalizeShiftSlot } from '../utils/shiftMetadata';
 import { normalizeMockTestSections } from '../utils/testBlueprint';
+import { normalizeLearningTimerPolicy } from '../utils/learningTimerPolicy';
 import {
     AttemptStatusLookupEntry,
     MOCK_ATTEMPTS_STORAGE_PREFIX,
@@ -248,7 +249,7 @@ export const readSeriesBundleIndexedDBCache = async (
 export const fetchPublishedTests = async (seriesId: string, nowMs: number = Date.now()) => {
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
-        .select(`*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(is_active))`)
+        .select(`*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(is_active))`)
         .eq('series_id', seriesId)
         .eq('is_published', true)
         .eq(`${DB_TABLES.MOCK.SERIES}.is_published`, true)
@@ -349,7 +350,7 @@ export const fetchTestDetails = async (
 
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
-        .select(`*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`)
+        .select(`*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`)
         .eq('id', trimmedId)
         .eq('is_published', true)
         .eq(`${DB_TABLES.MOCK.SERIES}.is_published`, true)
@@ -454,7 +455,7 @@ export const searchTestsApi = async (query: string, nowMs: number = Date.now()) 
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
         .select(
-            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
+            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
         )
         .eq('is_published', true)
         .eq(`${DB_TABLES.MOCK.SERIES}.is_published`, true)
@@ -808,6 +809,7 @@ export const materializePreparedMockTests = (
                       description: t.description,
                   });
 
+        const learningPolicy = normalizeLearningTimerPolicy(t);
         const projected: PreparedMockTestItem = {
             id: t.id,
             series_id: t.series_id,
@@ -815,6 +817,8 @@ export const materializePreparedMockTests = (
             description: t.description ?? null,
             test_type: normalizeMockTestType(t.test_type),
             attempt_mode: normalizeMockTestAttemptMode(t.attempt_mode),
+            learning_timer_mode: learningPolicy.mode,
+            learning_question_time_seconds: learningPolicy.secondsPerQuestion,
             display_order: Number(t.display_order ?? 0),
             duration_minutes: Number(t.duration_minutes ?? 0),
             total_marks: Number(t.total_marks ?? 0),
@@ -872,6 +876,7 @@ export const materializePreparedMockTests = (
 
     const matchedSeries: PreparedMockSeriesItem[] = Array.from(matchedSeriesMap.values()).map((s) => {
         const priceInr = Math.max(0, Number(s.price_inr ?? 0));
+        const defaultLearningPolicy = normalizeLearningTimerPolicy(s, { fromSeriesDefaults: true });
         return {
             id: s.id,
             category_id: s.category_id,
@@ -881,6 +886,8 @@ export const materializePreparedMockTests = (
             thumbnail_url: s.thumbnail_url ?? null,
             series_type: normalizeMockSeriesType(s.series_type),
             default_attempt_mode: normalizeSeriesDefaultAttemptMode(s.default_attempt_mode),
+            default_learning_timer_mode: defaultLearningPolicy.mode,
+            default_learning_question_time_seconds: defaultLearningPolicy.secondsPerQuestion,
             course_type: normalizeCourseType(s.course_type),
             price_inr: priceInr,
             mrp_inr: s.mrp_inr != null ? Number(s.mrp_inr) : null,
@@ -1061,7 +1068,7 @@ export const fetchPreparedMockTestsByExam = async (
     const testsPromise = supabase
         .from(DB_TABLES.MOCK.TESTS)
         .select(
-            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, slug, description, thumbnail_url, is_premium, is_published, series_type, default_attempt_mode, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
+            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, category_id, name, slug, description, thumbnail_url, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
         )
         .eq('is_published', true)
         .eq(`${DB_TABLES.MOCK.SERIES}.is_published`, true)
@@ -1243,6 +1250,7 @@ export const materializePublishedMockSeriesCatalog = (
                 Array.isArray(mapIncluded) && mapIncluded.length > 0
                     ? normalizeIncludedSeriesIds(mapIncluded)
                     : normalizeIncludedSeriesIds(raw);
+            const seriesLearningPolicy = normalizeLearningTimerPolicy(raw, { fromSeriesDefaults: true });
             return {
                 id: seriesId,
                 category_id: String(raw.category_id ?? categoryObj?.id ?? ''),
@@ -1252,6 +1260,8 @@ export const materializePublishedMockSeriesCatalog = (
                 thumbnail_url: raw.thumbnail_url ?? null,
                 series_type: normalizeMockSeriesType(raw?.series_type),
                 default_attempt_mode: normalizeSeriesDefaultAttemptMode(raw?.default_attempt_mode),
+                default_learning_timer_mode: seriesLearningPolicy.mode,
+                default_learning_question_time_seconds: seriesLearningPolicy.secondsPerQuestion,
                 course_type: normalizeCourseType(raw?.course_type),
                 price_inr: priceInr,
                 mrp_inr: mrpInr,
@@ -1537,7 +1547,7 @@ export const fetchLiveMockTests = async (options?: {
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
         .select(
-            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, category_id, is_premium, is_published, series_type, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
+            `*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, category_id, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(id, name, is_active))`
         )
         .eq('is_published', true)
         .eq('is_live', true)
@@ -1570,6 +1580,7 @@ export const fetchLiveMockTests = async (options?: {
             const questionIds = Array.isArray(t.question_ids) ? t.question_ids : [];
             const seriesPriceInr = Math.max(0, Number(seriesObj?.price_inr ?? 0));
             const seriesIsPremium = Boolean(seriesObj?.is_premium) || seriesPriceInr > 0;
+            const liveLearningPolicy = normalizeLearningTimerPolicy(t);
             return {
                 id: String(t.id),
                 series_id: String(t.series_id ?? seriesObj?.id ?? ''),
@@ -1577,6 +1588,8 @@ export const fetchLiveMockTests = async (options?: {
                 description: t.description ?? null,
                 test_type: normalizeMockTestType(t.test_type),
                 attempt_mode: normalizeMockTestAttemptMode(t.attempt_mode),
+                learning_timer_mode: liveLearningPolicy.mode,
+                learning_question_time_seconds: liveLearningPolicy.secondsPerQuestion,
                 display_order: Number(t.display_order ?? 0),
                 duration_minutes: Number(t.duration_minutes ?? 0),
                 total_marks: Number(t.total_marks ?? 0),

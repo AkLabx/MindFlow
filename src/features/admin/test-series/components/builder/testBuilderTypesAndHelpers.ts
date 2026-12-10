@@ -2,6 +2,12 @@ import {
     normalizeMockTestAttemptMode,
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    normalizeLearningTimerPolicy,
+    parseAdminMinutesToSeconds,
+    secondsToAdminMinutesInput,
+    type LearningTimerMode,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import { normalizeShiftSlot, type ShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
 import {
     normalizeMockTestSections,
@@ -17,6 +23,8 @@ export interface TestFormState {
     description: string;
     test_type: 'MOCK' | 'PYQ';
     attempt_mode: MockTestAttemptMode;
+    learning_timer_mode: LearningTimerMode;
+    learning_question_time_minutes: string;
     shift_slot: ShiftSlot | '';
     shift_timing: string;
     duration_minutes: string;
@@ -42,6 +50,7 @@ export type FieldKey =
     | 'series_id'
     | 'display_order'
     | 'duration_minutes'
+    | 'learning_question_time_minutes'
     | 'total_marks'
     | 'passing_marks'
     | 'negative_marks'
@@ -72,6 +81,7 @@ export interface TestBuilderValidation {
     canPublish: boolean;
     parsed: {
         durationMinutes: number;
+        learningQuestionTimeSeconds: number | null;
         totalMarks: number;
         passingMarks: number;
         negativeMarks: number;
@@ -130,6 +140,7 @@ export const EXAM_PRESETS: ExamPreset[] = [
 export const STEP_1_FIELDS: FieldKey[] = ['name', 'series_id', 'display_order'];
 export const STEP_2_FIELDS: FieldKey[] = [
     'duration_minutes',
+    'learning_question_time_minutes',
     'total_marks',
     'passing_marks',
     'negative_marks',
@@ -184,7 +195,12 @@ export const isInstantOnlyAttemptMode = (mode?: string | null): boolean =>
 
 export const applySeriesDefaultsToTestForm = (
     prev: TestFormState,
-    matchedSeries: { series_type?: string | null; default_attempt_mode?: string | null } | null | undefined,
+    matchedSeries: {
+        series_type?: string | null;
+        default_attempt_mode?: string | null;
+        default_learning_timer_mode?: string | null;
+        default_learning_question_time_seconds?: number | null;
+    } | null | undefined,
     extraPatch?: Partial<TestFormState>
 ): TestFormState => {
     if (!matchedSeries) return { ...prev, ...extraPatch };
@@ -195,14 +211,31 @@ export const applySeriesDefaultsToTestForm = (
         rawDefaultMode === 'instant_only' ||
         rawDefaultMode === 'both';
 
+    const hasExplicitLearningDefaults =
+        matchedSeries.default_learning_timer_mode === 'untimed' ||
+        matchedSeries.default_learning_timer_mode === 'per_question';
+    const seriesLearningPolicy = hasExplicitLearningDefaults
+        ? normalizeLearningTimerPolicy(matchedSeries, { fromSeriesDefaults: true })
+        : null;
+    const learningTimerPatch: Partial<TestFormState> = seriesLearningPolicy
+        ? {
+              learning_timer_mode: seriesLearningPolicy.mode,
+              learning_question_time_minutes:
+                  seriesLearningPolicy.mode === 'per_question'
+                      ? secondsToAdminMinutesInput(seriesLearningPolicy.secondsPerQuestion)
+                      : prev.learning_question_time_minutes || '1',
+          }
+        : {};
+
     if (!hasExplicitMode) {
-        return { ...prev, ...extraPatch, test_type: nextTestType };
+        return { ...prev, ...learningTimerPatch, ...extraPatch, test_type: nextTestType };
     }
 
     const nextMode = rawDefaultMode as MockTestAttemptMode;
     if (nextMode === 'instant_only') {
         return {
             ...prev,
+            ...learningTimerPatch,
             ...extraPatch,
             test_type: nextTestType,
             attempt_mode: nextMode,
@@ -214,6 +247,7 @@ export const applySeriesDefaultsToTestForm = (
 
     return {
         ...prev,
+        ...(nextMode === 'both' ? learningTimerPatch : {}),
         ...extraPatch,
         test_type: nextTestType,
         attempt_mode: nextMode,
@@ -233,12 +267,18 @@ export const applySeriesDefaultsToTestForm = (
 export const buildFormState = (test: any | undefined, defaultSeriesId: string): TestFormState => {
     const attemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
     const instantOnly = attemptMode === 'instant_only';
+    const learningPolicy = normalizeLearningTimerPolicy(test);
     return {
         series_id: test?.series_id ?? defaultSeriesId,
         name: test?.name ?? '',
         description: test?.description ?? '',
         test_type: test?.test_type === 'PYQ' ? 'PYQ' : 'MOCK',
         attempt_mode: attemptMode,
+        learning_timer_mode: learningPolicy.mode,
+        learning_question_time_minutes:
+            learningPolicy.mode === 'per_question'
+                ? secondsToAdminMinutesInput(learningPolicy.secondsPerQuestion)
+                : '1',
         shift_slot: normalizeShiftSlot(test?.shift_slot) ?? '',
         shift_timing: typeof test?.shift_timing === 'string' ? test.shift_timing : '',
         duration_minutes: String(test?.duration_minutes ?? (instantOnly ? 0 : 60)),
@@ -310,6 +350,18 @@ export const computeTestBuilderValidation = (
     if (!isInstantOnly) {
         if (!Number.isFinite(durationMinutes) || !Number.isInteger(durationMinutes) || durationMinutes <= 0) {
             fieldErrors.duration_minutes = 'Duration must be a whole number greater than 0 minutes.';
+        }
+    }
+
+    const supportsLearningMode = formData.attempt_mode !== 'mock_only';
+    let learningQuestionTimeSeconds: number | null = null;
+    if (supportsLearningMode && formData.learning_timer_mode === 'per_question') {
+        const parsedLearning = parseAdminMinutesToSeconds(formData.learning_question_time_minutes);
+        if (!parsedLearning.valid || !parsedLearning.seconds) {
+            fieldErrors.learning_question_time_minutes =
+                parsedLearning.error || 'Enter a valid per-question timer (0.25–30 minutes).';
+        } else {
+            learningQuestionTimeSeconds = parsedLearning.seconds;
         }
     }
     if (!Number.isFinite(totalMarks) || totalMarks <= 0) {
@@ -385,6 +437,7 @@ export const computeTestBuilderValidation = (
         canPublish,
         parsed: {
             durationMinutes,
+            learningQuestionTimeSeconds,
             totalMarks,
             passingMarks,
             negativeMarks,

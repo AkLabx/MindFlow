@@ -385,7 +385,10 @@ export const AdminTestBuilderPage: React.FC = () => {
                 Date.now() - parsed.savedAt < 24 * 60 * 60 * 1000 &&
                 JSON.stringify(parsed.formData) !== JSON.stringify(initialData)
             ) {
-                setPendingSessionDraft(parsed.formData);
+                setPendingSessionDraft({
+                    ...buildFormState(undefined, ''),
+                    ...parsed.formData,
+                });
             }
         } catch {
             // Safe ignore storage errors
@@ -558,12 +561,22 @@ export const AdminTestBuilderPage: React.FC = () => {
             }
 
             const isInstantOnly = formData.attempt_mode === 'instant_only';
+            const supportsLearningMode = formData.attempt_mode !== 'mock_only';
+            const learningTimerMode =
+                supportsLearningMode && formData.learning_timer_mode === 'per_question'
+                    ? 'per_question'
+                    : 'untimed';
             const payload: TestMutationPayload = {
                 series_id: formData.series_id,
                 name: formData.name.trim(),
                 description: formData.description.trim(),
                 test_type: formData.test_type,
                 attempt_mode: formData.attempt_mode,
+                learning_timer_mode: learningTimerMode,
+                learning_question_time_seconds:
+                    learningTimerMode === 'per_question'
+                        ? validation.parsed.learningQuestionTimeSeconds
+                        : null,
                 shift_slot: formData.shift_slot || null,
                 shift_timing: formData.shift_timing.trim() || null,
                 duration_minutes: isInstantOnly ? 0 : Math.round(validation.parsed.durationMinutes),

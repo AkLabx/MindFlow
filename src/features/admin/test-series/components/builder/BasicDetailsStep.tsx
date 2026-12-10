@@ -346,14 +346,14 @@ export const BasicDetailsStep: React.FC<BasicDetailsStepProps> = ({
                                 {
                                     value: 'instant_only',
                                     label: 'Instant Answer Mode Only',
-                                    hint: 'Untimed learning quiz · instant answer check & explanation',
+                                    hint: 'Instant check & explanation · set Untimed or Per-Q timer in Step 2',
                                     activeClasses:
                                         'bg-emerald-600 text-white border-emerald-600 shadow-sm shadow-emerald-600/20',
                                 },
                                 {
                                     value: 'both',
                                     label: 'Both Modes (Student Chooses)',
-                                    hint: 'Student picks Timed Mock or Untimed Instant before launching',
+                                    hint: 'Timed Mock + Learning Mode (Untimed or Fixed Per-Q timer)',
                                     activeClasses:
                                         'bg-violet-600 text-white border-violet-600 shadow-sm shadow-violet-600/20',
                                 },

@@ -1,6 +1,13 @@
 import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
 import { isMockCacheFresh, normalizeMockTestAttemptMode } from '@/features/mock-tests/api/mockTestsApi';
+import {
+    LEARNING_TIMER_MAX_SECONDS,
+    LEARNING_TIMER_MIN_SECONDS,
+    normalizeLearningTimerMode,
+    normalizeLearningTimerPolicy,
+    resolveValidatedLearningTimerDbFields,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import { normalizeShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
 import { normalizeMockTestSections } from '@/features/mock-tests/utils/testBlueprint';
 import {
@@ -94,6 +101,25 @@ const normalizeTestShiftFields = <T extends Partial<TestMutationPayload>>(payloa
     if (Object.prototype.hasOwnProperty.call(payload, 'attempt_mode')) {
         next.attempt_mode = normalizeMockTestAttemptMode(payload.attempt_mode);
     }
+
+    const hasExplicitAttemptMode = Object.prototype.hasOwnProperty.call(payload, 'attempt_mode');
+    const resolvedAttemptMode = hasExplicitAttemptMode
+        ? normalizeMockTestAttemptMode(payload.attempt_mode)
+        : null;
+    const hasLearningTimerFields =
+        Object.prototype.hasOwnProperty.call(payload, 'learning_timer_mode') ||
+        Object.prototype.hasOwnProperty.call(payload, 'learning_question_time_seconds');
+
+    if (resolvedAttemptMode === 'mock_only' || hasLearningTimerFields) {
+        const resolved = resolveValidatedLearningTimerDbFields({
+            attemptMode: resolvedAttemptMode,
+            rawTimerMode: payload.learning_timer_mode,
+            rawSeconds: payload.learning_question_time_seconds,
+        });
+        next.learning_timer_mode = resolved.mode;
+        next.learning_question_time_seconds = resolved.secondsPerQuestion;
+    }
+
     return next as T;
 };
 
@@ -137,6 +163,23 @@ export const validateTestForPublish = (test: any): { canPublish: boolean; reason
         }
     } else if (!Number.isFinite(duration) || !Number.isInteger(duration) || duration <= 0) {
         reasons.push('Duration must be a whole number greater than 0 minutes.');
+    }
+
+    if (attemptMode === 'instant_only' || attemptMode === 'both') {
+        const learningMode = normalizeLearningTimerMode(test?.learning_timer_mode);
+        if (learningMode === 'per_question') {
+            const rawSeconds = Number(test?.learning_question_time_seconds);
+            if (
+                !Number.isFinite(rawSeconds) ||
+                !Number.isInteger(rawSeconds) ||
+                rawSeconds < LEARNING_TIMER_MIN_SECONDS ||
+                rawSeconds > LEARNING_TIMER_MAX_SECONDS
+            ) {
+                reasons.push(
+                    'Learning Mode per-question timer must be between 0.25 mins (15s) and 30 mins (1800s).'
+                );
+            }
+        }
     }
 
     const totalMarks = Number(test?.total_marks);
@@ -386,6 +429,16 @@ export const cloneTest = async (sourceTest: any, existingNames?: string[]) => {
         test_type: sourceTest?.test_type === 'PYQ' ? 'PYQ' : 'MOCK',
         ...(sourceTest?.attempt_mode
             ? { attempt_mode: normalizeMockTestAttemptMode(sourceTest.attempt_mode) }
+            : {}),
+        ...(sourceTest?.learning_timer_mode !== undefined ||
+        sourceTest?.learning_question_time_seconds !== undefined
+            ? (() => {
+                  const clonedPolicy = normalizeLearningTimerPolicy(sourceTest);
+                  return {
+                      learning_timer_mode: clonedPolicy.mode,
+                      learning_question_time_seconds: clonedPolicy.secondsPerQuestion,
+                  };
+              })()
             : {}),
         ...(clonedShiftSlot !== null ? { shift_slot: clonedShiftSlot } : {}),
         ...(clonedShiftTiming !== null ? { shift_timing: clonedShiftTiming } : {}),

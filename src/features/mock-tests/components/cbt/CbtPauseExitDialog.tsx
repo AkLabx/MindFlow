@@ -22,6 +22,7 @@ export interface CbtPauseExitDialogProps {
     otherModeHasPausedAttempt?: boolean;
     isSwitchingMode?: boolean;
     onSwitchAttemptMode?: () => void;
+    learningTimerLabel?: string;
 }
 
 const ACCENT_ICON_CLASSES: Record<NonNullable<CbtPauseExitDialogProps['accentTone']>, string> = {
@@ -57,12 +58,13 @@ export const CbtPauseExitDialog: React.FC<CbtPauseExitDialogProps> = ({
     otherModeHasPausedAttempt = false,
     isSwitchingMode = false,
     onSwitchAttemptMode,
+    learningTimerLabel,
 }) => {
     const isLearning = currentMode === 'instant';
     const resolvedSubtitle =
         subtitle ??
         (isLearning
-            ? 'Your answers are saved locally and synced. You can resume anytime from where you left off.'
+            ? 'Your answers and per-question timing are saved safely. You can resume anytime from where you left off.'
             : `Your ${answeredCount} answered responses and ${remainingSecondsFormatted} remaining time are saved safely so you can resume anytime.`);
 
     const switchButtonLabel = isSwitchingMode
@@ -81,7 +83,9 @@ export const CbtPauseExitDialog: React.FC<CbtPauseExitDialogProps> = ({
             : 'Saves Learning progress & opens Mock Exam pre-flight.'
         : otherModeHasPausedAttempt
           ? 'Pauses your Mock timer safely & resumes paused Learning Mode.'
-          : 'Pauses your Mock timer safely & opens untimed Learning Mode.';
+          : learningTimerLabel
+            ? `Pauses your Mock timer safely & opens Learning Mode (${learningTimerLabel}).`
+            : 'Pauses your Mock timer safely & opens untimed Learning Mode.';
 
     return (
         <NativeDialog

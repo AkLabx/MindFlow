@@ -6,6 +6,7 @@ import {
     type MockTestAttemptMode,
 } from '@/features/mock-tests/api/mockTestsApi';
 import type { ShiftSlot } from '@/features/mock-tests/utils/shiftMetadata';
+import type { LearningTimerMode } from '@/features/mock-tests/utils/learningTimerPolicy';
 import type {
     MockTestSectionConfig,
     TestScoringMode,
@@ -36,6 +37,8 @@ export interface TestMutationPayload {
     description?: string;
     test_type?: 'MOCK' | 'PYQ';
     attempt_mode?: MockTestAttemptMode;
+    learning_timer_mode?: LearningTimerMode;
+    learning_question_time_seconds?: number | null;
     shift_slot?: ShiftSlot | null;
     shift_timing?: string | null;
     duration_minutes: number;

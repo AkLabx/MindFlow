@@ -2,6 +2,10 @@ import React from 'react';
 import { ListChecks, Loader2 } from 'lucide-react';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { MAX_PREPARED_MOCK_QUESTIONS } from '@/features/quiz/services/quizCreationService';
+import {
+    formatLearningTimerBadge,
+    parseAdminMinutesToSeconds,
+} from '@/features/mock-tests/utils/learningTimerPolicy';
 import { QuestionBuilder } from '../../../question-builder/components';
 import type { MockTestSectionConfig } from '@/features/mock-tests/utils/testBlueprint';
 import type { TestFormState } from './testBuilderTypesAndHelpers';
@@ -62,9 +66,23 @@ export const QuestionSelectionStep: React.FC<QuestionSelectionStepProps> = ({
                     {formData.question_ids.length} / {MAX_PREPARED_MOCK_QUESTIONS} Selected
                 </span>
                 <span className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                    {formData.attempt_mode === 'instant_only'
-                        ? `Untimed Learning · ${formData.total_marks || '—'} Marks`
-                        : `${formData.duration_minutes || '—'}m · ${formData.total_marks || '—'} Marks`}
+                    {(() => {
+                        const parsedLearning = parseAdminMinutesToSeconds(
+                            formData.learning_question_time_minutes
+                        );
+                        const learnBadge = formatLearningTimerBadge({
+                            attempt_mode: formData.attempt_mode,
+                            learning_timer_mode: formData.learning_timer_mode,
+                            learning_question_time_seconds: parsedLearning.seconds,
+                        });
+                        if (formData.attempt_mode === 'instant_only') {
+                            return `${learnBadge} Learning · ${formData.total_marks || '—'} Marks`;
+                        }
+                        if (formData.attempt_mode === 'both') {
+                            return `${formData.duration_minutes || '—'}m Mock · Learn: ${learnBadge} · ${formData.total_marks || '—'} Marks`;
+                        }
+                        return `${formData.duration_minutes || '—'}m · ${formData.total_marks || '—'} Marks`;
+                    })()}
                 </span>
                 {onSyncTotalMarksToCount &&
                     formData.question_ids.length > 0 &&
