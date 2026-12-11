@@ -184,10 +184,11 @@ export const TestDetailPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { testId } = useParams<{ testId: string }>();
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const { showToast } = useNotification();
     const setHideGlobalFooter = useLayoutStore((s) => s.setHideGlobalFooter);
     const userId = user?.id ?? null;
+    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
 
     useEffect(() => {
         setHideGlobalFooter(true);
@@ -195,11 +196,11 @@ export const TestDetailPage: React.FC = () => {
     }, [setHideGlobalFooter]);
 
     const [test, setTest] = useState<any>(() =>
-        testId ? getCachedTestDetailsSnapshot(testId) : null
+        testId ? getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser }) : null
     );
     const [loading, setLoading] = useState<boolean>(() => {
         if (!testId) return false;
-        return !getCachedTestDetailsSnapshot(testId);
+        return !getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser });
     });
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
@@ -211,14 +212,19 @@ export const TestDetailPage: React.FC = () => {
     );
     const [orderedSeriesTests, setOrderedSeriesTests] = useState<any[] | null>(() => {
         if (!testId) return null;
-        const cachedTest = getCachedTestDetailsSnapshot(testId);
+        const cachedTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
+            includeScheduled: isAdminUser,
+        });
         const sid = String(
             cachedTest?.series_id ??
                 cachedTest?.mock_series?.id ??
                 cachedTest?.test_series?.id ??
                 ''
         ).trim();
-        return sid ? (getCachedSeriesBundleSnapshot(sid)?.tests ?? null) : null;
+        return sid
+            ? (getCachedSeriesBundleSnapshot(sid, Date.now(), { includeScheduled: isAdminUser })
+                  ?.tests ?? null)
+            : null;
     });
 
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
@@ -265,7 +271,9 @@ export const TestDetailPage: React.FC = () => {
             }
 
             const seq = ++fetchSeqRef.current;
-            const syncTest = getCachedTestDetailsSnapshot(testId);
+            const syncTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
+                includeScheduled: isAdminUser,
+            });
             const syncAttempts = getCachedUserTestAttemptsSnapshot(testId, userId);
 
             if (syncTest && !isManualRetry) {
@@ -293,7 +301,11 @@ export const TestDetailPage: React.FC = () => {
             // Async IndexedDB hydration when sync caches are cold
             if (!syncTest || (userId && syncAttempts === null)) {
                 const [idbTest, idbAttempts, idbSavedIds, idbEnt] = await Promise.all([
-                    syncTest ? Promise.resolve(syncTest) : readTestDetailsIndexedDBCache(testId),
+                    syncTest
+                        ? Promise.resolve(syncTest)
+                        : readTestDetailsIndexedDBCache(testId, Date.now(), {
+                              includeScheduled: isAdminUser,
+                          }),
                     userId && syncAttempts === null
                         ? readUserTestAttemptsIndexedDBCache(testId, userId)
                         : Promise.resolve(syncAttempts),
@@ -321,7 +333,7 @@ export const TestDetailPage: React.FC = () => {
             }
 
             const [detailResult, attemptsResult, entResult] = await Promise.allSettled([
-                fetchTestDetails(testId),
+                fetchTestDetails(testId, Date.now(), { includeScheduled: isAdminUser }),
                 userId ? fetchUserTestAttempts(testId, userId) : Promise.resolve([] as UserTestAttemptItem[]),
                 userId
                     ? fetchUserCourseEntitlements(userId, { forceRefresh: isManualRetry })
@@ -343,11 +355,14 @@ export const TestDetailPage: React.FC = () => {
                 const resolvedSeries = resolvedTest?.mock_series ?? resolvedTest?.test_series;
                 const sid = String(resolvedTest?.series_id ?? resolvedSeries?.id ?? '').trim();
                 if (sid && isMockSeriesPaid(resolvedSeries) && !resolvedTest?.is_free_demo) {
-                    const cachedTests = getCachedSeriesBundleSnapshot(sid)?.tests ?? null;
+                    const cachedTests =
+                        getCachedSeriesBundleSnapshot(sid, Date.now(), {
+                            includeScheduled: isAdminUser,
+                        })?.tests ?? null;
                     if (cachedTests) {
                         setOrderedSeriesTests(cachedTests);
                     } else {
-                        fetchPublishedTests(sid)
+                        fetchPublishedTests(sid, Date.now(), { includeScheduled: isAdminUser })
                             .then((list) => {
                                 if (isMountedRef.current && fetchSeqRef.current === seq) {
                                     setOrderedSeriesTests(list);
@@ -392,7 +407,7 @@ export const TestDetailPage: React.FC = () => {
             setAttemptsLoading(false);
             setIsRefreshing(false);
         },
-        [testId, userId]
+        [isAdminUser, testId, userId]
     );
 
     useEffect(() => {

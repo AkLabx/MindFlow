@@ -73,8 +73,9 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { examSlug } = useParams<{ examSlug?: string }>();
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const searchInputId = useId();
+    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
 
     const effectiveSlug = examSlug || 'bpsc';
     const resolvedExam = useMemo(() => resolveCanonicalExamSlug(effectiveSlug), [effectiveSlug]);
@@ -283,11 +284,11 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
         });
     };
 
-    // Re-evaluate schedule window defensively on render
+    // Re-evaluate schedule window defensively on render (Admins bypass schedule lock for preview/QA)
     const scheduleValidTests = useMemo<PreparedMockTestItem[]>(() => {
         const nowMs = Date.now();
-        return (result?.tests || []).filter((t) => isTestWithinScheduleWindow(t, nowMs));
-    }, [result]);
+        return (result?.tests || []).filter((t) => isAdminUser || isTestWithinScheduleWindow(t, nowMs));
+    }, [isAdminUser, result]);
 
     const chipCounts = useMemo<Record<MockFilterChipId, number>>(() => {
         let fullLength = 0;

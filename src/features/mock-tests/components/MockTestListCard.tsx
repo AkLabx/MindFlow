@@ -46,6 +46,7 @@ export interface MockTestListCardProps {
     isAttempted?: boolean;
     returnTo: string;
     offscreenOptimize?: boolean;
+    bypassScheduleLock?: boolean;
     onUnlock?: (test: any) => void;
 }
 
@@ -76,6 +77,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     isAttempted = false,
     returnTo,
     offscreenOptimize = false,
+    bypassScheduleLock = false,
     onUnlock,
 }) => {
     const navigate = useNavigate();
@@ -88,9 +90,9 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
             ? normalizeMockTestType(test.test_type) === 'PYQ'
             : isSeriesPyq;
     const releaseMs = test?.release_date ? Date.parse(String(test.release_date)) : NaN;
+    const isFutureRelease = Number.isFinite(releaseMs) && releaseMs > Date.now();
     const isUpcomingLocked =
-        Boolean(test?.is_upcoming_locked) ||
-        (Number.isFinite(releaseMs) && releaseMs > Date.now());
+        !bypassScheduleLock && (Boolean(test?.is_upcoming_locked) || isFutureRelease);
     const unlockDateLabel = Number.isFinite(releaseMs)
         ? new Intl.DateTimeFormat('en-IN', {
               day: 'numeric',
@@ -277,6 +279,16 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                         >
                             <CalendarClock className="w-3 h-3" aria-hidden="true" />
                             {unlockText}
+                        </span>
+                    )}
+
+                    {bypassScheduleLock && isFutureRelease && (
+                        <span
+                            data-testid={`mock-test-admin-preview-badge-${testId}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/60"
+                        >
+                            <CalendarClock className="w-3 h-3" aria-hidden="true" />
+                            Admin Open • {unlockText}
                         </span>
                     )}
 

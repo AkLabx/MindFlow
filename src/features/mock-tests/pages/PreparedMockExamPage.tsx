@@ -140,7 +140,7 @@ export const PreparedMockExamPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { testId } = useParams<{ testId: string }>();
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const { showToast } = useNotification();
     const storedCbtZoom = useSettingsStore((s) => s.cbtZoomScale);
     const setStoredCbtZoom = useSettingsStore((s) => s.setCbtZoomScale);
@@ -148,6 +148,7 @@ export const PreparedMockExamPage: React.FC = () => {
     const setStoredLanguageMode = useSettingsStore((s) => s.setPreferredLanguageMode);
     const { playTap, playSubmit } = useQuizSounds();
     const userId = user?.id ?? null;
+    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
 
     const routeStateObj = location.state as {
         resumeAttemptId?: unknown;
@@ -173,7 +174,9 @@ export const PreparedMockExamPage: React.FC = () => {
             ? (routeStateObj.cbtSkin as CbtInterfaceSkin)
             : undefined;
 
-    const initialCachedTest = testId ? getCachedTestDetailsSnapshot(testId) : null;
+    const initialCachedTest = testId
+        ? getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser })
+        : null;
     const initialCachedSeries =
         initialCachedTest?.[DB_TABLES.MOCK.SERIES] ??
         initialCachedTest?.mock_series ??
@@ -186,7 +189,9 @@ export const PreparedMockExamPage: React.FC = () => {
               series: initialCachedSeries,
               entitlements: userId ? getCachedUserCourseEntitlementsSnapshot(userId) : [],
               orderedSeriesTests: initialCachedTest?.series_id
-                  ? getCachedSeriesBundleSnapshot(initialCachedTest.series_id)?.tests ?? null
+                  ? getCachedSeriesBundleSnapshot(initialCachedTest.series_id, Date.now(), {
+                        includeScheduled: isAdminUser,
+                    })?.tests ?? null
                   : null,
           }).unlocked
         : false;
@@ -418,7 +423,9 @@ export const PreparedMockExamPage: React.FC = () => {
         setLoadError(null);
         setBlockedCourseSeries(null);
 
-        const syncTest = getCachedTestDetailsSnapshot(testId);
+        const syncTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
+            includeScheduled: isAdminUser,
+        });
         const syncSeries =
             syncTest?.[DB_TABLES.MOCK.SERIES] ??
             syncTest?.mock_series ??
@@ -430,7 +437,9 @@ export const PreparedMockExamPage: React.FC = () => {
                   series: syncSeries,
                   entitlements: userId ? getCachedUserCourseEntitlementsSnapshot(userId) : [],
                   orderedSeriesTests: syncTest?.series_id
-                      ? getCachedSeriesBundleSnapshot(syncTest.series_id)?.tests ?? null
+                      ? getCachedSeriesBundleSnapshot(syncTest.series_id, Date.now(), {
+                            includeScheduled: isAdminUser,
+                        })?.tests ?? null
                       : null,
               }).unlocked
             : false;
@@ -492,13 +501,17 @@ export const PreparedMockExamPage: React.FC = () => {
         let resolvedTest = syncTest;
         try {
             if (!resolvedTest) {
-                resolvedTest = await readTestDetailsIndexedDBCache(testId);
+                resolvedTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
+                    includeScheduled: isAdminUser,
+                });
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
                 if (resolvedTest) setTest(resolvedTest);
             }
 
             if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-                const liveTest = await fetchTestDetails(testId);
+                const liveTest = await fetchTestDetails(testId, Date.now(), {
+                    includeScheduled: isAdminUser,
+                });
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
                 resolvedTest = liveTest;
                 setTest(liveTest);
@@ -564,8 +577,14 @@ export const PreparedMockExamPage: React.FC = () => {
             }
 
             let orderedSeriesTests = seriesId
-                ? getCachedSeriesBundleSnapshot(seriesId)?.tests ??
-                  (await readSeriesBundleIndexedDBCache(seriesId))?.tests ??
+                ? getCachedSeriesBundleSnapshot(seriesId, Date.now(), {
+                      includeScheduled: isAdminUser,
+                  })?.tests ??
+                  (
+                      await readSeriesBundleIndexedDBCache(seriesId, Date.now(), {
+                          includeScheduled: isAdminUser,
+                      })
+                  )?.tests ??
                   null
                 : null;
             if (
@@ -576,7 +595,9 @@ export const PreparedMockExamPage: React.FC = () => {
                 (typeof navigator === 'undefined' || navigator.onLine !== false)
             ) {
                 try {
-                    orderedSeriesTests = await fetchPublishedTests(seriesId);
+                    orderedSeriesTests = await fetchPublishedTests(seriesId, Date.now(), {
+                        includeScheduled: isAdminUser,
+                    });
                 } catch {
                     orderedSeriesTests = null;
                 }

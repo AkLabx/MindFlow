@@ -24,6 +24,16 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.4] - 11 December 2026, 08:40 PM IST
+
+### ✨ Features
+- **Admin Schedule-Lock Bypass for Upcoming Tests (`DEC-0075`):** Added opt-in `{ includeScheduled?: boolean }` support across mock-test cache & API readers (`mockCacheAndSync.ts`, `catalogAndBundles.ts`) and `bypassScheduleLock` on `MockTestListCard`, allowing authenticated Admins (`isAdminUser`) to open, preview, attempt, and review scheduled future tests (`release_date > now()`) from `TestsListPage`, `TestDetailPage`, `PreparedMockExamPage`, `PreparedMockResultPage`, `PreparedMockSolutionPage`, and `ExamPreparedMockTestsPage` with an `Admin Open • Unlocks <Date>` indicator while keeping all upcoming tests strictly locked for students.
+
+### 🔒 Security & Architecture
+- Preserved default `includeScheduled = false` schedule-window validation across shared localStorage/IndexedDB caches so student views never leak future tests, backed by `84/84` Vitest files (`574/574` tests incl. `roadmapLockView.test.tsx` `5/5`), `0` `tsc --noEmit` errors, and clean Vite build (`5,604` modules, `219` PWA precache entries, `5879.45 KiB`).
+
+---
+
 ## [v1.0.386.8.3] - 11 December 2026, 07:40 PM IST
 
 ### ✨ Features
