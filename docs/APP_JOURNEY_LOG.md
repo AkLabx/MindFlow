@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.3] - 11 December 2026, 07:40 PM IST
+
+### ✨ Features
+- **Scheduled Roadmap Lock View (`get_series_upcoming_tests_preview` RPC, `DEC-0074`):** Added a hardened `SECURITY DEFINER` preview RPC returning schedule metadata for published tests with `release_date > now()` without exposing `question_ids` or `sections`. `TestsListPage` and `MockTestListCard` now show upcoming daily tests in roadmap order with `Unlocks <Date>` pills, `+N Upcoming` header badge, and disabled `aria-disabled="true"` CTAs while keeping progress denominators unlocked-only.
+- **Global Passage Reader UI/UX (`passageParser.ts`, `PassageReaderPanel.tsx`):** Upgraded every active & review surface (`QuizQuestionDisplay`, `ActiveQuizLayout`, `LearningSession`, `BpscDefaultExamShell`, `EduquityExamShell`, `TcsIonExamShell`, `UnifiedSolutionViewerView`) with desktop `lg:grid-cols-12` split-aside reading, mobile sticky collapsible passage panels, persistent per-`passageKey` collapse state across `Q1 -> Q2 -> QN`, distinct tinted passage containers, compact `44px` toggle headers, explicit `<hr>` stem separators, and high-contrast bold question stems across existing & new RC papers.
+- **BPSC TRE 4 30-Day Daily English RC Practice Content (`sjcfagpjstbfxuiwhlps`):** Authored, enriched (`status = 'ENRICHED'`), and published `200` exam-aligned English Reading Comprehension MCQs (`ENG175`–`ENG374`) organized into `30` consecutive daily free-demo `MOCK` tests (`14 Dec 2026` – `12 Jan 2027` IST) inside the live `BPSC TRE` (`TRE 3.0 ENGLISH`) series.
+
+### 🐛 Bug Fixes
+- **`test.test_type` vs Parent `series_type` Classification:** Fixed `TestsListPage`, `MockTestListCard`, and `TestDetailPage` so explicit child `test.test_type` (`'MOCK'` vs `'PYQ'`) takes precedence over parent `series_type`, preventing scheduled `Expert Mock` tests inside a `PYQ` series from rendering as `'PYQ Paper'`.
+- **Bilingual Explanation Language Toggle Parity:** Added `hasDevanagariInExplanation()` across `LearningSession` and `PreparedMockExamPage` so English-stem questions carrying Hindi/bilingual `explanation.summary` reliably expose the language switcher.
+
+### 🔒 Security & Architecture
+- Verified `get_series_upcoming_tests_preview(uuid)` live (`REVOKE ALL` from `PUBLIC, anon`, `SECURITY DEFINER SET search_path TO 'public', 'pg_temp'`, `0` new security advisor warnings) plus `84/84` Vitest files (`572/572` tests incl. `roadmapLockView.test.tsx` & `passageReaderAndParser.test.tsx`), `0` `tsc --noEmit` errors, and production Vite build (`5,604` modules, `219` PWA precache entries, `5877.42 KiB`).
+
+---
+
 ## [v1.0.386.8.2] - 10 December 2026, 12:51 PM IST
 
 ### ✨ Features

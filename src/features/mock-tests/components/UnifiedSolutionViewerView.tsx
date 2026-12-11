@@ -23,7 +23,13 @@ import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry/telemetryService';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
-import { formatOptionText } from '@/features/quiz/utils/questionFormatter';
+import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
+import { parsePassageQuestion } from '@/features/quiz/utils/passageParser';
+import {
+    PASSAGE_STEM_MARKDOWN_CLASS,
+    PassageReaderPanel,
+    PassageStemDivider,
+} from '@/features/quiz/components/PassageReaderPanel';
 import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardShortcuts';
@@ -255,13 +261,23 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const [tempReattemptAnswers, setTempReattemptAnswers] = useState<Record<string, string>>({});
     const [reattemptRevealedByQ, setReattemptRevealedByQ] = useState<Record<string, boolean>>({});
     const [solutionCollapsedByQ, setSolutionCollapsedByQ] = useState<Record<string, boolean>>({});
+    const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
     const [submittingVoteForQ, setSubmittingVoteForQ] = useState<string | null>(null);
+
+    const handleTogglePassageCollapse = useCallback((passageKey: string) => {
+        triggerHaptic('light');
+        setCollapsedPassageKeys((prev) => ({
+            ...prev,
+            [passageKey]: !prev[passageKey],
+        }));
+    }, []);
 
     useEffect(() => {
         setIsReattemptMode(false);
         setTempReattemptAnswers({});
         setReattemptRevealedByQ({});
         setSolutionCollapsedByQ({});
+        setCollapsedPassageKeys({});
         setReportedQuestionIds({});
         setZoomedImageUrl(null);
     }, [sessionKey]);
@@ -942,150 +958,111 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         const showHindiStem =
             (isLangSubjectWithHindiStem || languageMode === 'bilingual' || languageMode === 'hindi') &&
             Boolean(q.question_hi);
+        const parsedEnglishPassage = parsePassageQuestion(cleanedEnStem);
+        const parsedHindiPassage = parsePassageQuestion(q.question_hi);
+        const activePassage = isLangSubjectWithHindiStem
+            ? parsedHindiPassage ?? parsedEnglishPassage
+            : showEnglishStem && parsedEnglishPassage
+              ? parsedEnglishPassage
+              : showHindiStem && parsedHindiPassage
+                ? parsedHindiPassage
+                : null;
+        const isPassageCollapsed = activePassage
+            ? Boolean(collapsedPassageKeys[activePassage.passageKey])
+            : false;
+        const englishStemText =
+            parsedEnglishPassage && activePassage
+                ? parsedEnglishPassage.questionStem
+                : cleanedEnStem;
+        const hindiStemText =
+            parsedHindiPassage && activePassage
+                ? parsedHindiPassage.questionStem
+                : stripLanguageTrackStemPrefix(q.question_hi || '');
         const helpfulVote = typeof feedbackByQId[q.id] === 'boolean' ? feedbackByQId[q.id] : null;
 
-        return (
+        const stemBlock = (
             <div
-                aria-hidden={!isActiveSlide}
-                className={isActiveSlide ? 'w-full' : 'w-full pointer-events-none select-none'}
+                className={
+                    activePassage
+                        ? 'pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800'
+                        : 'px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800'
+                }
             >
-                <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                        <span
-                            data-testid={isActiveSlide ? 'question-meta-circle' : undefined}
-                            className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0 tabular-nums ${getAttemptCircleClasses(
-                                realStatus
-                            )}`}
-                        >
-                            {gNum}
+                {showEnglishStem && (
+                    <div
+                        data-testid={
+                            activePassage && isActiveSlide ? 'passage-question-stem' : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed selectable-text'
+                                : 'text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed selectable-text'
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(englishStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+                )}
+
+                {showHindiStem && q.question_hi && (
+                    <div
+                        lang="hi"
+                        data-testid={
+                            activePassage && !showEnglishStem && isActiveSlide
+                                ? 'passage-question-stem'
+                                : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed selectable-text'
+                                : `text-sm leading-relaxed ${
+                                      !showEnglishStem || languageMode === 'hindi'
+                                          ? 'text-[15px] text-slate-900 dark:text-slate-100'
+                                          : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
+                                  }`
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(hindiStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+                )}
+
+                {q.question_image_url && (
+                    <button
+                        type="button"
+                        tabIndex={isActiveSlide ? 0 : -1}
+                        onClick={() => setZoomedImageUrl(q.question_image_url!)}
+                        aria-label="Zoom question diagram"
+                        className="group relative w-full my-1.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex justify-center p-2 cursor-zoom-in"
+                    >
+                        <img
+                            src={q.question_image_url}
+                            alt="Question Diagram"
+                            className="max-h-64 object-contain rounded-lg"
+                            loading="lazy"
+                        />
+                        <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold inline-flex items-center gap-1">
+                            <ZoomIn className="w-3 h-3" aria-hidden="true" />
+                            <span>Zoom</span>
                         </span>
+                    </button>
+                )}
+            </div>
+        );
 
-                        {paperLabel && (
-                            <span
-                                data-testid={isActiveSlide ? 'solution-paper-label' : undefined}
-                                className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 shrink-0"
-                            >
-                                {paperLabel}
-                            </span>
-                        )}
-
-                        {partShortTitle && (
-                            <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate max-w-[140px]">
-                                {partShortTitle}
-                            </span>
-                        )}
-
-                        <div
-                            data-testid={isActiveSlide ? 'solution-pace-indicator' : undefined}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0"
-                            title={overtime ? 'Overtime vs average pace' : paceLabel}
-                        >
-                            <PaceSmileyBadge status={paceStatus} size={20} label={paceLabel} />
-                            <span>{hasValidTime ? formatCompactSeconds(userTime) : '--'}</span>
-                        </div>
-
-                        <span aria-hidden="true" className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
-
-                        <div
-                            data-testid={isActiveSlide ? 'question-marks-pair' : undefined}
-                            className="inline-flex items-center gap-1.5 text-xs tabular-nums shrink-0"
-                        >
-                            <span className={positiveCls}>+{formatMarkValue(marksPerQ)}</span>
-                            <span className={negativeCls}>-{formatMarkValue(negMarks)}</span>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center shrink-0">
-                        <button
-                            type="button"
-                            tabIndex={isActiveSlide ? 0 : -1}
-                            onClick={() => {
-                                triggerHaptic('light');
-                                setIsReportOpen(true);
-                            }}
-                            aria-label="Report question issue"
-                            data-testid={isActiveSlide ? 'solution-report-btn' : undefined}
-                            className={`relative min-h-[44px] min-w-[44px] inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer ${
-                                reported
-                                    ? 'text-amber-500'
-                                    : 'text-slate-400 hover:text-amber-500 dark:text-slate-500 dark:hover:text-amber-400'
-                            }`}
-                        >
-                            <AlertTriangle className="w-[18px] h-[18px]" aria-hidden="true" />
-                            {reported && (
-                                <span
-                                    aria-hidden="true"
-                                    className="absolute top-2.5 right-2.5 w-1.5 h-1.5 rounded-full bg-amber-500"
-                                />
-                            )}
-                        </button>
-
-                        <button
-                            type="button"
-                            tabIndex={isActiveSlide ? 0 : -1}
-                            onClick={() => handleToggleSaveQuestion(q)}
-                            aria-pressed={saved}
-                            aria-label={saved ? 'Remove bookmark' : 'Bookmark question'}
-                            data-testid={isActiveSlide ? 'solution-bookmark-toggle' : undefined}
-                            className={`min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer ${
-                                saved
-                                    ? 'text-indigo-600 dark:text-indigo-400'
-                                    : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
-                            }`}
-                        >
-                            <Bookmark
-                                className={`w-[18px] h-[18px] ${
-                                    saved ? 'fill-indigo-600 dark:fill-indigo-400' : ''
-                                }`}
-                                aria-hidden="true"
-                            />
-                        </button>
-                    </div>
-                </div>
-
-                <div className="px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800">
-                    {showEnglishStem && (
-                        <div className="text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed selectable-text">
-                            <MarkdownRenderer content={cleanedEnStem} />
-                        </div>
-                    )}
-
-                    {showHindiStem && q.question_hi && (
-                        <div
-                            lang="hi"
-                            className={`text-sm leading-relaxed ${
-                                !showEnglishStem || languageMode === 'hindi'
-                                    ? 'text-[15px] text-slate-900 dark:text-slate-100'
-                                    : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
-                            }`}
-                        >
-                            <MarkdownRenderer content={q.question_hi} />
-                        </div>
-                    )}
-
-                    {q.question_image_url && (
-                        <button
-                            type="button"
-                            tabIndex={isActiveSlide ? 0 : -1}
-                            onClick={() => setZoomedImageUrl(q.question_image_url!)}
-                            aria-label="Zoom question diagram"
-                            className="group relative w-full my-1.5 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex justify-center p-2 cursor-zoom-in"
-                        >
-                            <img
-                                src={q.question_image_url}
-                                alt="Question Diagram"
-                                className="max-h-64 object-contain rounded-lg"
-                                loading="lazy"
-                            />
-                            <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold inline-flex items-center gap-1">
-                                <ZoomIn className="w-3 h-3" aria-hidden="true" />
-                                <span>Zoom</span>
-                            </span>
-                        </button>
-                    )}
-                </div>
-
-                <div className="px-4 py-4 bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5">
+        const optionsAndSolutionBlock = (
+            <>
+                <div
+                    className={
+                        activePassage
+                            ? 'py-4 px-3 rounded-xl bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5'
+                            : 'px-4 py-4 bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5'
+                    }
+                >
                     {q.options.map((opt, idx) => {
                         const optionLetter = SOLUTION_OPTION_LETTERS[idx] ?? String(idx + 1);
                         const hindiOpt = q.options_hi?.[idx];
@@ -1221,7 +1198,13 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 </div>
 
                 {!isRevealed ? (
-                    <div className="px-4 pt-3.5 pb-6 space-y-3 bg-white dark:bg-slate-950">
+                    <div
+                        className={
+                            activePassage
+                                ? 'pt-3.5 pb-6 space-y-3 bg-white dark:bg-slate-950'
+                                : 'px-4 pt-3.5 pb-6 space-y-3 bg-white dark:bg-slate-950'
+                        }
+                    >
                         <button
                             type="button"
                             tabIndex={isActiveSlide ? 0 : -1}
@@ -1244,7 +1227,11 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                     <>
                         <div
                             data-testid={isActiveSlide ? 'solution-summary-bar' : undefined}
-                            className="px-4 py-3.5 bg-white dark:bg-slate-950 border-t border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-sm"
+                            className={
+                                activePassage
+                                    ? 'py-3.5 bg-white dark:bg-slate-950 border-t border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-sm'
+                                    : 'px-4 py-3.5 bg-white dark:bg-slate-950 border-t border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-sm'
+                            }
                         >
                             <div className="font-bold text-slate-900 dark:text-white">
                                 Correct Answer Is:{' '}
@@ -1268,7 +1255,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 }
                                 className="bg-white dark:bg-slate-950"
                             >
-                                <div className="px-4 pt-4 pb-5 space-y-4">
+                                <div className={activePassage ? 'pt-4 pb-5 space-y-4' : 'px-4 pt-4 pb-5 space-y-4'}>
                                     <h2 className="text-xs font-extrabold tracking-wider uppercase text-slate-600 dark:text-slate-400">
                                         SOLUTION
                                     </h2>
@@ -1299,7 +1286,13 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         )}
                                 </div>
 
-                                <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                                <div
+                                    className={
+                                        activePassage
+                                            ? 'py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3'
+                                            : 'px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3'
+                                    }
+                                >
                                     <span className="text-sm text-slate-500 dark:text-slate-400 font-medium">
                                         Was this solution helpful?
                                     </span>
@@ -1349,7 +1342,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 </div>
 
                                 {isActiveSlide && (
-                                    <div className="px-4 pb-4">
+                                    <div className={activePassage ? 'pb-4' : 'px-4 pb-4'}>
                                         <SolutionAskAiCard
                                             question={q}
                                             correctOptionNumber={correctOptionNumber}
@@ -1360,7 +1353,13 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             </div>
                         )}
 
-                        <div className="px-4 py-4 bg-white dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800">
+                        <div
+                            className={
+                                activePassage
+                                    ? 'py-4 bg-white dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800'
+                                    : 'px-4 py-4 bg-white dark:bg-slate-950 border-t border-slate-100 dark:border-slate-800'
+                            }
+                        >
                             <button
                                 type="button"
                                 tabIndex={isActiveSlide ? 0 : -1}
@@ -1381,6 +1380,158 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                         </div>
                     </>
                 )}
+            </>
+        );
+
+        return (
+            <div
+                aria-hidden={!isActiveSlide}
+                className={isActiveSlide ? 'w-full' : 'w-full pointer-events-none select-none'}
+            >
+                <div className={activePassage ? 'mx-auto w-full max-w-6xl' : 'w-full'}>
+                    <div className="px-4 pt-3 pb-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                            <span
+                                data-testid={isActiveSlide ? 'question-meta-circle' : undefined}
+                                className={`w-7 h-7 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0 tabular-nums ${getAttemptCircleClasses(
+                                    realStatus
+                                )}`}
+                            >
+                                {gNum}
+                            </span>
+
+                            {paperLabel && (
+                                <span
+                                    data-testid={isActiveSlide ? 'solution-paper-label' : undefined}
+                                    className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 shrink-0"
+                                >
+                                    {paperLabel}
+                                </span>
+                            )}
+
+                            {partShortTitle && (
+                                <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate max-w-[140px]">
+                                    {partShortTitle}
+                                </span>
+                            )}
+
+                            <div
+                                data-testid={isActiveSlide ? 'solution-pace-indicator' : undefined}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0"
+                                title={overtime ? 'Overtime vs average pace' : paceLabel}
+                            >
+                                <PaceSmileyBadge status={paceStatus} size={20} label={paceLabel} />
+                                <span>{hasValidTime ? formatCompactSeconds(userTime) : '--'}</span>
+                            </div>
+
+                            <span aria-hidden="true" className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+
+                            <div
+                                data-testid={isActiveSlide ? 'question-marks-pair' : undefined}
+                                className="inline-flex items-center gap-1.5 text-xs tabular-nums shrink-0"
+                            >
+                                <span className={positiveCls}>+{formatMarkValue(marksPerQ)}</span>
+                                <span className={negativeCls}>-{formatMarkValue(negMarks)}</span>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center shrink-0">
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setIsReportOpen(true);
+                                }}
+                                aria-label="Report question issue"
+                                data-testid={isActiveSlide ? 'solution-report-btn' : undefined}
+                                className={`relative min-h-[44px] min-w-[44px] inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer ${
+                                    reported
+                                        ? 'text-amber-500'
+                                        : 'text-slate-400 hover:text-amber-500 dark:text-slate-500 dark:hover:text-amber-400'
+                                }`}
+                            >
+                                <AlertTriangle className="w-[18px] h-[18px]" aria-hidden="true" />
+                                {reported && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute top-2.5 right-2.5 w-1.5 h-1.5 rounded-full bg-amber-500"
+                                    />
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={() => handleToggleSaveQuestion(q)}
+                                aria-pressed={saved}
+                                aria-label={saved ? 'Remove bookmark' : 'Bookmark question'}
+                                data-testid={isActiveSlide ? 'solution-bookmark-toggle' : undefined}
+                                className={`min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer ${
+                                    saved
+                                        ? 'text-indigo-600 dark:text-indigo-400'
+                                        : 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300'
+                                }`}
+                            >
+                                <Bookmark
+                                    className={`w-[18px] h-[18px] ${
+                                        saved ? 'fill-indigo-600 dark:fill-indigo-400' : ''
+                                    }`}
+                                    aria-hidden="true"
+                                />
+                            </button>
+                        </div>
+                    </div>
+
+                    {activePassage ? (
+                        <div
+                            className={
+                                !isPassageCollapsed
+                                    ? 'px-4 pt-2 pb-4 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start space-y-4 lg:space-y-0'
+                                    : 'px-4 pt-2 pb-4 space-y-4'
+                            }
+                        >
+                            <div
+                                className={
+                                    !isPassageCollapsed ? 'lg:col-span-6 min-w-0' : 'min-w-0'
+                                }
+                            >
+                                <PassageReaderPanel
+                                    parsed={activePassage}
+                                    isCollapsed={isPassageCollapsed}
+                                    onToggleCollapse={() =>
+                                        handleTogglePassageCollapse(activePassage.passageKey)
+                                    }
+                                    layoutVariant={
+                                        !isPassageCollapsed ? 'split-aside' : 'inline-sticky'
+                                    }
+                                    desktopStickyTopClass="lg:top-4"
+                                    collapsedStickyTopClass="top-0"
+                                    isActiveSlide={isActiveSlide}
+                                    themeTone="indigo"
+                                />
+                            </div>
+                            <div
+                                className={
+                                    !isPassageCollapsed
+                                        ? 'lg:col-span-6 min-w-0 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-5 space-y-3'
+                                        : 'min-w-0 space-y-3'
+                                }
+                            >
+                                <PassageStemDivider
+                                    className={!isPassageCollapsed ? 'lg:hidden mt-0' : 'mt-0'}
+                                />
+                                {stemBlock}
+                                {optionsAndSolutionBlock}
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            {stemBlock}
+                            {optionsAndSolutionBlock}
+                        </>
+                    )}
+                </div>
             </div>
         );
     };

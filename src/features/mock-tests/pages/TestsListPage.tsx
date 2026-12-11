@@ -25,6 +25,7 @@ import {
     computeSeriesProgressStats,
     fetchPublishedTests,
     fetchSeriesDetails,
+    fetchSeriesUpcomingTestsPreview,
     fetchUserCourseEntitlements,
     fetchUserSeriesAttempts,
     getCachedAllPublishedMockSeriesCatalogSnapshot,
@@ -106,6 +107,7 @@ export const TestsListPage: React.FC = () => {
     const initialBundle = seriesId ? getCachedSeriesBundleSnapshot(seriesId) : null;
     const [series, setSeries] = useState<any>(() => initialBundle?.series ?? null);
     const [tests, setTests] = useState<any[]>(() => initialBundle?.tests ?? []);
+    const [upcomingTests, setUpcomingTests] = useState<any[]>([]);
     const [attempts, setAttempts] = useState<UserTestAttemptItem[]>(() =>
         seriesId && userId ? getCachedUserSeriesAttemptsSnapshot(seriesId, userId) ?? [] : []
     );
@@ -139,6 +141,7 @@ export const TestsListPage: React.FC = () => {
             if (!seriesId) {
                 setSeries(null);
                 setTests([]);
+                setUpcomingTests([]);
                 setAttempts([]);
                 setLoading(false);
                 setOfflineNotice(null);
@@ -210,12 +213,13 @@ export const TestsListPage: React.FC = () => {
                 }
             }
 
-            const [seriesRes, testsRes, entRes] = await Promise.allSettled([
+            const [seriesRes, testsRes, entRes, upcomingRes] = await Promise.allSettled([
                 fetchSeriesDetails(seriesId),
                 fetchPublishedTests(seriesId),
                 userId
                     ? fetchUserCourseEntitlements(userId, { forceRefresh: isManualRetry })
                     : Promise.resolve([] as UserCourseEntitlementItem[]),
+                fetchSeriesUpcomingTestsPreview(seriesId),
             ]);
 
             if (!isMountedRef.current || fetchSeqRef.current !== seq) return;
@@ -238,6 +242,7 @@ export const TestsListPage: React.FC = () => {
                 if (isNotFound) {
                     setSeries(null);
                     setTests([]);
+                    setUpcomingTests([]);
                     hasSeriesRef.current = false;
                     setLoadError(null);
                 } else {
@@ -254,6 +259,10 @@ export const TestsListPage: React.FC = () => {
                 setTests(resolvedTests);
             } else {
                 networkFailed = true;
+            }
+
+            if (upcomingRes.status === 'fulfilled') {
+                setUpcomingTests(upcomingRes.value || []);
             }
 
             const testIds = resolvedTests
@@ -297,6 +306,7 @@ export const TestsListPage: React.FC = () => {
         setStatusFilter('all');
         setProgressModeFilter('all');
         setSearchQuery('');
+        setUpcomingTests([]);
     }, [seriesId]);
 
     useEffect(() => {
@@ -434,27 +444,63 @@ export const TestsListPage: React.FC = () => {
         return map;
     }, [attempts]);
 
+    const roadmapTests = useMemo(() => {
+        const liveIds = new Set(tests.map((t) => String(t?.id ?? '').trim()).filter(Boolean));
+        const pendingUpcoming = upcomingTests
+            .filter((t) => t && t.id && !liveIds.has(String(t.id).trim()))
+            .map((t) => ({ ...t, is_upcoming_locked: true }));
+        const combined = [...tests, ...pendingUpcoming];
+        combined.sort((a, b) => {
+            const orderDiff = Number(a?.display_order ?? 0) - Number(b?.display_order ?? 0);
+            if (orderDiff !== 0) return orderDiff;
+            const aRel = a?.release_date ? Date.parse(String(a.release_date)) : Number.MAX_SAFE_INTEGER;
+            const bRel = b?.release_date ? Date.parse(String(b.release_date)) : Number.MAX_SAFE_INTEGER;
+            if (aRel !== bRel) return aRel - bRel;
+            const aCreated = a?.created_at ? Date.parse(String(a.created_at)) : 0;
+            const bCreated = b?.created_at ? Date.parse(String(b.created_at)) : 0;
+            return (Number.isFinite(bCreated) ? bCreated : 0) - (Number.isFinite(aCreated) ? aCreated : 0);
+        });
+        return combined;
+    }, [tests, upcomingTests]);
+
     const getFilteredTestsForTab = useCallback(
         (tabId: SeriesSourceTypeFilter) => {
             const trimmedSearch = deferredSearchQuery.trim().toLowerCase();
-            return tests.filter((t) => {
+            return roadmapTests.filter((t) => {
                 if (tabId !== 'all') {
                     const effectiveType: MockTestType =
-                        normalizeMockTestType(t.test_type) === 'PYQ' || isSeriesPyq ? 'PYQ' : 'MOCK';
+                        t?.test_type !== undefined &&
+                        t?.test_type !== null &&
+                        String(t.test_type).trim() !== ''
+                            ? normalizeMockTestType(t.test_type)
+                            : isSeriesPyq
+                              ? 'PYQ'
+                              : 'MOCK';
                     if (effectiveType !== tabId) return false;
                 }
 
+                const releaseMs = t?.release_date ? Date.parse(String(t.release_date)) : NaN;
+                const isUpcoming =
+                    Boolean(t?.is_upcoming_locked) ||
+                    (Number.isFinite(releaseMs) && releaseMs > Date.now());
+
                 if (statusFilter !== 'all') {
-                    const attemptIds = attemptLookupByTestId.get(String(t.id));
-                    const isInProgress =
-                        progressStats.inProgressTestIds.includes(t.id) ||
-                        Boolean(attemptIds?.inProgressAttemptId);
-                    const isCompleted =
-                        Boolean(attemptIds?.completedAttemptId) ||
-                        Boolean(progressStats.bestAttemptByTestId[t.id]);
-                    if (statusFilter === 'in_progress' && !isInProgress) return false;
-                    if (statusFilter === 'completed' && !isCompleted) return false;
-                    if (statusFilter === 'pending' && (isInProgress || isCompleted)) return false;
+                    if (isUpcoming) {
+                        if (statusFilter === 'in_progress' || statusFilter === 'completed') {
+                            return false;
+                        }
+                    } else {
+                        const attemptIds = attemptLookupByTestId.get(String(t.id));
+                        const isInProgress =
+                            progressStats.inProgressTestIds.includes(t.id) ||
+                            Boolean(attemptIds?.inProgressAttemptId);
+                        const isCompleted =
+                            Boolean(attemptIds?.completedAttemptId) ||
+                            Boolean(progressStats.bestAttemptByTestId[t.id]);
+                        if (statusFilter === 'in_progress' && !isInProgress) return false;
+                        if (statusFilter === 'completed' && !isCompleted) return false;
+                        if (statusFilter === 'pending' && (isInProgress || isCompleted)) return false;
+                    }
                 }
 
                 if (trimmedSearch) {
@@ -471,8 +517,8 @@ export const TestsListPage: React.FC = () => {
             isSeriesPyq,
             progressStats.bestAttemptByTestId,
             progressStats.inProgressTestIds,
+            roadmapTests,
             statusFilter,
-            tests,
         ]
     );
 
@@ -609,6 +655,14 @@ export const TestsListPage: React.FC = () => {
                                     <span className="text-indigo-600 dark:text-indigo-400 font-black tabular-nums">
                                         ({progressStats.completedTestsCount}/{progressStats.totalTests})
                                     </span>
+                                    {upcomingTests.length > 0 && (
+                                        <span
+                                            data-testid="series-upcoming-count-badge"
+                                            className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60 align-middle"
+                                        >
+                                            +{upcomingTests.length} Upcoming
+                                        </span>
+                                    )}
                                 </h2>
 
                                 <div
@@ -644,7 +698,7 @@ export const TestsListPage: React.FC = () => {
                                 </div>
                             </div>
 
-                            {tests.length > 0 && (
+                            {roadmapTests.length > 0 && (
                                 <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                                     <div className="relative flex-1 min-w-0">
                                         <Search
@@ -714,7 +768,7 @@ export const TestsListPage: React.FC = () => {
                                     const tabFilter = tabId as SeriesSourceTypeFilter;
                                     const tabTests = getFilteredTestsForTab(tabFilter);
 
-                                    if (tests.length === 0) {
+                                    if (roadmapTests.length === 0) {
                                         return offlineNotice ? (
                                             <EmptyState
                                                 icon={<WifiOff className="w-8 h-8 text-amber-500" />}
@@ -772,7 +826,11 @@ export const TestsListPage: React.FC = () => {
                                                 const bestAttempt = progressStats.bestAttemptByTestId[t.id];
                                                 const attemptIds = attemptLookupByTestId.get(String(t.id));
                                                 const isTestPyq =
-                                                    normalizeMockTestType(t.test_type) === 'PYQ' || isSeriesPyq;
+                                                    t?.test_type !== undefined &&
+                                                    t?.test_type !== null &&
+                                                    String(t.test_type).trim() !== ''
+                                                        ? normalizeMockTestType(t.test_type) === 'PYQ'
+                                                        : isSeriesPyq;
                                                 const access = resolveMockTestAccess({
                                                     test: t,
                                                     series,

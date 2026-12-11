@@ -24,6 +24,7 @@ import { useQuizSounds } from '@/features/quiz/hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
+import { hasDevanagariInExplanation } from '@/features/quiz/utils/passageParser';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 import {
     formatLearningTimerBadge,
@@ -1764,7 +1765,8 @@ export const PreparedMockExamPage: React.FC = () => {
     const isLastQuestion = currentIndex === questions.length - 1;
     const hasHindiContent = Boolean(
         activeQuestion.question_hi ||
-            (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean))
+            (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean)) ||
+            hasDevanagariInExplanation(activeQuestion.explanation)
     );
 
     const requestedSkin =

@@ -1,6 +1,12 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatQuestionText } from '../utils/questionFormatter';
+import { parsePassageQuestion } from '../utils/passageParser';
+import {
+    PASSAGE_STEM_MARKDOWN_CLASS,
+    PassageReaderPanel,
+    PassageStemDivider,
+} from './PassageReaderPanel';
 import { Question } from '../types';
 import { QuizOption } from './QuizOption';
 import { AiExplanationButton } from './AiExplanationButton';
@@ -64,6 +70,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     isActiveSlide = true,
     paperLabel,
     sectionTitle,
+    collapsedPassageKeys,
+    onTogglePassageCollapse,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -83,6 +91,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     isActiveSlide?: boolean;
     paperLabel?: string | null;
     sectionTitle?: string | null;
+    collapsedPassageKeys?: Record<string, boolean>;
+    onTogglePassageCollapse?: (passageKey: string) => void;
 }) {
     const isAnswered = !!selectedAnswer;
     const { speak, stop, isPlaying, isLoading, error } = useTextToSpeech();
@@ -97,6 +107,25 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
+    const [localCollapsedPassageKeys, setLocalCollapsedPassageKeys] = useState<
+        Record<string, boolean>
+    >({});
+
+    const effectiveCollapsedPassageKeys = collapsedPassageKeys ?? localCollapsedPassageKeys;
+    const handleTogglePassage = React.useCallback(
+        (passageKey: string) => {
+            if (onTogglePassageCollapse) {
+                onTogglePassageCollapse(passageKey);
+                return;
+            }
+            triggerHaptic('selection');
+            setLocalCollapsedPassageKeys((prev) => ({
+                ...prev,
+                [passageKey]: !prev[passageKey],
+            }));
+        },
+        [onTogglePassageCollapse]
+    );
 
     const metaPopoverId = useId();
     const downloadTitleId = useId();
@@ -338,6 +367,32 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     const showEnglishBlock = !isLangTrackWithHindi && (languageMode !== 'hi' || !question.question_hi);
     const showHindiBlock =
         isLangTrackWithHindi || (languageMode !== 'en' && Boolean(question.question_hi));
+    const parsedEnglishPassage = useMemo(
+        () => parsePassageQuestion(question.question),
+        [question.question]
+    );
+    const parsedHindiPassage = useMemo(
+        () => parsePassageQuestion(question.question_hi),
+        [question.question_hi]
+    );
+    const activePassage = isLangTrackWithHindi
+        ? parsedHindiPassage ?? parsedEnglishPassage
+        : showEnglishBlock && parsedEnglishPassage
+          ? parsedEnglishPassage
+          : showHindiBlock && parsedHindiPassage
+            ? parsedHindiPassage
+            : null;
+    const isPassageCollapsed = activePassage
+        ? Boolean(effectiveCollapsedPassageKeys[activePassage.passageKey])
+        : false;
+    const englishStemText =
+        parsedEnglishPassage && activePassage
+            ? parsedEnglishPassage.questionStem
+            : stripLanguageTrackStemPrefix(question.question || '');
+    const hindiStemText =
+        parsedHindiPassage && activePassage
+            ? parsedHindiPassage.questionStem
+            : stripLanguageTrackStemPrefix(question.question_hi || '');
     const examName = question.examName || question.sourceInfo?.examName || '';
     const examYear = question.examYear || question.sourceInfo?.examYear || '';
     const examDateShift = question.examDateShift || question.sourceInfo?.examDateShift || '';
@@ -392,6 +447,122 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     );
 
     const showPostAnswerTools = isAnswered && !isMockMode;
+
+    const questionStemBlock = (
+        <div className="space-y-3.5">
+            {showEnglishBlock && (
+                <div className="flex justify-between items-start gap-2.5">
+                    <div
+                        data-testid={
+                            activePassage && isActiveSlide ? 'passage-question-stem' : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'flex-1 selectable-text relative z-10 min-w-0 font-poppins text-slate-950 dark:text-white font-bold'
+                                : 'text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10 min-w-0'
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(englishStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+
+                    {userTime !== undefined && (
+                        <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
+                            <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Question Diagram / Image (Maps, Figures, PYQ Visuals) */}
+            {(question.question_image_url || (isAdmin && showAdminControls && isActiveSlide)) && (
+                <div className="mb-2">
+                    {showAdminControls && isActiveSlide ? (
+                        <AdminQuestionImage
+                            questionId={question.id}
+                            kind="question"
+                            initialImageUrl={question.question_image_url}
+                        />
+                    ) : question.question_image_url ? (
+                        <button
+                            type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
+                            onClick={() => setZoomedDiagramUrl(question.question_image_url || null)}
+                            aria-label={`Zoom diagram for Question ${questionNumber}`}
+                            data-testid={isActiveSlide ? 'quiz-question-diagram-btn' : undefined}
+                            className="relative group w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                        >
+                            <img
+                                src={question.question_image_url}
+                                alt="Question diagram"
+                                className="max-h-72 object-contain rounded-lg"
+                                loading="lazy"
+                            />
+                            <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
+                                Tap to Zoom
+                            </span>
+                        </button>
+                    ) : null}
+                </div>
+            )}
+
+            {/* Hindi Translation */}
+            {showHindiBlock && question.question_hi && (
+                <div className="flex items-start gap-2.5 group">
+                    <div
+                        lang="hi"
+                        data-testid={
+                            activePassage && !showEnglishBlock && isActiveSlide
+                                ? 'passage-question-stem'
+                                : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'flex-1 min-w-0 font-hindi text-slate-950 dark:text-white font-bold leading-relaxed selectable-text'
+                                : languageMode === 'hi'
+                                  ? 'flex-1 min-w-0 text-gray-900 dark:text-white font-hindi leading-relaxed selectable-text'
+                                  : 'flex-1 min-w-0 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-3.5 selectable-text'
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(hindiStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+                    {languageMode === 'hi' && userTime !== undefined && (
+                        <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
+                            <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+
+    const optionsGridBlock = (
+        <div className="grid gap-3">
+            {question.options.map((option, index) => (
+                <QuizOption
+                    key={`${question.id}-opt-${index}`}
+                    option={option}
+                    option_hi={question.options_hi?.[index]}
+                    optionIndex={index}
+                    isSelected={selectedAnswer === option}
+                    isCorrect={option === question.correct}
+                    isAnswered={isAnswered}
+                    isHidden={hiddenOptions.includes(option)}
+                    isMockMode={isMockMode}
+                    languageMode={languageMode}
+                    allowStrikeThrough={allowStrikeThrough}
+                    isStruckThrough={currentStruckOptions.includes(option)}
+                    onToggleStrikeThrough={() => handleToggleStrike(option)}
+                    onClick={() => handleSelectOptionClean(option)}
+                />
+            ))}
+        </div>
+    );
 
     return (
         <div
@@ -663,105 +834,49 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                 </div>
             </div>
 
-            {/* Question Text Area (Full Width without Speaker crowding) */}
-            <div className="space-y-3.5">
-                {showEnglishBlock && (
-                    <div className="flex justify-between items-start gap-2.5">
-                        <div className="text-gray-900 dark:text-white leading-relaxed font-poppins flex-1 selectable-text relative z-10 min-w-0">
-                            <MarkdownRenderer
-                                content={stripLanguageTrackStemPrefix(
-                                    formatQuestionText(question.question)
-                                )}
-                            />
-                        </div>
-
-                        {userTime !== undefined && (
-                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
-                                <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
-                            </div>
-                        )}
+            {/* Passage + Question Text + Options Area */}
+            {activePassage ? (
+                <div
+                    className={
+                        !isPassageCollapsed
+                            ? 'lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start space-y-4 lg:space-y-0'
+                            : 'space-y-4'
+                    }
+                >
+                    <div className={!isPassageCollapsed ? 'lg:col-span-6 min-w-0' : 'min-w-0'}>
+                        <PassageReaderPanel
+                            parsed={activePassage}
+                            isCollapsed={isPassageCollapsed}
+                            onToggleCollapse={() => handleTogglePassage(activePassage.passageKey)}
+                            layoutVariant={!isPassageCollapsed ? 'split-aside' : 'inline-sticky'}
+                            desktopStickyTopClass="lg:top-4"
+                            collapsedStickyTopClass="top-0"
+                            isActiveSlide={isActiveSlide}
+                            themeTone="indigo"
+                        />
                     </div>
-                )}
 
-                {/* Question Diagram / Image (Maps, Figures, PYQ Visuals) */}
-                {(question.question_image_url || (isAdmin && showAdminControls && isActiveSlide)) && (
-                    <div className="mb-2">
-                        {showAdminControls && isActiveSlide ? (
-                            <AdminQuestionImage
-                                questionId={question.id}
-                                kind="question"
-                                initialImageUrl={question.question_image_url}
-                            />
-                        ) : question.question_image_url ? (
-                            <button
-                                type="button"
-                                tabIndex={isActiveSlide ? 0 : -1}
-                                onClick={() => setZoomedDiagramUrl(question.question_image_url || null)}
-                                aria-label={`Zoom diagram for Question ${questionNumber}`}
-                                data-testid={isActiveSlide ? 'quiz-question-diagram-btn' : undefined}
-                                className="relative group w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
-                            >
-                                <img
-                                    src={question.question_image_url}
-                                    alt="Question diagram"
-                                    className="max-h-72 object-contain rounded-lg"
-                                    loading="lazy"
-                                />
-                                <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
-                                    Tap to Zoom
-                                </span>
-                            </button>
-                        ) : null}
+                    <div
+                        className={
+                            !isPassageCollapsed
+                                ? 'lg:col-span-6 min-w-0 space-y-4 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-5'
+                                : 'min-w-0 space-y-4'
+                        }
+                    >
+                        <PassageStemDivider
+                            isActiveSlide={isActiveSlide}
+                            className={!isPassageCollapsed ? 'lg:hidden' : undefined}
+                        />
+                        {questionStemBlock}
+                        {optionsGridBlock}
                     </div>
-                )}
-
-                {/* Hindi Translation */}
-                {showHindiBlock && question.question_hi && (
-                    <div className="flex items-start gap-2.5 group">
-                        <div
-                            lang="hi"
-                            className={
-                                languageMode === 'hi'
-                                    ? 'flex-1 min-w-0 text-gray-900 dark:text-white font-hindi leading-relaxed selectable-text'
-                                    : 'flex-1 min-w-0 text-gray-800 dark:text-gray-100 font-hindi leading-relaxed border-l-4 border-indigo-100 dark:border-indigo-900/30 pl-3.5 selectable-text'
-                            }
-                        >
-                            <MarkdownRenderer
-                                content={stripLanguageTrackStemPrefix(
-                                    formatQuestionText(question.question_hi)
-                                )}
-                            />
-                        </div>
-                        {languageMode === 'hi' && userTime !== undefined && (
-                            <div className="flex items-center gap-1 text-[0.7em] font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded-full whitespace-nowrap select-none self-start shrink-0">
-                                <Clock className="w-3 h-3" aria-hidden="true" /> {userTime}s
-                            </div>
-                        )}
-                    </div>
-                )}
-            </div>
-
-            {/* Options Grid */}
-            <div className="grid gap-3">
-                {question.options.map((option, index) => (
-                    <QuizOption
-                        key={`${question.id}-opt-${index}`}
-                        option={option}
-                        option_hi={question.options_hi?.[index]}
-                        optionIndex={index}
-                        isSelected={selectedAnswer === option}
-                        isCorrect={option === question.correct}
-                        isAnswered={isAnswered}
-                        isHidden={hiddenOptions.includes(option)}
-                        isMockMode={isMockMode}
-                        languageMode={languageMode}
-                        allowStrikeThrough={allowStrikeThrough}
-                        isStruckThrough={currentStruckOptions.includes(option)}
-                        onToggleStrikeThrough={() => handleToggleStrike(option)}
-                        onClick={() => handleSelectOptionClean(option)}
-                    />
-                ))}
-            </div>
+                </div>
+            ) : (
+                <>
+                    {questionStemBlock}
+                    {optionsGridBlock}
+                </>
+            )}
 
             {isActiveSlide && isAdmin && showAdminControls && (
                 <AdminEditQuestionModal
