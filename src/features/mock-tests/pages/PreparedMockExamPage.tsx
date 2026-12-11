@@ -4,7 +4,6 @@ import { AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Lock, Send } from 'lu
 import { DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import { queryClient } from '@/lib/queryClient';
-import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth';
 import { useBookmarkStore } from '@/features/quiz/stores/useBookmarkStore';
 import { LearningSession } from '@/features/quiz/learning/LearningSession';
@@ -26,10 +25,7 @@ import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { hasDevanagariInExplanation } from '@/features/quiz/utils/passageParser';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
-import {
-    formatLearningTimerBadge,
-    normalizeLearningTimerPolicy,
-} from '../utils/learningTimerPolicy';
+import { normalizeLearningTimerPolicy } from '../utils/learningTimerPolicy';
 import {
     MOCK_CACHE_INVALIDATED_EVENT,
     ContinueLearningItem,
@@ -44,7 +40,6 @@ import {
     getCachedSeriesBundleSnapshot,
     getCachedTestDetailsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
-    getCachedUserTestAttemptsSnapshot,
     isMockSeriesPaid,
     normalizeMockTestAttemptMode,
     normalizeStudentAttemptMode,
@@ -257,13 +252,7 @@ export const PreparedMockExamPage: React.FC = () => {
         initialNeedsOnboarding ? null : initialCachedAttempt
     );
     const [showOnboarding, setShowOnboarding] = useState<boolean>(initialNeedsOnboarding);
-    const [onboardingModeOverride, setOnboardingModeOverride] = useState<StudentAttemptMode | null>(
-        requestedAttemptMode
-    );
     const [isStartingFromOnboarding, setIsStartingFromOnboarding] = useState<boolean>(false);
-    const [isSwitchingMode, setIsSwitchingMode] = useState<boolean>(false);
-    const isSwitchingModeRef = useRef<boolean>(false);
-    const switchedFromAttemptRef = useRef<PreparedMockActiveAttemptState | null>(null);
     const [selectedCbtSkinOverride, setSelectedCbtSkinOverride] = useState<
         CbtInterfaceSkin | undefined
     >(requestedSkinFromRoute);
@@ -788,12 +777,6 @@ export const PreparedMockExamPage: React.FC = () => {
     ]);
 
     const handleCancelOnboarding = useCallback(() => {
-        if (switchedFromAttemptRef.current) {
-            switchedFromAttemptRef.current = null;
-            setOnboardingModeOverride(null);
-            setShowOnboarding(false);
-            return;
-        }
         setShowOnboarding(false);
         navigate(resolvePreparedExamBackTarget(location.state, testId, testRef.current), {
             replace: true,
@@ -836,8 +819,6 @@ export const PreparedMockExamPage: React.FC = () => {
                     currentTest,
                     initializedAttempt.selectedLanguageTrack ?? payload.languageTrack ?? null
                 );
-                switchedFromAttemptRef.current = null;
-                setOnboardingModeOverride(null);
                 setHiddenOptions({});
                 hydrateLearningAttemptTimers(initializedAttempt, currentTest);
                 attemptStateRef.current = initializedAttempt;
@@ -1305,135 +1286,6 @@ export const PreparedMockExamPage: React.FC = () => {
         });
     };
 
-    const handleSwitchAttemptMode = async () => {
-        const current = attemptStateRef.current;
-        const currentTest = testRef.current;
-        const currentQuestions = questionsRef.current;
-        if (
-            !current ||
-            !currentTest ||
-            currentQuestions.length === 0 ||
-            isSwitchingModeRef.current
-        ) {
-            return;
-        }
-        if (normalizeMockTestAttemptMode(currentTest?.attempt_mode) !== 'both') {
-            return;
-        }
-
-        const currentMode = normalizeStudentAttemptMode(current.attemptMode);
-        const targetMode: StudentAttemptMode = currentMode === 'instant' ? 'mock' : 'instant';
-        const effectiveUserId = userId || 'offline-student';
-
-        isSwitchingModeRef.current = true;
-        setIsSwitchingMode(true);
-        try {
-            const flushed = withCurrentQuestionTimeFlushed(current);
-            attemptStateRef.current = flushed;
-            await savePreparedMockAttemptProgress(flushed, {
-                syncRemote: true,
-                backgroundRemoteSync: true,
-            });
-            setIsExitDialogOpen(false);
-            setHiddenOptions({});
-
-            let targetPausedAttemptId: string | null = null;
-            const localTarget = await readActivePreparedMockAttemptIndexedDB(
-                String(currentTest.id),
-                effectiveUserId,
-                null,
-                targetMode
-            );
-            if (localTarget?.attemptId) {
-                targetPausedAttemptId = localTarget.attemptId;
-            } else if (
-                userId &&
-                (typeof navigator === 'undefined' || navigator.onLine !== false)
-            ) {
-                try {
-                    const { data } = await supabase
-                        .from(DB_TABLES.MOCK.ATTEMPTS)
-                        .select('id')
-                        .eq('test_id', String(currentTest.id))
-                        .eq('user_id', userId)
-                        .eq('status', 'in_progress')
-                        .eq('attempt_mode', targetMode)
-                        .order('created_at', { ascending: false })
-                        .limit(1)
-                        .maybeSingle();
-                    if (data?.id) {
-                        targetPausedAttemptId = String(data.id);
-                    }
-                } catch {
-                    // Fallback gracefully offline
-                }
-            }
-
-            // Fresh Timed Mock Exam launch requires explicit CBT skin & integrity declaration (DEC-0034)
-            if (targetMode === 'mock' && !targetPausedAttemptId) {
-                switchedFromAttemptRef.current = flushed;
-                setOnboardingModeOverride('mock');
-                setShowOnboarding(true);
-                telemetry.emit('attempt_mode_switched', {
-                    testId: String(currentTest.id),
-                    fromMode: currentMode,
-                    toMode: targetMode,
-                    resumedExisting: false,
-                });
-                return;
-            }
-
-            const nextAttempt = await startOrResumePreparedMockAttempt({
-                test: currentTest,
-                questions: currentQuestions,
-                userId: effectiveUserId,
-                resumeAttemptId: targetPausedAttemptId,
-                preferredAttemptMode: targetMode,
-            });
-            if (!isMountedRef.current) return;
-
-            switchedFromAttemptRef.current = null;
-            setOnboardingModeOverride(null);
-            hydrateLearningAttemptTimers(nextAttempt, currentTest);
-            attemptStateRef.current = nextAttempt;
-            setAttemptState(nextAttempt);
-            lastTickAtMsRef.current = Date.now();
-            questionEnteredAtMsRef.current = Date.now();
-
-            telemetry.emit('attempt_mode_switched', {
-                testId: String(currentTest.id),
-                fromMode: currentMode,
-                toMode: targetMode,
-                resumedExisting: Boolean(targetPausedAttemptId),
-            });
-            showToast({
-                variant: 'info',
-                title:
-                    targetMode === 'instant'
-                        ? 'Switched to Learning Mode'
-                        : 'Resumed Mock Exam Mode',
-                message:
-                    currentMode === 'mock'
-                        ? 'Your Mock Exam timer & answers stay safely paused.'
-                        : 'Your Learning Mode progress stays safely saved.',
-                duration: 3500,
-            });
-        } catch (err: any) {
-            if (isMountedRef.current) {
-                showToast({
-                    variant: 'error',
-                    title: 'Could Not Switch Mode',
-                    message: err?.message || 'Unable to switch modes right now.',
-                });
-            }
-        } finally {
-            isSwitchingModeRef.current = false;
-            if (isMountedRef.current) {
-                setIsSwitchingMode(false);
-            }
-        }
-    };
-
     const handleAdminSortChange = useCallback(
         (nextConfig: AdminQuestionSortConfig, sorted: Question[]) => {
             adminSortConfigRef.current = nextConfig;
@@ -1697,7 +1549,7 @@ export const PreparedMockExamPage: React.FC = () => {
     }
 
     if (showOnboarding && test && !blockedCourseSeries && !loadError) {
-        const effectiveOnboardingMode = onboardingModeOverride ?? requestedAttemptMode;
+        const effectiveOnboardingMode = requestedAttemptMode;
         const pausedOtherForOnboarding: StudentAttemptMode | null = (() => {
             if (!testId || !userId) return null;
             const localActives = readLocalActiveAttemptsForTest(testId, userId);
@@ -1707,9 +1559,6 @@ export const PreparedMockExamPage: React.FC = () => {
                     normalizeStudentAttemptMode(a.attemptMode) !== effectiveOnboardingMode
             );
             if (otherLocal) return normalizeStudentAttemptMode(otherLocal.attemptMode);
-            if (switchedFromAttemptRef.current) {
-                return normalizeStudentAttemptMode(switchedFromAttemptRef.current.attemptMode);
-            }
             return null;
         })();
 
@@ -1810,21 +1659,6 @@ export const PreparedMockExamPage: React.FC = () => {
     );
     const studentName = getUserDisplayName(profile, user, 'Student');
     const studentId = profile?.student_id ?? null;
-    const canSwitchMode = normalizeMockTestAttemptMode(test?.attempt_mode) === 'both';
-    const otherTargetMode: StudentAttemptMode = isInstantAnswerMode ? 'mock' : 'instant';
-    const otherModeHasPausedAttempt = Boolean(
-        testId &&
-            (userId || 'offline-student') &&
-            (readLocalActiveAttemptsForTest(testId, userId || 'offline-student').some(
-                (a) => normalizeStudentAttemptMode(a.attemptMode) === otherTargetMode
-            ) ||
-                (userId &&
-                    (getCachedUserTestAttemptsSnapshot(testId, userId) ?? []).some(
-                        (a) =>
-                            a.status === 'in_progress' &&
-                            normalizeStudentAttemptMode(a.attempt_mode) === otherTargetMode
-                    )))
-    );
 
     const skinProps = {
         test,
@@ -1868,13 +1702,6 @@ export const PreparedMockExamPage: React.FC = () => {
         onJumpToIndex: handleJumpToIndex,
         onConfirmPauseAndExit: handleConfirmPauseAndExit,
         onConfirmSubmit: handleConfirmSubmit,
-        canSwitchMode,
-        otherModeHasPausedAttempt,
-        isSwitchingMode,
-        onSwitchAttemptMode: handleSwitchAttemptMode,
-        learningTimerLabel: formatLearningTimerBadge(
-            normalizeLearningTimerPolicy(test, { isAdminControlled: true })
-        ),
         adminSortSlot,
     };
 
@@ -1948,16 +1775,12 @@ export const PreparedMockExamPage: React.FC = () => {
                     title="Pause Learning Session?"
                     subtitle="Your answers are saved locally and synced. You can resume anytime from where you left off."
                     accentTone="indigo"
-                    continueLabel="Continue Learning"
+                    continueLabel="Cancel"
                     exitLabel="Pause & Exit"
                     variant="dialog"
                     ariaLabelledBy="learning-exam-exit-title"
                     dataTestId="learning-exit-dialog"
-                    canSwitchMode={canSwitchMode}
                     currentMode="instant"
-                    otherModeHasPausedAttempt={otherModeHasPausedAttempt}
-                    isSwitchingMode={isSwitchingMode}
-                    onSwitchAttemptMode={handleSwitchAttemptMode}
                 />
 
                 <NativeDialog

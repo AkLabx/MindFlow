@@ -509,8 +509,8 @@ describe('Step 6D Item 1: Keyboard Shortcuts (useExamKeyboardShortcuts & CBT / S
     });
 });
 
-describe('Step 6D Item 2: Series Search & Status Filtering', () => {
-    it('filters tests by keyword and completion status inside TestsListPage without legacy breadcrumbs', async () => {
+describe('Step 6D Item 2: Header Collapsible Search & Clean Two-Tab Filter', () => {
+    it('opens header search bar, filters across tabs with yellow highlight, and omits status chips inside TestsListPage', async () => {
         setupMockCatalogTables({
             series: {
                 id: 'ser-1',
@@ -591,23 +591,30 @@ describe('Step 6D Item 2: Series Search & Status Filtering', () => {
             expect(screen.getAllByText('Polity Sectional Test').length).toBeGreaterThan(0);
         });
         expect(screen.getAllByText('History Modern Set').length).toBeGreaterThan(0);
-        expect(screen.getAllByText('Economy Budget Mock').length).toBeGreaterThan(0);
+        // Legacy status chips row and top-right Student ID badge are removed
+        expect(screen.queryByTestId('series-tests-status-filter')).toBeNull();
+        expect(screen.queryByTestId('series-detail-student-id')).toBeNull();
+        expect(screen.queryByTestId('series-tests-search-input')).toBeNull();
 
-        // Filter by Completed status
-        const statusGroup = screen.getByTestId('series-tests-status-filter');
-        fireEvent.click(statusGroup.querySelectorAll('button')[3]); // Completed
-        expect(screen.getAllByText('Economy Budget Mock').length).toBeGreaterThan(0);
-        expect(screen.queryByText('Polity Sectional Test')).not.toBeInTheDocument();
-
-        // Filter by search input -> no match -> reset restores all
-        const searchInput = screen.getByTestId('series-tests-search-input');
+        // Open search via header toggle -> filter & verify yellow highlight -> close restores all
+        fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
+        const searchInput = await screen.findByTestId('series-tests-search-input');
         fireEvent.change(searchInput, { target: { value: 'Polity' } });
         await waitFor(() => {
-            expect(screen.getByText('Reset Search & Filters')).toBeInTheDocument();
+            expect(screen.queryByText('History Modern Set')).not.toBeInTheDocument();
         });
-        fireEvent.click(screen.getByText('Reset Search & Filters'));
+        expect(
+            screen.getAllByTestId('search-match-highlight').some((el) => el.textContent === 'Polity')
+        ).toBe(true);
+
+        // No match -> Clear Search restores full list
+        fireEvent.change(searchInput, { target: { value: 'QuantumPhysicsXYZ' } });
+        await waitFor(() => {
+            expect(screen.getByText('Clear Search')).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByText('Clear Search'));
         expect(screen.getAllByText('Polity Sectional Test').length).toBeGreaterThan(0);
-        expect(screen.getAllByText('Economy Budget Mock').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('History Modern Set').length).toBeGreaterThan(0);
     });
 
     it('keeps /mcqs/test-series root cleanly scoped by default while revealing collapsible series search drawer', async () => {

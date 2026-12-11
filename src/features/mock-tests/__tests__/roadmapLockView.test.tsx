@@ -274,13 +274,22 @@ describe('Roadmap Lock View RPC, test_type classification, and UI locking', () =
         );
 
         await waitFor(() => {
-            expect(screen.getByText('BPSC TRE 4 • Daily RC Practice — Day 01')).toBeTruthy();
+            expect(screen.getByTestId('series-tests-heading')).toBeTruthy();
+            expect(screen.getByTestId('mock-test-card-pyq-tre-1')).toBeTruthy();
         });
 
         // Heading numerator/denominator only counts unlocked tests (0/2), plus +1 Upcoming badge
         const heading = screen.getByTestId('series-tests-heading');
         expect(heading.textContent).toContain('(0/2)');
         expect(screen.getByTestId('series-upcoming-count-badge').textContent).toContain('+1 Upcoming');
+        expect(screen.queryByTestId('series-tests-status-filter')).toBeNull();
+        expect(screen.queryByRole('tab', { name: /All Types/i })).toBeNull();
+
+        // Expert Mocks tab MUST include BOTH live and upcoming MOCK tests despite parent PYQ series!
+        fireEvent.click(screen.getByRole('tab', { name: /Expert Mocks/i }));
+        expect(screen.getByTestId('mock-test-card-mock-live-day-00')).toBeTruthy();
+        expect(screen.getByTestId('mock-test-card-mock-upcoming-day-01')).toBeTruthy();
+        expect(screen.queryByTestId('mock-test-card-pyq-tre-1')).toBeNull();
 
         // Upcoming card renders "Unlocks 14 Dec" pill & disabled CTA button
         const unlockBadge = screen.getByTestId('mock-test-unlock-badge-mock-upcoming-day-01');
@@ -299,17 +308,12 @@ describe('Roadmap Lock View RPC, test_type classification, and UI locking', () =
             ROUTES.TEST_SERIES.SERIES(SERIES_ID)
         );
 
-        // Expert Mocks tab MUST include BOTH live and upcoming MOCK tests despite parent PYQ series!
-        fireEvent.click(screen.getByRole('tab', { name: 'Expert Mocks' }));
-        expect(screen.getByTestId('mock-test-card-mock-live-day-00')).toBeTruthy();
+        // Collapsible header search narrows to matching upcoming test cleanly
+        fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
+        const searchInput = screen.getByTestId('series-tests-search-input');
+        fireEvent.change(searchInput, { target: { value: 'Day 01' } });
         expect(screen.getByTestId('mock-test-card-mock-upcoming-day-01')).toBeTruthy();
-        expect(screen.queryByTestId('mock-test-card-pyq-tre-1')).toBeNull();
-
-        // Ongoing status filter excludes upcoming tests; Unattempted keeps upcoming tests
-        fireEvent.click(screen.getByRole('button', { name: 'Ongoing' }));
-        expect(screen.queryByText('BPSC TRE 4 • Daily RC Practice — Day 01')).toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'Unattempted' }));
-        expect(screen.getByText('BPSC TRE 4 • Daily RC Practice — Day 01')).toBeTruthy();
+        expect(screen.queryByTestId('mock-test-card-mock-live-day-00')).toBeNull();
     });
 
     it('MockTestListCard blocks onUnlock and navigation even if is_free_demo is true when release_date is in the future', () => {

@@ -116,11 +116,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
-    canSwitchMode,
-    otherModeHasPausedAttempt,
-    isSwitchingMode,
-    onSwitchAttemptMode,
-    learningTimerLabel,
     adminSortSlot,
 }) => {
     const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
@@ -1053,13 +1048,9 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                 title="Pause & Exit SSC CGL Exam?"
                 subtitle={`${totalAnsweredCount} responses and ${formatCountdown(attemptState.remainingSeconds)} remaining are saved locally.`}
                 accentTone="navy"
-                continueLabel="Continue Test"
-                canSwitchMode={canSwitchMode}
+                continueLabel="Cancel"
+                exitLabel="Pause & Exit"
                 currentMode="mock"
-                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
-                isSwitchingMode={isSwitchingMode}
-                onSwitchAttemptMode={onSwitchAttemptMode}
-                learningTimerLabel={learningTimerLabel}
             />
 
             {/* TCS iON Section Summary Submit Dialog */}

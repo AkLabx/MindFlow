@@ -98,11 +98,6 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
-    canSwitchMode,
-    otherModeHasPausedAttempt,
-    isSwitchingMode,
-    onSwitchAttemptMode,
-    learningTimerLabel,
 }) => {
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
@@ -747,13 +742,9 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                 remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
                 title="Pause & Exit Mock Test?"
                 accentTone="indigo"
-                continueLabel="Continue Test"
-                canSwitchMode={canSwitchMode}
+                continueLabel="Cancel"
+                exitLabel="Pause & Exit"
                 currentMode="mock"
-                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
-                isSwitchingMode={isSwitchingMode}
-                onSwitchAttemptMode={onSwitchAttemptMode}
-                learningTimerLabel={learningTimerLabel}
             />
 
             {/* Submit Test Confirmation Dialog */}

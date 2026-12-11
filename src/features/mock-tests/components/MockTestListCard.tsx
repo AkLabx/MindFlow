@@ -47,8 +47,32 @@ export interface MockTestListCardProps {
     returnTo: string;
     offscreenOptimize?: boolean;
     bypassScheduleLock?: boolean;
+    highlightQuery?: string;
     onUnlock?: (test: any) => void;
 }
+
+const renderHighlightedText = (text: string, query?: string): React.ReactNode => {
+    const trimmed = query?.trim() ?? '';
+    if (!trimmed || !text) return text;
+    const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(${escaped})`, 'gi');
+    const parts = text.split(regex);
+    if (parts.length <= 1) return text;
+    const lowerTrimmed = trimmed.toLowerCase();
+    return parts.map((part, idx) =>
+        part.toLowerCase() === lowerTrimmed ? (
+            <mark
+                key={idx}
+                data-testid="search-match-highlight"
+                className="bg-yellow-200 dark:bg-yellow-300 text-slate-950 rounded-xs px-0.5 font-extrabold"
+            >
+                {part}
+            </mark>
+        ) : (
+            <React.Fragment key={idx}>{part}</React.Fragment>
+        )
+    );
+};
 
 const SHIFT_BADGE_CLASSES: Record<ShiftSlot, string> = {
     morning:
@@ -78,6 +102,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     returnTo,
     offscreenOptimize = false,
     bypassScheduleLock = false,
+    highlightQuery,
     onUnlock,
 }) => {
     const navigate = useNavigate();
@@ -262,7 +287,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                                 SHIFT_BADGE_CLASSES[shiftInfo.slot]
                             )}
                         >
-                            {shiftText}
+                            {renderHighlightedText(shiftText, highlightQuery)}
                         </span>
                     )}
 
@@ -337,7 +362,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
                     {isUpcomingLocked ? (
                         <span className="block py-1 text-slate-700 dark:text-slate-200 line-clamp-2">
-                            {testName}
+                            {renderHighlightedText(testName, highlightQuery)}
                         </span>
                     ) : (
                         <button
@@ -345,7 +370,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                             onClick={handleOpenDetails}
                             className="w-full min-h-[44px] py-1 text-left hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors line-clamp-2 cursor-pointer touch-manipulation focus-visible:outline-2 focus-visible:outline-indigo-500 rounded-lg"
                         >
-                            {testName}
+                            {renderHighlightedText(testName, highlightQuery)}
                         </button>
                     )}
                 </h3>

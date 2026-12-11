@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeft,
+    Calendar,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
     Clock,
     Eraser,
+    FileText,
     Flag,
+    Info,
     Languages,
     LayoutGrid,
     Send,
@@ -114,11 +117,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
-    canSwitchMode,
-    otherModeHasPausedAttempt,
-    isSwitchingMode,
-    onSwitchAttemptMode,
-    learningTimerLabel,
     adminSortSlot,
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -126,6 +124,14 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
     const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
+    const [isSourceInfoOpen, setIsSourceInfoOpen] = useState(false);
+
+    const sourcePopoverId = useId();
+    const sourcePopoverRef = useRef<HTMLDivElement | null>(null);
+    const sourceTriggerRef = useRef<HTMLButtonElement | null>(null);
+    const supportsNativePopover =
+        typeof HTMLElement !== 'undefined' &&
+        typeof (HTMLElement.prototype as unknown as { showPopover?: () => void }).showPopover === 'function';
 
     const handleTogglePassageCollapse = (passageKey: string) => {
         triggerHaptic('selection');
@@ -135,13 +141,66 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
         }));
     };
 
-    // Auto-scroll question stage to top & dismiss stale zoom modal on question switch (#3)
+    // Auto-scroll question stage to top & dismiss stale zoom/info modals on question switch (#3)
     useEffect(() => {
         setZoomedDiagramUrl(null);
+        setIsSourceInfoOpen(false);
         if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
             window.scrollTo({ top: 0, behavior: 'auto' });
         }
     }, [activeQuestion.id]);
+
+    // Top-Layer native Popover lifecycle for Question Source & Info (`ⓘ`)
+    useEffect(() => {
+        if (!isSourceInfoOpen) return;
+
+        if (supportsNativePopover && sourcePopoverRef.current) {
+            const el = sourcePopoverRef.current as HTMLDivElement & {
+                showPopover?: () => void;
+                hidePopover?: () => void;
+            };
+            const handleToggle = (ev: Event) => {
+                const nextState = (ev as unknown as { newState?: string }).newState;
+                if (nextState === 'closed') setIsSourceInfoOpen(false);
+            };
+            el.addEventListener('toggle', handleToggle);
+            try {
+                el.showPopover?.();
+            } catch {
+                // Ignore if already open or unsupported
+            }
+            return () => {
+                el.removeEventListener('toggle', handleToggle);
+                try {
+                    el.hidePopover?.();
+                } catch {
+                    // Ignore
+                }
+            };
+        }
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsSourceInfoOpen(false);
+        };
+        const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+            const target = e.target as Node | null;
+            if (
+                target &&
+                !sourcePopoverRef.current?.contains(target) &&
+                !sourceTriggerRef.current?.contains(target)
+            ) {
+                setIsSourceInfoOpen(false);
+            }
+        };
+        document.addEventListener('keydown', handleKeyDown);
+        document.addEventListener('mousedown', handlePointerDown);
+        document.addEventListener('touchstart', handlePointerDown, { passive: true });
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('mousedown', handlePointerDown);
+            document.removeEventListener('touchstart', handlePointerDown);
+        };
+    }, [isSourceInfoOpen, supportsNativePopover]);
 
     const allowStrikeThrough = isPenPaperExamContext(test);
     const currentStruckOptions = struckByQuestion[activeQuestion.id] ?? [];
@@ -645,17 +704,9 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
 
         return (
             <article
-                className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 shadow-sm space-y-6"
+                className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 p-3.5 sm:p-6 shadow-sm space-y-4 sm:space-y-6"
                 style={{ fontSize: `${zoomScale}rem` }}
             >
-                {(slideQuestion.examName || slideQuestion.examYear) && (
-                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                        Source: {slideQuestion.examName || 'Mock Bank'}
-                        {slideQuestion.examYear ? ` • ${slideQuestion.examYear}` : ''}
-                        {slideQuestion.examDateShift ? ` • ${slideQuestion.examDateShift}` : ''}
-                    </p>
-                )}
-
                 {isInstantAnswerMode && (
                     <div className="flex items-center">
                         <span
@@ -671,8 +722,8 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     <div
                         className={
                             !isPassageCollapsed
-                                ? 'lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start space-y-5 lg:space-y-0'
-                                : 'space-y-5'
+                                ? 'lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start space-y-3 lg:space-y-0'
+                                : 'space-y-3.5 sm:space-y-5'
                         }
                     >
                         <div className={!isPassageCollapsed ? 'lg:col-span-6 min-w-0' : 'min-w-0'}>
@@ -692,8 +743,8 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <div
                             className={
                                 !isPassageCollapsed
-                                    ? 'lg:col-span-6 min-w-0 space-y-5 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-5'
-                                    : 'min-w-0 space-y-5'
+                                    ? 'lg:col-span-6 min-w-0 space-y-4 sm:space-y-5 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-5'
+                                    : 'min-w-0 space-y-4 sm:space-y-5'
                             }
                         >
                             <PassageStemDivider
@@ -726,7 +777,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
         <div className="min-h-[100dvh] w-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-clip">
             {/* Sticky Immersive CBT Header */}
             <header className="sticky top-0 z-30 w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top,0px)]">
-                <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+                <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
                     <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                         <button
                             type="button"
@@ -859,21 +910,30 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             <div className="flex-1 flex w-full max-w-7xl mx-auto">
                 <main
                     {...touchHandlers}
-                    className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-32 scroll-mb-32 touch-pan-y"
+                    className="flex-1 min-w-0 px-3 sm:px-6 lg:px-8 pt-2 sm:pt-5 pb-32 scroll-mb-32 touch-pan-y"
                 >
-                    {/* Question Toolbar */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-200 dark:border-slate-800">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-black">
-                                Question {currentIndex + 1} of {questions.length}
-                                {activePaperLabel && activePaperLabel !== `Q.${currentIndex + 1}`
-                                    ? ` (${activePaperLabel})`
-                                    : ''}
+                    {/* Compact Single-Row Question Toolbar */}
+                    <div
+                        role="toolbar"
+                        aria-label="Question controls and metadata"
+                        className="flex flex-nowrap items-center justify-between gap-1 sm:gap-2 mb-2.5 sm:mb-4 pb-2 sm:pb-3 border-b border-slate-200 dark:border-slate-800"
+                    >
+                        <div className="flex flex-nowrap items-center gap-1 sm:gap-2 min-w-0 flex-1">
+                            <span className="inline-flex items-center px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] sm:text-xs font-black whitespace-nowrap shrink-0">
+                                <span aria-hidden="true" className="sm:hidden">
+                                    Q{currentIndex + 1}/{questions.length}
+                                </span>
+                                <span className="sr-only sm:not-sr-only">
+                                    Question {currentIndex + 1} of {questions.length}
+                                    {activePaperLabel && activePaperLabel !== `Q.${currentIndex + 1}`
+                                        ? ` (${activePaperLabel})`
+                                        : ''}
+                                </span>
                             </span>
                             {activeSection && hasStructuredSections && (
                                 <span
                                     data-testid="cbt-active-section-pill"
-                                    className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                    className={`hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold border whitespace-nowrap shrink-0 ${
                                         activeSection.role === 'qualifying'
                                             ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                                             : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
@@ -884,15 +944,15 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 </span>
                             )}
                             {activeQuestion.subject && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold">
+                                <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold whitespace-nowrap shrink-0">
                                     {activeQuestion.subject}
                                 </span>
                             )}
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-[11px] font-bold">
-                                +{marksPerQuestion} / {negativeMarks > 0 ? `-${negativeMarks}` : '0'}
+                            <span className="inline-flex items-center px-1.5 sm:px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-[11px] font-bold whitespace-nowrap shrink-0">
+                                +{marksPerQuestion}/{negativeMarks > 0 ? `-${negativeMarks}` : '0'}
                             </span>
                             <span
-                                className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                className={`hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 ${
                                     activePaletteStatus === 'answered'
                                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                                         : activePaletteStatus === 'answered_and_marked'
@@ -904,23 +964,104 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                             >
                                 {getPaletteStatusBadgeLabel(activePaletteStatus)}
                             </span>
+
+                            {(activeQuestion.examName ||
+                                activeQuestion.examYear ||
+                                activeQuestion.examDateShift ||
+                                activeQuestion.subject) && (
+                                <div className="relative flex items-center shrink-0">
+                                    <button
+                                        ref={sourceTriggerRef}
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            triggerHaptic('selection');
+                                            setIsSourceInfoOpen((prev) => !prev);
+                                        }}
+                                        aria-haspopup="dialog"
+                                        aria-expanded={isSourceInfoOpen}
+                                        aria-controls={isSourceInfoOpen ? sourcePopoverId : undefined}
+                                        aria-label="View question source and details"
+                                        title="View question source & details"
+                                        data-testid="cbt-question-source-info-btn"
+                                        className="min-h-[44px] min-w-[44px] -my-1.5 -mx-1.5 inline-flex items-center justify-center rounded-xl text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 active:scale-95 transition-all touch-manipulation cursor-pointer shrink-0"
+                                    >
+                                        <Info className="w-4 h-4" aria-hidden="true" />
+                                    </button>
+
+                                    {isSourceInfoOpen && (
+                                        <div
+                                            ref={sourcePopoverRef}
+                                            id={sourcePopoverId}
+                                            {...(supportsNativePopover ? { popover: 'auto' as any } : {})}
+                                            role="dialog"
+                                            aria-label="Question source details"
+                                            data-testid="cbt-question-source-info-panel"
+                                            className={
+                                                supportsNativePopover
+                                                    ? 'w-[min(calc(100vw-2rem),22rem)] m-auto rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 shadow-2xl p-4 backdrop:bg-black/20'
+                                                    : 'fixed top-20 left-4 right-4 mx-auto w-[min(calc(100vw-2rem),22rem)] z-[70] rounded-2xl bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 shadow-2xl p-4'
+                                            }
+                                        >
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="space-y-2 min-w-0">
+                                                    <p className="text-[11px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                                                        Question Source &amp; Status
+                                                    </p>
+                                                    {(activeQuestion.examName || activeQuestion.examYear) && (
+                                                        <div className="flex items-start gap-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                                                            <FileText className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" aria-hidden="true" />
+                                                            <span className="break-words">
+                                                                {activeQuestion.examName || 'Mock Bank'}
+                                                                {activeQuestion.examYear ? ` • ${activeQuestion.examYear}` : ''}
+                                                            </span>
+                                                        </div>
+                                                    )}
+                                                    {activeQuestion.examDateShift && (
+                                                        <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
+                                                            <Calendar className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" aria-hidden="true" />
+                                                            <span className="break-words">{activeQuestion.examDateShift}</span>
+                                                        </div>
+                                                    )}
+                                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                        {[
+                                                            activeQuestion.subject,
+                                                            getPaletteStatusBadgeLabel(activePaletteStatus),
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(' • ')}
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsSourceInfoOpen(false)}
+                                                    aria-label="Close source details"
+                                                    className="min-w-[44px] min-h-[44px] -mt-2 -mr-2 flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                                >
+                                                    <X className="w-4 h-4" aria-hidden="true" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
                             {hasHindiContent && (
                                 <button
                                     type="button"
                                     onClick={onCycleLanguage}
                                     aria-label={`Switch display language (current: ${languageMode})`}
-                                    className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                    className="min-h-[44px] min-w-[44px] -my-1.5 px-2 sm:px-3 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 whitespace-nowrap"
                                 >
-                                    <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    <Languages className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
                                     <span>
                                         {languageMode === 'bilingual'
-                                            ? 'EN + हिं'
+                                            ? 'EN+हिं'
                                             : languageMode === 'en'
-                                              ? 'English'
-                                              : 'हिन्दी'}
+                                              ? 'EN'
+                                              : 'हिं'}
                                     </span>
                                 </button>
                             )}
@@ -928,7 +1069,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 type="button"
                                 onClick={() => setZoomScale((z) => Math.max(0.9, Number((z - 0.1).toFixed(2))))}
                                 aria-label="Decrease question text size"
-                                className="min-h-[44px] min-w-[44px] rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                className="min-h-[44px] min-w-[44px] -my-1.5 -mx-0.5 sm:mx-0 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
                             >
                                 <ZoomOut className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -936,7 +1077,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 type="button"
                                 onClick={() => setZoomScale((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
                                 aria-label="Increase question text size"
-                                className="min-h-[44px] min-w-[44px] rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                className="min-h-[44px] min-w-[44px] -my-1.5 -mx-0.5 sm:mx-0 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center hover:border-indigo-400 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
                             >
                                 <ZoomIn className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -949,7 +1090,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 aria-label={isCurrentReported ? 'Question issue reported' : 'Report an issue with this question'}
                                 title={isCurrentReported ? 'Reported — tap to update' : 'Report Question Issue'}
                                 data-testid="quiz-report-question-btn"
-                                className={`relative min-h-[44px] min-w-[44px] rounded-xl border inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                className={`relative min-h-[44px] min-w-[44px] -my-1.5 -ml-0.5 sm:ml-0 rounded-xl border inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
                                     isCurrentReported
                                         ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-600 dark:text-amber-400'
                                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-amber-400 hover:text-amber-600'
@@ -1086,13 +1227,9 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
                 title="Pause & Exit Mock Test?"
                 accentTone="indigo"
-                continueLabel="Continue Test"
-                canSwitchMode={canSwitchMode}
+                continueLabel="Cancel"
+                exitLabel="Pause & Exit"
                 currentMode="mock"
-                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
-                isSwitchingMode={isSwitchingMode}
-                onSwitchAttemptMode={onSwitchAttemptMode}
-                learningTimerLabel={learningTimerLabel}
             />
 
             {/* Submit Test Confirmation Dialog */}
