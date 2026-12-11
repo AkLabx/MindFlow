@@ -59,6 +59,10 @@ import {
     type AdminQuestionSortConfig,
 } from '../utils/questionSortUtils';
 import { fetchQuestionsByIds } from '../services/questionService';
+import {
+    hasDevanagariInExplanation,
+    parsePassageQuestion,
+} from '../utils/passageParser';
 
 interface LearningSessionProps {
     questions: Question[];
@@ -194,6 +198,15 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
     const [zoomedExplanationImageUrl, setZoomedExplanationImageUrl] = useState<string | null>(null);
+    const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
+
+    const handleTogglePassageCollapse = useCallback((passageKey: string) => {
+        if (isHapticEnabled) triggerHaptic('selection');
+        setCollapsedPassageKeys((prev) => ({
+            ...prev,
+            [passageKey]: !prev[passageKey],
+        }));
+    }, [isHapticEnabled]);
     const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
     const hydrateQuestions = useQuizSessionStore((s) => s.hydrateQuestions);
     const effectiveReorderQuestions = onReorderQuestions ?? storeReorderActiveQuestions;
@@ -467,7 +480,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
     const hasHindiContent = Boolean(
         currentQuestion.question_hi ||
-            (Array.isArray(currentQuestion.options_hi) && currentQuestion.options_hi.some(Boolean))
+            (Array.isArray(currentQuestion.options_hi) && currentQuestion.options_hi.some(Boolean)) ||
+            hasDevanagariInExplanation(currentQuestion.explanation)
+    );
+    const hasActivePassage = Boolean(
+        parsePassageQuestion(currentQuestion.question) ||
+            parsePassageQuestion(currentQuestion.question_hi)
     );
     const correctNorm = String(currentQuestion.correct ?? '').trim().toLowerCase();
     const correctIdx = (currentQuestion.options ?? []).findIndex(
@@ -1320,6 +1338,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     isBookmarked={slideBookmarked}
                     onToggleBookmark={isActiveSlide ? handleTriggerBookmark : undefined}
                     isActiveSlide={isActiveSlide}
+                    collapsedPassageKeys={collapsedPassageKeys}
+                    onTogglePassageCollapse={handleTogglePassageCollapse}
                 />
 
                 {isActiveSlide && slideAnswered && isExplanationEnabled && (
@@ -1354,6 +1374,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             footer={footer}
             overlays={overlays}
             scrollContainerRef={scrollContainerRef}
+            contentMaxWidthClass={hasActivePassage ? 'max-w-6xl' : 'max-w-3xl'}
             mainTouchHandlers={touchHandlers}
         >
             <ActiveQuestionSwipeStage

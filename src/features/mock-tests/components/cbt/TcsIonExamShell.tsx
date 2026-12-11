@@ -24,6 +24,16 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
+import { parsePassageQuestion } from '@/features/quiz/utils/passageParser';
+import {
+    PASSAGE_STEM_MARKDOWN_CLASS,
+    PassageReaderPanel,
+    PassageStemDivider,
+} from '@/features/quiz/components/PassageReaderPanel';
+import {
+    isLanguageTrackSubject,
+    stripLanguageTrackStemPrefix,
+} from '../../utils/testBlueprint';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
 import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
 import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
@@ -117,6 +127,15 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
+    const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
+
+    const handleTogglePassageCollapse = (passageKey: string) => {
+        triggerHaptic('selection');
+        setCollapsedPassageKeys((prev) => ({
+            ...prev,
+            [passageKey]: !prev[passageKey],
+        }));
+    };
     const isCurrentReported = Boolean(reportedIds[activeQuestion.id]);
     const canSwipePrev = currentIndex > 0;
     const canSwipeNext = currentIndex < questions.length - 1;
@@ -410,6 +429,185 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
         const slideSelectedAnswer = isActiveSlide
             ? selectedAnswer
             : attemptState.answers[slideQuestion.id];
+        const isLangSubjectWithHindi =
+            isLanguageTrackSubject(slideQuestion.subject) &&
+            Boolean(slideQuestion.question_hi?.trim());
+        const showEnglishStem =
+            !isLangSubjectWithHindi && (languageMode !== 'hi' || !slideQuestion.question_hi);
+        const showHindiStem =
+            isLangSubjectWithHindi ||
+            (languageMode !== 'en' && Boolean(slideQuestion.question_hi));
+        const parsedEnglishPassage = parsePassageQuestion(slideQuestion.question);
+        const parsedHindiPassage = parsePassageQuestion(slideQuestion.question_hi);
+        const activePassage = isLangSubjectWithHindi
+            ? parsedHindiPassage ?? parsedEnglishPassage
+            : showEnglishStem && parsedEnglishPassage
+              ? parsedEnglishPassage
+              : showHindiStem && parsedHindiPassage
+                ? parsedHindiPassage
+                : null;
+        const isPassageCollapsed = activePassage
+            ? Boolean(collapsedPassageKeys[activePassage.passageKey])
+            : false;
+        const englishStemText =
+            parsedEnglishPassage && activePassage
+                ? parsedEnglishPassage.questionStem
+                : stripLanguageTrackStemPrefix(slideQuestion.question || '');
+        const hindiStemText =
+            parsedHindiPassage && activePassage
+                ? parsedHindiPassage.questionStem
+                : stripLanguageTrackStemPrefix(slideQuestion.question_hi || '');
+
+        const stemAndDiagramBlock = (
+            <div className="space-y-4">
+                {showEnglishStem && (
+                    <div
+                        data-testid={
+                            activePassage && isActiveSlide ? 'passage-question-stem' : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'text-slate-950 dark:text-white leading-relaxed font-bold'
+                                : 'text-slate-900 dark:text-white leading-relaxed font-semibold'
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(englishStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+                )}
+
+                {showHindiStem && slideQuestion.question_hi && (
+                    <div
+                        lang="hi"
+                        data-testid={
+                            activePassage && !showEnglishStem && isActiveSlide
+                                ? 'passage-question-stem'
+                                : undefined
+                        }
+                        className={
+                            activePassage
+                                ? 'text-slate-950 dark:text-white leading-relaxed font-bold font-hindi'
+                                : isLangSubjectWithHindi || languageMode === 'hi'
+                                  ? 'text-slate-900 dark:text-white leading-relaxed font-semibold font-hindi'
+                                  : 'text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-[#2c5e9e] pl-4'
+                        }
+                    >
+                        <MarkdownRenderer
+                            content={formatQuestionText(hindiStemText)}
+                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                        />
+                    </div>
+                )}
+
+                {slideQuestion.question_image_url && (
+                    <button
+                        type="button"
+                        tabIndex={isActiveSlide ? 0 : -1}
+                        onClick={() => setZoomedDiagramUrl(slideQuestion.question_image_url || null)}
+                        aria-label={`Zoom diagram for Question ${slideIndex + 1}`}
+                        data-testid={isActiveSlide ? 'cbt-question-diagram-btn' : undefined}
+                        className="relative group w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                    >
+                        <img
+                            src={slideQuestion.question_image_url}
+                            alt={`Diagram for Question ${slideIndex + 1}`}
+                            loading="lazy"
+                            className="max-h-72 w-auto mx-auto rounded-lg object-contain"
+                        />
+                        <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
+                            Tap to Zoom
+                        </span>
+                    </button>
+                )}
+            </div>
+        );
+
+        const optionsGroupBlock = (
+            <div
+                role="radiogroup"
+                aria-label={`Options for Question ${slideIndex + 1}`}
+                className="space-y-2.5"
+            >
+                {slideQuestion.options.map((option, idx) => {
+                    const visual = resolveInstantOptionVisualState({
+                        isInstantAnswerMode,
+                        option,
+                        selectedAnswer: slideSelectedAnswer,
+                        correctAnswer: slideQuestion.correct,
+                    });
+                    const isSelected = visual.isSelected;
+                    const optionHi = slideQuestion.options_hi?.[idx];
+                    const isLangSubjectWithHindiOption =
+                        isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
+                    const showEnglishOption =
+                        !isLangSubjectWithHindiOption && (languageMode !== 'hi' || !optionHi);
+                    const showHindiOption =
+                        isLangSubjectWithHindiOption ||
+                        (languageMode !== 'en' &&
+                            Boolean(optionHi) &&
+                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase());
+                    const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
+
+                    const optionCardClass = visual.isChecked
+                        ? visual.isCorrectOption
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
+                            : visual.isSelectedWrong
+                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
+                              : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
+                        : isSelected
+                          ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
+                          : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
+
+                    const badgeClass = visual.isChecked
+                        ? visual.isCorrectOption
+                            ? 'bg-emerald-600 text-white'
+                            : visual.isSelectedWrong
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
+                        : isSelected
+                          ? 'bg-[#1e3a5f] text-white'
+                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+
+                    return (
+                        <button
+                            key={`${slideQuestion.id}-opt-${idx}`}
+                            type="button"
+                            tabIndex={isActiveSlide ? 0 : -1}
+                            role="radio"
+                            aria-checked={isSelected}
+                            disabled={visual.isChecked}
+                            onClick={() => {
+                                if (isActiveSlide && !visual.isChecked) {
+                                    onSelectOption(option);
+                                }
+                            }}
+                            className={`w-full min-h-[52px] scroll-mb-32 text-left p-3.5 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
+                        >
+                            <span
+                                aria-hidden="true"
+                                className={`mt-0.5 w-6 h-6 rounded-full text-xs font-black inline-flex items-center justify-center shrink-0 ${badgeClass}`}
+                            >
+                                {letter}
+                            </span>
+                            <div className="flex-1 min-w-0 space-y-1">
+                                {showEnglishOption && (
+                                    <div className="leading-snug font-medium">
+                                        <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
+                                    </div>
+                                )}
+                                {showHindiOption && optionHi && (
+                                    <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
+                                        <MarkdownRenderer content={formatOptionText(optionHi)} className="!text-current" />
+                                    </div>
+                                )}
+                            </div>
+                        </button>
+                    );
+                })}
+            </div>
+        );
 
         return (
             <article
@@ -426,119 +624,50 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </span>
                     </div>
                 )}
-                <div className="space-y-4">
-                    {(languageMode !== 'hi' || !slideQuestion.question_hi) && (
-                        <div className="text-slate-900 dark:text-white leading-relaxed font-semibold">
-                            <MarkdownRenderer content={formatQuestionText(slideQuestion.question)} />
-                        </div>
-                    )}
 
-                    {languageMode !== 'en' && slideQuestion.question_hi && (
-                        <div className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-[#2c5e9e] pl-4">
-                            <MarkdownRenderer content={formatQuestionText(slideQuestion.question_hi)} />
-                        </div>
-                    )}
-
-                    {slideQuestion.question_image_url && (
-                        <button
-                            type="button"
-                            tabIndex={isActiveSlide ? 0 : -1}
-                            onClick={() => setZoomedDiagramUrl(slideQuestion.question_image_url || null)}
-                            aria-label={`Zoom diagram for Question ${slideIndex + 1}`}
-                            data-testid={isActiveSlide ? 'cbt-question-diagram-btn' : undefined}
-                            className="relative group w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
-                        >
-                            <img
-                                src={slideQuestion.question_image_url}
-                                alt={`Diagram for Question ${slideIndex + 1}`}
-                                loading="lazy"
-                                className="max-h-72 w-auto mx-auto rounded-lg object-contain"
+                {activePassage ? (
+                    <div
+                        className={
+                            !isPassageCollapsed
+                                ? 'lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start space-y-5 lg:space-y-0'
+                                : 'space-y-5'
+                        }
+                    >
+                        <div className={!isPassageCollapsed ? 'lg:col-span-6 min-w-0' : 'min-w-0'}>
+                            <PassageReaderPanel
+                                parsed={activePassage}
+                                isCollapsed={isPassageCollapsed}
+                                onToggleCollapse={() =>
+                                    handleTogglePassageCollapse(activePassage.passageKey)
+                                }
+                                layoutVariant={!isPassageCollapsed ? 'split-aside' : 'inline-sticky'}
+                                desktopStickyTopClass="lg:top-24"
+                                collapsedStickyTopClass="top-16"
+                                isActiveSlide={isActiveSlide}
+                                themeTone="navy"
                             />
-                            <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-semibold pointer-events-none">
-                                Tap to Zoom
-                            </span>
-                        </button>
-                    )}
-                </div>
-
-                <div
-                    role="radiogroup"
-                    aria-label={`Options for Question ${slideIndex + 1}`}
-                    className="space-y-2.5"
-                >
-                    {slideQuestion.options.map((option, idx) => {
-                        const visual = resolveInstantOptionVisualState({
-                            isInstantAnswerMode,
-                            option,
-                            selectedAnswer: slideSelectedAnswer,
-                            correctAnswer: slideQuestion.correct,
-                        });
-                        const isSelected = visual.isSelected;
-                        const optionHi = slideQuestion.options_hi?.[idx];
-                        const showEnglishOption = languageMode !== 'hi' || !optionHi;
-                        const showHindiOption =
-                            languageMode !== 'en' &&
-                            Boolean(optionHi) &&
-                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
-                        const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
-
-                        const optionCardClass = visual.isChecked
-                            ? visual.isCorrectOption
-                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
-                                : visual.isSelectedWrong
-                                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
-                                  : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                            : isSelected
-                              ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
-                              : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
-
-                        const badgeClass = visual.isChecked
-                            ? visual.isCorrectOption
-                                ? 'bg-emerald-600 text-white'
-                                : visual.isSelectedWrong
-                                  ? 'bg-rose-600 text-white'
-                                  : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                            : isSelected
-                              ? 'bg-[#1e3a5f] text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
-
-                        return (
-                            <button
-                                key={`${slideQuestion.id}-opt-${idx}`}
-                                type="button"
-                                tabIndex={isActiveSlide ? 0 : -1}
-                                role="radio"
-                                aria-checked={isSelected}
-                                disabled={visual.isChecked}
-                                onClick={() => {
-                                    if (isActiveSlide && !visual.isChecked) {
-                                        onSelectOption(option);
-                                    }
-                                }}
-                                className={`w-full min-h-[52px] scroll-mb-32 text-left p-3.5 rounded-xl border-2 flex items-start gap-3 transition-all active:scale-[0.99] touch-manipulation ${optionCardClass}`}
-                            >
-                                <span
-                                    aria-hidden="true"
-                                    className={`mt-0.5 w-6 h-6 rounded-full text-xs font-black inline-flex items-center justify-center shrink-0 ${badgeClass}`}
-                                >
-                                    {letter}
-                                </span>
-                                <div className="flex-1 min-w-0 space-y-1">
-                                    {showEnglishOption && (
-                                        <div className="leading-snug font-medium">
-                                            <MarkdownRenderer content={formatOptionText(option)} className="!text-current" />
-                                        </div>
-                                    )}
-                                    {showHindiOption && optionHi && (
-                                        <div className="font-hindi text-[0.95em] opacity-85 leading-snug">
-                                            <MarkdownRenderer content={formatOptionText(optionHi)} className="!text-current" />
-                                        </div>
-                                    )}
-                                </div>
-                            </button>
-                        );
-                    })}
-                </div>
+                        </div>
+                        <div
+                            className={
+                                !isPassageCollapsed
+                                    ? 'lg:col-span-6 min-w-0 space-y-5 lg:border-l lg:border-slate-200 dark:lg:border-slate-800 lg:pl-5'
+                                    : 'min-w-0 space-y-5'
+                            }
+                        >
+                            <PassageStemDivider
+                                isActiveSlide={isActiveSlide}
+                                className={!isPassageCollapsed ? 'lg:hidden' : undefined}
+                            />
+                            {stemAndDiagramBlock}
+                            {optionsGroupBlock}
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        {stemAndDiagramBlock}
+                        {optionsGroupBlock}
+                    </>
+                )}
 
                 {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
                     <InstantAnswerReveal

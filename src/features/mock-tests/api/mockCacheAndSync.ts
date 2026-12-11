@@ -97,6 +97,7 @@ export interface PreparedMockTestItem {
     live_end_at?: string | null;
     release_date?: string | null;
     expiry_date?: string | null;
+    is_upcoming_locked?: boolean;
     created_at?: string | null;
     shift_slot: ShiftSlot | null;
     shift_timing: string | null;

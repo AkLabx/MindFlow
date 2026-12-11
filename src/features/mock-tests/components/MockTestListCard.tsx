@@ -5,6 +5,7 @@ import {
     ArrowLeftRight,
     Award,
     BarChart3,
+    CalendarClock,
     CheckCircle2,
     CheckSquare,
     Clock,
@@ -82,7 +83,22 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
 
     const testId = String(test?.id ?? '');
     const testName = String(test?.name ?? 'Untitled Test');
-    const isTestPyq = normalizeMockTestType(test?.test_type) === 'PYQ' || isSeriesPyq;
+    const isTestPyq =
+        test?.test_type !== undefined && test?.test_type !== null && String(test.test_type).trim() !== ''
+            ? normalizeMockTestType(test.test_type) === 'PYQ'
+            : isSeriesPyq;
+    const releaseMs = test?.release_date ? Date.parse(String(test.release_date)) : NaN;
+    const isUpcomingLocked =
+        Boolean(test?.is_upcoming_locked) ||
+        (Number.isFinite(releaseMs) && releaseMs > Date.now());
+    const unlockDateLabel = Number.isFinite(releaseMs)
+        ? new Intl.DateTimeFormat('en-IN', {
+              day: 'numeric',
+              month: 'short',
+              timeZone: 'Asia/Kolkata',
+          }).format(new Date(releaseMs))
+        : null;
+    const unlockText = unlockDateLabel ? `Unlocks ${unlockDateLabel}` : 'Upcoming';
     const testAttemptMode = normalizeMockTestAttemptMode(test?.attempt_mode);
     const learningTimerPolicy = normalizeLearningTimerPolicy(test);
     const questionCount =
@@ -119,6 +135,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     const showInProgress = Boolean(isInProgress || effectiveInProgressId);
     const hasCompleted = Boolean(effectiveCompletedId || isAttempted || bestScore != null);
     const showSwitchModeButton =
+        !isUpcomingLocked &&
         access.unlocked &&
         testAttemptMode === 'both' &&
         Boolean(effectiveInProgressId || hasCompleted);
@@ -135,7 +152,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                   : undefined;
 
     const handleOpenDetails = () => {
-        if (!testId) return;
+        if (isUpcomingLocked || !testId) return;
         triggerHaptic('light');
         navigate(ROUTES.TEST_SERIES.TEST(testId), {
             state: { returnTo },
@@ -143,6 +160,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     };
 
     const handlePrimaryCta = () => {
+        if (isUpcomingLocked) return;
         if (!access.unlocked) {
             triggerHaptic('light');
             onUnlock?.(test);
@@ -183,7 +201,10 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
         <article
             data-testid={`mock-test-card-${testId}`}
             className={cn(
-                'w-full bg-white dark:bg-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md border border-slate-200/80 dark:border-slate-700/70 transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3.5',
+                'w-full rounded-2xl p-4 sm:p-5 shadow-xs border transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3.5',
+                isUpcomingLocked
+                    ? 'bg-slate-50/85 dark:bg-slate-800/75 border-slate-200/80 dark:border-slate-700/70'
+                    : 'bg-white dark:bg-slate-800 hover:shadow-md border-slate-200/80 dark:border-slate-700/70',
                 offscreenOptimize && '[content-visibility:auto] [contain-intrinsic-size:auto_170px]'
             )}
         >
@@ -249,30 +270,42 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                         </span>
                     )}
 
-                    {!access.unlocked && (
+                    {isUpcomingLocked && (
+                        <span
+                            data-testid={`mock-test-unlock-badge-${testId}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 border border-sky-200/80 dark:border-sky-800/60"
+                        >
+                            <CalendarClock className="w-3 h-3" aria-hidden="true" />
+                            {unlockText}
+                        </span>
+                    )}
+
+                    {!isUpcomingLocked && !access.unlocked && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wide bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50">
                             <Lock className="w-3 h-3" aria-hidden="true" />
                             Locked
                         </span>
                     )}
 
-                    {allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId)) && (
+                    {!isUpcomingLocked && allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId)) && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50">
                             Mock Paused
                         </span>
                     )}
-                    {allowedInstantIpId && (
+                    {!isUpcomingLocked && allowedInstantIpId && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50">
                             Learning Paused
                         </span>
                     )}
-                    {!(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
+                    {!isUpcomingLocked &&
+                    !(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
                     !allowedInstantIpId &&
                     showInProgress ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50">
                             In Progress
                         </span>
-                    ) : !(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
+                    ) : !isUpcomingLocked &&
+                      !(allowedMockIpId && (testAttemptMode === 'both' || Boolean(allowedInstantIpId))) &&
                       !allowedInstantIpId &&
                       bestScore !== null &&
                       bestScore !== undefined ? (
@@ -281,7 +314,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                             Best: {bestScore}
                             {totalMarks > 0 ? `/${totalMarks}` : ''}
                         </span>
-                    ) : hasCompleted ? (
+                    ) : !isUpcomingLocked && hasCompleted ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50">
                             <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                             Attempted
@@ -290,13 +323,19 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 </div>
 
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
-                    <button
-                        type="button"
-                        onClick={handleOpenDetails}
-                        className="w-full min-h-[44px] py-1 text-left hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors line-clamp-2 cursor-pointer touch-manipulation focus-visible:outline-2 focus-visible:outline-indigo-500 rounded-lg"
-                    >
-                        {testName}
-                    </button>
+                    {isUpcomingLocked ? (
+                        <span className="block py-1 text-slate-700 dark:text-slate-200 line-clamp-2">
+                            {testName}
+                        </span>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={handleOpenDetails}
+                            className="w-full min-h-[44px] py-1 text-left hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors line-clamp-2 cursor-pointer touch-manipulation focus-visible:outline-2 focus-visible:outline-indigo-500 rounded-lg"
+                        >
+                            {testName}
+                        </button>
+                    )}
                 </h3>
 
                 <dl className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -349,7 +388,18 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
             </div>
 
             <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 shrink-0">
-                {!access.unlocked ? (
+                {isUpcomingLocked ? (
+                    <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        data-testid={`mock-test-upcoming-cta-${testId}`}
+                        className="w-full sm:w-auto min-h-[44px] min-w-[44px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700/70 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-not-allowed"
+                    >
+                        <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{unlockText}</span>
+                    </button>
+                ) : !access.unlocked ? (
                     <button
                         type="button"
                         onClick={handlePrimaryCta}

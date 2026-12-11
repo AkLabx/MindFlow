@@ -6,14 +6,15 @@
 
 ## 1. Current Verified Baseline
 
-- **Current Version:** `v1.0.386.8.2` (`package.json` `1.0.386.8.2`, `android/app/build.gradle` `versionCode 36` / `versionName "1.36"`)
-- **Feature Branch / PR:** `feat/v1.0.386.8.2-learning-timer-policy` (Dossier: [v1.0.386.8.2.md](../versions/v1.0.386.8.2.md))
-- **Live DB Schema:** Migration [20261210123000_v1_0_386_8_2_learning_timer_policy.sql](../../supabase/migrations/20261210123000_v1_0_386_8_2_learning_timer_policy.sql) applied live on `sjcfagpjstbfxuiwhlps` (`mock_tests` & `mock_series` learning timer columns + 4 CHECK constraints + 4-arg `SECURITY INVOKER` `apply_series_attempt_mode_to_tests` RPC, `0` advisor errors).
-- **Verified Checks (`v1.0.386.8.2`):**
-  - `npm.cmd test`: `82 / 82` Vitest files, `563 / 563` tests passed (`612.70s`), including 6/6 tests in [v10386_8_2_learningTimerPolicy.test.tsx](../../src/features/mock-tests/__tests__/v10386_8_2_learningTimerPolicy.test.tsx).
+- **Current Version:** `v1.0.386.8.3` (`package.json` `1.0.386.8.3`, `package-lock.json` `1.0.386.8.3`, `android/app/build.gradle` `versionCode 37` / `versionName "1.37"`)
+- **Feature Branch / PR:** `feat/v1.0.386.8.3-bpsc-tre4-rc-passage-ux` (Dossier: [v1.0.386.8.3.md](../versions/v1.0.386.8.3.md))
+- **Live DB Schema & Content (`sjcfagpjstbfxuiwhlps`):**
+  - Migration [20261211130000_roadmap_upcoming_tests_preview_rpc.sql](../../supabase/migrations/20261211130000_roadmap_upcoming_tests_preview_rpc.sql) applied live (`public.get_series_upcoming_tests_preview`, `authenticated`-only `SECURITY DEFINER`, `0` security advisor errors).
+  - Seeded `200` `ENRICHED` BPSC TRE 4 English RC MCQs (`ENG175`–`ENG374`) across `30` scheduled daily free-demo `MOCK` tests (`14 Dec 2026` – `12 Jan 2027` IST) inside `TRE 3.0 ENGLISH`.
+- **Verified Checks (`v1.0.386.8.3`):**
   - `npx.cmd tsc --noEmit`: exit `0` (`0` errors).
-  - `npx.cmd vite build`: `✓ built in 1m 27s`, `5602` modules, `219` PWA precache entries (`5855.59 KiB`).
-  - Live Browser Check (`http://localhost:3000/`): Desktop `#/dashboard` (`v1.0.386.8.2`), Admin Test Builder Step 1/2/4 Learning timer selection (`1m 30s` / `90s`), live `#/exam/...` Learning Mode (`Untimed` badge, Admin-locked `QuizSettingsModal`, `Pause Learning Session?` dialog, `0px` horizontal overflow, `>=44px` controls, zero React console errors).
+  - `npx.cmd vitest --run --pool=forks --maxWorkers=1`: `84 / 84` Vitest files, `572 / 572` tests passed (`616.28s`), including [roadmapLockView.test.tsx](../../src/features/mock-tests/__tests__/roadmapLockView.test.tsx) (`3/3`) and [passageReaderAndParser.test.tsx](../../src/features/quiz/__tests__/passageReaderAndParser.test.tsx) (`6/6`).
+  - `npx.cmd vite build`: `✓ built in 1m 15s`, `5,604` modules, `219` PWA precache entries (`5877.42 KiB`).
 
 ---
 
@@ -34,12 +35,11 @@
 
 ---
 
-## 3. Active Architecture & Do-Not-Break Invariants (`DEC-0073`)
+## 3. Active Architecture & Do-Not-Break Invariants (`DEC-0073` & `DEC-0074`)
 
-- **SSOT Timer Policy Helper:** Always normalize, validate, and format Learning timer policies through [learningTimerPolicy.ts](../../src/features/mock-tests/utils/learningTimerPolicy.ts) (`'untimed'` $\leftrightarrow$ `NULL`; `'per_question'` $\leftrightarrow$ `15..1800` integer seconds).
-- **Precedence Split:** Prepared Mock Tests (`isAdminControlled: true`) strictly obey Admin policy and lock the student timer switch inside [QuizSettingsModal.tsx](../../src/features/quiz/components/ui/QuizSettingsModal.tsx) (`quiz-settings-admin-timer-lock`); Custom Quizzes (`isAdminControlled: false`) retain unlocked student toggles (`60s` default).
-- **Runtime Progress & Recovery:** [LearningSession.tsx](../../src/features/quiz/learning/LearningSession.tsx) scales bar width via `configuredSecondsPerQuestion`, guards `50:50` timeout lockouts behind `effectiveTimerEnabled`, and [PreparedMockExamPage.tsx](../../src/features/mock-tests/pages/PreparedMockExamPage.tsx) hydrates/persists `learningRemainingTimes` + `timedOutQuestionIds` inside `__cbt_meta`.
-- **Test Harness Guardrail:** Keep exact `TEST_SELECT_QUERY` in `cmsCacheAndConstants.ts` and avoid duplicate `"Untimed"` label rendering inside `MockTestListCard` for `instant_only` + `'untimed'` rows (handled by `TestCard` / session badge).
+- **SSOT Timer Policy Helper:** Always normalize, validate, and format Learning timer policies through [learningTimerPolicy.ts](../../src/features/mock-tests/utils/learningTimerPolicy.ts) (`'untimed'` $\leftrightarrow$ `NULL`; `'per_question'` $\leftrightarrow$ `15..1800` integer seconds; `QuizSettingsModal` Admin lock precedence `isAdminControlled`).
+- **Roadmap Lock Preview (`DEC-0074`):** Fetch upcoming scheduled tests (`release_date > now()`) strictly via [fetchSeriesUpcomingTestsPreview](../../src/features/mock-tests/api/catalogAndBundles.ts) (`DB_RPCS.GET_SERIES_UPCOMING_TESTS_PREVIEW`) which redacts `question_ids` and `sections`, excludes upcoming cards from unlocked progress denominators/caches, blocks card clicks until release, and prioritizes explicit child `test.test_type` over `isSeriesPyq`.
+- **Global Passage Reader & Bilingual Toggle (`DEC-0074`):** Parse RC blockquotes via [passageParser.ts](../../src/features/quiz/utils/passageParser.ts), render [`<PassageReaderPanel />`](../../src/features/quiz/components/PassageReaderPanel.tsx) + `<PassageStemDivider />` + `PASSAGE_STEM_MARKDOWN_CLASS` across `QuizQuestionDisplay`, `LearningSession`, all 3 CBT shells, and `UnifiedSolutionViewerView` with per-`passageKey` persistent collapse state, and use `hasDevanagariInExplanation()` when computing `hasHindiContent`.
 
 ---
 
@@ -56,5 +56,5 @@
 ## 5. Copy-Paste Starter Prompt for Next Chat
 
 ```text
-Continue MindFlow development from docs/handovers/CURRENT_HANDOVER.md (v1.0.386.8.2 -> v1.0.387, Blueprint Step 7). Follow GEMINI.md cold-start order first, respect all pre-existing untouched working-tree files in Section 2, sync cleanly with origin/main onto a new feature branch, audit enrollment/payment recovery edge cases & Supabase RLS, present a concise System-2 pre-flight + implementation plan before edits, implement end-to-end, verify via Vitest + tsc + vite build + live Chrome DevTools MCP, and execute the full 7-step closeout ritual.
+Continue MindFlow development from docs/handovers/CURRENT_HANDOVER.md (v1.0.386.8.3 -> v1.0.387, Blueprint Step 7). Follow GEMINI.md cold-start order first, respect all pre-existing untouched working-tree files in Section 2, sync cleanly with origin/main onto a new feature branch, audit enrollment/payment recovery edge cases & Supabase RLS, present a concise System-2 pre-flight + implementation plan before edits, implement end-to-end, verify via Vitest + tsc + vite build + live Chrome DevTools MCP, and execute the full 7-step closeout ritual.
 ```

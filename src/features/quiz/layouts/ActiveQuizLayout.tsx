@@ -1,4 +1,5 @@
 import React from 'react';
+import { cn } from '../../../utils/cn';
 
 interface ActiveQuizLayoutProps {
   header: React.ReactNode;
@@ -6,6 +7,7 @@ interface ActiveQuizLayoutProps {
   footer: React.ReactNode;
   overlays?: React.ReactNode;
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
+  contentMaxWidthClass?: string;
   mainTouchHandlers?: {
     onTouchStart?: (e: React.TouchEvent<HTMLElement>) => void;
     onTouchMove?: (e: React.TouchEvent<HTMLElement>) => void;
@@ -20,6 +22,7 @@ export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
   footer,
   overlays,
   scrollContainerRef,
+  contentMaxWidthClass = 'max-w-3xl',
   mainTouchHandlers,
 }) => {
   return (
@@ -37,7 +40,7 @@ export const ActiveQuizLayout: React.FC<ActiveQuizLayoutProps> = ({
         {...mainTouchHandlers}
         className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain touch-pan-y w-full max-w-[100vw] bg-white dark:bg-gray-900 relative scroll-smooth"
       >
-        <div className="max-w-3xl mx-auto px-3 py-3 sm:p-5 md:p-6 pb-24">
+        <div className={cn(contentMaxWidthClass, 'mx-auto px-3 py-3 sm:p-5 md:p-6 pb-24')}>
           {children}
         </div>
       </main>

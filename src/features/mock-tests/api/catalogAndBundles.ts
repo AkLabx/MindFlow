@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { db } from '@/lib/db';
 import {
     CANONICAL_EXAMS,
@@ -1630,4 +1630,78 @@ export const fetchLiveMockTests = async (options?: {
     db.setCacheEntry(MOCK_LIVE_TESTS_IDB_KEY, payload).catch(() => {});
 
     return projected;
+};
+
+/**
+ * Fetches read-only schedule metadata for upcoming published tests (`release_date > now()`)
+ * via the hardened `get_series_upcoming_tests_preview` RPC without exposing `question_ids` or `sections`.
+ */
+export const fetchSeriesUpcomingTestsPreview = async (
+    seriesId?: string
+): Promise<PreparedMockTestItem[]> => {
+    const trimmedSeriesId = String(seriesId ?? '').trim();
+    try {
+        if (typeof (supabase as any)?.rpc !== 'function') {
+            return [];
+        }
+        const { data, error } = await supabase.rpc(DB_RPCS.GET_SERIES_UPCOMING_TESTS_PREVIEW, {
+            p_series_id: trimmedSeriesId || null,
+        });
+        if (error || !Array.isArray(data)) {
+            return [];
+        }
+        return data
+            .filter((row: any) => row && row.id)
+            .map((row: any): PreparedMockTestItem => {
+                const learningPolicy = normalizeLearningTimerPolicy(row);
+                const explicitShiftSlot = normalizeShiftSlot(row.shift_slot);
+                const explicitShiftTiming =
+                    typeof row.shift_timing === 'string' && row.shift_timing.trim()
+                        ? row.shift_timing.trim()
+                        : null;
+                const inferredShift =
+                    explicitShiftSlot && explicitShiftTiming
+                        ? null
+                        : extractShiftBadgeInfo({
+                              shift_slot: explicitShiftSlot,
+                              shift_timing: explicitShiftTiming,
+                              name: row.name,
+                              description: row.description,
+                          });
+                const isFreeDemo = Boolean(row.is_free_demo);
+                return {
+                    id: String(row.id),
+                    series_id: String(row.series_id ?? trimmedSeriesId),
+                    name: String(row.name ?? 'Upcoming Test'),
+                    description: row.description ?? null,
+                    test_type: normalizeMockTestType(row.test_type),
+                    attempt_mode: normalizeMockTestAttemptMode(row.attempt_mode),
+                    learning_timer_mode: learningPolicy.mode,
+                    learning_question_time_seconds: learningPolicy.secondsPerQuestion,
+                    display_order: Number(row.display_order ?? 0),
+                    duration_minutes: Number(row.duration_minutes ?? 0),
+                    total_marks: Number(row.total_marks ?? 0),
+                    passing_marks: Number(row.passing_marks ?? 0),
+                    negative_marks: Number(row.negative_marks ?? 0),
+                    question_ids: [],
+                    question_count: Math.max(0, Number(row.question_count ?? 0)),
+                    is_published: true,
+                    is_free_demo: isFreeDemo,
+                    release_date: row.release_date ?? null,
+                    expiry_date: row.expiry_date ?? null,
+                    is_upcoming_locked: true,
+                    shift_slot: explicitShiftSlot ?? inferredShift?.slot ?? null,
+                    shift_timing: explicitShiftTiming ?? inferredShift?.timing ?? null,
+                    series_name: '',
+                    series_is_premium: false,
+                    category_id: null,
+                    category_name: '',
+                    is_full_length: false,
+                    is_free: isFreeDemo,
+                    is_attempted: false,
+                };
+            });
+    } catch {
+        return [];
+    }
 };

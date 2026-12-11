@@ -455,8 +455,9 @@ export const TestDetailPage: React.FC = () => {
     const negativeMarks = Number(test?.negative_marks ?? 0);
 
     const isPyq =
-        normalizeMockTestType(test?.test_type) === 'PYQ' ||
-        normalizeMockSeriesType(series?.series_type) === 'PYQ';
+        test?.test_type !== undefined && test?.test_type !== null && String(test.test_type).trim() !== ''
+            ? normalizeMockTestType(test.test_type) === 'PYQ'
+            : normalizeMockSeriesType(series?.series_type) === 'PYQ';
 
     const shiftInfo = useMemo(() => extractShiftBadgeInfo(test), [test]);
     const partsSummary = useMemo(() => derivePartsSummary(test), [test]);
