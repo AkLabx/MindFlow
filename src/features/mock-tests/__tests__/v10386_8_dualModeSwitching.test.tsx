@@ -659,7 +659,7 @@ describe('v1.0.386.8 End-to-End Dual-Mode Series & Seamless Mode Switching', () 
         expect(screen.queryByText('Passed')).toBeNull();
     });
 
-    it('4. Inside-session mode switching saves Mock progress, enters Learning Mode independently, and returns cleanly if Mock onboarding Cancel is tapped', async () => {
+    it('4. Pause dialogs in both Mock Exam and Learning Mode show clean Cancel + Pause & Exit without mode switch buttons', async () => {
         const mockAttemptSnapshot: PreparedMockActiveAttemptState = {
             attemptId: MOCK_ATTEMPT_UUID,
             testId: TEST_UUID,
@@ -721,33 +721,20 @@ describe('v1.0.386.8 End-to-End Dual-Mode Series & Seamless Mode Switching', () 
             expect(screen.getByText('Which Article guarantees equality before law?')).toBeTruthy();
         });
 
-        // Open CBT Pause dialog & tap "Save & Switch to Learning Mode"
+        // Open CBT Pause dialog -> zero mode-switch UI, clean Cancel + Pause & Exit
         fireEvent.click(screen.getByRole('button', { name: /Pause/i }));
         expect(await screen.findByTestId('cbt-exit-dialog')).toBeTruthy();
-        fireEvent.click(screen.getByTestId('cbt-pause-switch-mode-btn'));
-
-        // Lands cleanly inside Learning Mode with paused Mock preserved
+        expect(screen.queryByTestId('cbt-pause-switch-mode-btn')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+        expect(screen.getByTestId('cbt-confirm-exit-btn').textContent).toContain('Pause & Exit');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
         await waitFor(() => {
-            expect(screen.getByText('Learning Mode')).toBeTruthy();
-        });
-        expect(telemetryEmitMock).toHaveBeenCalledWith(
-            'attempt_mode_switched',
-            expect.objectContaining({ fromMode: 'mock', toMode: 'instant' })
-        );
-
-        // Open Learning Pause dialog -> tap "Save & Resume Mock Exam" -> returns to Mock CBT!
-        fireEvent.click(screen.getByRole('button', { name: /Pause/i }));
-        expect(await screen.findByTestId('learning-exit-dialog')).toBeTruthy();
-        fireEvent.click(screen.getByTestId('cbt-pause-switch-mode-btn'));
-
-        await waitFor(() => {
-            expect(screen.queryByText('Learning Mode')).toBeNull();
-            expect(screen.getByText('Which Article guarantees equality before law?')).toBeTruthy();
+            expect(screen.queryByTestId('cbt-exit-dialog')).toBeNull();
         });
 
         cleanup();
 
-        // Cancel during onboarding after Learning -> fresh Mock returns cleanly to LearningSession
+        // Open Learning Pause dialog -> zero mode-switch UI, clean Cancel + Pause & Exit
         clearPreparedMockTestsCache();
         window.localStorage.clear();
         activeSessionMap.clear();
@@ -790,16 +777,9 @@ describe('v1.0.386.8 End-to-End Dual-Mode Series & Seamless Mode Switching', () 
 
         fireEvent.click(screen.getByRole('button', { name: /Pause/i }));
         expect(await screen.findByTestId('learning-exit-dialog')).toBeTruthy();
-        fireEvent.click(screen.getByTestId('cbt-pause-switch-mode-btn'));
-
-        expect(await screen.findByTestId('mock-onboarding-overlay')).toBeTruthy();
-        expect(screen.getByTestId('mock-onboarding-other-mode-saved-note')).toBeTruthy();
-
-        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-        await waitFor(() => {
-            expect(screen.queryByTestId('mock-onboarding-overlay')).toBeNull();
-            expect(screen.getByText('Learning Mode')).toBeTruthy();
-        });
+        expect(screen.queryByTestId('cbt-pause-switch-mode-btn')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+        expect(screen.getByTestId('cbt-confirm-exit-btn').textContent).toContain('Pause & Exit');
     });
 
     it('5. UnifiedResultHubView hides cutoff pressure on Learning Mode results, AdminAnalyticsDrawer filters Mock vs Learning, and zero PII leaks', async () => {

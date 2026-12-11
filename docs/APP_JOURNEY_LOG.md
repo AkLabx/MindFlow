@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.5] - 11 December 2026, 10:25 PM IST
+
+### ✨ Features
+- **Beginner-Friendly Daily RC Mock Timings (`30 + 3*N` min, `DEC-0076`):** Updated live `duration_minutes` on all `30` scheduled `MOCK` tests inside `TRE 3.0 ENGLISH` (`sjcfagpjstbfxuiwhlps`) to `48` min (`6` Qs $\times 10$ tests) and `51` min (`7` Qs $\times 20$ tests).
+- **`TestsListPage` 2-Tab Redesign & Header Search (`TestsListPage.tsx`, `MockTestListCard.tsx`):** Replaced the top-right `MIND-*` Student ID pill with a `44x44px` collapsible Search button (`series-search-toggle-btn`) opening a header search `<form>` (`series-tests-search-input`) with yellow `<mark data-testid="search-match-highlight">` card highlights, removed the status chip row and `All Types` tab, and shipped smart-default `PYQ Papers | Expert Mocks` tabs with live counts and cross-tab search match notices.
+
+### ⚡ UX & UI Polish
+- **Compact Mobile Mock Toolbar & Top-Layer Source Info (`BpscDefaultExamShell.tsx`):** Consolidated the question header bar into one non-wrapping mobile row (`Q1/7`, `+{pos}/{neg}`, Top-Layer `popover="auto"` `ⓘ` source button, `[EN+हिं | Zoom- | Zoom+ | Report]`), moved inline `Source:` attribution into the popover panel, hid redundant mobile status/subject chips, and tightened mobile spacing.
+- **Slim Header & Taller Passage Box (`PassageReaderPanel.tsx`):** Slimmed the shared passage bar (`~34px` visual strip with a full `min-h-[44px]` toggle hit target) and expanded the passage reader to `max-h-[56dvh] sm:max-h-[54dvh]` across both Mock Mode and Learning Mode.
+- **Pause Dialog Simplification (`CbtPauseExitDialog.tsx`):** Removed `Save & Switch Mode` UI across Mock and Learning pause dialogs (`Cancel` + `Pause & Exit` only), keeping dual-mode switching cleanly on test cards and `TestDetailPage`.
+
+### 🔒 Verification
+- `npx.cmd tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`84/84` test files, `574/574` tests in `601.95s`), `npx.cmd vite build` (`5,604` modules, `219` PWA precache entries, `5881.83 KiB`), and `390x844` Chrome DevTools MCP check (`0` console errors).
+
+---
+
 ## [v1.0.386.8.4] - 11 December 2026, 08:40 PM IST
 
 ### ✨ Features

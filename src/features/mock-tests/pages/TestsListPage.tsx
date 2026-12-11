@@ -52,21 +52,39 @@ import { EmptyState } from '../components/EmptyState';
 import { MockTestListCard } from '../components/MockTestListCard';
 import { ListSkeleton } from '../components/Skeletons';
 
-type SeriesSourceTypeFilter = 'all' | MockTestType;
-type SeriesAttemptStatusFilter = 'all' | 'pending' | 'in_progress' | 'completed';
-
-const SERIES_SOURCE_TYPE_OPTIONS: Array<{ id: SeriesSourceTypeFilter; label: string }> = [
-    { id: 'all', label: 'All Types' },
+const SERIES_SOURCE_TYPE_OPTIONS: Array<{ id: MockTestType; label: string }> = [
     { id: 'PYQ', label: 'PYQ Papers' },
     { id: 'MOCK', label: 'Expert Mocks' },
 ];
 
-const SERIES_STATUS_FILTER_OPTIONS: Array<{ id: SeriesAttemptStatusFilter; label: string }> = [
-    { id: 'all', label: 'All Status' },
-    { id: 'pending', label: 'Unattempted' },
-    { id: 'in_progress', label: 'Ongoing' },
-    { id: 'completed', label: 'Completed' },
-];
+const resolveDefaultSourceTab = (
+    targetSeries: any,
+    publishedTests: any[],
+    upcomingList: any[]
+): MockTestType => {
+    const isPyqSeries = targetSeries
+        ? normalizeMockSeriesType(targetSeries.series_type) === 'PYQ'
+        : false;
+    const allItems = [...publishedTests, ...upcomingList];
+    let pyqCount = 0;
+    let mockCount = 0;
+    for (const item of allItems) {
+        const eff: MockTestType =
+            item?.test_type !== undefined &&
+            item?.test_type !== null &&
+            String(item.test_type).trim() !== ''
+                ? normalizeMockTestType(item.test_type)
+                : isPyqSeries
+                  ? 'PYQ'
+                  : 'MOCK';
+        if (eff === 'PYQ') pyqCount += 1;
+        else mockCount += 1;
+    }
+    if (isPyqSeries && pyqCount > 0) return 'PYQ';
+    if (mockCount > 0) return 'MOCK';
+    if (pyqCount > 0) return 'PYQ';
+    return isPyqSeries ? 'PYQ' : 'MOCK';
+};
 
 export const resolveSeriesListBackTarget = (locationState: unknown, series: any): string => {
     const candidate =
@@ -117,9 +135,11 @@ export const TestsListPage: React.FC = () => {
     const [entitlements, setEntitlements] = useState<UserCourseEntitlementItem[]>(() =>
         userId ? getCachedUserCourseEntitlementsSnapshot(userId) ?? [] : []
     );
-    const [sourceFilter, setSourceFilter] = useState<SeriesSourceTypeFilter>('all');
-    const [statusFilter, setStatusFilter] = useState<SeriesAttemptStatusFilter>('all');
+    const [sourceFilter, setSourceFilter] = useState<MockTestType>(() =>
+        resolveDefaultSourceTab(initialBundle?.series, initialBundle?.tests ?? [], [])
+    );
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
+    const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
     const deferredSearchQuery = useDeferredValue(searchQuery);
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
@@ -130,6 +150,8 @@ export const TestsListPage: React.FC = () => {
     const fetchSeqRef = useRef<number>(0);
     const isMountedRef = useRef<boolean>(true);
     const hasSeriesRef = useRef<boolean>(Boolean(series));
+    const hasUserSelectedSourceTabRef = useRef<boolean>(false);
+    const searchInputRef = useRef<HTMLInputElement>(null);
     hasSeriesRef.current = Boolean(series);
 
     useEffect(() => {
@@ -238,10 +260,13 @@ export const TestsListPage: React.FC = () => {
                 setEntitlements(entRes.value);
             }
 
+            let resolvedSeries = catalogFallback ?? null;
             let resolvedTests = currentTests;
+            let resolvedUpcoming: any[] = [];
             let networkFailed = false;
 
             if (seriesRes.status === 'fulfilled') {
+                resolvedSeries = seriesRes.value;
                 setSeries(seriesRes.value);
                 hasSeriesRef.current = Boolean(seriesRes.value);
                 setLoadError(null);
@@ -251,8 +276,10 @@ export const TestsListPage: React.FC = () => {
                 const isNotFound =
                     err?.code === 'PGRST116' || msg.toLowerCase().includes('0 rows');
                 if (isNotFound) {
+                    resolvedSeries = null;
                     setSeries(null);
                     setTests([]);
+                    resolvedTests = [];
                     setUpcomingTests([]);
                     hasSeriesRef.current = false;
                     setLoadError(null);
@@ -273,7 +300,14 @@ export const TestsListPage: React.FC = () => {
             }
 
             if (upcomingRes.status === 'fulfilled') {
-                setUpcomingTests(upcomingRes.value || []);
+                resolvedUpcoming = upcomingRes.value || [];
+                setUpcomingTests(resolvedUpcoming);
+            }
+
+            if (!hasUserSelectedSourceTabRef.current) {
+                setSourceFilter(
+                    resolveDefaultSourceTab(resolvedSeries, resolvedTests, resolvedUpcoming)
+                );
             }
 
             const testIds = resolvedTests
@@ -313,9 +347,9 @@ export const TestsListPage: React.FC = () => {
     );
 
     useEffect(() => {
-        setSourceFilter('all');
-        setStatusFilter('all');
+        hasUserSelectedSourceTabRef.current = false;
         setProgressModeFilter('all');
+        setIsSearchOpen(false);
         setSearchQuery('');
         setUpcomingTests([]);
     }, [seriesId]);
@@ -326,12 +360,28 @@ export const TestsListPage: React.FC = () => {
             seriesId && userId ? getCachedUserSeriesAttemptsSnapshot(seriesId, userId) : null;
         setSeries(nextBundle?.series ?? null);
         setTests(nextBundle?.tests ?? []);
+        setSourceFilter(
+            resolveDefaultSourceTab(nextBundle?.series, nextBundle?.tests ?? [], [])
+        );
         hasSeriesRef.current = Boolean(nextBundle?.series);
         setAttempts(nextAttempts ?? []);
         setLoadError(null);
         setLoading(Boolean(seriesId && !nextBundle));
         void loadSeriesData(false);
     }, [seriesId, userId, loadSeriesData]);
+
+    useEffect(() => {
+        if (hasUserSelectedSourceTabRef.current) return;
+        setSourceFilter(resolveDefaultSourceTab(series, tests, upcomingTests));
+    }, [series, tests, upcomingTests]);
+
+    useEffect(() => {
+        if (!isSearchOpen) return;
+        const rafId = window.requestAnimationFrame(() => {
+            searchInputRef.current?.focus();
+        });
+        return () => window.cancelAnimationFrame(rafId);
+    }, [isSearchOpen]);
 
     useEffect(() => {
         const handleCacheInvalidated = (e: Event) => {
@@ -474,66 +524,37 @@ export const TestsListPage: React.FC = () => {
         return combined;
     }, [tests, upcomingTests]);
 
-    const getFilteredTestsForTab = useCallback(
-        (tabId: SeriesSourceTypeFilter) => {
-            const trimmedSearch = deferredSearchQuery.trim().toLowerCase();
-            return roadmapTests.filter((t) => {
-                if (tabId !== 'all') {
-                    const effectiveType: MockTestType =
-                        t?.test_type !== undefined &&
-                        t?.test_type !== null &&
-                        String(t.test_type).trim() !== ''
-                            ? normalizeMockTestType(t.test_type)
-                            : isSeriesPyq
-                              ? 'PYQ'
-                              : 'MOCK';
-                    if (effectiveType !== tabId) return false;
-                }
+    const activeSearchTerm = deferredSearchQuery.trim();
+    const activeSearchLower = activeSearchTerm.toLowerCase();
 
-                const releaseMs = t?.release_date ? Date.parse(String(t.release_date)) : NaN;
-                const isUpcoming =
-                    !isAdminUser &&
-                    (Boolean(t?.is_upcoming_locked) ||
-                        (Number.isFinite(releaseMs) && releaseMs > Date.now()));
+    const testsByTab = useMemo(() => {
+        const grouped: Record<MockTestType, any[]> = { PYQ: [], MOCK: [] };
+        for (const t of roadmapTests) {
+            const effectiveType: MockTestType =
+                t?.test_type !== undefined &&
+                t?.test_type !== null &&
+                String(t.test_type).trim() !== ''
+                    ? normalizeMockTestType(t.test_type)
+                    : isSeriesPyq
+                      ? 'PYQ'
+                      : 'MOCK';
+            grouped[effectiveType].push(t);
+        }
+        return grouped;
+    }, [isSeriesPyq, roadmapTests]);
 
-                if (statusFilter !== 'all') {
-                    if (isUpcoming) {
-                        if (statusFilter === 'in_progress' || statusFilter === 'completed') {
-                            return false;
-                        }
-                    } else {
-                        const attemptIds = attemptLookupByTestId.get(String(t.id));
-                        const isInProgress =
-                            progressStats.inProgressTestIds.includes(t.id) ||
-                            Boolean(attemptIds?.inProgressAttemptId);
-                        const isCompleted =
-                            Boolean(attemptIds?.completedAttemptId) ||
-                            Boolean(progressStats.bestAttemptByTestId[t.id]);
-                        if (statusFilter === 'in_progress' && !isInProgress) return false;
-                        if (statusFilter === 'completed' && !isCompleted) return false;
-                        if (statusFilter === 'pending' && (isInProgress || isCompleted)) return false;
-                    }
-                }
-
-                if (trimmedSearch) {
-                    const haystack = `${t.name ?? ''} ${t.description ?? ''} ${t.shift_timing ?? ''}`.toLowerCase();
-                    if (!haystack.includes(trimmedSearch)) return false;
-                }
-
-                return true;
+    const filteredTestsByTab = useMemo(() => {
+        if (!activeSearchLower) return testsByTab;
+        const filterList = (list: any[]) =>
+            list.filter((t) => {
+                const haystack = `${t.name ?? ''} ${t.description ?? ''} ${t.shift_timing ?? ''}`.toLowerCase();
+                return haystack.includes(activeSearchLower);
             });
-        },
-        [
-            attemptLookupByTestId,
-            deferredSearchQuery,
-            isAdminUser,
-            isSeriesPyq,
-            progressStats.bestAttemptByTestId,
-            progressStats.inProgressTestIds,
-            roadmapTests,
-            statusFilter,
-        ]
-    );
+        return {
+            PYQ: filterList(testsByTab.PYQ),
+            MOCK: filterList(testsByTab.MOCK),
+        };
+    }, [activeSearchLower, testsByTab]);
 
     const checkoutSeriesInfo: CourseCheckoutSeriesInfo | null = useMemo(() => {
         if (!series?.id) return null;
@@ -594,18 +615,105 @@ export const TestsListPage: React.FC = () => {
                 subtitle={category?.name || undefined}
                 badge={series ? (isSeriesPyq ? pyqBadge : expertBadge) : undefined}
                 rightActions={
-                    profile?.student_id ? (
-                        <span
-                            data-testid="series-detail-student-id"
-                            className="inline-flex items-center px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-black text-indigo-700 dark:text-indigo-300"
-                        >
-                            {profile.student_id}
-                        </span>
-                    ) : undefined
+                    <button
+                        type="button"
+                        onClick={() => {
+                            triggerHaptic('light');
+                            if (isSearchOpen) {
+                                setIsSearchOpen(false);
+                                setSearchQuery('');
+                            } else {
+                                setIsSearchOpen(true);
+                            }
+                        }}
+                        aria-label={isSearchOpen ? 'Close test search' : 'Search tests in this series'}
+                        aria-expanded={isSearchOpen}
+                        aria-controls="series-tests-search-form"
+                        data-testid="series-search-toggle-btn"
+                        className={`relative min-h-[44px] min-w-[44px] active:scale-95 touch-manipulation rounded-xl inline-flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                            isSearchOpen || searchQuery.trim()
+                                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/70'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                    >
+                        {isSearchOpen ? (
+                            <X className="w-5 h-5" aria-hidden="true" />
+                        ) : (
+                            <Search className="w-5 h-5" aria-hidden="true" />
+                        )}
+                        {!isSearchOpen && searchQuery.trim() ? (
+                            <span
+                                className="absolute top-2 right-2 w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400"
+                                aria-hidden="true"
+                            />
+                        ) : null}
+                    </button>
                 }
                 onBack={handleLogicalBack}
                 backLabel="Back"
-            />
+            >
+                {isSearchOpen ? (
+                    <form
+                        id="series-tests-search-form"
+                        data-testid="series-tests-search-form"
+                        role="search"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            searchInputRef.current?.blur();
+                        }}
+                        className="flex items-center gap-2"
+                    >
+                        <div className="relative flex-1 min-w-0">
+                            <Search
+                                className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                                aria-hidden="true"
+                            />
+                            <input
+                                ref={searchInputRef}
+                                type="search"
+                                enterKeyHint="search"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        setSearchQuery('');
+                                        setIsSearchOpen(false);
+                                    }
+                                }}
+                                placeholder="Search tests in this series..."
+                                aria-label="Search tests in this series"
+                                data-testid="series-tests-search-input"
+                                className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 [&::-webkit-search-cancel-button]:appearance-none"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchQuery('');
+                                        searchInputRef.current?.focus();
+                                    }}
+                                    aria-label="Clear test search"
+                                    className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                    <X className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                            )}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setSearchQuery('');
+                                setIsSearchOpen(false);
+                            }}
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer touch-manipulation"
+                        >
+                            Cancel
+                        </button>
+                    </form>
+                ) : null}
+            </DedicatedPageHeader>
 
             <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-12 space-y-5">
                 {offlineNotice && (
@@ -686,6 +794,12 @@ export const TestsListPage: React.FC = () => {
                                 >
                                     {SERIES_SOURCE_TYPE_OPTIONS.map((opt) => {
                                         const isSelected = sourceFilter === opt.id;
+                                        const tabTotal = testsByTab[opt.id].length;
+                                        const tabSearchMatches = filteredTestsByTab[opt.id].length;
+                                        const showOtherTabSearchBadge =
+                                            Boolean(activeSearchTerm) &&
+                                            !isSelected &&
+                                            tabSearchMatches > 0;
                                         return (
                                             <button
                                                 key={opt.id}
@@ -696,90 +810,56 @@ export const TestsListPage: React.FC = () => {
                                                 aria-controls={`series-tests-panel-${opt.id}`}
                                                 onClick={() => {
                                                     triggerHaptic('light');
+                                                    hasUserSelectedSourceTabRef.current = true;
                                                     setSourceFilter(opt.id);
                                                 }}
-                                                className={`min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 border-b-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+                                                className={`min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 border-b-2 transition-all active:scale-95 touch-manipulation cursor-pointer inline-flex items-center gap-1.5 ${
                                                     isSelected
                                                         ? 'border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400'
                                                         : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                                                 }`}
                                             >
-                                                {opt.label}
+                                                <span>{opt.label}</span>
+                                                <span
+                                                    className={`text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
+                                                        isSelected
+                                                            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                                                    }`}
+                                                >
+                                                    {tabTotal}
+                                                </span>
+                                                {showOtherTabSearchBadge && (
+                                                    <span
+                                                        data-testid={`series-tab-search-matches-${opt.id}`}
+                                                        className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-black bg-yellow-200 dark:bg-yellow-300 text-slate-950 tabular-nums"
+                                                    >
+                                                        {tabSearchMatches} match{tabSearchMatches === 1 ? '' : 'es'}
+                                                    </span>
+                                                )}
                                             </button>
                                         );
                                     })}
                                 </div>
                             </div>
 
-                            {roadmapTests.length > 0 && (
-                                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                                    <div className="relative flex-1 min-w-0">
-                                        <Search
-                                            className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                                            aria-hidden="true"
-                                        />
-                                        <input
-                                            type="search"
-                                            value={searchQuery}
-                                            onChange={(e) => setSearchQuery(e.target.value)}
-                                            placeholder="Search tests in this series..."
-                                            aria-label="Search tests in this series"
-                                            data-testid="series-tests-search-input"
-                                            className="w-full min-h-[44px] pl-10 pr-11 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                                        />
-                                        {searchQuery && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setSearchQuery('')}
-                                                aria-label="Clear test search"
-                                                className="absolute right-0 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                                            >
-                                                <X className="w-4 h-4" aria-hidden="true" />
-                                            </button>
-                                        )}
-                                    </div>
-
-                                    <div
-                                        role="group"
-                                        aria-label="Filter tests by completion status"
-                                        data-testid="series-tests-status-filter"
-                                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
-                                    >
-                                        {SERIES_STATUS_FILTER_OPTIONS.map((opt) => {
-                                            const active = statusFilter === opt.id;
-                                            return (
-                                                <button
-                                                    key={opt.id}
-                                                    type="button"
-                                                    aria-pressed={active}
-                                                    onClick={() => {
-                                                        triggerHaptic('light');
-                                                        setStatusFilter(opt.id);
-                                                    }}
-                                                    className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                                                        active
-                                                            ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs'
-                                                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-indigo-400'
-                                                    }`}
-                                                >
-                                                    {opt.label}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            )}
-
                             <SwipeableTabViewport
                                 tabs={SERIES_SOURCE_TYPE_OPTIONS}
                                 activeTabId={sourceFilter}
-                                onTabChange={(tabId) => setSourceFilter(tabId as SeriesSourceTypeFilter)}
+                                onTabChange={(tabId) => {
+                                    hasUserSelectedSourceTabRef.current = true;
+                                    setSourceFilter(tabId as MockTestType);
+                                }}
                                 ariaLabel="Series Tests by Type"
                                 tabIdPrefix="series-tests-tab"
                                 panelIdPrefix="series-tests-panel"
                                 renderPanel={(tabId) => {
-                                    const tabFilter = tabId as SeriesSourceTypeFilter;
-                                    const tabTests = getFilteredTestsForTab(tabFilter);
+                                    const tabFilter = tabId as MockTestType;
+                                    const tabTests = filteredTestsByTab[tabFilter];
+                                    const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
+                                    const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
+                                    const otherTabTotal = testsByTab[otherTabId].length;
+                                    const otherTabSearchMatches = filteredTestsByTab[otherTabId].length;
 
                                     if (roadmapTests.length === 0) {
                                         return offlineNotice ? (
@@ -803,30 +883,42 @@ export const TestsListPage: React.FC = () => {
                                     }
 
                                     if (tabTests.length === 0) {
-                                        const hasActiveSearchOrStatus =
-                                            Boolean(searchQuery.trim()) || statusFilter !== 'all';
+                                        const hasActiveSearch = Boolean(activeSearchTerm);
+                                        const hasOtherTabMatches =
+                                            hasActiveSearch && otherTabSearchMatches > 0;
                                         return (
                                             <EmptyState
                                                 title={
-                                                    hasActiveSearchOrStatus
+                                                    hasActiveSearch
                                                         ? 'No Matching Tests'
                                                         : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
                                                 }
                                                 description={
-                                                    hasActiveSearchOrStatus
-                                                        ? 'Try adjusting your search query or completion status filter.'
-                                                        : 'Try switching back to All Types to inspect all tests in this series.'
+                                                    hasOtherTabMatches
+                                                        ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
+                                                        : hasActiveSearch
+                                                          ? 'No tests match that search query in this series.'
+                                                          : otherTabTotal > 0
+                                                            ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
+                                                            : 'Tests for this category will appear here once added.'
                                                 }
                                                 icon={<FileText className="w-8 h-8" />}
                                                 actionLabel={
-                                                    hasActiveSearchOrStatus
-                                                        ? 'Reset Search & Filters'
-                                                        : 'Show All Types'
+                                                    hasOtherTabMatches
+                                                        ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
+                                                        : hasActiveSearch
+                                                          ? 'Clear Search'
+                                                          : otherTabTotal > 0
+                                                            ? `Show ${otherTabLabel}`
+                                                            : undefined
                                                 }
                                                 onAction={() => {
-                                                    setSearchQuery('');
-                                                    setStatusFilter('all');
-                                                    setSourceFilter('all');
+                                                    if (hasOtherTabMatches || (!hasActiveSearch && otherTabTotal > 0)) {
+                                                        hasUserSelectedSourceTabRef.current = true;
+                                                        setSourceFilter(otherTabId);
+                                                    } else {
+                                                        setSearchQuery('');
+                                                    }
                                                 }}
                                             />
                                         );
@@ -870,6 +962,7 @@ export const TestsListPage: React.FC = () => {
                                                         returnTo={location.pathname}
                                                         offscreenOptimize={index >= 6}
                                                         bypassScheduleLock={isAdminUser}
+                                                        highlightQuery={activeSearchTerm}
                                                         onUnlock={() => setIsCheckoutOpen(true)}
                                                     />
                                                 );

@@ -407,8 +407,19 @@ describe('PassageReaderPanel & global passage UX persistence', () => {
 
         render(<ExamShellHarness />);
 
-        expect(screen.getByTestId('passage-reader-panel').getAttribute('data-collapsed')).toBe('false');
+        const panel = screen.getByTestId('passage-reader-panel');
+        expect(panel.getAttribute('data-collapsed')).toBe('false');
+        expect(panel.className).toContain('max-h-[56dvh]');
+        expect(screen.getByTestId('passage-reader-body')).toBeTruthy();
         expect(screen.getByTestId('passage-stem-divider').tagName).toBe('HR');
+        expect(screen.getByText('Question 1 of 2')).toBeTruthy();
+
+        // Source info popover button toggles question metadata popover cleanly
+        const sourceBtn = screen.getByTestId('cbt-question-source-info-btn');
+        fireEvent.click(sourceBtn);
+        expect(screen.getByTestId('cbt-question-source-info-panel')).toBeTruthy();
+        fireEvent.click(sourceBtn);
+        expect(screen.queryByTestId('cbt-question-source-info-panel')).toBeNull();
 
         // Collapse on Q1
         fireEvent.click(screen.getByTestId('passage-collapse-toggle-btn'));

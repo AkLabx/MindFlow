@@ -518,11 +518,7 @@ describe('v1.0.386.8.2 — Admin-Controlled Learning Mode Timer Policy (Untimed 
                     onConfirmPauseAndExit={vi.fn()}
                     answeredCount={1}
                     remainingSecondsFormatted="59:00"
-                    canSwitchMode={true}
                     currentMode="mock"
-                    otherModeHasPausedAttempt={false}
-                    onSwitchAttemptMode={vi.fn()}
-                    learningTimerLabel="2m / Q"
                 />
                 <UnifiedResultHubView
                     title={timedLearningTest.name}
@@ -547,7 +543,7 @@ describe('v1.0.386.8.2 — Admin-Controlled Learning Mode Timer Policy (Untimed 
             '2m per question timer'
         );
         expect(screen.getByTestId('mode-chooser-instant-card').textContent).toContain('2m per-question timer');
-        expect(screen.getByText(/opens Learning Mode \(2m \/ Q\)/i)).toBeTruthy();
+        expect(screen.queryByTestId('cbt-pause-switch-mode-btn')).toBeNull();
         expect(screen.getByText(/2m \/ Q Learning Session/i)).toBeTruthy();
     });
 

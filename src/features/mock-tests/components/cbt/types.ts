@@ -93,11 +93,6 @@ export interface ExamRunnerSkinProps {
     onJumpToIndex: (index: number) => void;
     onConfirmPauseAndExit: () => void;
     onConfirmSubmit: (autoSubmitted?: boolean) => void;
-    canSwitchMode?: boolean;
-    otherModeHasPausedAttempt?: boolean;
-    isSwitchingMode?: boolean;
-    onSwitchAttemptMode?: () => void;
-    learningTimerLabel?: string;
     adminSortSlot?: React.ReactNode;
 }
 

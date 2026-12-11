@@ -554,7 +554,7 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         });
     });
 
-    it('renders All Types | PYQ Papers | Expert Mocks filter and Free Demo / Paid Unlock modal inside TestsListPage', async () => {
+    it('renders PYQ Papers | Expert Mocks tabs with smart default, collapsible header search with yellow highlights, zero top-right Student ID, and Free Demo / Paid Unlock modal inside TestsListPage', async () => {
         setupSupabaseTables({
             series: [
                 {
@@ -633,33 +633,48 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         await waitFor(
             () => {
                 expect(
-                    screen.getByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
-                ).toBeTruthy();
-                expect(
                     screen.getByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
                 ).toBeTruthy();
             },
             { timeout: 4000 }
         );
 
-        const filterTablist = screen.getByRole('tablist', { name: 'Filter series tests by source type' });
-        fireEvent.click(within(filterTablist).getByRole('tab', { name: 'PYQ Papers' }));
-        expect(
-            screen.getByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
-        ).toBeTruthy();
-        expect(
-            screen.queryByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
-        ).toBeNull();
+        // Top-right header Student ID and legacy status filter row are removed cleanly
+        expect(screen.queryByTestId('series-detail-student-id')).toBeNull();
+        expect(screen.queryByTestId('series-tests-status-filter')).toBeNull();
 
-        fireEvent.click(within(filterTablist).getByRole('tab', { name: 'Expert Mocks' }));
+        const filterTablist = screen.getByRole('tablist', { name: 'Filter series tests by source type' });
+        expect(within(filterTablist).queryByRole('tab', { name: /All Types/i })).toBeNull();
         expect(
-            screen.getByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
-        ).toBeTruthy();
+            within(filterTablist).getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')
+        ).toBe('true');
         expect(
             screen.queryByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
         ).toBeNull();
 
-        fireEvent.click(within(filterTablist).getByRole('tab', { name: 'All Types' }));
+        // Collapsible header search highlights matches in yellow & reveals cross-tab match counts
+        fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
+        const searchInput = await screen.findByTestId('series-tests-search-input');
+        fireEvent.change(searchInput, { target: { value: 'Tier 1' } });
+        await waitFor(() => {
+            expect(screen.getByTestId('series-tab-search-matches-PYQ').textContent).toContain('1 match');
+        });
+
+        fireEvent.click(within(filterTablist).getByRole('tab', { name: /PYQ Papers/i }));
+        expect(
+            screen.getByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
+        ).toBeTruthy();
+        const highlights = screen.getAllByTestId('search-match-highlight');
+        expect(highlights.some((el) => el.textContent === 'Tier 1')).toBe(true);
+        expect(
+            screen.queryByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
+        ).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Clear test search' }));
+        fireEvent.click(within(filterTablist).getByRole('tab', { name: /Expert Mocks/i }));
+        expect(
+            screen.getByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
+        ).toBeTruthy();
 
         const unlockBtn = screen.getByTestId('series-unlock-btn');
         fireEvent.click(unlockBtn);
@@ -1726,7 +1741,7 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         expect(track.style.overflowX).toBe('');
     });
 
-    it('resets sourceFilter back to All Types when navigating between two series in TestsListPage', async () => {
+    it('resets sourceFilter to smart default when navigating between two series in TestsListPage', async () => {
         setupSupabaseTables({
             series: [
                 {
@@ -1800,15 +1815,15 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
             expect(screen.getByRole('heading', { level: 3, name: 'Series A PYQ Test' })).toBeTruthy();
         });
 
-        fireEvent.click(screen.getByRole('tab', { name: 'PYQ Papers' }));
-        expect(screen.getByRole('tab', { name: 'PYQ Papers' }).getAttribute('aria-selected')).toBe('true');
+        fireEvent.click(screen.getByRole('tab', { name: /PYQ Papers/i }));
+        expect(screen.getByRole('tab', { name: /PYQ Papers/i }).getAttribute('aria-selected')).toBe('true');
 
         fireEvent.click(screen.getByRole('link', { name: 'Go to Series B' }));
 
         await waitFor(() => {
             expect(screen.getByRole('heading', { level: 3, name: 'Series B Expert Mock' })).toBeTruthy();
         });
-        expect(screen.getByRole('tab', { name: 'All Types' }).getAttribute('aria-selected')).toBe('true');
+        expect(screen.getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')).toBe('true');
         expect(screen.queryByText('No PYQ Papers Found')).toBeNull();
     });
 });

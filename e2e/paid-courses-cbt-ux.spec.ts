@@ -564,14 +564,16 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await expect(mPage.getByText('SSC CGL Tier 1 PYQ 2024 Shift 1')).toBeVisible();
   await mPage.getByTestId('live-tests-sheet').getByRole('button', { name: /Close/i }).click();
 
-  // 4. Inside Paid Series (/series/:id) -> PYQ/Expert filter & Checkout modal
+  // 4. Inside Paid Series (/series/:id) -> PYQ/Expert filter (zero All Types) & Checkout modal
   await gotoHydrated(mPage, `/#/mcqs/test-series/series/${SER_SSC_PAID_ID}`);
   const insideFilter = mPage.getByTestId('series-tests-source-filter');
   await expect(insideFilter).toBeVisible();
-  await insideFilter.getByRole('tab', { name: 'PYQ Papers' }).click();
+  await expect(insideFilter.getByRole('tab', { name: /All Types/i })).toHaveCount(0);
+  await insideFilter.getByRole('tab', { name: /PYQ Papers/i }).click();
   await expect(mPage.getByRole('heading', { level: 3, name: 'SSC CGL Tier 1 PYQ 2024 Shift 1' })).toBeVisible();
   await expect(mPage.getByRole('heading', { level: 3, name: 'SSC CGL Expert Challenger #2' })).toHaveCount(0);
-  await insideFilter.getByRole('tab', { name: 'All Types' }).click();
+  await insideFilter.getByRole('tab', { name: /Expert Mocks/i }).click();
+  await expect(mPage.getByRole('heading', { level: 3, name: 'SSC CGL Expert Challenger #2' })).toBeVisible();
 
   // 5. Direct #/exam/:lockedId URL guard -> blocked with 0 question fetches
   mockControls.resetQuestionsFetchCount();

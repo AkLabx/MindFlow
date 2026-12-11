@@ -113,11 +113,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
-    canSwitchMode,
-    otherModeHasPausedAttempt,
-    isSwitchingMode,
-    onSwitchAttemptMode,
-    learningTimerLabel,
     adminSortSlot,
 }) => {
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
@@ -916,13 +911,9 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 title="Pause & Exit Assessment?"
                 subtitle={`${totalAnsweredCount} answered responses and ${formatCountdown(attemptState.remainingSeconds)} remaining time are saved.`}
                 accentTone="teal"
-                continueLabel="Continue"
-                canSwitchMode={canSwitchMode}
+                continueLabel="Cancel"
+                exitLabel="Pause & Exit"
                 currentMode="mock"
-                otherModeHasPausedAttempt={otherModeHasPausedAttempt}
-                isSwitchingMode={isSwitchingMode}
-                onSwitchAttemptMode={onSwitchAttemptMode}
-                learningTimerLabel={learningTimerLabel}
             />
 
             {/* Submit Dialog */}
