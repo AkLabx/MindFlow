@@ -877,8 +877,15 @@ export const isTestWithinScheduleWindow = (
     return true;
 };
 
-export const isCachedTestDetailVisible = (test: any, nowMs: number = Date.now()): boolean => {
-    if (!test || test.is_published === false || !isTestWithinScheduleWindow(test, nowMs)) {
+export const isCachedTestDetailVisible = (
+    test: any,
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
+): boolean => {
+    if (!test || test.is_published === false) {
+        return false;
+    }
+    if (!options?.includeScheduled && !isTestWithinScheduleWindow(test, nowMs)) {
         return false;
     }
     const series = test[DB_TABLES.MOCK.SERIES] ?? test.mock_series ?? test.test_series;
@@ -1657,27 +1664,28 @@ export const buildAttemptLookupFromRows = (
  */
 export const getCachedTestDetailsSnapshot = (
     testId: string,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
 ): any | null => {
     const trimmedId = String(testId ?? '').trim();
     if (!trimmedId) return null;
 
     const mem = memoryTestDetailCache.get(trimmedId);
-    if (mem?.test && isCachedTestDetailVisible(mem.test, nowMs)) {
+    if (mem?.test && isCachedTestDetailVisible(mem.test, nowMs, options)) {
         return normalizeTestRecord(mem.test);
     }
 
     const stored = safeReadLocalStorage<{ test: any; fetchedAt: number }>(
         `${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedId}`
     );
-    if (stored?.test && isCachedTestDetailVisible(stored.test, nowMs)) {
+    if (stored?.test && isCachedTestDetailVisible(stored.test, nowMs, options)) {
         const normalized = { ...stored, test: normalizeTestRecord(stored.test) };
         memoryTestDetailCache.set(trimmedId, normalized);
         return normalized.test;
     }
 
     const catalogTest = readCatalogFromSyncCache()?.tests.find((t) => t?.id === trimmedId);
-    if (catalogTest && isCachedTestDetailVisible(catalogTest, nowMs)) {
+    if (catalogTest && isCachedTestDetailVisible(catalogTest, nowMs, options)) {
         return normalizeTestRecord(catalogTest);
     }
 

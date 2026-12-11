@@ -177,7 +177,8 @@ export const fetchPublishedTestSeries = async (categoryId: string) => {
  */
 export const getCachedSeriesBundleSnapshot = (
     seriesId: string,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
 ): { series: any; tests: any[] } | null => {
     const raw = readSeriesBundleSyncRaw(seriesId);
     if (
@@ -191,7 +192,7 @@ export const getCachedSeriesBundleSnapshot = (
     }
 
     const validTests = raw.tests
-        .filter((test) => isCachedTestDetailVisible(test, nowMs))
+        .filter((test) => isCachedTestDetailVisible(test, nowMs, options))
         .map((test) => normalizeTestRecord(test));
     return {
         series: normalizeSeriesRecord(raw.series),
@@ -204,9 +205,10 @@ export const getCachedSeriesBundleSnapshot = (
  */
 export const readSeriesBundleIndexedDBCache = async (
     seriesId: string,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
 ): Promise<{ series: any; tests: any[] } | null> => {
-    const syncSnapshot = getCachedSeriesBundleSnapshot(seriesId, nowMs);
+    const syncSnapshot = getCachedSeriesBundleSnapshot(seriesId, nowMs, options);
     if (syncSnapshot) return syncSnapshot;
 
     const trimmedSeriesId = String(seriesId ?? '').trim();
@@ -236,7 +238,9 @@ export const readSeriesBundleIndexedDBCache = async (
             safeWriteLocalStorage(`${MOCK_SERIES_BUNDLE_STORAGE_PREFIX}${trimmedSeriesId}`, normalizedData);
             return {
                 series: normalizedData.series,
-                tests: normalizedData.tests.filter((test) => isCachedTestDetailVisible(test, nowMs)),
+                tests: normalizedData.tests.filter((test) =>
+                    isCachedTestDetailVisible(test, nowMs, options)
+                ),
             };
         }
     } catch {
@@ -246,7 +250,11 @@ export const readSeriesBundleIndexedDBCache = async (
     return null;
 };
 
-export const fetchPublishedTests = async (seriesId: string, nowMs: number = Date.now()) => {
+export const fetchPublishedTests = async (
+    seriesId: string,
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
+) => {
     const { data, error } = await supabase
         .from(DB_TABLES.MOCK.TESTS)
         .select(`*, ${DB_TABLES.MOCK.SERIES}!inner(id, name, is_premium, is_published, series_type, default_attempt_mode, default_learning_timer_mode, default_learning_question_time_seconds, price_inr, mrp_inr, validity_days, free_demo_count, course_type, ${DB_TABLES.MOCK.CATEGORIES}!inner(is_active))`)
@@ -259,7 +267,7 @@ export const fetchPublishedTests = async (seriesId: string, nowMs: number = Date
 
     if (error) throw error;
     const filtered = (data || [])
-        .filter((test) => isTestWithinScheduleWindow(test, nowMs))
+        .filter((test) => options?.includeScheduled || isTestWithinScheduleWindow(test, nowMs))
         .map((test) => normalizeTestRecord(test));
     const trimmedSeriesId = String(seriesId ?? '').trim();
     if (trimmedSeriesId) {
@@ -320,7 +328,7 @@ export const fetchSeriesDetails = async (seriesId: string) => {
 export const fetchTestDetails = async (
     testId: string,
     nowMs: number = Date.now(),
-    options?: { forceRefresh?: boolean }
+    options?: { forceRefresh?: boolean; includeScheduled?: boolean }
 ) => {
     const trimmedId = String(testId ?? '').trim();
     if (!trimmedId) {
@@ -338,7 +346,7 @@ export const fetchTestDetails = async (
         if (
             candidate?.test &&
             isMockCacheFresh(candidate.fetchedAt, MOCK_SWR_STALE_TIMES_MS.TEST_DETAILS) &&
-            isCachedTestDetailVisible(candidate.test, nowMs)
+            isCachedTestDetailVisible(candidate.test, nowMs, options)
         ) {
             const normalizedTest = normalizeTestRecord(candidate.test);
             if (!mem) {
@@ -357,7 +365,11 @@ export const fetchTestDetails = async (
         .eq(`${DB_TABLES.MOCK.SERIES}.${DB_TABLES.MOCK.CATEGORIES}.is_active`, true)
         .maybeSingle();
     if (error) throw error;
-    if (!data || !isTestWithinScheduleWindow(data, nowMs) || !isCachedTestDetailVisible(data, nowMs)) {
+    if (
+        !data ||
+        (!options?.includeScheduled && !isTestWithinScheduleWindow(data, nowMs)) ||
+        !isCachedTestDetailVisible(data, nowMs, options)
+    ) {
         memoryTestDetailCache.delete(trimmedId);
         safeRemoveLocalStorage(`${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedId}`);
         db.deleteCacheEntriesByPrefix?.([`${MOCK_TEST_DETAIL_IDB_PREFIX}${trimmedId}`])?.catch(() => {});
@@ -376,27 +388,28 @@ export const fetchTestDetails = async (
  */
 export const readTestDetailsIndexedDBCache = async (
     testId: string,
-    nowMs: number = Date.now()
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
 ): Promise<any | null> => {
     const trimmedId = String(testId ?? '').trim();
     if (!trimmedId) return null;
 
     const mem = memoryTestDetailCache.get(trimmedId);
-    if (mem?.test && isCachedTestDetailVisible(mem.test, nowMs)) {
+    if (mem?.test && isCachedTestDetailVisible(mem.test, nowMs, options)) {
         return normalizeTestRecord(mem.test);
     }
 
     const stored = safeReadLocalStorage<{ test: any; fetchedAt: number }>(
         `${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedId}`
     );
-    if (stored?.test && isCachedTestDetailVisible(stored.test, nowMs)) {
+    if (stored?.test && isCachedTestDetailVisible(stored.test, nowMs, options)) {
         const normalized = { ...stored, test: normalizeTestRecord(stored.test) };
         memoryTestDetailCache.set(trimmedId, normalized);
         return normalized.test;
     }
 
     const catalogTest = readCatalogFromSyncCache()?.tests.find((t) => t?.id === trimmedId);
-    if (catalogTest && isCachedTestDetailVisible(catalogTest, nowMs)) {
+    if (catalogTest && isCachedTestDetailVisible(catalogTest, nowMs, options)) {
         return normalizeTestRecord(catalogTest);
     }
 
@@ -404,7 +417,7 @@ export const readTestDetailsIndexedDBCache = async (
         const entry = await db.getCacheEntry<{ test: any; fetchedAt: number }>(
             `${MOCK_TEST_DETAIL_IDB_PREFIX}${trimmedId}`
         );
-        if (entry?.data?.test && isCachedTestDetailVisible(entry.data.test, nowMs)) {
+        if (entry?.data?.test && isCachedTestDetailVisible(entry.data.test, nowMs, options)) {
             const normalized = { ...entry.data, test: normalizeTestRecord(entry.data.test) };
             memoryTestDetailCache.set(trimmedId, normalized);
             safeWriteLocalStorage(`${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedId}`, normalized);
@@ -413,7 +426,7 @@ export const readTestDetailsIndexedDBCache = async (
 
         const catalogEntry = await db.getCacheEntry<MockCatalogCachePayload>(MOCK_CATALOG_IDB_KEY);
         const idbCatalogTest = catalogEntry?.data?.tests?.find((t) => t?.id === trimmedId);
-        if (idbCatalogTest && isCachedTestDetailVisible(idbCatalogTest, nowMs)) {
+        if (idbCatalogTest && isCachedTestDetailVisible(idbCatalogTest, nowMs, options)) {
             return normalizeTestRecord(idbCatalogTest);
         }
     } catch {

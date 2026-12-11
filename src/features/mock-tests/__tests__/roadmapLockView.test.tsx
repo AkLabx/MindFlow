@@ -10,6 +10,8 @@ import { ROUTES } from '@/config/routes';
 import {
     clearPreparedMockTestsCache,
     fetchSeriesUpcomingTestsPreview,
+    fetchTestDetails,
+    getCachedTestDetailsSnapshot,
 } from '../api/mockTestsApi';
 import { TestsListPage } from '../pages/TestsListPage';
 import { MockTestListCard } from '../components/MockTestListCard';
@@ -21,6 +23,7 @@ const {
     setCacheEntryMock,
     mockUser,
     mockProfile,
+    authState,
 } = vi.hoisted(() => ({
     fromMock: vi.fn(),
     rpcMock: vi.fn(),
@@ -32,6 +35,10 @@ const {
         role: 'student',
         student_id: 'MIND-TRE4',
         full_name: 'TRE 4 Candidate',
+    },
+    authState: {
+        isAdmin: false,
+        role: 'student',
     },
 }));
 
@@ -52,7 +59,8 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/features/auth', () => ({
     useAuth: () => ({
         user: mockUser,
-        profile: mockProfile,
+        profile: { ...mockProfile, role: authState.role },
+        isAdmin: authState.isAdmin,
         loading: false,
     }),
 }));
@@ -98,6 +106,8 @@ describe('Roadmap Lock View RPC, test_type classification, and UI locking', () =
         vi.clearAllMocks();
         window.localStorage.clear();
         clearPreparedMockTestsCache();
+        authState.isAdmin = false;
+        authState.role = 'student';
     });
 
     it('fetchSeriesUpcomingTestsPreview calls hardened RPC without exposing question_ids or writing caches', async () => {
@@ -342,5 +352,131 @@ describe('Roadmap Lock View RPC, test_type classification, and UI locking', () =
         expect(screen.getByText('Expert Mock')).toBeTruthy();
         fireEvent.click(cta);
         expect(onUnlock).not.toHaveBeenCalled();
+    });
+
+    it('unlocks all scheduled upcoming tests for Admin in TestsListPage while keeping Admin Open badge and launchable Start Test CTA', async () => {
+        authState.isAdmin = true;
+        authState.role = 'admin';
+
+        const seriesPayload = {
+            id: SERIES_ID,
+            name: 'TRE 3.0 ENGLISH ',
+            series_type: 'PYQ',
+            course_type: 'mock_series',
+            price_inr: 0,
+            is_premium: false,
+            is_published: true,
+            category_id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+            mock_categories: {
+                id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+                name: 'BPSC TRE',
+                is_active: true,
+            },
+        };
+
+        const publishedTestsIncludingFuture = [
+            {
+                id: 'mock-future-day-05',
+                series_id: SERIES_ID,
+                name: 'BPSC TRE 4 • Daily RC Practice — Day 05',
+                test_type: 'MOCK',
+                attempt_mode: 'both',
+                learning_timer_mode: 'untimed',
+                display_order: 5,
+                duration_minutes: 9,
+                total_marks: 7,
+                passing_marks: 3,
+                negative_marks: 0,
+                question_ids: ['q1', 'q2', 'q3'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2099-12-18T00:00:00+05:30',
+                expiry_date: null,
+            },
+        ];
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.SERIES) {
+                return createChain({ data: seriesPayload, error: null });
+            }
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return createChain({ data: publishedTestsIncludingFuture, error: null });
+            }
+            if (table === DB_TABLES.MOCK.ATTEMPTS) {
+                return createChain({ data: [], error: null });
+            }
+            if (table === DB_TABLES.BILLING.ENTITLEMENTS) {
+                return createChain({ data: [], error: null });
+            }
+            return createChain({ data: [], error: null });
+        });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SERIES(SERIES_ID)]}>
+                <LocationProbe />
+                <Routes>
+                    <Route path={ROUTES.TEST_SERIES.SERIES(':seriesId')} element={<TestsListPage />} />
+                    <Route path={ROUTES.TEST_SERIES.EXAM_RUNNER(':testId')} element={<div data-testid="exam-runner-route" />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(
+                screen.getByRole('button', {
+                    name: 'BPSC TRE 4 • Daily RC Practice — Day 05',
+                })
+            ).toBeTruthy();
+        });
+
+        // Admin should NOT call upcoming locked preview RPC and should NOT render disabled upcoming CTA
+        expect(rpcMock).not.toHaveBeenCalledWith(DB_RPCS.GET_SERIES_UPCOMING_TESTS_PREVIEW, expect.anything());
+        expect(screen.queryByTestId('mock-test-upcoming-cta-mock-future-day-05')).toBeNull();
+        expect(screen.getByTestId('mock-test-admin-preview-badge-mock-future-day-05').textContent).toContain(
+            'Admin Open'
+        );
+
+        const startBtn = screen.getByRole('button', { name: /Start Test/i });
+        expect(startBtn.hasAttribute('disabled')).toBe(false);
+        fireEvent.click(startBtn);
+        expect(screen.getByTestId('exam-runner-route')).toBeTruthy();
+    });
+
+    it('fetchTestDetails & getCachedTestDetailsSnapshot allow future scheduled tests only when includeScheduled is true', async () => {
+        const futureRow = {
+            id: 'future-test-admin-1',
+            series_id: SERIES_ID,
+            name: 'Future Scheduled Admin Check',
+            is_published: true,
+            is_free_demo: true,
+            release_date: '2099-12-20T00:00:00+05:30',
+            expiry_date: null,
+            question_ids: ['q1'],
+            mock_series: {
+                id: SERIES_ID,
+                name: 'TRE 3.0 ENGLISH ',
+                is_published: true,
+                mock_categories: { id: 'cat-1', name: 'BPSC TRE', is_active: true },
+            },
+        };
+
+        fromMock.mockImplementation(() => createChain({ data: futureRow, error: null }));
+
+        // Admin path succeeds and hydrates cache
+        const adminTest = await fetchTestDetails('future-test-admin-1', Date.now(), {
+            includeScheduled: true,
+        });
+        expect(adminTest?.id).toBe('future-test-admin-1');
+        expect(
+            getCachedTestDetailsSnapshot('future-test-admin-1', Date.now(), {
+                includeScheduled: true,
+            })?.id
+        ).toBe('future-test-admin-1');
+
+        // Student path still blocks cached & live future tests
+        expect(getCachedTestDetailsSnapshot('future-test-admin-1')).toBeNull();
+        await expect(
+            fetchTestDetails('future-test-admin-1', Date.now(), { forceRefresh: true })
+        ).rejects.toThrow(/scheduled window/i);
     });
 });

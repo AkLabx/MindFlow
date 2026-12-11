@@ -101,10 +101,13 @@ export const TestsListPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { seriesId } = useParams<{ seriesId: string }>();
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? null;
+    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
 
-    const initialBundle = seriesId ? getCachedSeriesBundleSnapshot(seriesId) : null;
+    const initialBundle = seriesId
+        ? getCachedSeriesBundleSnapshot(seriesId, Date.now(), { includeScheduled: isAdminUser })
+        : null;
     const [series, setSeries] = useState<any>(() => initialBundle?.series ?? null);
     const [tests, setTests] = useState<any[]>(() => initialBundle?.tests ?? []);
     const [upcomingTests, setUpcomingTests] = useState<any[]>([]);
@@ -150,7 +153,9 @@ export const TestsListPage: React.FC = () => {
             }
 
             const seq = ++fetchSeqRef.current;
-            const syncBundle = getCachedSeriesBundleSnapshot(seriesId);
+            const syncBundle = getCachedSeriesBundleSnapshot(seriesId, Date.now(), {
+                includeScheduled: isAdminUser,
+            });
             const syncCatalogSeries =
                 getCachedAllPublishedMockSeriesCatalogSnapshot()?.series.find(
                     (s) => s.id === seriesId
@@ -182,7 +187,11 @@ export const TestsListPage: React.FC = () => {
 
             if (!syncBundle || (userId && syncAttempts === null)) {
                 const [idbBundle, idbAttempts, idbEntitlements, idbCatalog] = await Promise.all([
-                    syncBundle ? Promise.resolve(syncBundle) : readSeriesBundleIndexedDBCache(seriesId),
+                    syncBundle
+                        ? Promise.resolve(syncBundle)
+                        : readSeriesBundleIndexedDBCache(seriesId, Date.now(), {
+                              includeScheduled: isAdminUser,
+                          }),
                     userId && syncAttempts === null
                         ? readUserSeriesAttemptsIndexedDBCache(seriesId, userId)
                         : Promise.resolve(syncAttempts),
@@ -215,11 +224,13 @@ export const TestsListPage: React.FC = () => {
 
             const [seriesRes, testsRes, entRes, upcomingRes] = await Promise.allSettled([
                 fetchSeriesDetails(seriesId),
-                fetchPublishedTests(seriesId),
+                fetchPublishedTests(seriesId, Date.now(), { includeScheduled: isAdminUser }),
                 userId
                     ? fetchUserCourseEntitlements(userId, { forceRefresh: isManualRetry })
                     : Promise.resolve([] as UserCourseEntitlementItem[]),
-                fetchSeriesUpcomingTestsPreview(seriesId),
+                isAdminUser
+                    ? Promise.resolve([])
+                    : fetchSeriesUpcomingTestsPreview(seriesId),
             ]);
 
             if (!isMountedRef.current || fetchSeqRef.current !== seq) return;
@@ -298,7 +309,7 @@ export const TestsListPage: React.FC = () => {
 
             setLoading(false);
         },
-        [seriesId, userId]
+        [isAdminUser, seriesId, userId]
     );
 
     useEffect(() => {
@@ -481,8 +492,9 @@ export const TestsListPage: React.FC = () => {
 
                 const releaseMs = t?.release_date ? Date.parse(String(t.release_date)) : NaN;
                 const isUpcoming =
-                    Boolean(t?.is_upcoming_locked) ||
-                    (Number.isFinite(releaseMs) && releaseMs > Date.now());
+                    !isAdminUser &&
+                    (Boolean(t?.is_upcoming_locked) ||
+                        (Number.isFinite(releaseMs) && releaseMs > Date.now()));
 
                 if (statusFilter !== 'all') {
                     if (isUpcoming) {
@@ -514,6 +526,7 @@ export const TestsListPage: React.FC = () => {
         [
             attemptLookupByTestId,
             deferredSearchQuery,
+            isAdminUser,
             isSeriesPyq,
             progressStats.bestAttemptByTestId,
             progressStats.inProgressTestIds,
@@ -856,6 +869,7 @@ export const TestsListPage: React.FC = () => {
                                                         bestScore={bestAttempt?.score ?? null}
                                                         returnTo={location.pathname}
                                                         offscreenOptimize={index >= 6}
+                                                        bypassScheduleLock={isAdminUser}
                                                         onUnlock={() => setIsCheckoutOpen(true)}
                                                     />
                                                 );

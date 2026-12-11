@@ -46,8 +46,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { testId, attemptId } = useParams<{ testId: string; attemptId: string }>();
-    const { user } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? '';
+    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
 
     const routeState = (location.state ?? null) as {
         initialQuestionId?: string;
@@ -58,7 +59,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
     } | null;
 
     const [test, setTest] = useState<any>(() =>
-        testId ? getCachedTestDetailsSnapshot(testId) : null
+        testId ? getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser }) : null
     );
     const isPaidSolutionProtected = Boolean(
         test &&
@@ -73,7 +74,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
         if (!testId || !attemptId) return [];
         const syncAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
         if (!syncAttempt) return [];
-        const syncTest = getCachedTestDetailsSnapshot(testId);
+        const syncTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
+            includeScheduled: isAdminUser,
+        });
         return syncTest
             ? getCachedPreparedTestQuestionsSnapshot(testId, syncTest.question_ids) ?? []
             : [];
@@ -132,10 +135,14 @@ export const PreparedMockSolutionPage: React.FC = () => {
             }
         }
 
-        let resolvedTest = getCachedTestDetailsSnapshot(testId);
+        let resolvedTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
+            includeScheduled: isAdminUser,
+        });
         if (resolvedTest) setTest(resolvedTest);
         else {
-            resolvedTest = await readTestDetailsIndexedDBCache(testId);
+            resolvedTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
+                includeScheduled: isAdminUser,
+            });
             if (resolvedTest && isMountedRef.current && seqRef.current === seq) {
                 setTest(resolvedTest);
             }
@@ -143,7 +150,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
 
         try {
             if (!resolvedTest || (typeof navigator !== 'undefined' && navigator.onLine !== false)) {
-                const liveTest = await fetchTestDetails(testId);
+                const liveTest = await fetchTestDetails(testId, Date.now(), {
+                    includeScheduled: isAdminUser,
+                });
                 if (isMountedRef.current && seqRef.current === seq) {
                     resolvedTest = liveTest;
                     setTest(liveTest);
