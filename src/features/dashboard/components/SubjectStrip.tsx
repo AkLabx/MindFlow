@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronRight, Landmark, Scale, Globe2, TrendingUp, Atom, Award, Sparkles, FlaskConical, Dna } from 'lucide-react';
+import { ChevronRight, Landmark, Scale, Globe2, TrendingUp, Atom, Award, Sparkles, FlaskConical, Dna, BookOpen, Languages } from 'lucide-react';
 import { SSC_SUBJECTS } from '../constants/sscDashboardConfig';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
@@ -19,6 +19,8 @@ const IconMap: Record<string, React.ElementType> = {
   Sparkles,
   FlaskConical,
   Dna,
+  BookOpen,
+  Languages,
 };
 
 export const SUBJECT_COUNTS_CACHE_KEY = 'mindflow_subject_counts';

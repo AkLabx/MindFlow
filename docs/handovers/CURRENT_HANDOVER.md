@@ -6,41 +6,32 @@
 
 ## 1. Current Verified Baseline
 
-- **Current Version:** `v1.0.386.8.5` (`package.json` `1.0.386.8.5`, `package-lock.json` `1.0.386.8.5`, `android/app/build.gradle` `versionCode 39` / `versionName "1.39"`)
-- **Feature Branch / PR:** `feat/v1.0.386.8.5-rc-ux-and-mock-timing` (Dossier: [v1.0.386.8.5.md](../versions/v1.0.386.8.5.md))
-- **Live DB Schema & Content (`sjcfagpjstbfxuiwhlps`):**
-  - Migration [20261211130000_roadmap_upcoming_tests_preview_rpc.sql](../../supabase/migrations/20261211130000_roadmap_upcoming_tests_preview_rpc.sql) live (`public.get_series_upcoming_tests_preview`, `authenticated`-only `SECURITY DEFINER`, `0` security advisor errors).
-  - `200` `ENRICHED` BPSC TRE 4 English RC MCQs (`ENG175`–`ENG374`) across `30` scheduled daily free-demo `MOCK` tests (`14 Dec 2026` – `12 Jan 2027` IST) inside `TRE 3.0 ENGLISH`, updated to `30 + 3 * question_count` min (`48m` × 10, `51m` × 20).
-- **Verified Checks (`v1.0.386.8.5`):**
+- **Current Version:** `v1.0.386.8.5.1` (`package.json` `1.0.386.8.5.1`, `package-lock.json` `1.0.386.8.5.1`, `android/app/build.gradle` `versionCode 40` / `versionName "1.40"`)
+- **Feature Branch / PR:** `feat/v1.0.386.8.5.1-pipeline-taxonomy-skills-sync` $\rightarrow$ `main` (Dossier: [v1.0.386.8.5.1.md](../versions/v1.0.386.8.5.1.md))
+- **Live DB Schema & Edge Functions (`sjcfagpjstbfxuiwhlps`):**
+  - Migration [20261213100000_mcq_creation_standard_and_15_subject_prompts.sql](../../supabase/migrations/20261213100000_mcq_creation_standard_and_15_subject_prompts.sql) live: `question_generate_v1` (`v1`, `ai_task_config.batch_size = 1`), `question_taxonomy_v1` (`v3` 15-subject SSOT).
+  - Edge Function `enrich-taxonomy` live at `v28` (`verify_jwt: false`, dynamic `${treeBySubject.size} Subjects`). *(Note: `extract-questions.ts` carries `UP PSC PRELIMS` fallback in repo; inspect pre-existing `buildCatalogResolver` delta separately before any live redeploy.)*
+- **Verified Checks (`v1.0.386.8.5.1`):**
   - `npx.cmd tsc --noEmit`: exit `0` (`0` errors).
-  - `npx.cmd vitest --run --pool=forks --maxWorkers=1`: `84 / 84` Vitest files, `574 / 574` tests passed (`601.95s`).
-  - `npx.cmd vite build`: `✓ built in 1m 7s`, `5,604` modules, `219` PWA precache entries (`5881.83 KiB`).
+  - `npx.cmd vitest --run --pool=forks --maxWorkers=1`: `84 / 84` Vitest files, `577 / 577` tests passed (`562.13s`).
+  - `npx.cmd vite build`: `✓ built in 1m`, `5,605` modules, `220` PWA precache entries (`5889.46 KiB`).
 
 ---
 
-## 2. Workstation Rules & Pre-Existing Untouched Working-Tree Paths
+## 2. Workstation Rules & Repo Hygiene
 
-1. **Shell & Tooling:** Windows PowerShell 5.1 — use `;` (never `&&`/`||`), run `npm.cmd` / `npx.cmd`, authenticate Git with GitHub CLI (`gh auth setup-git`) before pushing. Never run `git add .` — ALWAYS stage explicit paths.
-2. **Pre-Existing Untouched User Files (DO NOT MODIFY OR STAGE WITHOUT USER INSTRUCTION):**
-   - `docs/prompts/mock_series_cover_template.md`
-   - `src/features/dashboard/components/SubjectStrip.tsx`
-   - `src/features/dashboard/components/subject/SubjectHeader.tsx`
-   - `src/features/dashboard/constants/sscDashboardConfig.ts`
-   - `src/features/dashboard/pages/SubjectsPage.tsx`
-   - `src/features/quiz/__tests__/questionStandardsAndExplanation.test.tsx`
-   - `src/features/quiz/services/questionTaxonomyService.ts`
-   - `.agents/skills/question-image-ritual/...`
-   - `docs/guides/LIVE_TALK_CLOUDFLARE_EDGE_ARCHITECTURE.md`
+1. **Shell & Tooling:** Windows PowerShell 5.1 — use `;` (never `&&`/`||`), run `npm.cmd` / `npx.cmd`, authenticate Git with GitHub CLI (`gh auth setup-git`) before pushing. Keep `powershell.bat` / `powershell.cmd` gitignored and ALWAYS verify zero email/account-ID/local-path leaks before committing.
+2. **Clean Working Tree:** All previously pending `v1.0.386.8.5` Section 2 files (Dashboard `English`/`Hindi` subjects, taxonomy SSOT, cover templates, `question-image-ritual`, and redacted `LIVE_TALK_CLOUDFLARE_EDGE_ARCHITECTURE.md`) are merged cleanly into `v1.0.386.8.5.1`.
 3. **Ports & Multi-Slot Invariant:** Slot 1 (`main` host) uses port `3000`; Worker 1 uses `3001`; Worker 2 uses `3002`. Inspect `pwd` and `git branch --show-current` first.
 
 ---
 
-## 3. Active Architecture & Do-Not-Break Invariants (`DEC-0073` – `DEC-0076`)
+## 3. Active Architecture & Do-Not-Break Invariants (`DEC-0073` – `DEC-0077`)
 
 - **SSOT Timer Policy Helper:** Normalize, validate, and format Learning timer policies through [learningTimerPolicy.ts](../../src/features/mock-tests/utils/learningTimerPolicy.ts) (`QuizSettingsModal` Admin lock precedence `isAdminControlled`).
 - **Roadmap Lock Preview & Admin Bypass (`DEC-0074`, `DEC-0075`):** Fetch upcoming scheduled tests (`release_date > now()`) via [fetchSeriesUpcomingTestsPreview](../../src/features/mock-tests/api/catalogAndBundles.ts), keeping `includeScheduled = false` by default and passing `{ includeScheduled: isAdminUser }` / `bypassScheduleLock={isAdminUser}` strictly for Admins.
-- **Global Passage Reader & Mobile CBT Toolbar (`DEC-0074`, `DEC-0076`):** Render [`<PassageReaderPanel />`](../../src/features/quiz/components/PassageReaderPanel.tsx) (slim `~34px` visual strip with `min-h-[44px]` toggle hit target, `max-h-[56dvh] sm:max-h-[54dvh]`) across Quiz/Learning/CBT/Solutions; keep [`BpscDefaultExamShell.tsx`](../../src/features/mock-tests/components/cbt/BpscDefaultExamShell.tsx) toolbar single-row non-wrapping with Top-Layer `popover="auto"` `ⓘ` source info.
-- **2-Tab Series Header Search & Pause Dialog (`DEC-0076`):** Keep [`TestsListPage.tsx`](../../src/features/mock-tests/pages/TestsListPage.tsx) to `PYQ Papers | Expert Mocks` smart-default tabs, collapsible header `<form>` search with `<mark>` highlights in [`MockTestListCard.tsx`](../../src/features/mock-tests/components/MockTestListCard.tsx), zero status filter row, no top-right Student ID badge, and clean `Cancel` + `Pause & Exit` in [`CbtPauseExitDialog.tsx`](../../src/features/mock-tests/components/cbt/CbtPauseExitDialog.tsx).
+- **Global Passage Reader & Mobile CBT Toolbar (`DEC-0074`, `DEC-0076`):** Render [`<PassageReaderPanel />`](../../src/features/quiz/components/PassageReaderPanel.tsx) (`~34px` bar with `min-h-[44px]` toggle, `max-h-[56dvh] sm:max-h-[54dvh]`) across Quiz/Learning/CBT/Solutions; keep [`BpscDefaultExamShell.tsx`](../../src/features/mock-tests/components/cbt/BpscDefaultExamShell.tsx) toolbar single-row non-wrapping with Top-Layer `popover="auto"` `ⓘ` source info, [`TestsListPage.tsx`](../../src/features/mock-tests/pages/TestsListPage.tsx) to 2 tabs + header search (`<mark>` highlights), and [`CbtPauseExitDialog.tsx`](../../src/features/mock-tests/components/cbt/CbtPauseExitDialog.tsx) strictly `Cancel` + `Pause & Exit`.
+- **15-Subject Pipeline & Haladyna Quality Contract (`DEC-0077`):** Preserve `15` canonical subjects (`378` tuples adding `English` `ENG` & `Hindi` `HIN`), `question_generate_v1` (`batch_size = 1`), and [`mcqQualityValidator.ts`](../../src/features/quiz/utils/mcqQualityValidator.ts) non-blocking advisory lint on importers/editors (blocking only duplicate/blank options, HTML, `key_takeaway`, flattened GFM tables).
 
 ---
 
@@ -57,5 +48,5 @@
 ## 5. Copy-Paste Starter Prompt for Next Chat
 
 ```text
-Continue MindFlow development from docs/handovers/CURRENT_HANDOVER.md (v1.0.386.8.5 -> v1.0.387, Blueprint Step 7). Follow GEMINI.md cold-start order first, respect all pre-existing untouched working-tree files in Section 2, sync cleanly with origin/main onto a new feature branch, audit enrollment/payment recovery edge cases & Supabase RLS, present a concise System-2 pre-flight + implementation plan before edits, implement end-to-end, verify via Vitest + tsc + vite build + live Chrome DevTools MCP, and execute the full 7-step closeout ritual.
+Continue MindFlow development from docs/handovers/CURRENT_HANDOVER.md (v1.0.386.8.5.1 -> v1.0.387, Blueprint Step 7). Follow GEMINI.md cold-start order first, sync cleanly with origin/main onto a new feature branch, audit enrollment/payment recovery edge cases & Supabase RLS, present a concise System-2 pre-flight + implementation plan before edits, implement end-to-end, verify via Vitest + tsc + vite build + live Chrome DevTools MCP, and execute the full 7-step closeout ritual.
 ```

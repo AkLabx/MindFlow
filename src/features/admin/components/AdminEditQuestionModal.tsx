@@ -28,6 +28,7 @@ import { Question } from '../../quiz/types';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
+import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useNotification } from '../../../hooks/useNotification';
 import { supabase } from '../../../lib/supabase';
@@ -129,6 +130,18 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   const [tags, setTags] = useState<string[]>([]);
   const [newTagInput, setNewTagInput] = useState('');
   const [v1Id, setV1Id] = useState('');
+
+  const optionQualityAudit = useMemo(
+    () =>
+      auditMcqQuality({
+        question: questionText,
+        question_hi: questionTextHi,
+        options,
+        correct: correctAnswer,
+        subject,
+      }),
+    [questionText, questionTextHi, options, correctAnswer, subject]
+  );
 
   // Static Explanation
   const [staticExplanation, setStaticExplanation] = useState<ExplanationData>({});
@@ -386,10 +399,13 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
     if (cleanOptions.length < 2) {
       errors.options = 'Multiple-choice questions must have at least 2 non-empty options.';
+    } else if (new Set(cleanOptions).size !== cleanOptions.length) {
+      errors.options = 'Options must all be unique (duplicate option values found).';
     }
 
     // 3. Validate Correct Answer
-    if (!cleanOptions.includes(correctAnswer.trim())) {
+    const isOfficiallyDeletedKey = /deleted|cancelled|dropped|विलोपित/i.test(correctAnswer);
+    if (!isOfficiallyDeletedKey && !cleanOptions.includes(correctAnswer.trim())) {
       errors.correct = 'The correct answer must be identical to one of the provided options.';
     }
 
@@ -412,7 +428,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       subTopic.trim() !== origSubTopic;
 
     if (!resolveCanonicalSubject(subject)) {
-      errors.taxonomy = 'Subject must be one of the 13 canonical subjects.';
+      errors.taxonomy = 'Subject must be one of the 15 canonical subjects.';
     } else if (
       taxonomyChanged &&
       (topic.trim() || subTopic.trim()) &&
@@ -741,6 +757,20 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                   <div className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/40 rounded-xl text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{validationErrors.correct}</span>
+                  </div>
+                )}
+
+                {optionQualityAudit.warnings.length > 0 && (
+                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/40 rounded-xl text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Option Balance &amp; Haladyna Advisory Notices</span>
+                    </div>
+                    {optionQualityAudit.warnings.map((w, idx) => (
+                      <div key={idx} className="pl-5 text-[11px]">
+                        • {w}
+                      </div>
+                    ))}
                   </div>
                 )}
 

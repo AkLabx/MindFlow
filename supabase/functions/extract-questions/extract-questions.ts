@@ -333,6 +333,7 @@ function buildCatalogResolver(catalogRows: ExamCatalogRow[]) {
             if (/ib.*acio/i.test(trimmed) && exactAndAliasMap.has('ib acio pre')) return 'IB ACIO PRE';
             if (/upsc.*cds/i.test(trimmed) && exactAndAliasMap.has('upsc cds')) return 'UPSC CDS';
             if (/upsc/i.test(trimmed) && exactAndAliasMap.has('upsc cse pre')) return 'UPSC CSE PRE';
+            if (/up\s*psc|uppcs/i.test(trimmed) && exactAndAliasMap.has('up psc prelims')) return 'UP PSC PRELIMS';
             if (/bpsc.*aedo/i.test(trimmed) && exactAndAliasMap.has('bpsc aedo')) return 'BPSC AEDO';
             if (/bpsc.*auditor/i.test(trimmed) && exactAndAliasMap.has('bpsc auditor')) return 'BPSC AUDITOR';
             if (/bpsc.*tre[\s.-]*3/i.test(trimmed) && exactAndAliasMap.has('bpsc tre 3.0')) return 'BPSC TRE 3.0';

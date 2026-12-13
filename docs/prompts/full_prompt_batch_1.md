@@ -14,9 +14,9 @@ Output **strictly a valid JSON array `[ ... ]`** containing objects matching the
 
 ---
 
-## 2. Canonical Taxonomy Rules (13 Subjects SSOT — Case-Sensitive)
+## 2. Canonical Taxonomy Rules (15 Subjects SSOT — Case-Sensitive)
 
-Every question MUST map to an **exact case-sensitive `(subject, topic, subTopic)` tuple** from `public.question_taxonomy` across the **13 approved subjects**:
+Every question MUST map to an **exact case-sensitive `(subject, topic, subTopic)` tuple** from `public.question_taxonomy` across the **15 approved subjects**:
 
 | Canonical Subject | Prefix | Scope & Bihar Special Routing |
 | :--- | :--- | :--- |
@@ -33,6 +33,8 @@ Every question MUST map to an **exact case-sensitive `(subject, topic, subTopic)
 | `Current Affairs` | `CUR` | National Affairs, International Affairs, Economy & Banking, Science & Technology, Defence & Security, Sports, Awards & Honours, Persons in News, Miscellaneous Current Affairs, **Bihar Current Affairs** |
 | `Mathematics` | `MAT` | Number System, Arithmetic, Algebra, Geometry & Mensuration, Trigonometry & Coordinate Geometry, Data Interpretation & Statistics, Higher & Applied Maths |
 | `Reasoning` | `LR` | Verbal Reasoning, Analytical & Logical Reasoning, Non-Verbal & Visual Reasoning |
+| `English` | `ENG` | Vocabulary, Comprehension & Usage, Sentence & Error Skills, English Grammar, English Literature |
+| `Hindi` | `HIN` | वर्ण-वर्तनी, शब्द-रचना/संधि/समास, पद-विचार, वाक्य-विचार, शब्द-भंडार व मुहावरे, अपठित बोध, साहित्य व काव्यशास्त्र |
 
 > **NEVER** use `'General'`, `'General Science'`, `'General Knowledge'`, `'Math'`, or `'Logical Reasoning'` as `subject`. Database constraints and Track B import validation will reject non-canonical subjects or invalid `(subject, topic, subTopic)` triples.
 
@@ -44,7 +46,7 @@ Use exact canonical `examName` values from `public.exam_catalog` (never obsolete
 
 - **SSC:** `SSC CGL PRE`, `SSC CGL MAINS`
 - **BPSC:** `BPSC CCE PRE`, `BPSC TRE 1.0`, `BPSC TRE 2.0`, `BPSC TRE 3.0`, `BPSC AEDO`, `BPSC AUDITOR`, `BPSC CDPO`, `BPSC AAO`, `BPSC PROJECT MANAGER`, `BPSC ASSISTANT`, `BPSC AGRICULTURE`, `BPSC MVI`, `BPSC MDO`, `BPSC LAW OFFICER`, `BPSC PRO`, `BPSC DSO`, `BPSC OTHER`
-- **UPSC / Railways / Defence / State:** `RRB NTPC UG`, `IB ACIO PRE`, `UPSC CSE PRE`, `UPSC CDS`, `BIHAR POLICE`, `OTHER`
+- **UPSC / UPPSC / Railways / Defence / State:** `RRB NTPC UG`, `IB ACIO PRE`, `UPSC CSE PRE`, `UP PSC PRELIMS`, `UPSC CDS`, `BIHAR POLICE`, `EXPERT CURATED`, `OTHER`
 
 Always populate:
 - `sourceInfo.examName` (canonical string above)
@@ -74,10 +76,15 @@ Always populate:
      | A. पद 1 | 1. मिलान A |
      ```
    - Never flatten pipe tables into prose lines, and preserve Roman numerals (`II`, `III`, `IV` — never `11`/`111`).
-2. **`options` & `options_hi`:**
+2. **`options` & `options_hi` (plus Haladyna/NBME Item-Creation Rules for Newly Created MCQs):**
    - Exact 1-to-1 array length and index parity (`options.length === options_hi.length`).
    - Do **not** prefix options with `A)`, `B)`, `(1)` unless the option body itself is a match code pair like `"A-2, B-1, C-4, D-3"`.
-   - `correct` MUST match one exact string element in `options`.
+   - `correct` MUST match one exact string element in `options` (unless officially `"Deleted by ... Official Key"`).
+   - **When authoring NEW questions/options (`EXPERT CURATED` / notes / passages):**
+     - **Option Length & Specificity Parity:** Never over-explain the correct option; keep `len(correct) / max(len(distractor)) <= 1.35` and ensure the longest option is correct in `<= 45%` of items.
+     - **Plausible, Parallel Distractors:** Build distractors from realistic misconceptions/neighbour concepts with identical grammatical structure, punctuation, and units.
+     - **Zero Test-Wiseness Clues:** No `a`/`an` grammar mismatches, no clang word-echo only in `correct`, no asymmetric absolutes (`always`/`never`/`only`) in distractors only, no overlapping/subset numeric ranges, ascending/descending numeric sorting, bolded `**NOT**`/`**नहीं**` in negative stems, and balanced `A/B/C/D/(E)` positions.
+     - **PYQ Protection:** If converting verbatim PYQs, preserve authentic official commission wording and test-wiseness checks stay advisory only.
 3. **LaTeX Math:** Preserve `$...$` and `$$...$$` cleanly in `Mathematics`, `Physics`, `Chemistry`, `Reasoning`, and explanations.
 
 ---

@@ -31,6 +31,8 @@ export const CANONICAL_SUBJECTS = [
   'Current Affairs',
   'Mathematics',
   'Reasoning',
+  'English',
+  'Hindi',
 ] as const;
 
 export type CanonicalSubject = (typeof CANONICAL_SUBJECTS)[number];
@@ -49,6 +51,8 @@ export const CANONICAL_SUBJECT_PREFIXES: Record<CanonicalSubject, string> = {
   'Current Affairs': 'CUR',
   Mathematics: 'MAT',
   Reasoning: 'LR',
+  English: 'ENG',
+  Hindi: 'HIN',
 };
 
 export const LEGACY_SUBJECT_ALIASES: Record<string, CanonicalSubject> = {
@@ -80,6 +84,14 @@ export const LEGACY_SUBJECT_ALIASES: Record<string, CanonicalSubject> = {
   reasoning: 'Reasoning',
   'logical reasoning': 'Reasoning',
   'general intelligence & reasoning': 'Reasoning',
+  english: 'English',
+  'general english': 'English',
+  'english language': 'English',
+  'english literature': 'English',
+  hindi: 'Hindi',
+  'general hindi': 'Hindi',
+  'hindi language': 'Hindi',
+  'hindi literature': 'Hindi',
 };
 
 const TAXONOMY_GROUPS: ReadonlyArray<{
@@ -796,6 +808,135 @@ const TAXONOMY_GROUPS: ReadonlyArray<{
           'Mirror & Water Images',
           'Paper Folding, Cutting & Embedded Figures',
           'Cubes, Dice & Figure Counting',
+        ],
+      },
+    ],
+  },
+  {
+    subject: 'English',
+    baseOrder: 1400,
+    topics: [
+      {
+        topic: 'Vocabulary',
+        subTopics: [
+          'Synonyms',
+          'Antonyms',
+          'Homonyms & Confusing Words',
+          'Spelling Error & Misspelt Words',
+          'Idioms & Phrases',
+          'One Word Substitution',
+          'Phrasal Verbs',
+        ],
+      },
+      {
+        topic: 'Comprehension & Usage',
+        subTopics: [
+          'Reading Comprehension (Passage)',
+          'Cloze Test',
+          'Para Jumbles (PQRS)',
+          'Fill in the Blanks',
+        ],
+      },
+      {
+        topic: 'Sentence & Error Skills',
+        subTopics: [
+          'Spot the Error',
+          'Sentence Improvement',
+          'Active & Passive Voice',
+          'Direct & Indirect Narration',
+          'Clauses, Synthesis & Punctuation',
+        ],
+      },
+      {
+        topic: 'English Grammar',
+        subTopics: [
+          'Parts of Speech & Usage',
+          'Tenses, Verbs & Modals',
+          'Subject-Verb Agreement & Conditionals',
+          'Articles & Determiners',
+          'Prepositions & Fixed Phrases',
+          'Modifiers, Degrees & Parallelism',
+        ],
+      },
+      {
+        topic: 'English Literature',
+        subTopics: [
+          'Figures of Speech & Poetics',
+          'Literary Forms, Genres & Terms',
+          'Literary Ages & Movements',
+          'Authors, Poets & Texts',
+          'Literary Criticism & Theory',
+        ],
+      },
+    ],
+  },
+  {
+    subject: 'Hindi',
+    baseOrder: 1500,
+    topics: [
+      {
+        topic: 'वर्ण, वर्तनी एवं विराम चिह्न',
+        subTopics: [
+          'वर्णमाला एवं उच्चारण स्थान',
+          'वर्तनी एवं शब्द शुद्धि',
+          'विराम चिह्न',
+        ],
+      },
+      {
+        topic: 'शब्द-रचना, संधि एवं समास',
+        subTopics: [
+          'उपसर्ग एवं प्रत्यय',
+          'संधि एवं संधि-विच्छेद',
+          'समास एवं समास-विग्रह',
+          'शब्द भेद (तत्सम-तद्भव व स्रोत)',
+        ],
+      },
+      {
+        topic: 'पद-विचार एवं व्याकरण',
+        subTopics: [
+          'संज्ञा एवं सर्वनाम',
+          'विशेषण एवं विशेष्य',
+          'क्रिया एवं काल',
+          'अव्यय एवं निपात',
+          'लिंग, वचन एवं कारक',
+          'वाच्य एवं पद-परिचय',
+        ],
+      },
+      {
+        topic: 'वाक्य-विचार एवं शुद्धि',
+        subTopics: [
+          'वाक्य भेद एवं रूपांतरण',
+          'वाक्य अशुद्धि शोधन',
+          'रिक्त स्थान पूर्ति',
+        ],
+      },
+      {
+        topic: 'शब्द-भंडार एवं मुहावरे',
+        subTopics: [
+          'पर्यायवाची शब्द',
+          'विलोम शब्द',
+          'वाक्यांश के लिए एक शब्द',
+          'अनेकार्थी एवं समश्रुत भिन्नार्थक शब्द',
+          'मुहावरे एवं लोकोक्तियाँ',
+        ],
+      },
+      {
+        topic: 'अपठित बोध एवं गद्यांश',
+        subTopics: [
+          'अपठित गद्यांश',
+          'अपठित पद्यांश',
+        ],
+      },
+      {
+        topic: 'साहित्य एवं काव्यशास्त्र',
+        subTopics: [
+          'रस एवं स्थायी भाव',
+          'छंद',
+          'अलंकार',
+          'हिंदी भाषा, लिपि एवं बोलियाँ',
+          'हिंदी साहित्य का इतिहास',
+          'प्रमुख रचनाकार एवं रचनाएँ',
+          'पत्र-लेखन एवं पारिभाषिक शब्दावली',
         ],
       },
     ],

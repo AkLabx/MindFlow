@@ -2,7 +2,7 @@
 
 ## 1. Executive Summary & Philosophy
 
-MindFlow operates a standardized **Dual-Track Bilingual Content Engine (`PIPELINE_VERSION = "3.0.0"`)** built around an authoritative PostgreSQL **13-Subject Taxonomy Single Source of Truth (`public.question_taxonomy`)**, an active **Exam Catalog SSOT (`public.exam_catalog`)**, and a **Unified 5-Key Bilingual Explanation Standard (`question_teacher_v1` v3)**.
+MindFlow operates a standardized **Dual-Track Bilingual Content Engine (`PIPELINE_VERSION = "3.0.0"`)** built around an authoritative PostgreSQL **15-Subject Taxonomy Single Source of Truth (`public.question_taxonomy`, 378 tuples)**, an active **Exam Catalog SSOT (`public.exam_catalog`, 27 exams)**, a **Haladyna/NBME Option Quality & Creation Standard (`question_generate_v1` v1 + `mcqQualityValidator.ts`)**, and a **Unified 5-Key Bilingual Explanation Standard (`question_teacher_v1` v3)**.
 
 **Core Rule:** Every MCQ entering `public.questions` — whether extracted via AI OCR (Track A), uploaded in pre-enriched bulk JSON batches (Track B), or created/edited in Admin CMS — MUST conform to:
 1. Canonical `(subject, topic, subTopic)` tuple validation against `public.question_taxonomy`.
@@ -14,24 +14,25 @@ MindFlow operates a standardized **Dual-Track Bilingual Content Engine (`PIPELIN
 ## 2. The Two-Track Ingestion Architecture
 
 ### Track A: Automated Raw OCR & AI Enrichment Pipeline
-1. Raw questions arrive from PDFs / OCR (`content_studio` -> `source_documents` -> `question_extract_v1` v3) as `PENDING_REVIEW` or `EXTRACTED`.
+1. Raw questions arrive from PDFs / OCR (`content_studio` -> `source_documents` -> `question_extract_v1` v3) as `PENDING_REVIEW` or `EXTRACTED`. Original PDF/PYQ stems & options remain verbatim ("Garbage in, Garbage forever").
 2. Upon admin approval (`APPROVED` / `ENRICHMENT_PENDING`), Postgres triggers (`enqueue_question_for_enrichment`) enqueue jobs into `pgmq`:
-   - `taxonomy_jobs` -> **`enrich-taxonomy`** (`enrich-taxonomy-v5`, prompt `question_taxonomy_v1` v2): dynamically reads `public.question_taxonomy` at runtime, injects the live 321-tuple tree via `{{TAXONOMY_TREE}}`, and rejects invalid triples (`INVALID_TAXONOMY_TUPLE`).
+   - `taxonomy_jobs` -> **`enrich-taxonomy`** (`enrich-taxonomy-v5`, prompt `question_taxonomy_v1` v3): dynamically reads `public.question_taxonomy` at runtime, injects the live **378-tuple (15-subject)** tree via `{{TAXONOMY_TREE}}`, and rejects invalid triples (`INVALID_TAXONOMY_TUPLE`).
    - `question_ai_jobs` -> **`enrich-questions`** (`enrich-questions-v23`, prompts `question_translation_v1` v2 + `question_research_v1` + `question_teacher_v1` v3): generates formal Hindi translation (preserving GFM tables) and the 5-key bilingual explanation, then transitions `status` -> `ENRICHED`.
 3. Infrastructure failures (429/503/timeouts) back off exponentially via `pgmq.set_vt()`.
 
-### Track B: Pre-Enriched Batch Upload (`docs/prompts/full_prompt_batch_1.md` v3.0)
-1. Authoring teams use the standardized **v3.0 Master Prompt** in [`docs/prompts/full_prompt_batch_1.md`](./prompts/full_prompt_batch_1.md) synced 1:1 with all 13 subjects, Bihar-Special topics, `exam_catalog`, and the 10 Mandates.
+### Track B: Pre-Enriched Creation & Batch Upload (`docs/prompts/full_prompt_batch_1.md` v3.0 & `question_generate_v1`)
+1. Authoring teams & AI pipelines creating **new MCQs from PDFs/notes/articles (`EXPERT CURATED`)** follow `question_generate_v1` (`public.ai_prompts`) and [`docs/prompts/full_prompt_batch_1.md`](./prompts/full_prompt_batch_1.md) synced 1:1 with all **15 subjects**, Bihar-Special & UP/India routing, `exam_catalog`, **Haladyna/NBME Psychometric Option Creation Rules** (length parity `<= 1.35x`, misconception distractors, zero clang/grammatical/absolute traps, logical ordering, balanced `A/B/C/D/(E)` positions), and the 10 Mandates.
 2. Admins upload batches via **`UniversalContentImporter`** (`src/features/admin/components/UniversalContentImporter.tsx`), which validates:
    - Exact `(subject, topic, subTopic)` against `questionTaxonomyService.ts` (synced from `get_question_taxonomy_tree()`).
    - Canonical `examName` alias resolution via `examCatalogService.ts` (`resolveCanonicalExamName`).
+   - Structural & psychometric option checks via `mcqQualityValidator.ts` (duplicate/blank option errors + non-blocking Haladyna/NBME option-length/test-wiseness warnings).
    - Smart dual-path classification:
      - **Track B (`ENRICHED`)**: When bilingual fields (`question_hi`, `options_hi`), valid 5-key `explanation`, and valid taxonomy tuple are complete, rows save directly as `status: 'ENRICHED'` with `enrichment_progress: { classification: true, translation: true, explanation: true }`.
      - **Track A Queue (`PENDING_REVIEW`)**: Partial / English-only uploads may optionally be staged as `PENDING_REVIEW` for downstream AI enrichment rather than bypassing schema guards.
 
 ---
 
-## 3. Canonical 13-Subject Taxonomy & `v1_id` Sequences
+## 3. Canonical 15-Subject Taxonomy & `v1_id` Sequences
 
 Managed by `BEFORE INSERT OR UPDATE` trigger `public.assign_question_v1_id()` and validated against `public.question_taxonomy` by `public.enforce_question_taxonomy_on_write()`:
 
@@ -50,6 +51,8 @@ Managed by `BEFORE INSERT OR UPDATE` trigger `public.assign_question_v1_id()` an
 | 11 | `Current Affairs` | `CUR` | `seq_questions_cur` | Includes `Bihar Current Affairs` |
 | 12 | `Mathematics` | `MAT` | `seq_questions_mat` | Number System, Arithmetic, Algebra, Geometry, Trig, DI |
 | 13 | `Reasoning` | `LR` | `seq_questions_lr` | Verbal, Analytical & Logical, Non-Verbal |
+| 14 | `English` | `ENG` | `seq_questions_eng` | Vocabulary, Comprehension, Sentence/Error, Grammar, Literature |
+| 15 | `Hindi` | `HIN` | `seq_questions_hin` | वर्ण/वर्तनी, संधि/समास, पद-विचार, वाक्य, शब्द-भंडार, गद्यांश, साहित्य |
 
 > Non-canonical labels such as `'General'`, `'General Science'`, `'General Knowledge'`, `'Math'`, or `'Logical Reasoning'` are rejected at DB `CHECK` level (`questions_valid_subject_check`) and Admin UI level.
 

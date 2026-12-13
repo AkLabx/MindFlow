@@ -13,6 +13,8 @@ import {
   Award,
   FlaskConical,
   Dna,
+  BookOpen,
+  Languages,
 } from "lucide-react";
 
 const IconMap: Record<string, React.ElementType> = {
@@ -25,6 +27,8 @@ const IconMap: Record<string, React.ElementType> = {
   Sparkles,
   FlaskConical,
   Dna,
+  BookOpen,
+  Languages,
 };
 
 interface SubjectHeaderProps {

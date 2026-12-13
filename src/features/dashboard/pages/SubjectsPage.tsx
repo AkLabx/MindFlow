@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, Landmark, Scale, Globe2, TrendingUp, Atom, Award, Sparkles } from 'lucide-react';
+import { ChevronLeft, Landmark, Scale, Globe2, TrendingUp, Atom, Award, Sparkles, FlaskConical, Dna, BookOpen, Languages } from 'lucide-react';
 import { SSC_SUBJECTS } from '../constants/sscDashboardConfig';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
@@ -14,6 +14,10 @@ const IconMap: Record<string, React.ElementType> = {
   Atom,
   Award,
   Sparkles,
+  FlaskConical,
+  Dna,
+  BookOpen,
+  Languages,
 };
 
 export const SubjectsPage: React.FC = () => {

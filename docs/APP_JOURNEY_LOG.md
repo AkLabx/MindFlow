@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.5.1] - 13 December 2026, 10:27 AM IST
+
+### ✨ Features
+- **Haladyna/NBME MCQ Quality Standard & `question_generate_v1` Prompt (`DEC-0077`):** Applied additive migration `20261213100000_mcq_creation_standard_and_15_subject_prompts.sql` (`question_generate_v1` `v1` with `batch_size = 1`, `question_taxonomy_v1` `v3` for 15 subjects), deployed `enrich-taxonomy` `v28` with dynamic subject counts, created shared [`mcqQualityValidator.ts`](../src/features/quiz/utils/mcqQualityValidator.ts), and wired non-blocking Advisory Option Quality warnings + strict duplicate/blank option and deleted-key validation into `UniversalContentImporter` and `AdminEditQuestionModal`.
+- **15-Subject (`English` & `Hindi`) Taxonomy, Dashboard & `UP PSC PRELIMS` Catalog Sync:** Expanded [`questionTaxonomyService.ts`](../src/features/quiz/services/questionTaxonomyService.ts) to `15` canonical subjects (`378` tuples adding `English` `ENG` and `Hindi` `HIN`), updated `sscDashboardConfig.ts` / `SubjectStrip.tsx` / `SubjectHeader.tsx` / `SubjectsPage.tsx` with `BookOpen`/`Languages`/`FlaskConical`/`Dna` icons, and added `UP PSC PRELIMS` fallback mapping in `examCatalogService.ts` and `extract-questions.ts`.
+- **Pipeline Docs, Cover Templates & Media Rituals:** Synced `QUESTION_PIPELINE_ARCHITECTURE.md`, `full_prompt_batch_1.md`, `mock_series_cover_template.md` (smooth radial safe zones + Current Affairs/UPPSC/BPSC TRE prompts), `.agents/skills/question-image-ritual/` (`1:1` `<=50 KB` WebP workflow), and privacy-sanitized `LIVE_TALK_CLOUDFLARE_EDGE_ARCHITECTURE.md`.
+
+### 🔒 Verification
+- `npx.cmd tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`84/84` test files, `577/577` tests in `562.13s`), `npx.cmd vite build` (`5,605` modules, `220` PWA precache entries, `5889.46 KiB`), and secret/local-path privacy scan clean.
+
+---
+
 ## [v1.0.386.8.5] - 11 December 2026, 10:25 PM IST
 
 ### ✨ Features

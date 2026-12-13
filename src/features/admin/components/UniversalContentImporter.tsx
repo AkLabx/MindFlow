@@ -39,6 +39,11 @@ import {
   parseExplanationPayload,
   validateExplanation5Keys,
 } from '@/features/quiz/utils/explanationParser';
+import {
+  McqQualityAuditResult,
+  auditMcqQuality,
+  summarizeDatasetOptionBalance,
+} from '@/features/quiz/utils/mcqQualityValidator';
 import { invalidateQuestionBankCaches } from '@/features/admin/questions/services/questionBankCache';
 
 export type ContentTargetType = 'questions' | 'ows' | 'idiom' | 'synonym';
@@ -58,11 +63,13 @@ export interface NormalizedQuestionValidationResult {
   payload?: Record<string, any>;
   track: 'TRACK_B_ENRICHED' | 'TRACK_A_PENDING';
   errors: string[];
+  warnings?: string[];
+  qualityAudit?: McqQualityAuditResult;
 }
 
 /**
- * Normalizes and validates a question upload row against MindFlow's 13-Subject SSOT,
- * `exam_catalog` SSOT, GFM table integrity, and Explanation v3.0 5-key rules.
+ * Normalizes and validates a question upload row against MindFlow's 15-Subject SSOT,
+ * `exam_catalog` SSOT, GFM table integrity, Haladyna/NBME option checks, and Explanation v3.0 5-key rules.
  */
 export function normalizeQuestionPayload(
   row: any,
@@ -95,7 +102,7 @@ export function evaluateQuestionImportRow(
   const resolvedSubject = resolveCanonicalSubject(rawSubject);
   if (!resolvedSubject) {
     errors.push(
-      `Invalid or missing subject "${rawSubject}". Must match one of the 13 canonical subjects.`
+      `Invalid or missing subject "${rawSubject}". Must match one of the 15 canonical subjects.`
     );
   }
 
@@ -147,10 +154,33 @@ export function evaluateQuestionImportRow(
   if (!Array.isArray(row.options) || row.options.length < 2) {
     errors.push('Missing or invalid options array (minimum 2 options required)');
   }
+  const isOfficiallyDeleted =
+    typeof row.correct === 'string' &&
+    /deleted|cancelled|dropped|विलोपित/i.test(row.correct);
   if (!row.correct || typeof row.correct !== 'string') {
     errors.push('Missing required field: correct');
-  } else if (Array.isArray(row.options) && !row.options.includes(row.correct)) {
+  } else if (Array.isArray(row.options) && !isOfficiallyDeleted && !row.options.includes(row.correct)) {
     errors.push(`Correct answer "${row.correct}" must match one of the options.`);
+  }
+
+  const resolvedSource =
+    row.question_source === 'EXPERT' || row.question_source === 'PYQ'
+      ? row.question_source
+      : selectedQuestionSource;
+  const qualityAudit = auditMcqQuality(
+    {
+      question: typeof row.question === 'string' ? row.question : '',
+      question_hi: typeof row.question_hi === 'string' ? row.question_hi : null,
+      options: row.options,
+      correct: row.correct,
+      subject: resolvedSubject || rawSubject,
+    },
+    { source: resolvedSource }
+  );
+  for (const structErr of qualityAudit.errors) {
+    if (!errors.includes(structErr)) {
+      errors.push(structErr);
+    }
   }
 
   const hasQuestionHi = typeof row.question_hi === 'string' && row.question_hi.trim().length > 0;
@@ -258,6 +288,8 @@ export function evaluateQuestionImportRow(
     payload,
     track: resolvedStatus === 'ENRICHED' ? 'TRACK_B_ENRICHED' : 'TRACK_A_PENDING',
     errors,
+    warnings: qualityAudit.warnings,
+    qualityAudit,
   };
 }
 
@@ -289,6 +321,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
   const [rawText, setRawText] = useState('');
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   const [validationErrors, setValidationErrors] = useState<{ row: number; error: string }[]>([]);
+  const [validationWarnings, setValidationWarnings] = useState<{ row: number | string; warning: string }[]>([]);
   const [trackSummary, setTrackSummary] = useState<{ trackB: number; trackA: number } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [importProgress, setImportProgress] = useState<{ current: number; total: number } | null>(null);
@@ -422,6 +455,8 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
       }
 
       const errors: { row: number; error: string }[] = [];
+      const warnings: { row: number | string; warning: string }[] = [];
+      const audits: McqQualityAuditResult[] = [];
       let trackB = 0;
       let trackA = 0;
 
@@ -434,6 +469,12 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
           });
           for (const msg of evalRes.errors) {
             errors.push({ row: rowNum, error: msg });
+          }
+          for (const warnMsg of evalRes.warnings || []) {
+            warnings.push({ row: rowNum, warning: warnMsg });
+          }
+          if (evalRes.qualityAudit) {
+            audits.push(evalRes.qualityAudit);
           }
           if (evalRes.errors.length === 0) {
             if (evalRes.track === 'TRACK_B_ENRICHED') trackB++;
@@ -451,8 +492,16 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
         }
       });
 
+      if (contentType === 'questions' && audits.length > 0) {
+        const batchSummary = summarizeDatasetOptionBalance(audits);
+        for (const bw of batchSummary.batchWarnings) {
+          warnings.push({ row: 'Batch', warning: bw });
+        }
+      }
+
       setParsedRows(data);
       setValidationErrors(errors);
+      setValidationWarnings(warnings);
       setTrackSummary(contentType === 'questions' ? { trackB, trackA } : null);
 
       if (errors.length === 0) {
@@ -805,6 +854,23 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
                         {validationErrors.map((err, i) => (
                           <div key={i}>
                             Row {err.row}: {err.error}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Advisory Psychometric & Option Quality Warnings */}
+                  {validationWarnings.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 space-y-2 text-xs text-amber-800 dark:text-amber-200">
+                      <div className="font-bold flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4" />
+                        Option Quality &amp; Anti-Flaw Notices ({validationWarnings.length}) — Advisory:
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1 font-mono text-[11px]">
+                        {validationWarnings.map((w, i) => (
+                          <div key={i}>
+                            {typeof w.row === 'number' ? `Row ${w.row}` : w.row}: {w.warning}
                           </div>
                         ))}
                       </div>
