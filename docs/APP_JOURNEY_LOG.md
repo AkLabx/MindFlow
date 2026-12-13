@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.5.2] - 13 December 2026, 04:20 PM IST
+
+### 🔒 Security & Architecture
+- **Wave 5.5 Soft-Deleted Taxonomy Cleanup (`0` Total Drift Across `12,135` Rows):** Cleaned all `65` remaining soft-deleted drifted/null rows in `public.questions` (preserving `deleted_at`, `status = 'REJECTED'`, and pre-cleanup snapshots in `ai_metadata.legacy_taxonomy_backup` under `wave = 'wave_5_5'`, mapping `LR6` to `Reasoning > Analytical & Logical Reasoning > Mathematical Operations & Missing Numbers` and classifying `2` all-`NULL` `REJECTED` rows into `History` as `HIS2463`/`HIS2464`). Verified `0` non-canonical, `0` half-null, and `0` null taxonomy tuples across all `12,135` rows (`378` active tuples across `15` canonical subjects).
+- **Phase 6 Permanent Database Taxonomy Locks & Mastery Cascade (`DEC-0078`):** Reconciled `243` out-of-sync rows in `public.user_question_mastery` (`0` remaining out of `264`), validated composite index `idx_questions_taxonomy_tuple`, `questions_taxonomy_completeness_check`, and composite FK `questions_taxonomy_fkey` (`ON UPDATE CASCADE ON DELETE RESTRICT`), hardened `enforce_question_taxonomy_on_write()` (`SET search_path = public, pg_temp`), attached `user_question_mastery` cascade triggers (`trg_questions_sync_mastery_taxonomy` & `trg_user_question_mastery_sync_taxonomy_insert`), and added repo SQL migration parity files [`20261209015226_add_english_and_hindi_subjects_and_taxonomy.sql`](../supabase/migrations/20261209015226_add_english_and_hindi_subjects_and_taxonomy.sql) and [`20261213094129_phase6_permanent_taxonomy_hardening.sql`](../supabase/migrations/20261213094129_phase6_permanent_taxonomy_hardening.sql).
+
+### ✨ Features & UX Polish
+- **Canonical Syllabus `sort_order` in Custom Quiz Studio (`src/features/quiz/`):** Added parent-scoped sorting helpers (`buildTaxonomySortMaps`, `sortSubjectsByTaxonomyOrder`, `sortTopicsByTaxonomyOrder`, `sortSubTopicsByTaxonomyOrder`) in [`questionTaxonomyService.ts`](../src/features/quiz/services/questionTaxonomyService.ts) and wired canonical syllabus progression order into [`QuizConfig.tsx`](../src/features/quiz/components/QuizConfig.tsx) (`allSubjects`) and [`useDependentFilters.ts`](../src/features/quiz/hooks/useDependentFilters.ts) (`availableTopics`, `availableSubTopics`) with unit test coverage in [`shiftSortingAndQuizConfig.test.ts`](../src/features/quiz/utils/__tests__/shiftSortingAndQuizConfig.test.ts).
+
+### ✅ Verification
+- `npx.cmd tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`84/84` test files, `578/578` tests passed in `693.29s`), `npx.cmd vite build` (`5,605` modules, `220` PWA precache entries / `5891.42 KiB`), live DB sub-transaction lock assertions (`6/6` passed), and `get_advisors(security)` (`0` errors).
+
+---
+
 ## [v1.0.386.8.5.1] - 13 December 2026, 10:27 AM IST
 
 ### ✨ Features

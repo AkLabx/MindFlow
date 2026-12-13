@@ -51,6 +51,11 @@ import {
 import { sortQuestionsByOfficialPaperOrder } from '../services/questionService';
 import { useQuestionIndex, filterQuestionsByIndex } from '../hooks/useQuestionIndex';
 import { useOptimizedFilterCounts } from '../hooks/useOptimizedFilterCounts';
+import {
+  useQuestionTaxonomy,
+  buildTaxonomySortMaps,
+  sortSubjectsByTaxonomyOrder,
+} from '../services/questionTaxonomyService';
 import { useNotificationStore } from '../../../stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import { performanceTracker, PERF_BUDGETS } from '@/lib/performance';
@@ -378,11 +383,19 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
     return map;
   }, [metadata]);
 
+  // 2B. Canonical taxonomy sort maps (syllabus sort_order from question_taxonomy)
+  const { tree: taxonomyTree } = useQuestionTaxonomy();
+  const taxonomySortMaps = useMemo(
+    () => buildTaxonomySortMaps(taxonomyTree),
+    [taxonomyTree]
+  );
+
   // 3. Permutation-Safe Non-Destructive Dependent Filters
   const { availableTopics, availableSubTopics } = useDependentFilters({
     selectedFilters: filters,
     setSelectedFilters: setFilters,
     classificationMap,
+    taxonomyTree,
   });
 
   // 4. Fast Set-Intersection Counts (Lazy tags loop: skipped unless TagSearchBottomSheet is open)
@@ -395,8 +408,12 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
 
   // 5. Derived Lists (computed once per metadata load — symmetric & O(1) on filter toggles)
   const allSubjects = useMemo(
-    () => Array.from(classificationMap.keys()).filter(Boolean).sort(),
-    [classificationMap]
+    () =>
+      sortSubjectsByTaxonomyOrder(
+        Array.from(classificationMap.keys()).filter(Boolean),
+        taxonomySortMaps
+      ),
+    [classificationMap, taxonomySortMaps]
   );
 
   const allExamNames = useMemo(
