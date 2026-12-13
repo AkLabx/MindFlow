@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
+import type { Question } from '@/types/models';
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import {
     UnifiedSolutionViewerView,
@@ -68,6 +69,10 @@ export const CustomQuizSolutionPage: React.FC = () => {
         });
     }, [navigate, resolvedQuizId, routeState?.resultReturnTo, routeState?.returnTo]);
 
+    const handleQuestionUpdated = useCallback((updatedQuestion: Question) => {
+        useQuizSessionStore.getState().hydrateQuestions([updatedQuestion]);
+    }, []);
+
     const fallbackTitle = mode === 'mock' ? 'Custom Mock Solutions' : 'Practice Solutions';
 
     return (
@@ -88,6 +93,7 @@ export const CustomQuizSolutionPage: React.FC = () => {
             initialFilter={routeState?.initialFilter}
             initialLanguage={routeState?.initialLanguage}
             onBack={handleBack}
+            onQuestionUpdated={handleQuestionUpdated}
         />
     );
 };

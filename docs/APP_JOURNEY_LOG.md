@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.8.5.3] - 13 December 2026, 06:20 PM IST
+
+### ✨ Features Added
+- **Zero-Bloat Lazy Inline Admin Question Editor (`DEC-0079`):** Added [`LazyAdminEditQuestionModal`](../src/features/admin/components/LazyAdminEditQuestionModal.tsx) (`React.lazy`) returning `null` for non-admins or closed state (zero non-admin DOM/bundle impact; emitted as a `53.41 kB` lazy chunk), and extended [`AdminEditQuestionModal`](../src/features/admin/components/AdminEditQuestionModal.tsx) + [`AdminQuestionImage`](../src/features/quiz/components/AdminQuestionImage.tsx) with `onQuestionUpdated`, `onImageChange`, always-visible EN/HI option inputs, `.trim()` `correct`/`correctAnswer` sync, UUID/hydration save guards (`hydrationStatus`), user-edit dirty protection (`hasUserEditedRef`), `>=44px` mobile controls, and `<ConfirmDialog>`.
+- **Full Quiz, CBT & Solution Coverage (`src/features/quiz/`, `src/features/mock-tests/`):** Restored `<640px` mobile Edit visibility (`>=44x44px` `quiz-admin-edit-btn`) in [`QuizQuestionDisplay`](../src/features/quiz/components/QuizQuestionDisplay.tsx), removed `showAdminControls={false}` override in [`PreparedMockExamPage`](../src/features/mock-tests/pages/PreparedMockExamPage.tsx), added `>=44x44px` Edit buttons (`cbt-admin-edit-btn` / `solution-admin-edit-btn`) across `BpscDefaultExamShell`, `TcsIonExamShell`, `EduquityExamShell`, `MindFlowQuizExamShell`, and `UnifiedSolutionViewerView`, wired live state propagation (`LearningSession`, `MockSession`, `GodModeSession`, `PreparedMockSolutionPage`, `CustomQuizSolutionPage`), and paused active timers (`useMockSessionTimer`, `useGodSessionTimer`, `useLearningTimer`, `PreparedMockExamPage`), keyboard shortcuts, and 1:1 swipes while editing.
+
+### 🐛 Bug Fixes & Security
+- **React Hook Order & Supabase RLS Verification:** Fixed conditional `useCallback` hook ordering in [`PreparedMockSolutionPage`](../src/features/mock-tests/pages/PreparedMockSolutionPage.tsx) and verified `public.questions` `UPDATE` RLS policies grant write access for both `admin` and `super_admin` via `is_admin()` with `0` Security Advisor errors.
+
+### ✅ Verification
+- `node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit` (`0` errors), full `vitest --run --pool=forks --maxWorkers=1` (`85/85` test files, `590/590` tests passed in `831.09s` incl. `12/12` in [`v10386_8_5_3_adminInlineQuestionEdit.test.tsx`](../src/features/mock-tests/__tests__/v10386_8_5_3_adminInlineQuestionEdit.test.tsx)), `npx.cmd vite build` (`5,606` modules, `222` PWA precache entries / `5906.83 KiB`), and live Chrome DevTools MCP checks on Desktop & Mobile (`Instant`, `BPSC CBT`, and `Full Solution Viewer`, `>=44x44px` controls, `0px` horizontal overflow, `0` console errors).
+
+---
+
 ## [v1.0.386.8.5.2] - 13 December 2026, 04:20 PM IST
 
 ### 🔒 Security & Architecture

@@ -48,7 +48,9 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const { testId, attemptId } = useParams<{ testId: string; attemptId: string }>();
     const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? '';
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = Boolean(
+        isAdmin || profile?.role === 'admin' || profile?.role === 'super_admin'
+    );
 
     const routeState = (location.state ?? null) as {
         initialQuestionId?: string;
@@ -266,6 +268,12 @@ export const PreparedMockSolutionPage: React.FC = () => {
         [activePaperSlice, questions]
     );
 
+    const handleQuestionUpdated = useCallback((updatedQuestion: Question) => {
+        setQuestions((prev) =>
+            prev.map((q) => (q.id === updatedQuestion.id ? { ...q, ...updatedQuestion } : q))
+        );
+    }, []);
+
     if (loading) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
@@ -324,6 +332,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
             initialFilter={routeState?.initialFilter}
             initialLanguage={routeState?.initialLanguage}
             onBack={handleBackToResultSolutions}
+            onQuestionUpdated={handleQuestionUpdated}
         />
     );
 };

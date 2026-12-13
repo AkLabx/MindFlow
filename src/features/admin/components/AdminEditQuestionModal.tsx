@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import {
   X,
   Save,
@@ -32,6 +33,7 @@ import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useNotification } from '../../../hooks/useNotification';
 import { supabase } from '../../../lib/supabase';
+import { DB_TABLES } from '../../../config/dbTables';
 import {
   ExamCatalogEntry,
   fetchExamCatalog,
@@ -51,7 +53,17 @@ interface AdminEditQuestionModalProps {
   isOpen: boolean;
   onClose: () => void;
   question: Question;
+  onQuestionUpdated?: (updatedQuestion: Question) => void;
 }
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isQuestionUnhydrated = (q?: Question | null): boolean => {
+  if (!q || !String(q.id ?? '').trim()) return true;
+  const stem = String(q.question ?? '').trim();
+  const opts = Array.isArray(q.options) ? q.options : [];
+  return !stem || opts.length === 0;
+};
 
 export interface AskAiExplanationData {
   correct_answer?: string;
@@ -100,12 +112,17 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   isOpen,
   onClose,
   question,
+  onQuestionUpdated,
 }) => {
   // --- Navigation & State ---
   const [activeTab, setActiveTab] = useState<'content' | 'classification' | 'explanations'>('content');
   const [explanationSubTab, setExplanationSubTab] = useState<'static' | 'ai'>('static');
   const [explanationMode, setExplanationMode] = useState<'visual' | 'json' | 'preview'>('visual');
   const [aiMode, setAiMode] = useState<'visual' | 'json' | 'preview'>('visual');
+  const [hydrationStatus, setHydrationStatus] = useState<'idle' | 'hydrating' | 'ready' | 'error'>('idle');
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const [hydrationRetrySeq, setHydrationRetrySeq] = useState(0);
+  const [isClearAiConfirmOpen, setIsClearAiConfirmOpen] = useState(false);
 
   const { tree: taxonomyTree, subjects: taxonomySubjects } = useQuestionTaxonomy();
 
@@ -116,6 +133,8 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   const [options, setOptions] = useState<string[]>([]);
   const [optionsHi, setOptionsHi] = useState<string[]>([]);
   const [correctAnswer, setCorrectAnswer] = useState('');
+  const [questionImageUrl, setQuestionImageUrl] = useState<string>('');
+  const [explanationImageUrl, setExplanationImageUrl] = useState<string>('');
 
   // Classification Tab
   const [subject, setSubject] = useState('');
@@ -155,77 +174,225 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   // Validation & Hooks
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
+  const hasUserEditedRef = useRef(false);
+  const latestQuestionPropRef = useRef<Question>(question);
+  const hydratedBaseQuestionRef = useRef<Question>(question);
+  latestQuestionPropRef.current = question;
 
   const { mutate: editQuestion, isPending } = useUpdateQuestion();
   const hydrateQuestions = useQuizSessionStore((state) => state.hydrateQuestions);
   const { showToast } = useNotification();
 
-  // --- Initialize Form Data when Question changes or Modal opens ---
+  const populateFormFromQuestion = useCallback((sourceQ: Question) => {
+    hydratedBaseQuestionRef.current = sourceQ;
+    const qText = sourceQ.question || '';
+    const qTextHi = sourceQ.question_hi || '';
+    const rawOptions = Array.isArray(sourceQ.options) ? sourceQ.options.map((o) => String(o ?? '')) : [];
+    const alignedOptions = rawOptions.length > 0 ? rawOptions : ['', '', '', ''];
+    const rawOptionsHi = Array.isArray(sourceQ.options_hi) ? sourceQ.options_hi.map((o) => String(o ?? '')) : [];
+    const alignedOptionsHi = alignedOptions.map((_, idx) => rawOptionsHi[idx] ?? '');
+    const legacyCorrect =
+      typeof (sourceQ as { correctAnswer?: unknown }).correctAnswer === 'string'
+        ? String((sourceQ as { correctAnswer?: string }).correctAnswer)
+        : '';
+    const qCorrect = String(sourceQ.correct || legacyCorrect || alignedOptions[0] || '');
+
+    setQuestionText(qText);
+    setQuestionTextHi(qTextHi);
+    setOptions(alignedOptions);
+    setOptionsHi(alignedOptionsHi);
+    setCorrectAnswer(qCorrect);
+    setQuestionImageUrl(sourceQ.question_image_url || '');
+    setExplanationImageUrl(sourceQ.explanation_image_url || '');
+
+    setSubject(
+      resolveCanonicalSubject(sourceQ.subject || sourceQ.classification?.subject || '') ||
+        CANONICAL_SUBJECTS[0]
+    );
+    setTopic(sourceQ.topic || sourceQ.classification?.topic || '');
+    setSubTopic(sourceQ.subTopic || sourceQ.classification?.subTopic || '');
+    setExamName(resolveCanonicalExamName(sourceQ.examName || sourceQ.sourceInfo?.examName || ''));
+    setExamYear(
+      sourceQ.examYear
+        ? String(sourceQ.examYear)
+        : sourceQ.sourceInfo?.examYear
+          ? String(sourceQ.sourceInfo.examYear)
+          : ''
+    );
+    setExamDateShift(sourceQ.examDateShift || sourceQ.sourceInfo?.examDateShift || '');
+    setDifficulty(sourceQ.properties?.difficulty || 'Medium');
+    setQuestionType(sourceQ.properties?.questionType || 'MCQ');
+    setTags(Array.isArray(sourceQ.tags) ? [...sourceQ.tags] : []);
+    setV1Id(sourceQ.v1_id || '');
+
+    const parsedStatic: ExplanationData = parseExplanationPayload(sourceQ.explanation);
+    setStaticExplanation(parsedStatic);
+    setRawStaticJson(JSON.stringify(parsedStatic, null, 2));
+
+    const rawAi = sourceQ.ask_ai_explanation;
+    const isAiValid = rawAi && typeof rawAi === 'object' && !Array.isArray(rawAi) && Object.keys(rawAi).length > 0;
+    if (isAiValid) {
+      setAiExplanation(rawAi);
+      setRawAiJson(JSON.stringify(rawAi, null, 2));
+    } else {
+      setAiExplanation(null);
+      setRawAiJson('');
+    }
+
+    const snap = JSON.stringify({
+      qText,
+      qCorrect,
+      qOptions: alignedOptions,
+      qOptionsHi: alignedOptionsHi,
+      subject: sourceQ.subject || sourceQ.classification?.subject || '',
+      parsedStatic,
+      isAiValid: isAiValid ? rawAi : null,
+    });
+    setInitialSnapshot(snap);
+  }, []);
+
+  // --- Initialize Form Data & Guard Unhydrated/Partial Rows ---
   useEffect(() => {
-    if (isOpen && question) {
-      const qText = question.question || '';
-      const qTextHi = question.question_hi || '';
-      const qOptions = Array.isArray(question.options) ? [...question.options] : [];
-      const qOptionsHi = Array.isArray(question.options_hi) ? [...question.options_hi] : [];
-      const qCorrect = question.correct || (qOptions[0] || '');
+    if (!isOpen) {
+      setHydrationStatus('idle');
+      setHydrationError(null);
+      setIsClearAiConfirmOpen(false);
+      hasUserEditedRef.current = false;
+      return;
+    }
 
-      setQuestionText(qText);
-      setQuestionTextHi(qTextHi);
-      setOptions(qOptions.length > 0 ? qOptions : ['', '', '', '']);
-      setOptionsHi(qOptionsHi);
-      setCorrectAnswer(qCorrect);
+    const targetQ = latestQuestionPropRef.current;
+    if (!targetQ) return;
 
-      setSubject(
-        resolveCanonicalSubject(question.subject || question.classification?.subject || '') ||
-          CANONICAL_SUBJECTS[0]
-      );
-      setTopic(question.topic || question.classification?.topic || '');
-      setSubTopic(question.subTopic || question.classification?.subTopic || '');
-      setExamName(resolveCanonicalExamName(question.examName || question.sourceInfo?.examName || ''));
-      setExamYear(question.examYear ? String(question.examYear) : question.sourceInfo?.examYear ? String(question.sourceInfo.examYear) : '');
-      void fetchExamCatalog().then((entries) => {
-        if (entries.length > 0) setExamCatalog(entries);
-      });
-      setExamDateShift(question.examDateShift || question.sourceInfo?.examDateShift || '');
-      setDifficulty(question.properties?.difficulty || 'Medium');
-      setQuestionType(question.properties?.questionType || 'MCQ');
-      setTags(Array.isArray(question.tags) ? [...question.tags] : []);
-      setV1Id(question.v1_id || '');
+    let cancelled = false;
+    hasUserEditedRef.current = false;
+    setValidationErrors({});
+    setActiveTab('content');
+    setExplanationSubTab('static');
+    setExplanationMode('visual');
+    setAiMode('visual');
 
-      // Parse Static Explanation (automatically normalizes legacy key_takeaway -> conclusion)
-      const parsedStatic: ExplanationData = parseExplanationPayload(question.explanation);
-      setStaticExplanation(parsedStatic);
-      setRawStaticJson(JSON.stringify(parsedStatic, null, 2));
+    populateFormFromQuestion(targetQ);
+    void fetchExamCatalog().then((entries) => {
+      if (!cancelled && entries.length > 0) setExamCatalog(entries);
+    });
 
-      // Parse AI Explanation (Check if truly non-empty object)
-      const rawAi = question.ask_ai_explanation;
-      const isAiValid = rawAi && typeof rawAi === 'object' && !Array.isArray(rawAi) && Object.keys(rawAi).length > 0;
-      if (isAiValid) {
-        setAiExplanation(rawAi);
-        setRawAiJson(JSON.stringify(rawAi, null, 2));
-      } else {
-        setAiExplanation(null);
-        setRawAiJson('');
+    const unhydrated = isQuestionUnhydrated(targetQ);
+    const hasValidUuid = UUID_REGEX.test(String(targetQ.id ?? '').trim());
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    const canQuerySupabase = typeof (supabase as { from?: unknown })?.from === 'function';
+
+    if (unhydrated) {
+      if (!hasValidUuid) {
+        setHydrationStatus('error');
+        setHydrationError('This question placeholder is incomplete and cannot be edited until full question details load.');
+        return;
+      }
+      if (!isOnline || !canQuerySupabase) {
+        setHydrationStatus('error');
+        setHydrationError('Full question content is not loaded yet. Connect to the internet and retry.');
+        return;
       }
 
-      setValidationErrors({});
-      setActiveTab('content');
-      setExplanationSubTab('static');
-      setExplanationMode('visual');
-      setAiMode('visual');
+      setHydrationStatus('hydrating');
+      setHydrationError(null);
+      void (async () => {
+        try {
+          const { data, error } = await supabase
+            .from(DB_TABLES.BANK.QUESTIONS)
+            .select('*')
+            .eq('id', targetQ.id)
+            .is('deleted_at', null)
+            .maybeSingle();
 
-      // Snapshot for unsaved changes detection
-      const snap = JSON.stringify({
-        qText,
-        qCorrect,
-        qOptions,
-        subject: question.subject || '',
-        parsedStatic,
-        isAiValid: isAiValid ? rawAi : null
-      });
-      setInitialSnapshot(snap);
+          if (cancelled) return;
+          if (error) throw error;
+          if (!data || isQuestionUnhydrated(data as Question)) {
+            setHydrationStatus('error');
+            setHydrationError('Full question content could not be found in Supabase.');
+            return;
+          }
+
+          const merged: Question = {
+            ...targetQ,
+            ...(data as Question),
+            sourceInfo: {
+              ...targetQ.sourceInfo,
+              examName: (data as any).examName ?? targetQ.sourceInfo?.examName ?? '',
+              examYear: (data as any).examYear ?? targetQ.sourceInfo?.examYear ?? 0,
+              examDateShift: (data as any).examDateShift ?? targetQ.sourceInfo?.examDateShift,
+            },
+            classification: {
+              ...targetQ.classification,
+              subject: (data as any).subject ?? targetQ.classification?.subject ?? '',
+              topic: (data as any).topic ?? targetQ.classification?.topic ?? '',
+              subTopic: (data as any).subTopic ?? targetQ.classification?.subTopic,
+            },
+            properties: {
+              ...targetQ.properties,
+              difficulty: (data as any).difficulty ?? targetQ.properties?.difficulty ?? 'Medium',
+              questionType: (data as any).questionType ?? targetQ.properties?.questionType ?? 'MCQ',
+            },
+          };
+          populateFormFromQuestion(merged);
+          setHydrationStatus('ready');
+        } catch (err: any) {
+          if (cancelled) return;
+          setHydrationStatus('error');
+          setHydrationError(err?.message || 'Failed to load full question details.');
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
-  }, [isOpen, question]);
+
+    setHydrationStatus('ready');
+    setHydrationError(null);
+
+    // Non-blocking authoritative hydration for partial rows (unless user already started editing)
+    if (hasValidUuid && isOnline && canQuerySupabase) {
+      void (async () => {
+        try {
+          const { data, error } = await supabase
+            .from(DB_TABLES.BANK.QUESTIONS)
+            .select('*')
+            .eq('id', targetQ.id)
+            .is('deleted_at', null)
+            .maybeSingle();
+          if (cancelled || error || !data || hasUserEditedRef.current) return;
+          const merged: Question = {
+            ...targetQ,
+            ...(data as Question),
+            sourceInfo: {
+              ...targetQ.sourceInfo,
+              examName: (data as any).examName ?? targetQ.sourceInfo?.examName ?? '',
+              examYear: (data as any).examYear ?? targetQ.sourceInfo?.examYear ?? 0,
+              examDateShift: (data as any).examDateShift ?? targetQ.sourceInfo?.examDateShift,
+            },
+            classification: {
+              ...targetQ.classification,
+              subject: (data as any).subject ?? targetQ.classification?.subject ?? '',
+              topic: (data as any).topic ?? targetQ.classification?.topic ?? '',
+              subTopic: (data as any).subTopic ?? targetQ.classification?.subTopic,
+            },
+            properties: {
+              ...targetQ.properties,
+              difficulty: (data as any).difficulty ?? targetQ.properties?.difficulty ?? 'Medium',
+              questionType: (data as any).questionType ?? targetQ.properties?.questionType ?? 'MCQ',
+            },
+          };
+          populateFormFromQuestion(merged);
+        } catch {
+          // Non-fatal: already hydrated in memory
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, question?.id, hydrationRetrySeq, populateFormFromQuestion]);
 
   if (!isOpen) return null;
 
@@ -235,13 +402,17 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 
   // --- Content Tab Handlers ---
   const handleOptionChange = (index: number, value: string) => {
-    const prevVal = options[index];
+    hasUserEditedRef.current = true;
+    const prevVal = options[index] ?? '';
     const newOptions = [...options];
     newOptions[index] = value;
     setOptions(newOptions);
 
-    // If the changed option was the marked correct answer, keep correct answer synced
-    if (correctAnswer === prevVal) {
+    // Keep correct key synced even if leading/trailing whitespace differed
+    if (
+      correctAnswer.trim() === prevVal.trim() &&
+      (prevVal.trim() !== '' || correctAnswer === prevVal)
+    ) {
       setCorrectAnswer(value);
     }
     if (validationErrors.options || validationErrors.correct) {
@@ -250,17 +421,16 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleOptionHiChange = (index: number, value: string) => {
-    const newOptionsHi = [...optionsHi];
-    newOptionsHi[index] = value;
-    setOptionsHi(newOptionsHi);
+    hasUserEditedRef.current = true;
+    const aligned = options.map((_, idx) => (idx === index ? value : (optionsHi[idx] ?? '')));
+    setOptionsHi(aligned);
   };
 
   const handleAddOption = () => {
     if (options.length < 6) {
+      hasUserEditedRef.current = true;
       setOptions([...options, '']);
-      if (optionsHi.length > 0) {
-        setOptionsHi([...optionsHi, '']);
-      }
+      setOptionsHi(options.map((_, idx) => optionsHi[idx] ?? '').concat(''));
     }
   };
 
@@ -269,13 +439,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       showToast({ variant: 'error', message: 'A multiple-choice question must have at least 2 options.', duration: 2500 });
       return;
     }
-    const removedVal = options[index];
+    hasUserEditedRef.current = true;
+    const removedVal = options[index] ?? '';
     const newOptions = options.filter((_, i) => i !== index);
-    const newOptionsHi = optionsHi.filter((_, i) => i !== index);
+    const newOptionsHi = options.map((_, i) => optionsHi[i] ?? '').filter((_, i) => i !== index);
     setOptions(newOptions);
     setOptionsHi(newOptionsHi);
 
-    if (correctAnswer === removedVal) {
+    if (correctAnswer.trim() === removedVal.trim()) {
       setCorrectAnswer(newOptions[0] || '');
     }
   };
@@ -329,11 +500,15 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleClearAiCache = () => {
-    if (window.confirm("Are you sure you want to clear the cached AI explanation? Click 'Save Changes' to permanently purge the cache in the database.")) {
-      setAiExplanation(null);
-      setRawAiJson('');
-      showToast({ variant: 'info', message: 'AI explanation cleared. Save changes to commit null to database.', duration: 3000 });
-    }
+    setIsClearAiConfirmOpen(true);
+  };
+
+  const handleConfirmClearAiCache = () => {
+    hasUserEditedRef.current = true;
+    setAiExplanation(null);
+    setRawAiJson('');
+    setIsClearAiConfirmOpen(false);
+    showToast({ variant: 'info', message: 'AI explanation cleared. Save changes to commit null to database.', duration: 3000 });
   };
 
   const handleAddExamFact = () => {
@@ -388,6 +563,15 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 
   // --- Save / Mutation Pipeline ---
   const handleSave = () => {
+    if (hydrationStatus !== 'ready') {
+      showToast({
+        variant: 'error',
+        message: hydrationError || 'Wait for full question details to finish loading before saving.',
+        duration: 3000,
+      });
+      return;
+    }
+
     const errors: Record<string, string> = {};
 
     // 1. Validate Question Text
@@ -395,8 +579,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       errors.question = 'Question text cannot be empty.';
     }
 
-    // 2. Validate Options
-    const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
+    // 2. Validate Options (aligned EN/HI pairs)
+    const keptOptionPairs = options
+      .map((opt, idx) => ({
+        en: (opt ?? '').trim(),
+        hi: (optionsHi[idx] ?? '').trim(),
+      }))
+      .filter((pair) => pair.en.length > 0);
+    const cleanOptions = keptOptionPairs.map((pair) => pair.en);
     if (cleanOptions.length < 2) {
       errors.options = 'Multiple-choice questions must have at least 2 non-empty options.';
     } else if (new Set(cleanOptions).size !== cleanOptions.length) {
@@ -419,9 +609,10 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     }
 
     // 4b. Validate Canonical Taxonomy Tuple (enforce strictly if taxonomy changed or subject invalid)
-    const origSubject = (question.subject || question.classification?.subject || '').trim();
-    const origTopic = (question.topic || question.classification?.topic || '').trim();
-    const origSubTopic = (question.subTopic || question.classification?.subTopic || '').trim();
+    const baseQForDiff = hydratedBaseQuestionRef.current ?? question;
+    const origSubject = (baseQForDiff.subject || baseQForDiff.classification?.subject || '').trim();
+    const origTopic = (baseQForDiff.topic || baseQForDiff.classification?.topic || '').trim();
+    const origSubTopic = (baseQForDiff.subTopic || baseQForDiff.classification?.subTopic || '').trim();
     const taxonomyChanged =
       subject.trim() !== origSubject ||
       topic.trim() !== origTopic ||
@@ -509,13 +700,15 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     }
 
     // Construct Payload
+    const keptOptionsHi = keptOptionPairs.map((pair) => pair.hi);
+    const hasAnyHindiOption = keptOptionsHi.some(Boolean);
     const payload = {
       id: question.id,
       v1_id: v1Id.trim() || null,
       question: questionText.trim(),
       question_hi: questionTextHi.trim() || null,
-      options: options.map((o) => o.trim()),
-      options_hi: optionsHi.length > 0 ? optionsHi.map((o) => o.trim()) : null,
+      options: cleanOptions,
+      options_hi: hasAnyHindiOption ? keptOptionsHi : null,
       correct: correctAnswer.trim(),
       subject: subject.trim(),
       topic: topic.trim() || null,
@@ -532,30 +725,44 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 
     editQuestion(payload, {
       onSuccess: () => {
-        // Construct updated question for local Zustand store hydration
+        const baseQ = hydratedBaseQuestionRef.current ?? question;
         const updatedQuestion: Question = {
-          ...question,
+          ...baseQ,
           ...payload,
+          v1_id: payload.v1_id ?? undefined,
+          question_hi: payload.question_hi ?? undefined,
+          options_hi: payload.options_hi ?? undefined,
+          topic: payload.topic ?? undefined,
+          subTopic: payload.subTopic ?? undefined,
+          examName: payload.examName ?? undefined,
+          examYear: payload.examYear ?? undefined,
+          examDateShift: payload.examDateShift ?? undefined,
+          question_image_url: questionImageUrl || baseQ.question_image_url || undefined,
+          explanation_image_url: explanationImageUrl || baseQ.explanation_image_url || undefined,
+          ...(Object.prototype.hasOwnProperty.call(baseQ, 'correctAnswer')
+            ? { correctAnswer: payload.correct }
+            : {}),
           properties: {
-            ...question.properties,
+            ...baseQ.properties,
             difficulty,
             questionType,
           },
           sourceInfo: {
-            ...question.sourceInfo,
-            examName: payload.examName || undefined,
-            examYear: payload.examYear || undefined,
+            ...baseQ.sourceInfo,
+            examName: payload.examName || '',
+            examYear: payload.examYear || 0,
             examDateShift: payload.examDateShift || undefined,
           },
           classification: {
-            ...question.classification,
+            ...baseQ.classification,
             subject: payload.subject,
-            topic: payload.topic || undefined,
+            topic: payload.topic || '',
             subTopic: payload.subTopic || undefined,
           },
         };
 
         hydrateQuestions([updatedQuestion]);
+        onQuestionUpdated?.(updatedQuestion);
         showToast({ variant: 'success', message: 'Question updated successfully.', duration: 2500 });
         onClose();
       },
@@ -603,18 +810,18 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
         </div>
 
         {/* Tab Navigation Strip */}
-        <div className="flex border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-5 pt-2 gap-2 overflow-x-auto scrollbar-none">
+        <div className="flex border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-3 sm:px-5 pt-2 gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveTab('content')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all whitespace-nowrap ${
+            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'content'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
-            <FileText className="w-4 h-4" />
-            Content & Options
+            <FileText className="w-4 h-4 shrink-0" />
+            <span>Content &amp; Options</span>
             {validationErrors.question || validationErrors.options || validationErrors.correct ? (
               <span className="w-2 h-2 rounded-full bg-red-500"></span>
             ) : null}
@@ -623,15 +830,15 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('classification')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all whitespace-nowrap ${
+            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'classification'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
-            <TagIcon className="w-4 h-4" />
-            Exam & Classification
-            {validationErrors.examYear ? (
+            <TagIcon className="w-4 h-4 shrink-0" />
+            <span>Exam &amp; Classification</span>
+            {validationErrors.examYear || validationErrors.taxonomy ? (
               <span className="w-2 h-2 rounded-full bg-red-500"></span>
             ) : null}
           </button>
@@ -639,14 +846,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('explanations')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all whitespace-nowrap ${
+            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'explanations'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
-            <Lightbulb className="w-4 h-4" />
-            Explanations & AI Tutor
+            <Lightbulb className="w-4 h-4 shrink-0" />
+            <span>Explanations &amp; AI</span>
             {aiExplanation ? (
               <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                 AI Active
@@ -660,7 +867,51 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6 scrollbar-thin">
+        <div
+          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 scrollbar-thin"
+          onInputCapture={() => {
+            hasUserEditedRef.current = true;
+          }}
+          onChangeCapture={() => {
+            hasUserEditedRef.current = true;
+          }}
+        >
+          {hydrationStatus === 'hydrating' && (
+            <div
+              role="status"
+              data-testid="admin-edit-hydrating-banner"
+              className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 flex items-center gap-3 text-sm font-semibold text-indigo-800 dark:text-indigo-200"
+            >
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+              <span>Loading full question record from database...</span>
+            </div>
+          )}
+
+          {hydrationStatus === 'error' && (
+            <div
+              role="alert"
+              data-testid="admin-edit-hydration-error"
+              className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-rose-800 dark:text-rose-200"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Full Question Details Required</p>
+                  <p className="text-xs opacity-90 mt-0.5">
+                    {hydrationError || 'This question placeholder is unhydrated. Connect online and retry.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHydrationRetrySeq((s) => s + 1)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry Load</span>
+              </button>
+            </div>
+          )}
 
           {/* ============================================================== */}
           {/* TAB 1: CONTENT & OPTIONS                                        */}
@@ -678,6 +929,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                 <textarea
                   value={questionText}
                   onChange={(e) => {
+                    hasUserEditedRef.current = true;
                     setQuestionText(e.target.value);
                     if (validationErrors.question) setValidationErrors((prev) => ({ ...prev, question: '' }));
                   }}
@@ -703,7 +955,10 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                 </div>
                 <textarea
                   value={questionTextHi}
-                  onChange={(e) => setQuestionTextHi(e.target.value)}
+                  onChange={(e) => {
+                    hasUserEditedRef.current = true;
+                    setQuestionTextHi(e.target.value);
+                  }}
                   rows={2}
                   dir="auto"
                   className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:ring-2 focus:ring-indigo-500 rounded-xl text-sm text-gray-900 dark:text-white outline-none transition-all"
@@ -720,7 +975,18 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                   <AdminQuestionImage
                     questionId={question.id}
                     kind="question"
-                    initialImageUrl={question.question_image_url}
+                    initialImageUrl={questionImageUrl || question.question_image_url}
+                    onImageChange={(url) => {
+                      const nextUrl = url ?? '';
+                      setQuestionImageUrl(nextUrl);
+                      const baseQ = hydratedBaseQuestionRef.current ?? question;
+                      const updatedWithImage: Question = {
+                        ...baseQ,
+                        question_image_url: nextUrl || undefined,
+                      };
+                      hydratedBaseQuestionRef.current = updatedWithImage;
+                      onQuestionUpdated?.(updatedWithImage);
+                    }}
                   />
                 </div>
               </div>
@@ -740,7 +1006,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                     type="button"
                     onClick={handleAddOption}
                     disabled={options.length >= 6}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg transition-colors disabled:opacity-50"
+                    className="min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Option
                   </button>
@@ -782,73 +1048,80 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                     return (
                       <div
                         key={idx}
-                        className={`p-3.5 rounded-xl border transition-all ${
+                        className={`p-3 sm:p-3.5 rounded-xl border transition-all ${
                           isSelected
                             ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800/60 shadow-sm'
                             : 'bg-gray-50/50 dark:bg-gray-800/30 border-gray-200 dark:border-gray-700'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
-                          {/* Option Alphabet Badge */}
-                          <div
-                            className={`w-7 h-7 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 ${
-                              isSelected
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
-                            }`}
-                          >
-                            {optLabel}
-                          </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
+                          <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
+                            {/* Option Alphabet Badge */}
+                            <div
+                              className={`w-7 h-7 rounded-lg font-bold text-xs flex items-center justify-center shrink-0 mt-1 sm:mt-0 ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
+                              }`}
+                            >
+                              {optLabel}
+                            </div>
 
-                          {/* Option English Input */}
-                          <div className="flex-1 space-y-1">
-                            <input
-                              type="text"
-                              value={opt}
-                              onChange={(e) => handleOptionChange(idx, e.target.value)}
-                              placeholder={`Option ${optLabel} (English)`}
-                              className="w-full px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                            />
-                            {optionsHi.length > 0 && (
+                            {/* Option English & Hindi Inputs */}
+                            <div className="flex-1 min-w-0 space-y-1.5">
                               <input
                                 type="text"
-                                value={optionsHi[idx] || ''}
-                                onChange={(e) => handleOptionHiChange(idx, e.target.value)}
-                                placeholder={`Option ${optLabel} (Hindi)`}
-                                dir="auto"
-                                className="w-full px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                                value={opt}
+                                onChange={(e) => handleOptionChange(idx, e.target.value)}
+                                placeholder={`Option ${optLabel} (English)`}
+                                aria-label={`Option ${optLabel} English`}
+                                className="w-full min-h-[44px] sm:min-h-[38px] px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
                               />
-                            )}
+                              <input
+                                type="text"
+                                value={optionsHi[idx] ?? ''}
+                                onChange={(e) => handleOptionHiChange(idx, e.target.value)}
+                                placeholder={`Option ${optLabel} (Hindi / हिन्दी - optional)`}
+                                aria-label={`Option ${optLabel} Hindi`}
+                                dir="auto"
+                                lang="hi"
+                                className="w-full min-h-[40px] sm:min-h-[34px] px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                              />
+                            </div>
                           </div>
 
-                          {/* Correct Radio Selector Button */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCorrectAnswer(opt);
-                              if (validationErrors.correct) setValidationErrors((prev) => ({ ...prev, correct: '' }));
-                            }}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
-                              isSelected
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'bg-gray-100 hover:bg-emerald-50 dark:bg-gray-800 dark:hover:bg-emerald-950/40 text-gray-600 dark:text-gray-300 hover:text-emerald-700'
-                            }`}
-                          >
-                            <CheckCircle2 className={`w-3.5 h-3.5 ${isSelected ? 'text-white' : 'text-gray-400'}`} />
-                            <span>{isSelected ? 'Correct Key' : 'Mark Correct'}</span>
-                          </button>
-
-                          {/* Remove Option Button */}
-                          {options.length > 2 && (
+                          <div className="flex items-center justify-end sm:justify-start gap-2 shrink-0 pl-9 sm:pl-0">
+                            {/* Correct Radio Selector Button */}
                             <button
                               type="button"
-                              onClick={() => handleRemoveOption(idx)}
-                              className="p-1.5 text-gray-400 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors"
-                              title="Delete option"
+                              onClick={() => {
+                                hasUserEditedRef.current = true;
+                                setCorrectAnswer(opt);
+                                if (validationErrors.correct) setValidationErrors((prev) => ({ ...prev, correct: '' }));
+                              }}
+                              className={`min-h-[44px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                  : 'bg-gray-100 hover:bg-emerald-50 dark:bg-gray-800 dark:hover:bg-emerald-950/40 text-gray-600 dark:text-gray-300 hover:text-emerald-700'
+                              }`}
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <CheckCircle2 className={`w-3.5 h-3.5 ${isSelected ? 'text-white' : 'text-gray-400'}`} />
+                              <span>{isSelected ? 'Correct Key' : 'Mark Correct'}</span>
                             </button>
-                          )}
+
+                            {/* Remove Option Button */}
+                            {options.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveOption(idx)}
+                                aria-label={`Delete option ${optLabel}`}
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-gray-400 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
+                                title="Delete option"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1248,7 +1521,18 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                           <AdminQuestionImage
                             questionId={question.id}
                             kind="explanation"
-                            initialImageUrl={question.explanation_image_url}
+                            initialImageUrl={explanationImageUrl || question.explanation_image_url}
+                            onImageChange={(url) => {
+                              const nextUrl = url ?? '';
+                              setExplanationImageUrl(nextUrl);
+                              const baseQ = hydratedBaseQuestionRef.current ?? question;
+                              const updatedWithImage: Question = {
+                                ...baseQ,
+                                explanation_image_url: nextUrl || undefined,
+                              };
+                              hydratedBaseQuestionRef.current = updatedWithImage;
+                              onQuestionUpdated?.(updatedWithImage);
+                            }}
                           />
                         </div>
                       </div>
@@ -1602,8 +1886,8 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex items-center justify-between bg-gray-50/70 dark:bg-gray-800/40">
-          <div className="flex items-center gap-2">
+        <div className="p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-3 bg-gray-50/70 dark:bg-gray-800/40">
+          <div className="hidden sm:flex items-center gap-2">
             <span className="text-xs text-gray-400">
               {activeTab === 'content' && 'Step 1 of 3: Core Statement & Key'}
               {activeTab === 'classification' && 'Step 2 of 3: Exam Metadata'}
@@ -1611,25 +1895,36 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center justify-end gap-2.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleClose}
-              className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-xl transition-colors"
+              className="min-h-[44px] flex-1 sm:flex-initial px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              disabled={isPending}
-              className="flex items-center gap-2 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-all shadow-md hover:shadow-lg disabled:opacity-70 disabled:cursor-not-allowed"
+              disabled={isPending || hydrationStatus !== 'ready'}
+              data-testid="admin-edit-save-btn"
+              className="min-h-[44px] flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>Save Changes</span>
             </button>
           </div>
         </div>
+
+        <ConfirmDialog
+          isOpen={isClearAiConfirmOpen}
+          onClose={() => setIsClearAiConfirmOpen(false)}
+          onConfirm={handleConfirmClearAiCache}
+          title="Clear Cached AI Explanation?"
+          message="This clears the cached AI Tutor explanation in the form. Click 'Save Changes' afterward to commit null to the database."
+          confirmText="Clear Cache"
+          confirmStyle="danger"
+        />
     </NativeDialog>
   );
 };

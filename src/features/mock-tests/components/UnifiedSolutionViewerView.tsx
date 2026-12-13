@@ -5,6 +5,7 @@ import {
     ArrowRight,
     Bookmark,
     Check,
+    Edit,
     Filter,
     Menu,
     ThumbsDown,
@@ -36,6 +37,7 @@ import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardS
 import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { PaceSmileyBadge } from './PaceSmileyBadge';
 import { QuestionReportDialog } from './QuestionReportDialog';
+import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
 import {
     EMPTY_SOLUTION_FILTER,
     SolutionFilterCounts,
@@ -92,6 +94,7 @@ export interface UnifiedSolutionViewerViewProps {
     initialFilter?: SolutionFilterMode;
     initialLanguage?: SolutionLanguageMode;
     onBack: () => void;
+    onQuestionUpdated?: (updatedQuestion: Question) => void;
 }
 
 const AXIS_LOCK_THRESHOLD_PX = 8;
@@ -157,8 +160,9 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     initialFilter,
     initialLanguage,
     onBack,
+    onQuestionUpdated,
 }) => {
-    const { user } = useAuth();
+    const { user, isAdmin } = useAuth();
     const userId = user?.id ?? '';
 
     const setHideGlobalFooter = useLayoutStore((s) => s.setHideGlobalFooter);
@@ -253,6 +257,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const [isFiltersOpen, setIsFiltersOpen] = useState<boolean>(false);
     const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
     const [isReportOpen, setIsReportOpen] = useState<boolean>(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
     const [reportedQuestionIds, setReportedQuestionIds] = useState<Record<string, boolean>>({});
     const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
 
@@ -649,6 +654,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
             isFiltersOpen ||
             isDrawerOpen ||
             isReportOpen ||
+            isEditModalOpen ||
             Boolean(zoomedImageUrl) ||
             !activeQuestion,
         optionCount: activeQuestion?.options?.length ?? 0,
@@ -743,7 +749,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     };
 
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
-        if (e.touches.length !== 1 || isAnimatingRef.current) return;
+        if (e.touches.length !== 1 || isAnimatingRef.current || isEditModalOpen) return;
         const target = e.target as HTMLElement | null;
         const hContainer = target?.closest(
             '[data-h-rail="true"], .katex-display, pre, table'
@@ -1436,6 +1442,24 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                         </div>
 
                         <div className="flex items-center shrink-0">
+                            {isAdmin && (
+                                <button
+                                    type="button"
+                                    tabIndex={isActiveSlide ? 0 : -1}
+                                    onClick={() => {
+                                        if (!isActiveSlide) return;
+                                        triggerHaptic('light');
+                                        setIsEditModalOpen(true);
+                                    }}
+                                    aria-label="Edit Question"
+                                    title="Edit Question"
+                                    data-testid={isActiveSlide ? 'solution-admin-edit-btn' : undefined}
+                                    className="min-h-[44px] min-w-[44px] px-2 sm:px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs active:scale-95 transition-all touch-manipulation cursor-pointer shrink-0 mr-1"
+                                >
+                                    <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Edit</span>
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 tabIndex={isActiveSlide ? 0 : -1}
@@ -1837,6 +1861,14 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 onSubmitted={({ questionId }) => {
                     setReportedQuestionIds((prev) => ({ ...prev, [questionId]: true }));
                 }}
+            />
+
+            <LazyAdminEditQuestionModal
+                isAdmin={Boolean(isAdmin)}
+                isOpen={isEditModalOpen}
+                onClose={() => setIsEditModalOpen(false)}
+                question={activeQuestion ?? null}
+                onQuestionUpdated={onQuestionUpdated}
             />
         </div>
     );

@@ -106,6 +106,8 @@ interface LearningSessionProps {
     initialLanguageMode?: 'bilingual' | 'english' | 'hindi';
     showAdminControls?: boolean;
     onReorderQuestions?: (newOrder: Question[]) => void;
+    onQuestionUpdated?: (updatedQuestion: Question) => void;
+    onEditModalOpenChange?: (isOpen: boolean) => void;
     adminSortSlot?: React.ReactNode;
     sections?: CbtSectionSummary[];
     paperLabelByQId?: Record<string, string>;
@@ -158,6 +160,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     initialLanguageMode,
     showAdminControls = true,
     onReorderQuestions,
+    onQuestionUpdated,
+    onEditModalOpenChange,
     adminSortSlot,
     sections = [],
     paperLabelByQId,
@@ -197,7 +201,26 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     // UI State (Local)
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [zoomedExplanationImageUrl, setZoomedExplanationImageUrl] = useState<string | null>(null);
+
+    const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
+    const hydrateQuestions = useQuizSessionStore((s) => s.hydrateQuestions);
+
+    useEffect(() => {
+        onEditModalOpenChange?.(isEditModalOpen);
+        return () => {
+            if (isEditModalOpen) onEditModalOpenChange?.(false);
+        };
+    }, [isEditModalOpen, onEditModalOpenChange]);
+
+    const handleLearningQuestionUpdated = useCallback(
+        (updated: Question) => {
+            hydrateQuestions([updated]);
+            onQuestionUpdated?.(updated);
+        },
+        [hydrateQuestions, onQuestionUpdated]
+    );
     const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
 
     const handleTogglePassageCollapse = useCallback((passageKey: string) => {
@@ -207,8 +230,6 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             [passageKey]: !prev[passageKey],
         }));
     }, [isHapticEnabled]);
-    const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
-    const hydrateQuestions = useQuizSessionStore((s) => s.hydrateQuestions);
     const effectiveReorderQuestions = onReorderQuestions ?? storeReorderActiveQuestions;
     const [adminSortConfig, setAdminSortConfig] = useState<AdminQuestionSortConfig>(
         DEFAULT_ADMIN_SORT_CONFIG
@@ -463,7 +484,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         onBlockedNext: () => {
             if (isHapticEnabled) triggerHaptic('selection');
         },
-        disabled: isPaused || isSettingsOpen || isNavOpen,
+        disabled: isPaused || isSettingsOpen || isNavOpen || isEditModalOpen,
         contentVersion: `${isAnswered}-${languageMode}`,
     });
 
@@ -560,7 +581,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const { timeLeft, timeLeftRef, formatTime } = useLearningTimer({
         initialTime: resolvedInitialTime,
         questionId: currentQuestion.id,
-        isPaused: isPaused || isAnswered || !effectiveTimerEnabled,
+        isPaused: isPaused || isAnswered || !effectiveTimerEnabled || isEditModalOpen,
         onTimeUp: handleTimeUp,
         onTick: (time) => {
             if (time <= 5 && time > 0) playTick();
@@ -684,6 +705,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             isPaused ||
             isSettingsOpen ||
             isNavOpen ||
+            isEditModalOpen ||
             Boolean(zoomedExplanationImageUrl) ||
             showTimeUpModal,
         optionCount: currentQuestion.options?.length ?? 0,
@@ -1340,6 +1362,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     isActiveSlide={isActiveSlide}
                     collapsedPassageKeys={collapsedPassageKeys}
                     onTogglePassageCollapse={handleTogglePassageCollapse}
+                    onQuestionUpdated={handleLearningQuestionUpdated}
+                    onEditModalOpenChange={setIsEditModalOpen}
                 />
 
                 {isActiveSlide && slideAnswered && isExplanationEnabled && (

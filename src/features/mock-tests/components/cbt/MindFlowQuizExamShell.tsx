@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
     AlertTriangle,
     Calendar,
@@ -6,6 +6,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Clock,
+    Edit,
     Eraser,
     FileText,
     Flag,
@@ -25,6 +26,8 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { triggerHaptic } from '@/lib/haptics';
+import { useAuth } from '@/features/auth';
+import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
 import { CbtPauseExitDialog } from './CbtPauseExitDialog';
@@ -98,7 +101,13 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     onJumpToIndex,
     onConfirmPauseAndExit,
     onConfirmSubmit,
+    isAdminControlsEnabled,
+    onQuestionUpdated,
+    onEditModalOpenChange,
 }) => {
+    const { isAdmin } = useAuth();
+    const canEditQuestion = Boolean(isAdmin && (isAdminControlsEnabled ?? true));
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
     const totalMarks = Number(test.total_marks ?? questions.length);
@@ -120,7 +129,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     } | null>(null);
 
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
-        if (e.touches.length !== 1) return;
+        if (e.touches.length !== 1 || isEditModalOpen) return;
         const target = e.target as HTMLElement | null;
         const hContainer = target?.closest(
             '[data-h-rail="true"], .katex-display, pre, table'
@@ -502,6 +511,23 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                            {canEditQuestion && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        triggerHaptic('light');
+                                        setIsEditModalOpen(true);
+                                    }}
+                                    aria-label="Edit Question"
+                                    title="Edit Question"
+                                    data-testid="cbt-admin-edit-btn"
+                                    className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                >
+                                    <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Edit</span>
+                                </button>
+                            )}
                             {isInstantAnswerMode && (
                                 <span
                                     data-testid="cbt-instant-mode-badge"
@@ -841,6 +867,14 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </button>
                 </div>
             </NativeDialog>
+            <LazyAdminEditQuestionModal
+                isAdmin={canEditQuestion}
+                isOpen={isEditModalOpen}
+                onClose={() => setIsEditModalOpen(false)}
+                question={activeQuestion}
+                onQuestionUpdated={onQuestionUpdated}
+                onOpenChange={onEditModalOpenChange}
+            />
         </div>
     );
 };
