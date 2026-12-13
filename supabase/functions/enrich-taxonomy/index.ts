@@ -235,7 +235,7 @@ Deno.serve(async (req: Request) => {
             subs.push(row.sub_topic);
         }
 
-        const treeLines: string[] = ["Canonical Taxonomy Hierarchy (13 Subjects, case-sensitive exact strings only):"];
+        const treeLines: string[] = [`Canonical Taxonomy Hierarchy (${treeBySubject.size} Subjects, case-sensitive exact strings only):`];
         for (const [subj, topicsMap] of treeBySubject.entries()) {
             treeLines.push(`subject: ${subj}`);
             for (const [top, subs] of topicsMap.entries()) {

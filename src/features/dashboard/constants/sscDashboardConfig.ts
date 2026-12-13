@@ -108,6 +108,30 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     borderClass: 'border-rose-200/90 dark:border-rose-800/60',
     hoverBorder: 'hover:border-rose-400 dark:hover:border-rose-600',
   },
+  {
+    id: 'English',
+    label: 'English',
+    dbKey: 'English',
+    icon: 'BookOpen',
+    colorClass: 'bg-sky-50 text-sky-600 border-sky-100',
+    bgClass: 'bg-sky-50 dark:bg-sky-950/50',
+    textClass: 'text-sky-600 dark:text-sky-400',
+    gradient: 'from-sky-500/10 via-indigo-500/5 to-transparent',
+    borderClass: 'border-sky-200/90 dark:border-sky-800/60',
+    hoverBorder: 'hover:border-sky-400 dark:hover:border-sky-600',
+  },
+  {
+    id: 'Hindi',
+    label: 'Hindi',
+    dbKey: 'Hindi',
+    icon: 'Languages',
+    colorClass: 'bg-orange-50 text-orange-600 border-orange-100',
+    bgClass: 'bg-orange-50 dark:bg-orange-950/50',
+    textClass: 'text-orange-600 dark:text-orange-400',
+    gradient: 'from-orange-500/10 via-amber-500/5 to-transparent',
+    borderClass: 'border-orange-200/90 dark:border-orange-800/60',
+    hoverBorder: 'hover:border-orange-400 dark:hover:border-orange-600',
+  },
 ];
 
 export interface QuickActionConfig {

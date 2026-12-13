@@ -23,6 +23,7 @@ import {
 import { QuizExplanation } from '../components/QuizExplanation';
 import { MistakeQuestionCard } from '../../mistakes/components/MistakeQuestionCard';
 import { evaluateQuestionImportRow } from '../../admin/components/UniversalContentImporter';
+import { auditMcqQuality, summarizeDatasetOptionBalance } from '../utils/mcqQualityValidator';
 import type { UserQuestionMasteryRecord } from '../../mistakes/types';
 
 vi.mock('@/lib/supabase', () => ({
@@ -63,11 +64,13 @@ const V3_SAMPLE_EXPLANATION = {
     '💡 **Interesting Fact / रोचक तथ्य**\n\n🤯 **Surprising Fact & 📜 Anecdote:** Tinkathia meant $3/20$ of a bigha.\n\nतिनकठिया का अर्थ प्रति बीघा $3/20$ भाग था।\n\n---\n\n🎯 **Repeated PYQ Insight:** Repeated across 67th and 69th BPSC Prelims.\n\n67वीं और 69वीं BPSC प्रारंभिक परीक्षा में बार-बार पूछा गया।',
 };
 
-describe('Question Taxonomy SSOT (13 Subjects & 321 Tuples)', () => {
-  it('exposes all 13 canonical subjects and exact DB v1 prefixes without legacy catch-alls', () => {
-    expect(CANONICAL_SUBJECTS).toHaveLength(13);
+describe('Question Taxonomy SSOT (15 Subjects & 378 Tuples)', () => {
+  it('exposes all 15 canonical subjects and exact DB v1 prefixes without legacy catch-alls', () => {
+    expect(CANONICAL_SUBJECTS).toHaveLength(15);
     expect(CANONICAL_SUBJECTS).toContain('Mathematics');
     expect(CANONICAL_SUBJECTS).toContain('Reasoning');
+    expect(CANONICAL_SUBJECTS).toContain('English');
+    expect(CANONICAL_SUBJECTS).toContain('Hindi');
     expect(CANONICAL_SUBJECTS).not.toContain('General');
     expect(CANONICAL_SUBJECTS).not.toContain('General Science');
     expect(CANONICAL_SUBJECTS).not.toContain('Bihar Special');
@@ -78,10 +81,12 @@ describe('Question Taxonomy SSOT (13 Subjects & 321 Tuples)', () => {
     expect(CANONICAL_SUBJECT_PREFIXES['Static GK']).toBe('SGK');
     expect(CANONICAL_SUBJECT_PREFIXES.Mathematics).toBe('MAT');
     expect(CANONICAL_SUBJECT_PREFIXES.Reasoning).toBe('LR');
+    expect(CANONICAL_SUBJECT_PREFIXES.English).toBe('ENG');
+    expect(CANONICAL_SUBJECT_PREFIXES.Hindi).toBe('HIN');
   });
 
-  it('contains all 321 fallback tuples including dedicated Bihar-Special topics', () => {
-    expect(FALLBACK_TAXONOMY_TREE).toHaveLength(321);
+  it('contains all 378 fallback tuples including Bihar-Special, English, and Hindi topics', () => {
+    expect(FALLBACK_TAXONOMY_TREE).toHaveLength(378);
     expect(getTopicsForSubject('History')).toContain('Bihar History');
     expect(getTopicsForSubject('Geography')).toContain('Bihar Geography');
     expect(getTopicsForSubject('Polity')).toContain('Bihar Polity & Governance');
@@ -96,6 +101,8 @@ describe('Question Taxonomy SSOT (13 Subjects & 321 Tuples)', () => {
     expect(
       isValidTaxonomyTuple('Mathematics', 'Arithmetic', 'Simple & Compound Interest')
     ).toBe(true);
+    expect(isValidTaxonomyTuple('English', 'English Literature', 'Authors, Poets & Texts')).toBe(true);
+    expect(isValidTaxonomyTuple('Hindi', 'शब्द-रचना, संधि एवं समास', 'संधि एवं संधि-विच्छेद')).toBe(true);
     expect(isValidTaxonomyTuple('History', 'Physics', 'Mechanics')).toBe(false);
   });
 
@@ -103,11 +110,14 @@ describe('Question Taxonomy SSOT (13 Subjects & 321 Tuples)', () => {
     expect(resolveCanonicalSubject('General Science')).toBe('Biology');
     expect(resolveCanonicalSubject('Math')).toBe('Mathematics');
     expect(resolveCanonicalSubject('Logical Reasoning')).toBe('Reasoning');
+    expect(resolveCanonicalSubject('General English')).toBe('English');
+    expect(resolveCanonicalSubject('Hindi Language')).toBe('Hindi');
     expect(resolveCanonicalSubject('Unlisted Domain')).toBe('');
 
     expect(resolveCanonicalExamName('BPSC CSE PRE')).toBe('BPSC CCE PRE');
     expect(resolveCanonicalExamName('BPSC TRE1')).toBe('BPSC TRE 1.0');
     expect(resolveCanonicalExamName('SSC CGL TIER 1')).toBe('SSC CGL PRE');
+    expect(resolveCanonicalExamName('UPPSC PRELIMS')).toBe('UP PSC PRELIMS');
   });
 });
 
@@ -322,5 +332,96 @@ describe('UniversalContentImporter Smart Dual-Path Taxonomy & Validation', () =>
     expect(res.errors.some((e) => e.includes('Invalid taxonomy tuple'))).toBe(true);
     expect(res.errors.some((e) => e.includes('GFM matching table pipes'))).toBe(true);
     expect(res.errors.some((e) => e.includes('key_takeaway'))).toBe(true);
+  });
+});
+
+describe('Psychometric Option Quality & Anti-Flaw Validator (Haladyna + NBME)', () => {
+  it('flags longest-correct option bias, clang echo, grammatical cue, asymmetric absolutes, and unbolded negatives as advisory warnings', () => {
+    const audit = auditMcqQuality({
+      question: 'Which constitutional provision is not applicable during a parliamentary transition and requires an _____',
+      question_hi: 'कौन सा प्रावधान लागू नहीं होता है?',
+      options: [
+        'Executive ordinance power enacted specifically to safeguard parliamentary accountability during transitions',
+        'Judicial review',
+        'Strictly always frozen',
+        'Never valid decree',
+      ],
+      correct:
+        'Executive ordinance power enacted specifically to safeguard parliamentary accountability during transitions',
+      subject: 'Polity',
+    });
+
+    expect(audit.errors).toEqual([]);
+    expect(audit.metrics.strictlyLongestCorrect).toBe(true);
+    expect(audit.warnings.some((w) => w.includes('Longest-option bias'))).toBe(true);
+    expect(audit.warnings.some((w) => w.includes('Asymmetric absolute-term cue'))).toBe(true);
+    expect(audit.warnings.some((w) => w.includes('Grammatical "an" cue'))).toBe(true);
+    expect(audit.warnings.some((w) => w.includes('Clang association risk'))).toBe(true);
+    expect(audit.warnings.some((w) => w.includes('Negative stem cue'))).toBe(true);
+  });
+
+  it('rejects duplicate options as hard errors and flags unordered/overlapping numeric ranges', () => {
+    const dupRes = evaluateQuestionImportRow(
+      {
+        examName: 'UPPSC PRELIMS',
+        examYear: 2026,
+        subject: 'Geography',
+        topic: 'Indian Geography',
+        subTopic: 'River Systems of India',
+        question: 'Which river joins the Ganga from the south?',
+        options: ['Son River', 'Son River', 'Kosi River', 'Gandak River'],
+        correct: 'Son River',
+      },
+      'PYQ'
+    );
+    expect(dupRes.payload?.examName).toBe('UP PSC PRELIMS');
+    expect(dupRes.errors.some((e) => e.includes('unique'))).toBe(true);
+
+    const rangeAudit = auditMcqQuality({
+      question: 'What percentage range of GDP was targeted?',
+      options: ['10-20%', '15-30%', '30-40%', '40-50%'],
+      correct: '10-20%',
+      subject: 'Economics',
+    });
+    expect(rangeAudit.warnings.some((w) => w.includes('Overlapping numeric ranges'))).toBe(true);
+
+    const unorderedNum = auditMcqQuality({
+      question: 'In which year did the event occur?',
+      options: ['1947', '1919', '1935', '1950'],
+      correct: '1935',
+      subject: 'History',
+    });
+    expect(unorderedNum.warnings.some((w) => w.includes('not sorted ascending or descending'))).toBe(true);
+  });
+
+  it('summarizes batch-level longest-correct skew and passes clean balanced items without warnings', () => {
+    const cleanAudit = auditMcqQuality({
+      question: 'Which Amendment inserted Fundamental Duties into the Constitution?',
+      question_hi: 'किस संशोधन ने संविधान में मौलिक कर्तव्यों को शामिल किया?',
+      options: ['24th Amendment', '42nd Amendment', '44th Amendment', '52nd Amendment'],
+      correct: '42nd Amendment',
+      subject: 'Polity',
+    });
+    expect(cleanAudit.errors).toEqual([]);
+    expect(cleanAudit.warnings).toEqual([]);
+
+    const skewedAudits = Array.from({ length: 10 }, () =>
+      auditMcqQuality({
+        question: 'Which policy explains the outcome best?',
+        options: [
+          'Coordinated fiscal consolidation alongside targeted public infrastructure investment',
+          'Short freeze',
+          'Plain tax hike',
+          'Import ban',
+        ],
+        correct:
+          'Coordinated fiscal consolidation alongside targeted public infrastructure investment',
+        subject: 'Economics',
+      })
+    );
+    const summary = summarizeDatasetOptionBalance(skewedAudits);
+    expect(summary.strictlyLongestCorrectCount).toBe(10);
+    expect(summary.batchWarnings.some((w) => w.includes('Batch option-length skew'))).toBe(true);
+    expect(summary.batchWarnings.some((w) => w.includes('Batch slot skew'))).toBe(true);
   });
 });

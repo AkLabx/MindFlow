@@ -302,6 +302,18 @@ export const FALLBACK_EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     is_active: true,
   },
   {
+    exam_name: 'UP PSC PRELIMS',
+    canonical_group_id: 'uppsc',
+    display_label: 'UPPSC Prelims',
+    domain_id: 'civil_pcs',
+    organizing_body: 'UPPSC',
+    shift_format_type: 'date_only',
+    shift_format_example: '06 Dec 2026',
+    aliases: ['UPPSC PRELIMS', 'UPPSC PRE', 'UPPCS PRE', 'UPPSC PCS PRE', 'UP PSC PRE'],
+    sort_order: 82,
+    is_active: true,
+  },
+  {
     exam_name: 'UPSC CDS',
     canonical_group_id: 'upsc_cds',
     display_label: 'UPSC CDS',

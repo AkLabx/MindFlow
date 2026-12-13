@@ -84,7 +84,7 @@ Copy the block below and replace only the `{BRACKETED_VARIABLES}` using Section 
 Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
 - Aspect ratio: strict 16:9 landscape banner.
 - Background: {DOMAIN_BACKGROUND_GRADIENT} with a subtle dark geometric dot-grid mesh and {DOMAIN_ACCENT_GLOW} ambient glow on the right side.
-- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) with zero text, zero icons, zero badges, and zero bright glares so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
 - Left-center (inside center 80% safe zone, left-aligned):
   1. Small clean pill badge in {ACCENT_COLOR_NAMES}: "{EYEBROW_TAG}"
   2. Large bold ultra-clean white geometric sans-serif 2-line headline:
@@ -187,7 +187,7 @@ Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test 
 Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech course category cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
 - Aspect ratio: strict 16:9 landscape banner.
 - Background: deep crimson-garnet fading cleanly into midnight slate and obsidian (#4C0519 via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and a soft luminous coral-rose (#FB7185) + warm amber-gold (#F59E0B) ambient glow on the right side.
-- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) with zero text, zero icons, zero badges, and zero bright glares so app UI pills can sit cleanly on top.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills can sit cleanly on top.
 - Left-center (inside center 80% safe zone, left-aligned):
   1. Small clean coral-amber pill badge: "MINDFLOW • EXAM CATEGORY"
   2. Large bold ultra-clean white geometric sans-serif 2-line headline:
@@ -206,7 +206,7 @@ Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech cours
 Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test series cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
 - Aspect ratio: strict 16:9 landscape banner.
 - Background: deep crimson-garnet fading cleanly into midnight slate and obsidian (#4C0519 via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and luminous coral-rose (#FB7185) + warm amber-gold (#F59E0B) ambient glow on the right side.
-- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) with zero text, zero icons, zero badges, and zero bright glares so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
 - Left-center (inside center 80% safe zone, left-aligned):
   1. Small clean coral-amber pill badge: "EXPERT MOCK SERIES"
   2. Large bold ultra-clean white geometric sans-serif 2-line headline:
@@ -214,6 +214,97 @@ Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test 
      "DEC 2026 ISSUE"
   3. Clean compact metadata pill below: "132nd Amendment • Delimitation Bill"
 - Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic legislative bill dossier and Indian parliamentary dome silhouette paired with a glowing amber-gold "DEC 2026" edition seal and concentric live policy-pulse rings floating over a subtle radial halo.
+- Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
+```
+
+### 5.8 Series 5 *(Active Upload Target)*: `01-15 Nov 2026 • Current Affairs` (`EXPERT CURATED`)
+- **Domain:** `7. Current Affairs, Monthly Issues & Policy` | **Type:** `MOCK` (`Expert Mock`) | **Suggested Slug:** `current-affairs-01-15-nov-2026`
+- **Parent Category:** `Current Affairs 2026` (`d2f7e502-9d1f-46be-a95b-362c33794cb4`) | **Question Bank Context:** `EXPERT CURATED` • `2026` • `01-15 Nov 2026 • Current Affairs` (`120` verified `EXPERT` questions across National Affairs, International Affairs, Environment, Defence & Security, Sports, Sci-Tech, Economy, Persons, Awards, and Bihar Current Affairs)
+- **DB Target:** New Series in `public.mock_series.thumbnail_url` — upload via `SeriesDrawer` $\rightarrow$ `Upload Cover Image`.
+```text
+Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test series cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
+- Aspect ratio: strict 16:9 landscape banner.
+- Background: deep crimson-garnet fading cleanly into midnight slate and obsidian (#4C0519 via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and luminous coral-rose (#FB7185) + warm amber-gold (#F59E0B) ambient glow on the right side.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
+- Left-center (inside center 80% safe zone, left-aligned):
+  1. Small clean coral-amber pill badge: "EXPERT MOCK SERIES"
+  2. Large bold ultra-clean white geometric sans-serif 2-line headline:
+     "CURRENT AFFAIRS"
+     "01-15 NOV 2026"
+  3. Clean compact metadata pill below: "120 Curated Qs • National & Global"
+- Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic global affairs meridian globe and layered fortnightly briefing dossier paired with a glowing brushed amber-gold "NOV 2026" edition seal, precision stopwatch ring, and concentric editorial pulse rings floating over a subtle crimson-amber radial halo.
+- Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
+```
+
+### 5.9 Category 4 *(Companion Category Banner)*: `UPPSC PRELIMS`
+- **Domain:** `1. Civil Services & State PCS` | **Exam Catalog:** `UP PSC PRELIMS` (`canonical_group_id: uppsc`, `domain_id: civil_pcs`)
+- **DB Target:** New Category in `public.mock_categories.image_url` — upload via `CategoryDrawer` $\rightarrow$ `Upload Cover Image`.
+```text
+Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech course category cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
+- Aspect ratio: strict 16:9 landscape banner.
+- Background: deep royal indigo fading cleanly into midnight navy and obsidian (#1E1B4B via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and warm imperial gold (#F59E0B) + archival teal (#14B8A6) ambient glow on the right side.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills can sit cleanly on top.
+- Left-center (inside center 80% safe zone, left-aligned):
+  1. Small clean gold-indigo pill badge: "MINDFLOW • EXAM CATEGORY"
+  2. Large bold ultra-clean white geometric sans-serif 2-line headline:
+     "UPPSC"
+     "PRELIMS"
+  3. Clean compact metadata pill below: "Civil Services • PYQs & Full Mocks"
+- Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic and brushed imperial gold emblem featuring an abstract classical Indian administrative pillar crest, open constitutional book, fountain nib, and glowing concentric precision target rings floating over a subtle indigo-teal radial halo.
+- Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
+```
+
+### 5.10 Series 6 *(Active Upload Target)*: `UPPSC Prelims 2026 GS Paper-1`
+- **Domain:** `1. Civil Services & State PCS` | **Type:** `PYQ` (`Official PYQ`) | **Suggested Slug:** `uppsc-prelims-2026-gs-paper-1`
+- **Exam Cycle & Question Bank Context:** `UP PSC PRELIMS` • `2026` • `06 Dec 2026 (GS Paper I)` (`150` verified `PYQ` bilingual 4-option questions across 10 GS subjects: Current Affairs, Geography, History, Polity, Ecology & Environment, Economics, Chemistry, Physics, Biology, Static GK)
+- **DB Target:** New Series in `public.mock_series.thumbnail_url` — upload via `SeriesDrawer` $\rightarrow$ `Upload Cover Image`.
+```text
+Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test series cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
+- Aspect ratio: strict 16:9 landscape banner.
+- Background: deep royal indigo fading cleanly into midnight navy and obsidian (#1E1B4B via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and warm imperial gold (#F59E0B) + archival teal (#14B8A6) ambient glow on the right side.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
+- Left-center (inside center 80% safe zone, left-aligned):
+  1. Small clean teal-gold pill badge: "OFFICIAL PYQ SERIES"
+  2. Large bold ultra-clean white geometric sans-serif 2-line headline:
+     "UPPSC PRELIMS"
+     "2026 GS PAPER-1"
+  3. Clean compact metadata pill below: "150 Official Qs • 06 Dec 2026"
+- Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic stacked archival exam-paper dossier and classical Indian administrative pillar crest paired with a glowing brushed imperial gold "2026" edition seal, verified checkmark badge, fountain nib, and concentric circular progress ring floating over a subtle indigo-gold radial halo.
+- Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
+```
+
+### 5.11 Category 5 *(Active Category Banner)*: `BPSC TRE`
+- **Domain:** `4. Teaching Exams` | **DB Target:** `public.mock_categories.image_url` (`fb7e177d-c49a-4e57-8d62-bec85bc69196`)
+- **Admin Upload Path:** **Admin Panel (`#/admin/test-series`) $\rightarrow$ Categories tab $\rightarrow$ Edit `BPSC TRE` (`CategoryDrawer`) $\rightarrow$ `Upload Cover Image`**; renders on the `BPSC TRE` Category Tab and `See All` page.
+```text
+Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech course category cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
+- Aspect ratio: strict 16:9 landscape banner.
+- Background: deep plum-violet fading cleanly into midnight slate and obsidian (#2E1065 via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and soft violet (#8B5CF6) + warm gold (#FBBF24) ambient glow on the right side.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills can sit cleanly on top.
+- Left-center (inside center 80% safe zone, left-aligned):
+  1. Small clean violet-gold pill badge: "MINDFLOW • EXAM CATEGORY"
+  2. Large bold ultra-clean white geometric sans-serif single-line headline: "BPSC TRE"
+  3. Clean compact metadata pill below: "Bihar Teacher • PYQs & Mocks"
+- Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic and brushed warm gold emblem featuring a luminous open academic book, sculpted mortarboard graduation crest, glowing knowledge beacon, and verified seal floating over a subtle violet-gold radial halo.
+- Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
+```
+
+### 5.12 Series 7 *(Active Upload Target)*: `TRE 3.0 ENGLISH`
+- **Domain:** `4. Teaching Exams` | **Type:** `PYQ` (`Official PYQ`) | **Slug:** `tre-3-0-english`
+- **Parent Category:** `BPSC TRE` (`fb7e177d-c49a-4e57-8d62-bec85bc69196`) | **Admin Description:** `BPSC TRE 3.0 (Advt. No. 22/2024)` | **Flagship Test Context:** `Language, GS and English-Class 11-12 (Jul 2024)` (`150` Qs • `150` Marks • `150` min • `-0.25` neg)
+- **DB Target:** `public.mock_series.thumbnail_url` (`dfbbf021-bb66-42a6-8f17-e8aad13982a7`) — upload via `SeriesDrawer` $\rightarrow$ `Upload Cover Image`.
+```text
+Generate a single 16:9 widescreen landscape (1280x720 aspect ratio) EdTech test series cover banner following the locked MindFlow Cover Template (MF-COVER-16x9-V1):
+- Aspect ratio: strict 16:9 landscape banner.
+- Background: deep plum-violet fading cleanly into midnight slate and obsidian (#2E1065 via #0F172A to #020617) with a subtle dark geometric dot-grid mesh and soft violet (#8B5CF6) + warm gold (#FBBF24) ambient glow on the right side.
+- CRITICAL SAFE ZONE: Keep the top-left 18% corner and top-right 18% corner completely clean deep dark midnight background (#020617) blended via a smooth seamless radial vignette (zero hard corner borders, zero square cutouts, zero text, zero icons, zero badges, and zero bright glares) so app UI pills (Free / PRO / BUNDLE) stay high-contrast on top.
+- Left-center (inside center 80% safe zone, left-aligned):
+  1. Small clean violet-gold pill badge: "OFFICIAL PYQ SERIES"
+  2. Large bold ultra-clean white geometric sans-serif 2-line headline:
+     "BPSC TRE 3.0"
+     "ENGLISH PYQs"
+  3. Clean compact metadata pill below: "Advt. 22/2024 • Class 11–12"
+- Right-center (inside center 80% safe zone): a sleek 3D frosted glassmorphic stacked archival exam-paper dossier and luminous open English literature volume paired with a classic fountain nib, glowing brushed warm gold "TRE 3.0" edition seal, and verified checkmark badge floating over a subtle violet-gold radial halo.
 - Style: flagship modern Indian EdTech dark-glass aesthetic (Apple / Stripe / premium LMS product art), razor-sharp vector-clean spelling and typography, zero clutter, zero watermarks, zero human faces, zero fake buttons, zero tiny unreadable paragraphs.
 ```
 
