@@ -606,6 +606,47 @@ describe('QuizConfig v1.0.385.5 hierarchy, permutation-safe filters, Tag Search 
     );
     expect(screen.getByText('No exam years match current filters')).toBeTruthy();
   });
+
+  it('sorts allSubjects, availableTopics, and availableSubTopics by canonical question_taxonomy sort_order', () => {
+    mockMatchMedia(true);
+    mockMetadataState.metadata = [
+      makeQuestion('s1', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'Hindi', 'साहित्य एवं काव्यशास्त्र', 'अलंकार'),
+      makeQuestion('s2', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'Polity', 'Union Government', 'Parliament (Lok Sabha, Rajya Sabha, Bills, Sessions, Parliamentary Committees)'),
+      makeQuestion('s3', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'Geography', 'Physical Geography', 'Atmosphere'),
+      makeQuestion('s4', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'History', 'Modern History', 'The Revolt of 1857'),
+      makeQuestion('s5', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'History', 'Ancient History', 'Vedic Period'),
+      makeQuestion('s6', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'History', 'Ancient History', 'Indus Valley Civilization'),
+      makeQuestion('s7', 'BPSC CCE PRE', 2024, '12 Sep 2024', 'History', 'Medieval History', 'The Mughal Empire'),
+    ];
+
+    render(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(QuizConfig, { onStart: vi.fn() })
+      )
+    );
+
+    const stripTrailingCount = (btn: HTMLElement) =>
+      (btn.textContent || '').replace(/\d+$/, '').trim();
+
+    // Subjects must appear in syllabus sort_order (History -> Geography -> Polity -> Hindi), NOT alphabetical
+    const subjectGroup = screen.getByRole('group', { name: 'Subject' });
+    const subjectLabels = within(subjectGroup).getAllByRole('button').map(stripTrailingCount);
+    expect(subjectLabels).toEqual(['History', 'Geography', 'Polity', 'Hindi']);
+
+    // Select History -> Topics must appear in syllabus sort_order (Ancient -> Medieval -> Modern)
+    fireEvent.click(within(subjectGroup).getByRole('button', { name: /History/i }));
+    const topicGroup = screen.getByRole('group', { name: 'Topic' });
+    const topicLabels = within(topicGroup).getAllByRole('button').map(stripTrailingCount);
+    expect(topicLabels).toEqual(['Ancient History', 'Medieval History', 'Modern History']);
+
+    // Select Ancient History -> Sub-Topics must appear in syllabus sort_order (Indus Valley before Vedic Period)
+    fireEvent.click(within(topicGroup).getByRole('button', { name: /Ancient History/i }));
+    const subTopicGroup = screen.getByRole('group', { name: 'Sub-Topic' });
+    const subTopicLabels = within(subTopicGroup).getAllByRole('button').map(stripTrailingCount);
+    expect(subTopicLabels).toEqual(['Indus Valley Civilization', 'Vedic Period']);
+  });
 });
 
 describe('v1.0.385.6 Studio RBAC/UX, NotificationsPage, BrandedThumbnail & SeriesDrawer Cloudinary', () => {

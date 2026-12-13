@@ -1,9 +1,16 @@
 import { useEffect, useMemo, Dispatch, SetStateAction } from 'react';
 import { InitialFilters } from '../types';
+import {
+  FALLBACK_TAXONOMY_TREE,
+  QuestionTaxonomyEntry,
+  buildTaxonomySortMaps,
+  sortTopicsByTaxonomyOrder,
+  sortSubTopicsByTaxonomyOrder,
+} from '../services/questionTaxonomyService';
 
 /**
  * Custom hook to manage dependent classification filters (Subject -> Topic -> Sub-Topic)
- * with permutation-safe, non-destructive pruning.
+ * with permutation-safe, non-destructive pruning and canonical `question_taxonomy.sort_order` ordering.
  *
  * - Adding a parent (e.g. a second Subject) retains all valid child selections.
  * - Removing a parent prunes ONLY orphaned child selections that no longer belong to any active parent.
@@ -13,11 +20,18 @@ export function useDependentFilters({
   selectedFilters,
   setSelectedFilters,
   classificationMap,
+  taxonomyTree = FALLBACK_TAXONOMY_TREE,
 }: {
   selectedFilters: InitialFilters;
   setSelectedFilters: Dispatch<SetStateAction<InitialFilters>>;
   classificationMap: Map<string, Map<string, Set<string>>>;
+  taxonomyTree?: readonly QuestionTaxonomyEntry[];
 }) {
+  const taxonomySortMaps = useMemo(
+    () => buildTaxonomySortMaps(taxonomyTree),
+    [taxonomyTree]
+  );
+
   const availableTopicsSet = useMemo(() => {
     const topics = new Set<string>();
     if (selectedFilters.subject.length > 0) {
@@ -37,8 +51,13 @@ export function useDependentFilters({
   }, [selectedFilters.subject, classificationMap]);
 
   const availableTopics = useMemo(
-    () => Array.from(availableTopicsSet).sort(),
-    [availableTopicsSet]
+    () =>
+      sortTopicsByTaxonomyOrder(
+        Array.from(availableTopicsSet),
+        selectedFilters.subject,
+        taxonomySortMaps
+      ),
+    [availableTopicsSet, selectedFilters.subject, taxonomySortMaps]
   );
 
   const availableSubTopicsSet = useMemo(() => {
@@ -77,8 +96,14 @@ export function useDependentFilters({
   }, [selectedFilters.subject, selectedFilters.topic, classificationMap]);
 
   const availableSubTopics = useMemo(
-    () => Array.from(availableSubTopicsSet).sort(),
-    [availableSubTopicsSet]
+    () =>
+      sortSubTopicsByTaxonomyOrder(
+        Array.from(availableSubTopicsSet),
+        selectedFilters.subject,
+        selectedFilters.topic,
+        taxonomySortMaps
+      ),
+    [availableSubTopicsSet, selectedFilters.subject, selectedFilters.topic, taxonomySortMaps]
   );
 
   // Non-destructive pruning: remove ONLY orphaned topics/subTopics when a parent constraint is active

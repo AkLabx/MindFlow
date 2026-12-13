@@ -1130,6 +1130,158 @@ export function isValidTaxonomyTuple(
   return entries.some((row) => row.subject === s && row.topic === t && row.sub_topic === st);
 }
 
+export interface TaxonomySortMaps {
+  subjectOrder: Map<string, number>;
+  topicGlobalOrder: Map<string, number>;
+  topicBySubjectOrder: Map<string, Map<string, number>>;
+  subTopicGlobalOrder: Map<string, number>;
+  subTopicBySubjectOrder: Map<string, Map<string, number>>;
+  subTopicByTopicOrder: Map<string, Map<string, number>>;
+  subTopicBySubjectTopicOrder: Map<string, Map<string, Map<string, number>>>;
+}
+
+function setMinOrder(map: Map<string, number>, key: string, order: number): void {
+  const prev = map.get(key);
+  if (prev === undefined || order < prev) {
+    map.set(key, order);
+  }
+}
+
+function getOrCreateMap<V>(parent: Map<string, Map<string, V>>, key: string): Map<string, V> {
+  let child = parent.get(key);
+  if (!child) {
+    child = new Map<string, V>();
+    parent.set(key, child);
+  }
+  return child;
+}
+
+function sortStringsByOrder(
+  items: readonly string[],
+  getOrder: (item: string) => number
+): string[] {
+  return [...items].sort((a, b) => {
+    const diff = getOrder(a) - getOrder(b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+}
+
+function minOrderAcross<T>(
+  keys: readonly T[],
+  resolve: (key: T) => number | undefined
+): number | undefined {
+  let best: number | undefined;
+  for (const key of keys) {
+    const val = resolve(key);
+    if (val !== undefined && (best === undefined || val < best)) {
+      best = val;
+    }
+  }
+  return best;
+}
+
+/**
+ * Builds O(1) lookup maps from `question_taxonomy.sort_order` for syllabus-ordered filtering.
+ */
+export function buildTaxonomySortMaps(
+  entries: readonly QuestionTaxonomyEntry[] = getCachedQuestionTaxonomy()
+): TaxonomySortMaps {
+  const subjectOrder = new Map<string, number>();
+  const topicGlobalOrder = new Map<string, number>();
+  const topicBySubjectOrder = new Map<string, Map<string, number>>();
+  const subTopicGlobalOrder = new Map<string, number>();
+  const subTopicBySubjectOrder = new Map<string, Map<string, number>>();
+  const subTopicByTopicOrder = new Map<string, Map<string, number>>();
+  const subTopicBySubjectTopicOrder = new Map<string, Map<string, Map<string, number>>>();
+
+  for (const row of entries) {
+    const order = Number.isFinite(row.sort_order) ? row.sort_order : Number.MAX_SAFE_INTEGER;
+    setMinOrder(subjectOrder, row.subject, order);
+    setMinOrder(topicGlobalOrder, row.topic, order);
+    setMinOrder(getOrCreateMap(topicBySubjectOrder, row.subject), row.topic, order);
+    setMinOrder(subTopicGlobalOrder, row.sub_topic, order);
+    setMinOrder(getOrCreateMap(subTopicBySubjectOrder, row.subject), row.sub_topic, order);
+    setMinOrder(getOrCreateMap(subTopicByTopicOrder, row.topic), row.sub_topic, order);
+
+    let topicNested = subTopicBySubjectTopicOrder.get(row.subject);
+    if (!topicNested) {
+      topicNested = new Map<string, Map<string, number>>();
+      subTopicBySubjectTopicOrder.set(row.subject, topicNested);
+    }
+    setMinOrder(getOrCreateMap(topicNested, row.topic), row.sub_topic, order);
+  }
+
+  return {
+    subjectOrder,
+    topicGlobalOrder,
+    topicBySubjectOrder,
+    subTopicGlobalOrder,
+    subTopicBySubjectOrder,
+    subTopicByTopicOrder,
+    subTopicBySubjectTopicOrder,
+  };
+}
+
+/** Sorts subject names by canonical `question_taxonomy.sort_order`, falling back alphabetically. */
+export function sortSubjectsByTaxonomyOrder(
+  subjects: readonly string[],
+  sortMaps: TaxonomySortMaps
+): string[] {
+  return sortStringsByOrder(
+    subjects,
+    (subject) => sortMaps.subjectOrder.get(subject) ?? Number.MAX_SAFE_INTEGER
+  );
+}
+
+/** Sorts topic names by canonical `question_taxonomy.sort_order` scoped to selected subjects. */
+export function sortTopicsByTaxonomyOrder(
+  topics: readonly string[],
+  selectedSubjects: readonly string[],
+  sortMaps: TaxonomySortMaps
+): string[] {
+  return sortStringsByOrder(topics, (topic) => {
+    if (selectedSubjects.length > 0) {
+      const scoped = minOrderAcross(selectedSubjects, (subj) =>
+        sortMaps.topicBySubjectOrder.get(subj)?.get(topic)
+      );
+      if (scoped !== undefined) return scoped;
+    }
+    return sortMaps.topicGlobalOrder.get(topic) ?? Number.MAX_SAFE_INTEGER;
+  });
+}
+
+/** Sorts sub-topic names by canonical `question_taxonomy.sort_order` scoped to active parent filters. */
+export function sortSubTopicsByTaxonomyOrder(
+  subTopics: readonly string[],
+  selectedSubjects: readonly string[],
+  selectedTopics: readonly string[],
+  sortMaps: TaxonomySortMaps
+): string[] {
+  return sortStringsByOrder(subTopics, (subTopic) => {
+    if (selectedSubjects.length > 0 && selectedTopics.length > 0) {
+      const scopedPair = minOrderAcross(selectedSubjects, (subj) =>
+        minOrderAcross(selectedTopics, (top) =>
+          sortMaps.subTopicBySubjectTopicOrder.get(subj)?.get(top)?.get(subTopic)
+        )
+      );
+      if (scopedPair !== undefined) return scopedPair;
+    }
+    if (selectedSubjects.length > 0) {
+      const scopedSubj = minOrderAcross(selectedSubjects, (subj) =>
+        sortMaps.subTopicBySubjectOrder.get(subj)?.get(subTopic)
+      );
+      if (scopedSubj !== undefined) return scopedSubj;
+    }
+    if (selectedTopics.length > 0) {
+      const scopedTop = minOrderAcross(selectedTopics, (top) =>
+        sortMaps.subTopicByTopicOrder.get(top)?.get(subTopic)
+      );
+      if (scopedTop !== undefined) return scopedTop;
+    }
+    return sortMaps.subTopicGlobalOrder.get(subTopic) ?? Number.MAX_SAFE_INTEGER;
+  });
+}
+
 /**
  * React hook exposing live SWR taxonomy SSOT + helper selectors for Admin forms & importers.
  */
