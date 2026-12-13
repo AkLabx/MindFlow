@@ -30,7 +30,7 @@ import html2canvas from 'html2canvas';
 import { useTextToSpeech } from '../hooks/useTextToSpeech';
 import { useNotification } from '../../../hooks/useNotification';
 import { useAuth } from '../../../features/auth/context/AuthContext';
-import { AdminEditQuestionModal } from '../../../features/admin/components/AdminEditQuestionModal';
+import { LazyAdminEditQuestionModal } from '../../../features/admin/components/LazyAdminEditQuestionModal';
 import { AdminQuestionImage } from './AdminQuestionImage';
 import { QuestionReportDialog } from '@/features/mock-tests/components/QuestionReportDialog';
 import { NativeDialog } from '@/components/ui/NativeDialog';
@@ -72,6 +72,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     sectionTitle,
     collapsedPassageKeys,
     onTogglePassageCollapse,
+    onQuestionUpdated,
+    onEditModalOpenChange,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -93,6 +95,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     sectionTitle?: string | null;
     collapsedPassageKeys?: Record<string, boolean>;
     onTogglePassageCollapse?: (passageKey: string) => void;
+    onQuestionUpdated?: (updatedQuestion: Question) => void;
+    onEditModalOpenChange?: (isOpen: boolean) => void;
 }) {
     const isAnswered = !!selectedAnswer;
     const { speak, stop, isPlaying, isLoading, error } = useTextToSpeech();
@@ -709,12 +713,16 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                             tabIndex={isActiveSlide ? 0 : -1}
                             onClick={(e) => {
                                 e.stopPropagation();
+                                triggerHaptic('light');
                                 setIsEditModalOpen(true);
                             }}
-                            className="hidden sm:inline-flex min-h-[36px] items-center gap-1 text-[0.65rem] font-bold uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 rounded-lg shadow-sm active:scale-95 transition-all cursor-pointer mr-1"
+                            data-testid={isActiveSlide ? 'quiz-admin-edit-btn' : undefined}
+                            aria-label="Edit Question"
+                            className="inline-flex min-h-[44px] min-w-[44px] -mx-1 sm:mx-0 items-center justify-center gap-1 text-[11px] font-bold uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 px-2 sm:px-2.5 py-1 rounded-xl shadow-sm active:scale-95 transition-all touch-manipulation cursor-pointer shrink-0 mr-0.5 sm:mr-1"
                             title="Edit Question"
                         >
-                            <Edit className="w-3 h-3" aria-hidden="true" /> Edit
+                            <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="hidden xs:inline sm:inline">Edit</span>
                         </button>
                     )}
 
@@ -878,13 +886,14 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                 </>
             )}
 
-            {isActiveSlide && isAdmin && showAdminControls && (
-                <AdminEditQuestionModal
-                    isOpen={isEditModalOpen}
-                    onClose={() => setIsEditModalOpen(false)}
-                    question={question}
-                />
-            )}
+            <LazyAdminEditQuestionModal
+                isAdmin={Boolean(isActiveSlide && isAdmin && showAdminControls)}
+                isOpen={isEditModalOpen}
+                onClose={() => setIsEditModalOpen(false)}
+                question={question}
+                onQuestionUpdated={onQuestionUpdated}
+                onOpenChange={onEditModalOpenChange}
+            />
 
             {isActiveSlide && (
                 <QuestionReportDialog

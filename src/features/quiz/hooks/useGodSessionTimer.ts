@@ -2,14 +2,29 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 
 interface UseGodSessionTimerProps {
   totalTime: number;
+  isPaused?: boolean;
   onTimeUp: () => void;
 }
 
-export function useGodSessionTimer({ totalTime, onTimeUp }: UseGodSessionTimerProps) {
+export function useGodSessionTimer({ totalTime, isPaused = false, onTimeUp }: UseGodSessionTimerProps) {
   const [timeLeft, setTimeLeft] = useState(totalTime);
   const timeLeftRef = useRef(totalTime);
   const currentQuestionTimeRef = useRef(Date.now());
+  const pauseStartedAtRef = useRef<number | null>(null);
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
   const workerRef = useRef<Worker | null>(null);
+
+  useEffect(() => {
+    if (isPaused) {
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = Date.now();
+      }
+    } else if (pauseStartedAtRef.current !== null) {
+      currentQuestionTimeRef.current += Date.now() - pauseStartedAtRef.current;
+      pauseStartedAtRef.current = null;
+    }
+  }, [isPaused]);
 
   // Use a stable reference to onTimeUp so it doesn't trigger effect re-runs
   const onTimeUpRef = useRef(onTimeUp);
@@ -27,29 +42,40 @@ export function useGodSessionTimer({ totalTime, onTimeUp }: UseGodSessionTimerPr
   }, [totalTime]);
 
   useEffect(() => {
-    workerRef.current = new Worker(new URL('../engine/timerWorker.ts', import.meta.url), { type: 'module' });
-
-    workerRef.current.onmessage = (e) => {
-        if (e.data === 'TICK') {
-            setTimeLeft((prev) => {
-                if (prev <= 0) {
-                    workerRef.current?.postMessage('STOP');
-                    onTimeUpRef.current();
-                    return 0;
-                }
-                const newTime = prev - 1;
-                timeLeftRef.current = newTime;
-                // Individual question time is now tracked via exact ms
-                return newTime;
-            });
+    const tick = () => {
+      if (isPausedRef.current) return;
+      setTimeLeft((prev) => {
+        if (prev <= 0) {
+          workerRef.current?.postMessage('STOP');
+          onTimeUpRef.current();
+          return 0;
         }
+        const newTime = prev - 1;
+        timeLeftRef.current = newTime;
+        return newTime;
+      });
     };
 
-    workerRef.current.postMessage('START');
+    if (typeof Worker !== 'undefined') {
+      workerRef.current = new Worker(new URL('../engine/timerWorker.ts', import.meta.url), { type: 'module' });
 
-    return () => {
+      workerRef.current.onmessage = (e) => {
+        if (e.data === 'TICK') {
+          tick();
+        }
+      };
+
+      workerRef.current.postMessage('START');
+
+      return () => {
         workerRef.current?.postMessage('STOP');
         workerRef.current?.terminate();
+      };
+    }
+
+    const fallbackInterval = window.setInterval(tick, 1000);
+    return () => {
+      window.clearInterval(fallbackInterval);
     };
   }, []); // Empty dependency array ensures worker is only created once
 

@@ -41,6 +41,7 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
         DEFAULT_ADMIN_SORT_CONFIG
     );
     const [showConfirmModal, setShowConfirmModal] = useState(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [zoomLevel, setZoomLevel] = useState(1);
     const [isFullScreen, setIsFullScreen] = useState(false);
     const scrollContainerRef = useRef<HTMLElement | null>(null);
@@ -61,6 +62,7 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
 
         const { timeLeft, formatTime, getAndResetCurrentQuestionTime, getCurrentQuestionTimeRef } = useGodSessionTimer({
         totalTime: totalExamTime,
+        isPaused: isEditModalOpen || isNavOpen || showConfirmModal,
         onTimeUp: () => finishSession()
     });
 
@@ -369,6 +371,8 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
                         onAnswerSelect={handleAnswer}
                         zoomLevel={zoomLevel}
                         isMockMode={true}
+                        onQuestionUpdated={(updated) => hydrateQuestions([updated])}
+                        onEditModalOpenChange={setIsEditModalOpen}
                     />
                 </div>
             </ActiveQuizLayout>

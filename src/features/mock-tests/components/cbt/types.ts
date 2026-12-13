@@ -94,6 +94,9 @@ export interface ExamRunnerSkinProps {
     onConfirmPauseAndExit: () => void;
     onConfirmSubmit: (autoSubmitted?: boolean) => void;
     adminSortSlot?: React.ReactNode;
+    isAdminControlsEnabled?: boolean;
+    onQuestionUpdated?: (updatedQuestion: Question) => void;
+    onEditModalOpenChange?: (isOpen: boolean) => void;
 }
 
 export const SSC_CGL_CBT_SKIN_STORAGE_KEY = 'mindflow_ssc_cgl_cbt_skin_v1';

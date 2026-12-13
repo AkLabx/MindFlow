@@ -57,7 +57,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
     onPause,
     onComplete,
 }) => {
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const isHapticEnabled = useSettingsStore((state) => state.isHapticEnabled);
     const storedCbtZoom = useSettingsStore((state) => state.cbtZoomScale);
     const setStoredCbtZoom = useSettingsStore((state) => state.setCbtZoomScale);
@@ -147,6 +147,7 @@ export const MockSession: React.FC<MockSessionProps> = ({
     const [isPaletteDrawerOpen, setIsPaletteDrawerOpen] = useState(false);
     const [isExitDialogOpen, setIsExitDialogOpen] = useState(false);
     const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isOfflineMode, setIsOfflineMode] = useState(
         typeof navigator !== 'undefined' && navigator.onLine === false
@@ -199,8 +200,19 @@ export const MockSession: React.FC<MockSessionProps> = ({
 
     const { timeLeft, getAndResetCurrentQuestionTime } = useMockSessionTimer({
         totalTime: totalExamTime,
+        isPaused: isEditModalOpen || isExitDialogOpen || isSubmitDialogOpen,
         onTimeUp: () => finishSessionRef.current(),
     });
+
+    const handleQuestionUpdated = useCallback(
+        (updated: Question) => {
+            hydrateQuestions([updated]);
+            setSortedQuestions((prev) =>
+                prev.map((q) => (q.id === updated.id ? { ...q, ...updated } : q))
+            );
+        },
+        [hydrateQuestions]
+    );
 
     const flushCurrentQuestionTime = useCallback((): Record<string, number> => {
         const q = displayQuestions[currentIndexRef.current];
@@ -488,6 +500,9 @@ export const MockSession: React.FC<MockSessionProps> = ({
             onJumpToIndex={handleJumpToIndex}
             onConfirmPauseAndExit={handleConfirmPauseAndExit}
             onConfirmSubmit={() => finishSession()}
+            isAdminControlsEnabled={Boolean(isAdmin)}
+            onQuestionUpdated={handleQuestionUpdated}
+            onEditModalOpenChange={setIsEditModalOpen}
             adminSortSlot={
                 <AdminQuestionSortControl
                     questions={displayQuestions}

@@ -7,6 +7,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Clock,
+    Edit,
     Eraser,
     FileText,
     Flag,
@@ -37,6 +38,8 @@ import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardS
 import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
+import { useAuth } from '@/features/auth';
+import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
 import type { PreparedMockPaletteStatus } from '../../api/mockTestsApi';
 import {
     isLanguageTrackSubject,
@@ -118,7 +121,13 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     onConfirmPauseAndExit,
     onConfirmSubmit,
     adminSortSlot,
+    isAdminControlsEnabled,
+    onQuestionUpdated,
+    onEditModalOpenChange,
 }) => {
+    const { isAdmin } = useAuth();
+    const canEditQuestion = Boolean(isAdmin && (isAdminControlsEnabled ?? true));
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
@@ -231,6 +240,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             isExitDialogOpen ||
             isSubmitDialogOpen ||
             isReportDialogOpen ||
+            isEditModalOpen ||
             Boolean(zoomedDiagramUrl),
         optionCount: activeQuestion.options?.length ?? 0,
         onSelectOption: (optIdx) => {
@@ -260,6 +270,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             isExitDialogOpen ||
             isSubmitDialogOpen ||
             isReportDialogOpen ||
+            isEditModalOpen ||
             Boolean(zoomedDiagramUrl),
         contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
     });
@@ -1048,6 +1059,23 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
 
                         <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
+                            {canEditQuestion && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        triggerHaptic('light');
+                                        setIsEditModalOpen(true);
+                                    }}
+                                    aria-label="Edit Question"
+                                    title="Edit Question"
+                                    data-testid="cbt-admin-edit-btn"
+                                    className="min-h-[44px] min-w-[44px] -my-1.5 px-2 sm:px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                >
+                                    <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="hidden sm:inline">Edit</span>
+                                </button>
+                            )}
                             {hasHindiContent && (
                                 <button
                                     type="button"
@@ -1343,6 +1371,14 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 imageUrl={zoomedDiagramUrl}
                 onClose={() => setZoomedDiagramUrl(null)}
                 title="Question Diagram"
+            />
+            <LazyAdminEditQuestionModal
+                isAdmin={canEditQuestion}
+                isOpen={isEditModalOpen}
+                onClose={() => setIsEditModalOpen(false)}
+                question={activeQuestion}
+                onQuestionUpdated={onQuestionUpdated}
+                onOpenChange={onEditModalOpenChange}
             />
         </div>
     );

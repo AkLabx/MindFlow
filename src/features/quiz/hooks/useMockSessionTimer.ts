@@ -2,14 +2,29 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 
 interface UseMockSessionTimerProps {
   totalTime: number;
+  isPaused?: boolean;
   onTimeUp: () => void;
 }
 
-export function useMockSessionTimer({ totalTime, onTimeUp }: UseMockSessionTimerProps) {
+export function useMockSessionTimer({ totalTime, isPaused = false, onTimeUp }: UseMockSessionTimerProps) {
   const [timeLeft, setTimeLeft] = useState(totalTime);
   const timeLeftRef = useRef(totalTime);
   const currentQuestionTimeRef = useRef(Date.now());
+  const pauseStartedAtRef = useRef<number | null>(null);
+  const isPausedRef = useRef(isPaused);
+  isPausedRef.current = isPaused;
   const workerRef = useRef<Worker | null>(null);
+
+  useEffect(() => {
+    if (isPaused) {
+      if (pauseStartedAtRef.current === null) {
+        pauseStartedAtRef.current = Date.now();
+      }
+    } else if (pauseStartedAtRef.current !== null) {
+      currentQuestionTimeRef.current += Date.now() - pauseStartedAtRef.current;
+      pauseStartedAtRef.current = null;
+    }
+  }, [isPaused]);
 
   // Use a stable reference to onTimeUp so it doesn't trigger effect re-runs
   const onTimeUpRef = useRef(onTimeUp);
@@ -28,6 +43,7 @@ export function useMockSessionTimer({ totalTime, onTimeUp }: UseMockSessionTimer
 
   useEffect(() => {
     const tick = () => {
+      if (isPausedRef.current) return;
       setTimeLeft((prev) => {
         if (prev <= 0) {
           workerRef.current?.postMessage('STOP');

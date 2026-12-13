@@ -143,7 +143,9 @@ export const PreparedMockExamPage: React.FC = () => {
     const setStoredLanguageMode = useSettingsStore((s) => s.setPreferredLanguageMode);
     const { playTap, playSubmit } = useQuizSounds();
     const userId = user?.id ?? null;
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = Boolean(
+        isAdmin || profile?.role === 'admin' || profile?.role === 'super_admin'
+    );
 
     const routeStateObj = location.state as {
         resumeAttemptId?: unknown;
@@ -323,6 +325,9 @@ export const PreparedMockExamPage: React.FC = () => {
     const [isPaletteDrawerOpen, setIsPaletteDrawerOpen] = useState<boolean>(false);
     const [isExitDialogOpen, setIsExitDialogOpen] = useState<boolean>(false);
     const [isSubmitDialogOpen, setIsSubmitDialogOpen] = useState<boolean>(false);
+    const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
+    const isEditModalOpenRef = useRef<boolean>(false);
+    isEditModalOpenRef.current = isEditModalOpen;
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [hiddenOptions, setHiddenOptions] = useState<Record<string, string[]>>({});
     const [learningRemainingTimes, setLearningRemainingTimes] = useState<Record<string, number>>({});
@@ -968,6 +973,11 @@ export const PreparedMockExamPage: React.FC = () => {
         const advanceClock = () => {
             const current = attemptStateRef.current;
             if (!current || isSubmittingRef.current) return;
+            if (isEditModalOpenRef.current) {
+                lastTickAtMsRef.current = Date.now();
+                questionEnteredAtMsRef.current = Date.now();
+                return;
+            }
 
             const now = Date.now();
             const deltaSecs = Math.floor((now - lastTickAtMsRef.current) / 1000);
@@ -1308,6 +1318,16 @@ export const PreparedMockExamPage: React.FC = () => {
         },
         [commitAttemptMutation, withCurrentQuestionTimeFlushed]
     );
+
+    const handleQuestionUpdated = useCallback((updatedQuestion: Question) => {
+        const patchList = (list: Question[]) =>
+            list.map((q) => (q.id === updatedQuestion.id ? { ...q, ...updatedQuestion } : q));
+        allHydratedQuestionsRef.current = patchList(allHydratedQuestionsRef.current);
+        baseQuestionsRef.current = patchList(baseQuestionsRef.current);
+        const nextQuestions = patchList(questionsRef.current);
+        questionsRef.current = nextQuestions;
+        setQuestions(nextQuestions);
+    }, []);
 
     const handleCycleLanguage = () => {
         triggerHaptic('light');
@@ -1703,6 +1723,9 @@ export const PreparedMockExamPage: React.FC = () => {
         onConfirmPauseAndExit: handleConfirmPauseAndExit,
         onConfirmSubmit: handleConfirmSubmit,
         adminSortSlot,
+        isAdminControlsEnabled: isAdminUser,
+        onQuestionUpdated: handleQuestionUpdated,
+        onEditModalOpenChange: setIsEditModalOpen,
     };
 
     if (isInstantAnswerMode) {
@@ -1759,7 +1782,9 @@ export const PreparedMockExamPage: React.FC = () => {
                     pauseBehavior="custom_callback"
                     finishButtonLabel="Finish & View Result"
                     initialLanguageMode={learningLang}
-                    showAdminControls={false}
+                    showAdminControls={isAdminUser}
+                    onQuestionUpdated={handleQuestionUpdated}
+                    onEditModalOpenChange={setIsEditModalOpen}
                     adminSortSlot={adminSortSlot}
                     onReorderQuestions={(nextOrder) => {
                         questionsRef.current = nextOrder;

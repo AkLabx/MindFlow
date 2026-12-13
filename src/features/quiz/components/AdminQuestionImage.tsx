@@ -20,6 +20,7 @@ interface AdminQuestionImageProps {
   initialImageUrl?: string;
   isVisible?: boolean;
   showAdminUpload?: boolean;
+  onImageChange?: (url: string | null) => void;
 }
 
 const StaticQuestionImageViewer: React.FC<{
@@ -73,6 +74,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
   initialImageUrl,
   isVisible = true,
   showAdminUpload = true,
+  onImageChange,
 }) => {
   const { isAdmin } = useAuth();
   const canManageImage = Boolean(isAdmin && showAdminUpload);
@@ -135,6 +137,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
 
       await updateImage({ url });
       syncWithQuizStore(url);
+      onImageChange?.(url);
       showToast({ title: 'Success', message: 'Image uploaded successfully!', variant: 'success' });
     } catch (error: any) {
       console.error("Upload error:", error);
@@ -156,6 +159,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
     try {
       await updateImage({ url: null });
       syncWithQuizStore(null);
+      onImageChange?.(null);
       showToast({ title: 'Success', message: 'Image removed successfully.', variant: 'success' });
     } catch (error: any) {
       console.error("Delete error:", error);

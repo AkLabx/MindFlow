@@ -1,53 +1,56 @@
-# MindFlow Live Handover (`CURRENT_HANDOVER.md`)
+# MindFlow Live Handover Baton (CURRENT_HANDOVER.md)
 
-> **Hot-Context Baton File (< 10 KB):** Read ONLY this file, [DECISIONS_MASTER.md](../DECISIONS_MASTER.md), and [v2.0_blueprint.md](../blueprint/v2.0_blueprint.md) at cold start. All version dossiers reside in [docs/versions/](../versions/).
-
----
-
-## 1. Current Verified Baseline
-
-- **Current Version:** `v1.0.386.8.5.2` (`package.json` `1.0.386.8.5.2`, `package-lock.json` `1.0.386.8.5.2`, `android/app/build.gradle` `versionCode 40` / `versionName "1.40"`)
-- **Feature Branch / PR:** `feat/v1.0.386.8.5.2-taxonomy-hardening-and-sort` $\rightarrow$ `main` (Dossier: [v1.0.386.8.5.2.md](../versions/v1.0.386.8.5.2.md))
-- **Live DB Schema & Edge Functions (`sjcfagpjstbfxuiwhlps`):**
-  - Migrations [`20261209015226_add_english_and_hindi_subjects_and_taxonomy.sql`](../../supabase/migrations/20261209015226_add_english_and_hindi_subjects_and_taxonomy.sql), [`20261213100000_mcq_creation_standard_and_15_subject_prompts.sql`](../../supabase/migrations/20261213100000_mcq_creation_standard_and_15_subject_prompts.sql), and [`20261213094129_phase6_permanent_taxonomy_hardening.sql`](../../supabase/migrations/20261213094129_phase6_permanent_taxonomy_hardening.sql) live: `15` canonical subjects (`378` active tuples), `0` taxonomy drift across `12,135` `public.questions` rows (`11,463` active + `672` soft-deleted), `questions_taxonomy_completeness_check`, composite FK `questions_taxonomy_fkey` (`ON UPDATE CASCADE ON DELETE RESTRICT`), hardened `enforce_question_taxonomy_on_write()`, and `user_question_mastery` cascade sync (`0` out-of-sync across `264` rows).
-  - Prompts & Edge Functions: `question_generate_v1` (`v1`, `batch_size = 1`), `question_taxonomy_v1` (`v3`), and `enrich-taxonomy` (`v28`, `verify_jwt: false`, dynamic `${treeBySubject.size} Subjects`). *(Note: `extract-questions` inserts `PENDING_REVIEW` drafts with `NULL` taxonomy and `{}` explanation; drafts must pass enrichment before promoting `status = 'APPROVED'` via `reviewAdminService.ts`.)*
-- **Verified Checks (`v1.0.386.8.5.2`):**
-  - `npx.cmd tsc --noEmit`: exit `0` (`0` errors).
-  - `npx.cmd vitest --run --pool=forks --maxWorkers=1`: `84 / 84` Vitest files, `578 / 578` tests passed (`693.29s`).
-  - `npx.cmd vite build`: `✓ built in 1m 41s`, `5,605` modules, `220` PWA precache entries (`5891.42 KiB`).
+> **Cold-Start Instruction:** Always read `CURRENT_HANDOVER.md` -> [`docs/DECISIONS_MASTER.md`](../DECISIONS_MASTER.md) -> [`docs/blueprint/v2.0_blueprint.md`](../blueprint/v2.0_blueprint.md). Never load `docs/versions/*` or `docs/APP_JOURNEY_LOG.md` during cold start.
 
 ---
 
-## 2. Workstation Rules & Repo Hygiene
-
-1. **Shell & Tooling:** Windows PowerShell 5.1 — use `;` (never `&&`/`||`), run `npm.cmd` / `npx.cmd`, authenticate Git with GitHub CLI (`gh auth setup-git`) before pushing. Keep `powershell.bat` / `powershell.cmd` gitignored and ALWAYS verify zero email/account-ID/local-path leaks before committing.
-2. **Clean Working Tree:** Temporary `_tmp_taxonomy_cleanup` workspace deleted cleanly (`0` stray temp artifacts); `QuizConfig` / `useDependentFilters` canonical `sort_order` sorting and repo migrations synced for `main`.
-3. **Ports & Multi-Slot Invariant:** Slot 1 (`main` host) uses port `3000`; Worker 1 uses `3001`; Worker 2 uses `3002`. Inspect `pwd` and `git branch --show-current` first.
-
----
-
-## 3. Active Architecture & Do-Not-Break Invariants (`DEC-0073` – `DEC-0078`)
-
-- **SSOT Timer Policy Helper:** Normalize, validate, and format Learning timer policies through [learningTimerPolicy.ts](../../src/features/mock-tests/utils/learningTimerPolicy.ts) (`QuizSettingsModal` Admin lock precedence `isAdminControlled`).
-- **Roadmap Lock Preview & Admin Bypass (`DEC-0074`, `DEC-0075`):** Fetch upcoming scheduled tests (`release_date > now()`) via [fetchSeriesUpcomingTestsPreview](../../src/features/mock-tests/api/catalogAndBundles.ts), keeping `includeScheduled = false` by default and passing `{ includeScheduled: isAdminUser }` / `bypassScheduleLock={isAdminUser}` strictly for Admins.
-- **Global Passage Reader & Mobile CBT Toolbar (`DEC-0074`, `DEC-0076`):** Render [`<PassageReaderPanel />`](../../src/features/quiz/components/PassageReaderPanel.tsx) (`~34px` bar with `min-h-[44px]` toggle, `max-h-[56dvh] sm:max-h-[54dvh]`) across Quiz/Learning/CBT/Solutions; keep [`BpscDefaultExamShell.tsx`](../../src/features/mock-tests/components/cbt/BpscDefaultExamShell.tsx) toolbar single-row non-wrapping with Top-Layer `popover="auto"` `ⓘ` source info, [`TestsListPage.tsx`](../../src/features/mock-tests/pages/TestsListPage.tsx) to 2 tabs + header search (`<mark>` highlights), and [`CbtPauseExitDialog.tsx`](../../src/features/mock-tests/components/cbt/CbtPauseExitDialog.tsx) strictly `Cancel` + `Pause & Exit`.
-- **15-Subject Pipeline & Haladyna Quality Contract (`DEC-0077`):** Preserve `15` canonical subjects (`378` tuples adding `English` `ENG` & `Hindi` `HIN`), `question_generate_v1` (`batch_size = 1`), and [`mcqQualityValidator.ts`](../../src/features/quiz/utils/mcqQualityValidator.ts) non-blocking advisory lint on importers/editors (blocking only duplicate/blank options, HTML, `key_takeaway`, flattened GFM tables).
-- **Permanent Taxonomy DB Locks & Canonical `sort_order` UI (`DEC-0078`):** Keep `questions_taxonomy_completeness_check` (`NULL` tuples strictly for `('EXTRACTED', 'PENDING_REVIEW', 'REJECTED', 'FAILED')`), `questions_taxonomy_fkey` (`ON UPDATE CASCADE ON DELETE RESTRICT`), `user_question_mastery` cascade sync triggers, and parent-scoped `question_taxonomy.sort_order` sorting in [`QuizConfig.tsx`](../../src/features/quiz/components/QuizConfig.tsx) / [`useDependentFilters.ts`](../../src/features/quiz/hooks/useDependentFilters.ts).
+## 1. Current Verified State
+- **Latest Merged Version:** `v1.0.386.8.5.3` (`13 December 2026, 06:20 PM IST`)
+- **Android Manifest:** `versionCode 41`, `versionName "1.41"` (`android/app/build.gradle`)
+- **Baseline Health (Verified Post-Final-Edit on Slot 1 `main`):**
+  - Typecheck (`tsc --noEmit`): `0` errors
+  - Test Suite (`vitest --run --pool=forks --maxWorkers=1`): `85/85` test files, `590/590` tests passed (`831.09s`)
+  - Production Build (`npx.cmd vite build`): `5,606` modules, lazy `AdminEditQuestionModal` chunk (`53.41 kB`), `222` PWA precache entries (`5906.83 KiB`)
+  - Live Browser Check (Chrome DevTools MCP Desktop `1280x637` & Mobile `500x637`): Verified Instant Mode (`LearningSession`), CBT Mock Mode (`BpscDefaultExamShell`), and Full Solution Viewer (`UnifiedSolutionViewerView` / `PreparedMockSolutionPage`) with `>=44x44px` Edit controls, paused timers/shortcuts, `0px` horizontal overflow, and `0` console errors
+  - Supabase Security & Taxonomy (`sjcfagpjstbfxuiwhlps`): `public.questions` `UPDATE` RLS verified for `admin` + `super_admin` (`is_admin()`), `0` Security Advisor `ERROR`s, `15` canonical subjects / `378` tuples (`0` drift across `12,135` rows)
+- **Previous Dossier:** [`docs/versions/v1.0.386.8.5.3.md`](../versions/v1.0.386.8.5.3.md)
 
 ---
 
-## 4. Next Version Target — Step 7 (`v1.0.387`) Execution Brief
+## 2. Workstation Slot & Dev Port Rules
+| Slot | Workspace Directory | Branch Rule | Dev Port | Preview URL |
+| :--- | :--- | :--- | :---: | :--- |
+| **Slot 1 (Host)** | `D:\MindFlow-main` | Sole owner of `main`; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` | `3000` | `http://localhost:3000/` |
+| **Slot 2 (Worker 1)** | `worktrees/.../supabase_user_profiles_count` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3001` | `http://localhost:3001/` |
+| **Slot 3 (Worker 2)** | `worktrees/.../update_main_feature_branch` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3002` | `http://localhost:3002/` |
 
-- **Target:** **Step 7 (`v1.0.387`) — Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification**
-- **Focus Scope:**
-  1. Audit Student Series / Course entitlement grants, bulk overrides by `MIND-*` Student ID, expiry edge cases, and Admin enrollment diagnostics across CMS panels.
-  2. Verify hardened Postgres RLS & RPC policies (`user_course_entitlements`, `payments`, `questions`, `mock_test_attempts`) via live SQL checks and `get_advisors(security)` so expired or revoked entitlements block unauthorized fetches and attempt starts cleanly.
-  3. Harden idempotent mobile UPI / Razorpay verification retry UX (`CourseCheckoutDialog.tsx`, `PurchasedCoursesPage.tsx`, `entitlementsAndPayments.ts`) with `>=44px` touch targets, offline/online cache invalidation, and zero console noise.
+- Always check `pwd` and branch on startup. Verify Vite startup output before reporting URLs.
 
 ---
 
-## 5. Copy-Paste Starter Prompt for Next Chat
+## 3. Critical Active Invariants (Quick Reference)
+- `DEC-0005`: Never remove `<HashRouter>` (`src/App.tsx`) or OAuth hash token interception (`useAppBootstrap.ts`). Zero Guest Mode (`DEC-0006`).
+- `DEC-0007` / `DEC-0008`: Native Android APK feel (`>=44x44px` `type="button"` controls, `<KeyboardAwareBottomBar>`, `0px` horizontal overflow), HTML `<dialog>` / `popover="auto"` Top-Layer UI, `<16ms` INP.
+- `DEC-0075` / `DEC-0076`: `{ includeScheduled }` defaults strictly to `false` outside Admin callers; keep 2-tab series header (`PYQ Papers | Expert Mocks`), slim `PassageReaderPanel`, and clean `Cancel | Pause & Exit` pause dialogs.
+- `DEC-0077` / `DEC-0078`: Haladyna/NBME checks stay non-blocking advisory warnings for PYQs; preserve `15` canonical subjects (`378` tuples) and `questions_taxonomy_fkey` + `questions_taxonomy_completeness_check` + `user_question_mastery` sync triggers.
+- `DEC-0079`: Never eagerly import `AdminEditQuestionModal` inside student components — always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
+- Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local paths (`C:\Users\...`, `D:\...`).
 
+---
+
+## 4. Next Execution Brief: Blueprint Step 7 (`v1.0.387`)
+- **Milestone:** **Step 7 (`v1.0.387`) — Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification**
+- **Target Scope:**
+  1. **Admin Course/Pricing & Enrollment Diagnostic Tools (`src/features/admin/test-series/`, `src/features/admin/financials/`):** Upgrade Admin CMS and Financials views with bulk course/demo controls, Admin `MIND-*` Student-ID enrollment diagnostic lookup (`LOOKUP_STUDENT_FOR_ENROLLMENT`), revoke/extend entitlement diagnostics, and `invalidateAdminCmsCatalogCaches()` propagation.
+  2. **Hardened RLS & Locked Question Verification (`supabase/migrations/*`, `PreparedMockExamPage.tsx`, `examQuestionsAndAttempts.ts`):** Verify database RLS/RPC policies (`user_course_entitlements`, `payments`, `questions`, `mock_test_attempts`) so expired or revoked entitlements cleanly reject unauthorized question fetches and attempt starts at both Postgres RLS and client layers.
+  3. **Idempotent Payment Retry & Receipt Recovery (`CourseCheckoutDialog.tsx`, `PurchasedCoursesPage.tsx`, `entitlementsAndPayments.ts`):** Harden interrupted mobile UPI / Razorpay verification retry UX so flaky reconnects reconcile cleanly without double-charging or duplicating `My Purchase` receipt records.
+- **Circuit Breakers to Check Before Editing:** Check `CB#1` (`>10` files), `CB#3` (if any Postgres RLS/RPC migration is needed), and `CB#5` (entitlement/payment boundary changes).
+
+---
+
+## 5. Starter Prompt for Next Chat
 ```text
-Continue MindFlow development from docs/handovers/CURRENT_HANDOVER.md (v1.0.386.8.5.2 -> v1.0.387, Blueprint Step 7). Follow GEMINI.md cold-start order first, sync cleanly with origin/main onto a new feature branch, audit enrollment/payment recovery edge cases & Supabase RLS, present a concise System-2 pre-flight + implementation plan before edits, implement end-to-end, verify via Vitest + tsc + vite build + live Chrome DevTools MCP, and execute the full 7-step closeout ritual.
+Execute Gen 2 Blueprint Step 7 (v1.0.387): Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification.
+
+First follow GEMINI.md cold-start order cleanly (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v2.0_blueprint.md), confirm workspace slot & clean origin/main sync, inspect Admin Financials/CMS enrollment diagnostics, CourseCheckoutDialog / PurchasedCoursesPage / entitlementsAndPayments.ts idempotent retry recovery, and live Supabase RLS/RPC boundaries (user_course_entitlements, payments, questions, mock_test_attempts) on sjcfagpjstbfxuiwhlps. Present a concise System-2 cognitive pre-flight & file count (checking Circuit Breakers #1/#3/#5 before editing), implement end-to-end on feat/v1.0.387-enrollment-payment-rls-audit, verify with tsc + full vitest + vite build + Supabase Advisors + Chrome DevTools MCP (Desktop & Mobile), and complete the full 7-step closeout & post-merge ritual.
 ```

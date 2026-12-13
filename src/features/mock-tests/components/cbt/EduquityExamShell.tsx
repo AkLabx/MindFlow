@@ -6,6 +6,7 @@ import {
     ChevronLeft,
     ChevronRight,
     Clock,
+    Edit,
     Eraser,
     Flag,
     LayoutGrid,
@@ -38,6 +39,8 @@ import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardS
 import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { QuestionReportDialog } from '../QuestionReportDialog';
 import { triggerHaptic } from '@/lib/haptics';
+import { useAuth } from '@/features/auth';
+import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
 import {
     resolveQuestionPaletteStatus,
     type PreparedMockPaletteStatus,
@@ -114,7 +117,13 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     onConfirmPauseAndExit,
     onConfirmSubmit,
     adminSortSlot,
+    isAdminControlsEnabled,
+    onQuestionUpdated,
+    onEditModalOpenChange,
 }) => {
+    const { isAdmin } = useAuth();
+    const canEditQuestion = Boolean(isAdmin && (isAdminControlsEnabled ?? true));
+    const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isReportDialogOpen, setIsReportDialogOpen] = useState(false);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
@@ -143,6 +152,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
             isExitDialogOpen ||
             isSubmitDialogOpen ||
             isReportDialogOpen ||
+            isEditModalOpen ||
             Boolean(zoomedDiagramUrl),
         optionCount: activeQuestion.options?.length ?? 0,
         onSelectOption: (optIdx) => {
@@ -168,6 +178,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
             isExitDialogOpen ||
             isSubmitDialogOpen ||
             isReportDialogOpen ||
+            isEditModalOpen ||
             Boolean(zoomedDiagramUrl),
         contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
     });
@@ -529,6 +540,25 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                             {getPaletteStatusBadgeLabel(slideStatus)}
                         </span>
+                        {canEditQuestion && (
+                            <button
+                                type="button"
+                                tabIndex={isActiveSlide ? 0 : -1}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!isActiveSlide) return;
+                                    triggerHaptic('light');
+                                    setIsEditModalOpen(true);
+                                }}
+                                aria-label="Edit Question"
+                                title="Edit Question"
+                                data-testid={isActiveSlide ? 'cbt-admin-edit-btn' : undefined}
+                                className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1 shadow-xs active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                            >
+                                <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span className="hidden sm:inline">Edit</span>
+                            </button>
+                        )}
                         <button
                             type="button"
                             tabIndex={isActiveSlide ? 0 : -1}
@@ -993,6 +1023,14 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 imageUrl={zoomedDiagramUrl}
                 onClose={() => setZoomedDiagramUrl(null)}
                 title="Question Diagram"
+            />
+            <LazyAdminEditQuestionModal
+                isAdmin={canEditQuestion}
+                isOpen={isEditModalOpen}
+                onClose={() => setIsEditModalOpen(false)}
+                question={activeQuestion}
+                onQuestionUpdated={onQuestionUpdated}
+                onOpenChange={onEditModalOpenChange}
             />
         </div>
     );
