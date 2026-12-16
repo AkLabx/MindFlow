@@ -54,9 +54,13 @@ export function QuizSettingsModal({ isOpen, onClose, learningTimerPolicy }: Quiz
         <div>
           <h3 className="text-xs font-bold text-gray-400 dark:text-slate-500 uppercase tracking-wider mb-3">Gameplay</h3>
           <div className="space-y-1">
-            {isAdminControlledTimer && learningTimerPolicy ? (
+            {learningTimerPolicy ? (
               <div
-                data-testid="quiz-settings-admin-timer-lock"
+                data-testid={
+                  isAdminControlledTimer
+                    ? 'quiz-settings-admin-timer-lock'
+                    : 'quiz-settings-session-timer-policy'
+                }
                 className="flex items-center justify-between gap-3 py-2.5 px-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -68,12 +72,14 @@ export function QuizSettingsModal({ isOpen, onClose, learningTimerPolicy }: Quiz
                       Timer
                     </p>
                     <p className="text-[11px] text-gray-500 dark:text-slate-400 leading-tight">
-                      Locked by Test Admin for this test
+                      {isAdminControlledTimer
+                        ? 'Locked by Test Admin for this test'
+                        : 'Set when this quiz was created'}
                     </p>
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  {isAdminControlledTimer && <Lock className="w-3 h-3" aria-hidden="true" />}
                   <span>{formatLearningTimerBadge(learningTimerPolicy)}</span>
                 </span>
               </div>

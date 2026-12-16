@@ -9,6 +9,7 @@ import { APP_CONFIG } from '../../../constants/config';
 import { QuizRuntimeState, QuizPersistentState, QuizStatus, QuizMode, Question, InitialFilters, SavedQuiz } from '../types';
 import { fetchWithTimeout } from '../../../lib/fetchWithTimeout';
 import { DB_TABLES } from '../../../config/dbTables';
+import { buildInitialTimerRuntimeFields, type CustomQuizTimerConfig } from '../utils/customQuizTimer';
 
 interface QuizSessionState extends QuizRuntimeState {
   toggleToolbar: () => void;
@@ -23,7 +24,7 @@ interface QuizSessionState extends QuizRuntimeState {
   enterProfile: () => void;
   enterLogin: () => void;
   goToIntro: () => void;
-  startQuiz: (questions: Question[], filters: InitialFilters, mode: QuizMode, quizId?: string, quizName?: string) => void;
+  startQuiz: (questions: Question[], filters: InitialFilters, mode: QuizMode, quizId?: string, quizName?: string, timerConfig?: CustomQuizTimerConfig) => void;
   answerQuestion: (questionId: string, answer: string, timeTaken: number) => void;
   logTimeSpent: (questionId: string, timeTaken: number) => void;
   saveTimer: (questionId: string, time: number) => void;
@@ -331,11 +332,8 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
   setQuizName: (name: string) => set({ quizName: name }),
   goToIntro: () => set({ ...initialState, status: 'intro' }),
 
-  startQuiz: (questions, filters, mode, quizId, quizName) => {
-    const globalTime = (mode === 'mock' || mode === 'god')
-      ? Math.max(APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION, questions.length * APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION)
-      : 0;
-
+  startQuiz: (questions, filters, mode, quizId, quizName, timerConfig) => {
+    const resolvedTimer = buildInitialTimerRuntimeFields(mode, questions, timerConfig);
     const resolvedQuizId = quizId || crypto.randomUUID();
 
     set({
@@ -346,10 +344,10 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
       filters: filters,
       quizId: resolvedQuizId,
       quizName: quizName,
-      quizTimeRemaining: globalTime,
-      remainingTimes: mode === 'learning'
-        ? questions.reduce((acc, q) => ({ ...acc, [q.id]: APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT }), {})
-        : {}
+      questionCount: questions.length,
+      timerConfig: resolvedTimer.timerConfig,
+      quizTimeRemaining: resolvedTimer.quizTimeRemaining,
+      remainingTimes: resolvedTimer.remainingTimes,
     });
   },
 
@@ -505,9 +503,11 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
   },
 
   restartQuiz: () => set((state) => {
-    const globalTime = (state.mode === 'mock' || state.mode === 'god')
-      ? Math.max(APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION, state.activeQuestions.length * APP_CONFIG.TIMERS.MOCK_MODE_DEFAULT_PER_QUESTION)
-      : 0;
+    const resolvedTimer = buildInitialTimerRuntimeFields(
+      state.mode,
+      state.activeQuestions,
+      state.timerConfig
+    );
     const resolvedQuizId = crypto.randomUUID();
     return {
       ...initialState,
@@ -516,10 +516,12 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
       activeQuestions: state.activeQuestions,
       filters: state.filters,
       quizId: resolvedQuizId,
-      quizTimeRemaining: globalTime,
-      remainingTimes: state.mode === 'learning'
-        ? state.activeQuestions.reduce((acc, q) => ({ ...acc, [q.id]: APP_CONFIG.TIMERS.LEARNING_MODE_DEFAULT }), {})
-        : {}
+      quizName: state.quizName,
+      sourceQuizId: state.sourceQuizId ?? state.quizId ?? null,
+      questionCount: state.activeQuestions.length,
+      timerConfig: resolvedTimer.timerConfig,
+      quizTimeRemaining: resolvedTimer.quizTimeRemaining,
+      remainingTimes: resolvedTimer.remainingTimes,
     };
   }),
 
@@ -544,7 +546,7 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
     };
   }),
 
-  loadSavedQuiz: (savedState) => set((state) => {
+  loadSavedQuiz: (savedState) => zustandSet(() => {
     if (savedState.activeQuestions) {
       const uniqueQuestions = Array.from(new Map(savedState.activeQuestions.map(q => [q.id, q])).values());
       return {

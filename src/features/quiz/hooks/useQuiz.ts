@@ -185,6 +185,11 @@ export const useQuiz = () => {
       filters: state.filters,
       isPaused: state.isPaused,
       quizId: state.quizId,
+      quizName: state.quizName,
+      sourceQuizId: state.sourceQuizId ?? null,
+      attemptNumber: state.attemptNumber,
+      questionCount: state.activeQuestions.length,
+      timerConfig: state.timerConfig,
       currentQuestionIndex: state.currentQuestionIndex
     };
 

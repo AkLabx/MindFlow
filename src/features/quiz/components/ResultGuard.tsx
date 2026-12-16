@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import { supabase } from '../../../lib/supabase';
+import { db } from '../../../lib/db';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { ErrorState } from '../../../components/ui/ErrorState';
 import { ArrowLeft } from 'lucide-react';
@@ -12,6 +13,14 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
     const { quizId } = useParams<{ quizId: string }>();
     const navigate = useNavigate();
     const state = useQuizSessionStore();
+    const isMountedRef = useRef(true);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
 
     // Check if we already have the state fully hydrated in memory
     const isAlreadyHydrated = Boolean(
@@ -39,6 +48,28 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
                 .single();
 
             if (err || !quizData) {
+                const localFallback = await db.getQuiz(quizId).catch(() => undefined);
+                if (
+                    localFallback &&
+                    localFallback.state?.status === 'result' &&
+                    Array.isArray(localFallback.questions) &&
+                    localFallback.questions.length > 0
+                ) {
+                    if (isMountedRef.current) {
+                        state.loadSavedQuiz({
+                            ...localFallback.state,
+                            status: 'result',
+                            activeQuestions: localFallback.questions,
+                            quizId,
+                            quizName: localFallback.name,
+                            sourceQuizId: localFallback.sourceQuizId ?? localFallback.state?.sourceQuizId ?? null,
+                            attemptNumber: localFallback.attemptNumber ?? localFallback.state?.attemptNumber,
+                            questionCount: localFallback.questionCount ?? localFallback.questions.length,
+                            isPaused: false,
+                        });
+                    }
+                    return true;
+                }
                 console.error("Failed to fetch quiz for hydration:", err);
                 throw new Error("Quiz not found or could not be loaded.");
             }
@@ -56,7 +87,18 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
                  throw new Error("This quiz has not been completed yet.");
             }
 
-            const bridgeData = (quizData as any).quiz_session_questions ?? (quizData as any).bridge_saved_quiz_questions ?? [];
+            let bridgeData = (quizData as any).quiz_session_questions ?? (quizData as any).bridge_saved_quiz_questions ?? [];
+            // Storage-efficient retake lookup: zero bridge rows on retake row -> read root quiz's bridge rows
+            if (bridgeData.length === 0 && (quizData as any).source_quiz_id) {
+                const { data: sourceBridge, error: sourceBridgeErr } = await supabase
+                    .from(DB_TABLES.QUIZ.SESSION_QUESTIONS)
+                    .select('question_id, sort_order')
+                    .eq('quiz_id', (quizData as any).source_quiz_id)
+                    .order('sort_order', { ascending: true });
+                if (!sourceBridgeErr && Array.isArray(sourceBridge)) {
+                    bridgeData = sourceBridge;
+                }
+            }
             bridgeData.sort((a: any, b: any) => a.sort_order - b.sort_order);
             const questionIds = bridgeData.map((bq: any) => bq.question_id);
 
@@ -65,17 +107,24 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
                  throw new Error("Quiz is empty.");
             }
 
-            const { data: qData, error: qError } = await supabase
-                .from(DB_TABLES.BANK.QUESTIONS)
-                .select('*')
-                .in('id', questionIds);
+            // 100-UUID chunking avoids PostgREST URL length caps on up to 300-Q custom quizzes
+            const qData: any[] = [];
+            const CHUNK_SIZE = 100;
+            for (let i = 0; i < questionIds.length; i += CHUNK_SIZE) {
+                const chunk = questionIds.slice(i, i + CHUNK_SIZE);
+                const { data: chunkData, error: qError } = await supabase
+                    .from(DB_TABLES.BANK.QUESTIONS)
+                    .select('*')
+                    .in('id', chunk);
 
-            if (qError) {
-                 console.error("Failed to fetch study materials:", qError);
-                 throw new Error("Failed to fetch quiz questions.");
+                if (qError) {
+                    console.error("Failed to fetch study materials:", qError);
+                    throw new Error("Failed to fetch quiz questions.");
+                }
+                if (chunkData) qData.push(...chunkData);
             }
 
-            const questionsMap = new Map((qData || []).map(q => [String(q.id), q]));
+            const questionsMap = new Map(qData.map(q => [String(q.id), q]));
 
             const fullQuestions: any[] = [];
             bridgeData.forEach((bq: any) => {
@@ -88,13 +137,19 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
                 throw new Error("Quiz questions are missing.");
             }
 
-            // Load into Zustand Store explicitly merging ID
-            state.loadSavedQuiz({
-                ...parsedState,
-                activeQuestions: fullQuestions,
-                quizId: quizId,
-                isPaused: false
-            });
+            // Load into Zustand Store explicitly merging ID & lineage metadata (only if still mounted)
+            if (isMountedRef.current) {
+                state.loadSavedQuiz({
+                    ...parsedState,
+                    activeQuestions: fullQuestions,
+                    quizId: quizId,
+                    quizName: quizData.name ?? parsedState.quizName,
+                    sourceQuizId: (quizData as any).source_quiz_id ?? parsedState.sourceQuizId ?? null,
+                    attemptNumber: (quizData as any).attempt_number ?? parsedState.attemptNumber,
+                    questionCount: (quizData as any).question_count ?? fullQuestions.length,
+                    isPaused: false
+                });
+            }
 
             return true;
         },

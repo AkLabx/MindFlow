@@ -9,6 +9,7 @@ export interface SyncEvent {
     | 'quiz_deleted'
     | 'quiz_renamed'
     | 'quiz_created'
+    | 'quiz_retake_created'
     | 'quiz_submitted'
     | 'quiz_progress_saved'
     | 'mock_test_attempt_submit'

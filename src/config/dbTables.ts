@@ -76,6 +76,7 @@ export const DB_RPCS = {
   SUBMIT_QUESTION_REPORT: 'submit_question_report',
   CREATE_QUIZ_SESSION: 'create_quiz_session',
   SUBMIT_QUIZ_SESSION: 'submit_quiz_session',
+  RETAKE_QUIZ_SESSION: 'retake_quiz_session',
   CLONE_SHARED_QUIZ: 'clone_shared_quiz',
   EXPORT_USER_DATA: 'export_user_data',
   BACKFILL_USER_QUESTION_MASTERY: 'backfill_user_question_mastery',

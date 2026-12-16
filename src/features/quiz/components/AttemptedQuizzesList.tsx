@@ -23,6 +23,7 @@ import { useNotification } from '@/stores/useNotificationStore';
 import { telemetry } from '@/lib/telemetry';
 import { DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
+import { quizCreationService } from '../services/quizCreationService';
 
 /**
  * Screen for managing attempted (completed) quizzes.
@@ -109,7 +110,7 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
             try {
                 const { data, error: fetchError } = await supabase
                     .from(DB_TABLES.QUIZ.SESSIONS)
-                    .select(`id, name, created_at, mode, status, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
+                    .select(`id, name, created_at, mode, status, filters, state, source_quiz_id, attempt_number, question_count, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
                     .eq('user_id', user.id)
                     .eq('status', 'result')
                     .is('deleted_at', null)
@@ -122,8 +123,6 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
                     .filter(rq => !pendingDeletes.has(rq.id))
                     .map(rq => {
                         const countObj = ((rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions)?.[0];
-                        const questionsCount = typeof countObj?.count === 'number' ? countObj.count : 0;
-                        const questions = new Array(questionsCount).fill({});
 
                         let parsedState: any = {};
                         try {
@@ -131,6 +130,15 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
                         } catch (e) {
                             console.error("Failed to parse state jsonb for attempted quiz", rq.id, e);
                         }
+
+                        const bridgeCount = typeof countObj?.count === 'number' ? countObj.count : 0;
+                        const cachedCount = Number(
+                            (rq as any).question_count ??
+                            parsedState?.questionCount ??
+                            bridgeCount
+                        );
+                        const questionsCount = Number.isFinite(cachedCount) && cachedCount > 0 ? cachedCount : bridgeCount;
+                        const questions = new Array(questionsCount).fill({});
 
                         let parsedFilters: any = {};
                         try {
@@ -141,6 +149,9 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
 
                         return {
                             id: rq.id,
+                            sourceQuizId: (rq as any).source_quiz_id ?? null,
+                            attemptNumber: (rq as any).attempt_number ?? 1,
+                            questionCount: questionsCount,
                             name: pendingRenames.get(rq.id) ?? rq.name,
                             createdAt: parseCreatedAtMs(rq.created_at),
                             filters: parsedFilters,
@@ -193,6 +204,26 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
     /** Views results for completed quiz. */
     const handleViewResults = (quiz: SavedQuiz) => {
         navigate(`/result/${quiz.id}`, {
+            state: { returnTo: `${ROUTES.QUIZ.LIBRARY}?tab=attempted` },
+        });
+    };
+
+    /** Launches a storage-efficient lightweight retake of a completed custom quiz. */
+    const handleRetake = async (quiz: SavedQuiz) => {
+        const result = await quizCreationService.retakeQuiz({
+            originalQuizId: quiz.id,
+            fallbackQuiz: quiz,
+        });
+        if (result.error || !result.quizId) {
+            showToast({
+                variant: 'error',
+                title: 'Retake Failed',
+                message: result.error || 'Could not start retake session.',
+            });
+            return;
+        }
+        const targetMode = result.mode === 'mock' ? 'mock' : 'learning';
+        navigate(`/quiz/session/${targetMode}/${result.quizId}`, {
             state: { returnTo: `${ROUTES.QUIZ.LIBRARY}?tab=attempted` },
         });
     };
@@ -459,6 +490,7 @@ export const AttemptedQuizzesList: React.FC<AttemptedQuizzesListProps> = ({
                                     quiz={quiz}
                                     index={index}
                                     onViewResults={handleViewResults}
+                                    onRetake={handleRetake}
                                     onDelete={handleDelete}
                                     onEditName={(id, newName) => {
                                         saveEditCard(id, newName);

@@ -1,9 +1,8 @@
 name: Build Android Release
 
 on:
-  push:
-    branches:
-      - main
+  # Trigger manually on demand (Actions tab or `gh workflow run android-build.yml`)
+  # so routine merges to `main` only run the web Build & Deploy pipeline.
   workflow_dispatch:
 
 jobs:

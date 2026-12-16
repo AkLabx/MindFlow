@@ -48,6 +48,7 @@ import {
   quizCreationService,
   MAX_QUIZ_QUESTIONS,
 } from '../services/quizCreationService';
+import type { CustomQuizTimerConfig } from '../utils/customQuizTimer';
 import { sortQuestionsByOfficialPaperOrder } from '../services/questionService';
 import { useQuestionIndex, filterQuestionsByIndex } from '../hooks/useQuestionIndex';
 import { useOptimizedFilterCounts } from '../hooks/useOptimizedFilterCounts';
@@ -512,7 +513,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       questionSubset: Question[],
       activeFilters: InitialFilters,
       launchMode: QuizMode,
-      launchQuizName: string
+      launchQuizName: string,
+      timerConfig?: CustomQuizTimerConfig
     ) => {
       try {
         setIsStartingQuiz(true);
@@ -534,7 +536,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
           questionSubset,
           activeFilters,
           launchMode,
-          finalName
+          finalName,
+          timerConfig ? { timerConfig } : undefined
         );
 
         if (result.error) {
@@ -582,7 +585,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       countOverride?: number | null,
       modeOverride?: QuizMode,
       nameOverride?: string,
-      preserveOrderOverride?: boolean
+      preserveOrderOverride?: boolean,
+      timerConfigOverride?: CustomQuizTimerConfig
     ) => {
       if (filteredMetadata.length === 0) {
         setShowEmptyError(true);
@@ -635,7 +639,13 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       const rawMode = modeOverride ?? mode;
       const resolvedMode: QuizMode = rawMode === 'god' && !isAdmin ? 'learning' : rawMode;
       const resolvedName = nameOverride !== undefined ? nameOverride : quizName;
-      await createQuizWithQuestions(questionsToUse, filters, resolvedMode, resolvedName);
+      await createQuizWithQuestions(
+        questionsToUse,
+        filters,
+        resolvedMode,
+        resolvedName,
+        timerConfigOverride
+      );
     },
     [
       filteredMetadata,
@@ -1520,7 +1530,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         canOfferPaperOrder={canOfferPaperOrder}
         preservePaperOrder={preservePaperOrder}
         onPreservePaperOrderChange={setPreservePaperOrder}
-        onLaunch={(chosenMode, chosenName, chosenPaperOrder) => {
+        onLaunch={(chosenMode, chosenName, chosenPaperOrder, chosenTimerConfig) => {
           setMode(chosenMode);
           setQuizName(chosenName);
           if (typeof chosenPaperOrder === 'boolean') {
@@ -1530,7 +1540,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
             selectedQuestionCount,
             chosenMode,
             chosenName,
-            chosenPaperOrder
+            chosenPaperOrder,
+            chosenTimerConfig
           );
         }}
       />

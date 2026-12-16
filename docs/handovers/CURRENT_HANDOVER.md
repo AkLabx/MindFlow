@@ -5,22 +5,23 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Merged Version:** `v1.0.386.8.5.3` (`13 December 2026, 06:20 PM IST`)
+- **Latest Version:** `v1.0.386.9` (`16 December 2026`, merged via PR `#1188` into `main`)
+- **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 41`, `versionName "1.41"` (`android/app/build.gradle`)
-- **Baseline Health (Verified Post-Final-Edit on Slot 1 `main`):**
+- **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite (`vitest --run --pool=forks --maxWorkers=1`): `85/85` test files, `590/590` tests passed (`831.09s`)
-  - Production Build (`npx.cmd vite build`): `5,606` modules, lazy `AdminEditQuestionModal` chunk (`53.41 kB`), `222` PWA precache entries (`5906.83 KiB`)
-  - Live Browser Check (Chrome DevTools MCP Desktop `1280x637` & Mobile `500x637`): Verified Instant Mode (`LearningSession`), CBT Mock Mode (`BpscDefaultExamShell`), and Full Solution Viewer (`UnifiedSolutionViewerView` / `PreparedMockSolutionPage`) with `>=44x44px` Edit controls, paused timers/shortcuts, `0px` horizontal overflow, and `0` console errors
-  - Supabase Security & Taxonomy (`sjcfagpjstbfxuiwhlps`): `public.questions` `UPDATE` RLS verified for `admin` + `super_admin` (`is_admin()`), `0` Security Advisor `ERROR`s, `15` canonical subjects / `378` tuples (`0` drift across `12,135` rows)
-- **Previous Dossier:** [`docs/versions/v1.0.386.8.5.3.md`](../versions/v1.0.386.8.5.3.md)
+  - Test Suite (`vitest --run --pool=forks --maxWorkers=1`): `11/11` quiz & timer regression files, `77/77` tests passed (including `14/14` in `customQuizTimersAndRetake.test.tsx`)
+  - Production Build (`npx.cmd vite build`): `5,607` modules, `222` PWA precache entries
+  - Live Browser Check (Chrome DevTools MCP Desktop & Mobile): Verified Custom Quiz Learning (`No Timer` default, `45s/Q` custom countdown, `QuizSettingsModal` read-only policy badge, invalid input blocking), Mock (`7m` custom override), instant 1-tap Retake (Learning & Mock preserving timers and starting cleanly at Q1), `AttemptedQuizCard` `92x44px` Retake buttons, `0px` horizontal overflow, `0` orphaned inputs, and `0` console errors
+  - Supabase Security & Storage (`sjcfagpjstbfxuiwhlps`): Applied `20261216000000_v1_0_386_9_custom_quiz_timers_and_lightweight_retake.sql` (`source_quiz_id` + partial FK index, `attempt_number`, `question_count`, `validate_custom_quiz_timer_state`, `SECURITY INVOKER` `retake_quiz_session`), verified `0` bridge rows added across 3 live retakes (`2,051 -> 2,051`), `0` Security/Performance Advisor `ERROR`s
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.md`](../versions/v1.0.386.9.md)
 
 ---
 
 ## 2. Workstation Slot & Dev Port Rules
 | Slot | Workspace Directory | Branch Rule | Dev Port | Preview URL |
 | :--- | :--- | :--- | :---: | :--- |
-| **Slot 1 (Host)** | `D:\MindFlow-main` | Sole owner of `main`; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` | `3000` | `http://localhost:3000/` |
+| **Slot 1 (Host)** | Repo root (`main` host) | Sole owner of `main`; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` | `3000` | `http://localhost:3000/` |
 | **Slot 2 (Worker 1)** | `worktrees/.../supabase_user_profiles_count` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3001` | `http://localhost:3001/` |
 | **Slot 3 (Worker 2)** | `worktrees/.../update_main_feature_branch` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3002` | `http://localhost:3002/` |
 
@@ -34,7 +35,8 @@
 - `DEC-0075` / `DEC-0076`: `{ includeScheduled }` defaults strictly to `false` outside Admin callers; keep 2-tab series header (`PYQ Papers | Expert Mocks`), slim `PassageReaderPanel`, and clean `Cancel | Pause & Exit` pause dialogs.
 - `DEC-0077` / `DEC-0078`: Haladyna/NBME checks stay non-blocking advisory warnings for PYQs; preserve `15` canonical subjects (`378` tuples) and `questions_taxonomy_fkey` + `questions_taxonomy_completeness_check` + `user_question_mastery` sync triggers.
 - `DEC-0079`: Never eagerly import `AdminEditQuestionModal` inside student components — always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
-- Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local paths (`C:\Users\...`, `D:\...`).
+- `DEC-0080`: Always validate Custom Quiz timers via `customQuizTimer.ts` & `validate_custom_quiz_timer_state()`; route same-user Custom Quiz retakes through `DB_RPCS.RETAKE_QUIZ_SESSION` (`SECURITY INVOKER`) with **0 rows** duplicated in `quiz_session_questions`; hydrate bridge questions via `source_quiz_id ?? id` across guards, Dashboard, history, and `syncOnLogin`.
+- Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
 
