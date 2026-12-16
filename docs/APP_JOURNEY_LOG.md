@@ -24,6 +24,19 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.1] - 16 December 2026, 07:35 AM IST
+
+### ✨ Features Added
+- **Mobile Full-Flow Passage Reading & Bottom `Hide Passage ^` Control (`DEC-0081`):** Updated [`PassageReaderPanel`](../src/features/quiz/components/PassageReaderPanel.tsx) to remove mobile (`< lg`) height caps (`max-h-[56dvh] sm:max-h-[54dvh]`) and nested scroll locks (`overflow-y-auto overscroll-contain [scrollbar-gutter:stable]`), scoping them strictly to Desktop (`lg:` `>= 1024px`). Passages now render in full natural page flow across all 5 surfaces (`BpscDefaultExamShell`, `TcsIonExamShell`, `EduquityExamShell`, `QuizQuestionDisplay`, `UnifiedSolutionViewerView`) so scrolling anywhere moves the entire screen cleanly with zero scroll trap across varying smartphone heights. Added a mobile-only (`lg:hidden`) `>=44px` bottom `Hide Passage ^` button directly above the question stem divider for effortless collapsing across shared-passage items (Q2–Q7).
+
+### 🐛 Bug Fixes
+- **Sticky CBT Header Clearance & Focus Restoration on Bottom Collapse:** During live `390×800` verification, collapsing from the bottom of a 196-word passage clamped `scrollY` leaving the collapsed bar partially tucked under the `57px` sticky header (`top: 25px`). Added sticky-header clearance (`scroll-mt-20` / `80px` for `top-16` CBT shells, `scroll-mt-4` / `16px` otherwise), `requestAnimationFrame` unmount cleanup, and `focus({ preventScroll: true })` restoration to the top toggle button.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors), [`passageReaderAndParser.test.tsx`](../src/features/quiz/__tests__/passageReaderAndParser.test.tsx) (`6/6` passed), `npx.cmd vite build` (`5,607` modules, `222` PWA precache entries / `5935.81 KiB`), and Chrome DevTools MCP live preview on `BPSC TRE 4 • Daily RC Practice — Day 02` across `360×640`, `390×800`, `412×915` (`hasInnerScroll: false`, `0px` horizontal overflow, `clearedHeader: true`, `focusOnTopToggle: true`, Q2 collapse persistence verified) and Desktop `1280×800` (`panelPosition: sticky`, `hasInnerScroll: true`, `bottomBtnDisplay: none`, `0` console errors/warnings).
+
+---
+
 ## [v1.0.386.9] - 16 December 2026, 06:30 AM IST
 
 ### ✨ Features Added
