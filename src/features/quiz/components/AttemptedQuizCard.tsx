@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Trash2, Clock, BookOpen, Edit2, Check, X, CheckCircle, Loader2, Award, Link, ChevronDown } from 'lucide-react';
+import { Trash2, Clock, BookOpen, Edit2, Check, X, CheckCircle, Loader2, Award, Link, ChevronDown, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from "framer-motion";
 import { useNotification } from '@/stores/useNotificationStore';
 import { SavedQuiz } from '../types';
@@ -11,15 +11,17 @@ interface AttemptedQuizCardProps {
     quiz: SavedQuiz;
     index: number;
     onViewResults: (quiz: SavedQuiz) => void;
+    onRetake?: (quiz: SavedQuiz) => void | Promise<void>;
     onDelete: (id: string, e: React.MouseEvent) => void;
     onEditName: (id: string, newName: string) => void;
 }
 
-export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, index, onViewResults, onDelete, onEditName }) => {
+export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, index, onViewResults, onRetake, onDelete, onEditName }) => {
     const navigate = useNavigate();
     const [isExpanded, setIsExpanded] = useState(false);
     const [isEditing, setIsEditing] = useState(false);
     const [isActionLoading, setIsActionLoading] = useState(false);
+    const [isRetaking, setIsRetaking] = useState(false);
     const { showToast } = useNotification();
     const [editName, setEditName] = useState(quiz.name);
 
@@ -82,6 +84,26 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
         } catch (err) {
             console.error('Failed to copy text: ', err);
             showToast({ variant: 'error', message: 'Failed to copy link.' });
+        }
+    };
+
+    const handleRetakeClick = async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!onRetake || isRetaking) return;
+        if (navigator.vibrate) navigator.vibrate(15);
+
+        setIsRetaking(true);
+        try {
+            await Promise.resolve(onRetake(quiz));
+        } catch (error) {
+            console.error('Failed to retake quiz:', error);
+            showToast({
+                title: 'Retake Failed',
+                message: 'Could not start a retake session. Please try again.',
+                variant: 'error'
+            });
+        } finally {
+            setIsRetaking(false);
         }
     };
 
@@ -219,7 +241,7 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
                     </motion.div>
 
                         {/* Actions Container */}
-                        <div className="flex items-center gap-3 shrink-0 mt-4">
+                        <div className="flex items-center gap-2.5 shrink-0 mt-4">
 
                             {/* Share Button */}
                             <button
@@ -232,12 +254,34 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
                                 <motion.div whileHover={{ scale: 1.1, y: -2 }} transition={{ type: "spring", stiffness: 300 }}><Link className="w-4 h-4" aria-hidden="true" /></motion.div>
                             </button>
 
+                            {/* Retake Button */}
+                            {onRetake && (
+                                <button
+                                    type="button"
+                                    data-testid={`attempted-quiz-retake-btn-${quiz.id}`}
+                                    onClick={handleRetakeClick}
+                                    disabled={isRetaking || isActionLoading}
+                                    className="min-h-[44px] h-11 min-w-[44px] px-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 shadow-xs disabled:opacity-70 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation scroll-mb-28 inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                                    title="Retake Quiz"
+                                    aria-label={`Retake ${quiz.name || 'quiz'}`}
+                                >
+                                    {isRetaking ? (
+                                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                        <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    )}
+                                    <span className="text-xs sm:text-sm font-bold">
+                                        {isRetaking ? 'Starting...' : 'Retake'}
+                                    </span>
+                                </button>
+                            )}
+
                             {/* Rectangular Action Button with Progress Fill */}
                             <button
                                 type="button"
                                 onClick={handleActionClick}
-                                disabled={isActionLoading}
-                                className="relative flex items-center justify-center min-h-[44px] h-11 min-w-[44px] w-full px-3 md:px-4 rounded-xl bg-white dark:bg-slate-800 shadow-md hover:shadow-lg disabled:opacity-80 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation scroll-mb-28 overflow-hidden shrink-0 cursor-pointer"
+                                disabled={isActionLoading || isRetaking}
+                                className="relative flex items-center justify-center min-h-[44px] h-11 min-w-[44px] flex-1 px-3 md:px-4 rounded-xl bg-white dark:bg-slate-800 shadow-md hover:shadow-lg disabled:opacity-80 disabled:cursor-not-allowed transition-all active:scale-95 touch-manipulation scroll-mb-28 overflow-hidden cursor-pointer"
                                 title="View Results"
                             >
                                 {/* Apple App Store style progress background fill based on score */}

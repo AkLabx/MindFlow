@@ -161,6 +161,8 @@ import { QuizSessionGuard } from '@/features/quiz/components/QuizSessionGuard';
 import { ResultGuard } from '@/features/quiz/components/ResultGuard';
 import { supabase } from '../lib/supabase';
 import { ShareGatekeeper } from '@/features/quiz/components/ShareGatekeeper';
+import { quizCreationService } from '@/features/quiz/services/quizCreationService';
+import { resolveCustomLearningTimerPolicy } from '@/features/quiz/utils/customQuizTimer';
 
 const AppRoutesContent: React.FC = () => {
     // Destructure all necessary state and actions from the global store
@@ -206,36 +208,57 @@ const AppRoutesContent: React.FC = () => {
     const navTo = (path: string) => navigate(path);
     // Helper: Reset state and go to Dashboard
     const navHome = () => { goHome(); navigate(ROUTES.DASHBOARD); };
-const handleReattempt = async (quizId: string, mode: string) => {
+    const isRetakingRef = React.useRef(false);
+
+    const handleReattempt = async (quizId: string, _mode: string) => {
+        if (!quizId || isRetakingRef.current) return;
+        isRetakingRef.current = true;
+        const { showToast } = useNotificationStore.getState();
         try {
-            const { showToast } = useNotificationStore.getState();
             showToast({
                 variant: 'info',
-                title: 'Cloning Quiz',
-                message: 'Preparing your retake...'
+                title: 'Preparing Retake',
+                message: 'Starting a fresh attempt...'
             });
 
-            const { data, error } = await supabase.rpc('clone_shared_quiz', {
-                p_original_quiz_id: quizId,
-                p_name_suffix: ' (Retake)'
+            const result = await quizCreationService.retakeQuiz({
+                originalQuizId: quizId,
+                fallbackQuiz:
+                    state.quizId === quizId
+                        ? {
+                              id: quizId,
+                              sourceQuizId: state.sourceQuizId ?? null,
+                              attemptNumber: state.attemptNumber,
+                              questionCount: state.activeQuestions.length,
+                              name: state.quizName || 'Custom Quiz',
+                              mode: state.mode,
+                              filters: state.filters || ({} as any),
+                              questions: state.activeQuestions,
+                              state,
+                          }
+                        : undefined,
             });
-            if (error) throw error;
-            if (data && data.new_quiz_id) {
-                const safeReturnTo =
-                    resolveSafeReturnPath(location.state) ?? `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
-                navigate(`/quiz/session/${mode}/${data.new_quiz_id}`, {
-                    replace: true,
-                    state: { returnTo: safeReturnTo },
-                });
+
+            if (result.error || !result.quizId) {
+                throw new Error(result.error || 'Could not create a retake session.');
             }
+
+            const targetMode = result.mode === 'god' && !isAdmin ? 'learning' : result.mode;
+            const safeReturnTo =
+                resolveSafeReturnPath(location.state) ?? `${ROUTES.QUIZ.LIBRARY}?tab=attempted`;
+            navigate(`/quiz/session/${targetMode}/${result.quizId}`, {
+                replace: true,
+                state: { returnTo: safeReturnTo },
+            });
         } catch (err: any) {
             console.error('Error reattempting quiz:', err);
-            const { showToast } = useNotificationStore.getState();
             showToast({
                 variant: 'error',
                 title: 'Retake Failed',
-                message: 'Could not create a retake session.'
+                message: err?.message || 'Could not create a retake session.'
             });
+        } finally {
+            isRetakingRef.current = false;
         }
     };
 
@@ -442,6 +465,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                 <Route path={ROUTES.QUIZ.SESSION.learning(':quizId')} element={
                     <QuizSessionGuard>
                         <LearningSession
+                            key={state.quizId || 'learning-session'}
                             questions={state.activeQuestions}
                             filters={state.filters || {} as any}
                             remainingTimes={state.remainingTimes}
@@ -463,6 +487,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                             onFiftyFifty={useFiftyFifty}
                             quizName={state.quizName}
                             hiddenOptions={state.hiddenOptions || {}}
+                            learningTimerPolicy={resolveCustomLearningTimerPolicy(state.timerConfig)}
                         />
                     </QuizSessionGuard>
                 } />
@@ -471,6 +496,7 @@ const handleReattempt = async (quizId: string, mode: string) => {
                 <Route path={ROUTES.QUIZ.SESSION.mock(':quizId')} element={
                     <QuizSessionGuard>
                         <MockSession
+                            key={state.quizId || 'mock-session'}
                             questions={state.activeQuestions}
                             quizName={state.quizName}
                             initialTime={state.quizTimeRemaining}

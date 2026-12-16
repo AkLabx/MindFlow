@@ -71,6 +71,57 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                 return;
             }
 
+            setIsHydrating(true);
+
+            // A2. 0ms Local IndexedDB fast-path for freshly seeded new/retake sessions (avoids ResultGuard race & network delay)
+            try {
+                const localFastQuiz = await db.getQuiz(quizId);
+                const isFreshUnstarted =
+                    localFastQuiz &&
+                    localFastQuiz.state?.status === 'quiz' &&
+                    Number(localFastQuiz.state?.currentQuestionIndex ?? 0) === 0 &&
+                    Object.keys(localFastQuiz.state?.answers ?? {}).length === 0 &&
+                    Array.isArray(localFastQuiz.questions) &&
+                    localFastQuiz.questions.length > 0 &&
+                    Boolean(localFastQuiz.questions[0]?.question);
+                const isOfflineCached =
+                    typeof navigator !== 'undefined' &&
+                    navigator.onLine === false &&
+                    localFastQuiz &&
+                    Array.isArray(localFastQuiz.questions) &&
+                    localFastQuiz.questions.length > 0;
+
+                if (isFreshUnstarted || isOfflineCached) {
+                    const isCompletedLocal = localFastQuiz!.state?.status === 'result';
+                    localFastQuiz!.questions.forEach((q) => {
+                        if (q?.id && q?.question) hydratedIdsRef.current.add(q.id);
+                    });
+                    state.loadSavedQuiz({
+                        ...localFastQuiz!.state,
+                        status: isCompletedLocal ? 'result' : (localFastQuiz!.state?.status || 'quiz'),
+                        activeQuestions: localFastQuiz!.questions,
+                        quizId,
+                        quizName: localFastQuiz!.name,
+                        sourceQuizId: localFastQuiz!.sourceQuizId ?? localFastQuiz!.state?.sourceQuizId ?? null,
+                        attemptNumber: localFastQuiz!.attemptNumber ?? localFastQuiz!.state?.attemptNumber,
+                        questionCount: localFastQuiz!.questionCount ?? localFastQuiz!.questions.length,
+                        isPaused: false,
+                    });
+                    if (isCompletedLocal) {
+                        setIsHydrating(false);
+                        navigate(ROUTES.RESULT.view(quizId), {
+                            replace: true,
+                            state: { returnTo: resolvedReturnTo },
+                        });
+                        return;
+                    }
+                    setIsHydrating(false);
+                    return;
+                }
+            } catch {
+                // Continue to remote hydration
+            }
+
             // B. Resuming a saved quiz from Dashboard
             try {
                 const { data: { session } } = await supabase.auth.getSession();
@@ -88,6 +139,32 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                     .single();
 
                 if (error || !quizData) {
+                    // Offline-first fallback: load from local IndexedDB (e.g. offline retake or cached session)
+                    const localFallback = await db.getQuiz(quizId).catch(() => undefined);
+                    if (localFallback && Array.isArray(localFallback.questions) && localFallback.questions.length > 0) {
+                        const isCompletedLocal = localFallback.state?.status === 'result';
+                        state.loadSavedQuiz({
+                            ...localFallback.state,
+                            status: isCompletedLocal ? 'result' : (localFallback.state?.status || 'quiz'),
+                            activeQuestions: localFallback.questions,
+                            quizId: quizId,
+                            quizName: localFallback.name,
+                            sourceQuizId: localFallback.sourceQuizId ?? localFallback.state?.sourceQuizId ?? null,
+                            attemptNumber: localFallback.attemptNumber ?? localFallback.state?.attemptNumber,
+                            questionCount: localFallback.questionCount ?? localFallback.questions.length,
+                            isPaused: false,
+                        });
+                        if (isCompletedLocal) {
+                            setIsHydrating(false);
+                            navigate(ROUTES.RESULT.view(quizId), {
+                                replace: true,
+                                state: { returnTo: resolvedReturnTo },
+                            });
+                            return;
+                        }
+                        setIsHydrating(false);
+                        return;
+                    }
                     console.error("Failed to fetch quiz for hydration:", error);
                     setError("Quiz not found or could not be loaded.");
                     setIsHydrating(false);
@@ -100,7 +177,18 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                     return;
                 }
 
-                const bridgeData = (quizData as any).quiz_session_questions ?? (quizData as any).bridge_saved_quiz_questions ?? [];
+                let bridgeData = (quizData as any).quiz_session_questions ?? (quizData as any).bridge_saved_quiz_questions ?? [];
+                // Storage-efficient retake lookup: zero bridge rows on retake row -> read root quiz's bridge rows
+                if (bridgeData.length === 0 && (quizData as any).source_quiz_id) {
+                    const { data: sourceBridge, error: sourceBridgeErr } = await supabase
+                        .from(DB_TABLES.QUIZ.SESSION_QUESTIONS)
+                        .select('question_id, sort_order')
+                        .eq('quiz_id', (quizData as any).source_quiz_id)
+                        .order('sort_order', { ascending: true });
+                    if (!sourceBridgeErr && Array.isArray(sourceBridge)) {
+                        bridgeData = sourceBridge;
+                    }
+                }
                 bridgeData.sort((a: any, b: any) => a.sort_order - b.sort_order);
                 const allQuestionIds = bridgeData.map((bq: any) => bq.question_id);
 
@@ -165,6 +253,9 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                         activeQuestions: mixedQuestions,
                         quizId: quizId,
                         quizName: quizData.name,
+                        sourceQuizId: (quizData as any).source_quiz_id ?? finalStateToLoad.sourceQuizId ?? null,
+                        attemptNumber: (quizData as any).attempt_number ?? finalStateToLoad.attemptNumber,
+                        questionCount: (quizData as any).question_count ?? allQuestionIds.length,
                         isPaused: false
                     });
 

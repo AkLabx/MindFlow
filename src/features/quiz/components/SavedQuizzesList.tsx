@@ -120,7 +120,7 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
                     getLocalSaved(),
                     supabase
                         .from(DB_TABLES.QUIZ.SESSIONS)
-                        .select(`id, name, created_at, mode, status, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
+                        .select(`id, name, created_at, mode, status, filters, state, source_quiz_id, attempt_number, question_count, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(count)`)
                         .eq('user_id', user.id)
                         .neq('status', 'result')
                         .is('deleted_at', null)
@@ -140,8 +140,6 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
                     .filter(rq => !pendingDeletes.has(rq.id))
                     .map(rq => {
                         const countObj = ((rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions)?.[0];
-                        const questionsCount = typeof countObj?.count === 'number' ? countObj.count : 0;
-                        const questions = new Array(questionsCount).fill({});
 
                         let parsedState: any = {};
                         try {
@@ -151,6 +149,15 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
                         }
 
                         const localMatch = localById.get(rq.id);
+                        const bridgeCount = typeof countObj?.count === 'number' ? countObj.count : 0;
+                        const cachedCount = Number(
+                            (rq as any).question_count ??
+                            parsedState?.questionCount ??
+                            localMatch?.questionCount ??
+                            (bridgeCount > 0 ? bridgeCount : localMatch?.questions?.length ?? 0)
+                        );
+                        const questionsCount = Number.isFinite(cachedCount) && cachedCount > 0 ? cachedCount : bridgeCount;
+                        const questions = new Array(questionsCount).fill({});
                         const localUpdatedAt = Number((localMatch?.state as any)?.last_updated ?? 0);
                         const remoteUpdatedAt = Number(parsedState?.last_updated ?? 0);
                         const resolvedState =
@@ -169,6 +176,9 @@ export const SavedQuizzesList: React.FC<SavedQuizzesListProps> = ({
 
                         return {
                             id: rq.id,
+                            sourceQuizId: (rq as any).source_quiz_id ?? null,
+                            attemptNumber: (rq as any).attempt_number ?? 1,
+                            questionCount: questionsCount,
                             name: pendingRenames.get(rq.id) ?? rq.name,
                             createdAt: parseCreatedAtMs(rq.created_at),
                             filters: parsedFilters,

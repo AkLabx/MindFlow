@@ -4,6 +4,7 @@ import { QuizRuntimeState, QuizPersistentState, QuizMode } from './store';
 // Re-export models so existing imports in components don't break
 export * from '../../../types/models';
 export * from './store';
+export type { CustomQuizTimerConfig } from '../utils/customQuizTimer';
 
 /**
  * Detailed performance statistics for a specific subject within a quiz.
@@ -40,6 +41,12 @@ export interface SavedQuiz {
   /** Unique ID of the saved quiz. */
   id: string;
   quiz_id?: string;
+  /** Root quiz_sessions.id owning quiz_session_questions for zero-duplication retakes. */
+  sourceQuizId?: string | null;
+  /** 1-based attempt counter across a quiz lineage. */
+  attemptNumber?: number;
+  /** Cached question count for O(1) Quiz History listing without scanning bridge rows. */
+  questionCount?: number;
   /** User-defined name for the quiz. */
   name: string;
   /** Timestamp of creation (ms). */

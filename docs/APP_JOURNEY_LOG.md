@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9] - 16 December 2026, 06:30 AM IST
+
+### ✨ Features Added
+- **User-Configurable Custom Quiz Timers (Learning & Mock Modes, `DEC-0080`):** Added mode-reactive timer configuration inside [`CreateQuizModeSheet`](../src/features/quiz/components/ui/CreateQuizModeSheet.tsx) powered by [`customQuizTimer.ts`](../src/features/quiz/utils/customQuizTimer.ts) and wired through [`QuizConfig`](../src/features/quiz/components/QuizConfig.tsx), [`quizCreationService`](../src/features/quiz/services/quizCreationService.ts), [`useQuizSessionStore`](../src/features/quiz/stores/useQuizSessionStore.ts), and [`AppRoutes`](../src/routes/AppRoutes.tsx). Learning Mode now defaults to **No Timer (Untimed)** with an opt-in **Per-Question Timer** (`30s/1m/90s/2m/3m` presets + custom Seconds/Minutes input validated `15s–30m`), while Mock Exam Mode pre-fills the auto-calculated duration (`30s/Q`) with **Auto** reset, quick presets (`15m–120m`), and a custom total duration override (`1–360m`) showing live `~Xs / Q` pace. [`QuizSettingsModal`](../src/features/quiz/components/ui/QuizSettingsModal.tsx) now displays a clean read-only creation-time timer policy badge.
+- **Storage-Efficient Zero-Bridge-Duplication Retake Flow:** Applied additive Supabase migration [`20261216000000_v1_0_386_9_custom_quiz_timers_and_lightweight_retake.sql`](../supabase/migrations/20261216000000_v1_0_386_9_custom_quiz_timers_and_lightweight_retake.sql) adding `source_quiz_id` (with partial FK index), `attempt_number`, `question_count`, server-side timer validator `validate_custom_quiz_timer_state()`, and `SECURITY INVOKER` `retake_quiz_session()` RPC. Retaking a completed Custom Quiz inserts **1 lightweight `quiz_sessions` row** pointing to the root quiz and **0 rows** into `quiz_session_questions`, preserving all prior attempt scorecards and answers intact. Wired 1-tap **Retake** on both `CustomQuizResultPage` and [`AttemptedQuizCard`](../src/features/quiz/components/AttemptedQuizCard.tsx) (`Quiz History`), with offline fallback (`quiz_retake_created`) and dependency-ordered sync replay in [`syncService`](../src/lib/syncService.ts).
+
+### 🐛 Bug Fixes & Architecture
+- **Fixed Owner Retake Bounce & `<ResultGuard>` Race:** Replaced the broken `clone_shared_quiz` owner retake call, switched `loadSavedQuiz` to `zustandSet` (eliminating redundant immediate cloud `PATCH` writes on hydration), added a 0ms local IndexedDB fast-path in [`QuizSessionGuard`](../src/features/quiz/components/QuizSessionGuard.tsx), added `isMountedRef` + 100-UUID chunking in [`ResultGuard`](../src/features/quiz/components/ResultGuard.tsx), and updated [`DashboardPage`](../src/pages/DashboardPage.tsx), [`SavedQuizzesList`](../src/features/quiz/components/SavedQuizzesList.tsx), [`AttemptedQuizzesList`](../src/features/quiz/components/AttemptedQuizzesList.tsx), and `clone_shared_quiz()` to resolve questions via `source_quiz_id`.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors), Vitest quiz & timer suites (`11/11` files, `77/77` tests incl. `14/14` in [`customQuizTimersAndRetake.test.tsx`](../src/features/quiz/__tests__/customQuizTimersAndRetake.test.tsx)), `npx.cmd vite build` (`5,607` modules, `222` PWA precache entries), Supabase Security/Performance Advisors (`0` ERRORs, `retake_quiz_session` `SECURITY INVOKER`), and live Chrome DevTools MCP verification across Desktop & Mobile (`0` bridge rows added across 3 live retakes, `45s` Learning & `7m` Mock timers enforced, `92x44px` Retake cards, `0px` horizontal overflow, `0` console errors).
+
+---
+
 ## [v1.0.386.8.5.3] - 13 December 2026, 06:20 PM IST
 
 ### ✨ Features Added

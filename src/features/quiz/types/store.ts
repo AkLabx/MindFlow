@@ -1,5 +1,6 @@
 import { Question, InitialFilters, Idiom, OneWord } from '../../../types/models';
 import { SynonymWord } from './index';
+import type { CustomQuizTimerConfig } from '../utils/customQuizTimer';
 
 /**
  * Represents the various distinct screens or states of the application.
@@ -51,6 +52,10 @@ export interface QuizPersistentState {
   isPaused?: boolean;
   syncStatus?: SyncStatus;
   quizId?: string;
+  sourceQuizId?: string | null;
+  attemptNumber?: number;
+  questionCount?: number;
+  timerConfig?: CustomQuizTimerConfig;
   status: QuizStatus;
   mode: QuizMode;
 }

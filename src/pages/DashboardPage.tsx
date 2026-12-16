@@ -101,7 +101,7 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
     queryFn: async () => {
       const { data, error } = await supabase
         .from(DB_TABLES.QUIZ.SESSIONS)
-        .select(`id, name, created_at, mode, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(question_id, sort_order)`)
+        .select(`id, name, created_at, mode, filters, state, source_quiz_id, attempt_number, question_count, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(question_id, sort_order)`)
         .eq('user_id', user!.id)
         .neq('status', 'result')
         .is('deleted_at', null)
@@ -112,7 +112,17 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
       if (!data || data.length === 0) return null;
 
       const rq = data[0];
-      const bridgeData = (rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions ?? [];
+      let bridgeData = (rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions ?? [];
+      if (bridgeData.length === 0 && (rq as any).source_quiz_id) {
+        const { data: sourceBridge } = await supabase
+          .from(DB_TABLES.QUIZ.SESSION_QUESTIONS)
+          .select('question_id, sort_order')
+          .eq('quiz_id', (rq as any).source_quiz_id)
+          .order('sort_order', { ascending: true });
+        if (Array.isArray(sourceBridge)) {
+          bridgeData = sourceBridge;
+        }
+      }
       const parsedRemoteState = typeof rq.state === 'string'
         ? (() => { try { return JSON.parse(rq.state); } catch { return {}; } })()
         : (rq.state || {});
@@ -138,13 +148,16 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
 
       const remoteQuiz: SavedQuiz = {
         id: rq.id,
+        sourceQuizId: (rq as any).source_quiz_id ?? null,
+        attemptNumber: (rq as any).attempt_number ?? 1,
+        questionCount: (rq as any).question_count ?? bridgeData.length,
         name: rq.name,
         createdAt: parseCreatedAtMs(rq.created_at),
         filters: rq.filters,
         mode: rq.mode as any,
-        questions: bridgeData
+        questions: ([...bridgeData]
           .sort((a: any, b: any) => a.sort_order - b.sort_order)
-          .map((b: any) => ({ id: b.question_id })),
+          .map((b: any) => ({ id: b.question_id }))) as any[],
         state: mergedState
       };
       if (shouldOverwriteLocal) {

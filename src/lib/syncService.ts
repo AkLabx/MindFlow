@@ -292,6 +292,11 @@ export const syncService = {
       return false;
     }
 
+    // Skip junction table writes for lightweight retakes (questions live on source_quiz_id)
+    if (quiz.sourceQuizId) {
+      return;
+    }
+
     // Insert into junction table
     const bridgeRecords = quiz.questions.map((q, index) => ({
       quiz_id: quiz.id,
@@ -567,8 +572,19 @@ export const syncService = {
         let hasMockAttemptChanges = false;
         const BATCH_SIZE = 15; // Bounded concurrency to avoid rate limits
 
-        for (let i = 0; i < coalescedEntries.length; i += BATCH_SIZE) {
-          const batch = coalescedEntries.slice(i, i + BATCH_SIZE);
+        // Dependency-ordered phases: create/retake sessions MUST commit before progress/submit/rename/delete
+        const creationPhase = coalescedEntries.filter(
+          (entry) =>
+            entry.event.type === 'quiz_created' || entry.event.type === 'quiz_retake_created'
+        );
+        const mutationPhase = coalescedEntries.filter(
+          (entry) =>
+            entry.event.type !== 'quiz_created' && entry.event.type !== 'quiz_retake_created'
+        );
+
+        const processPhase = async (entries: typeof coalescedEntries) => {
+        for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+          const batch = entries.slice(i, i + BATCH_SIZE);
 
           const promises = batch.map(async ({ event, supersededIds }): Promise<string[] | null> => {
             switch (event.type) {
@@ -603,6 +619,13 @@ export const syncService = {
 
               case 'quiz_created': {
                 const { error } = await supabase.rpc(DB_RPCS.CREATE_QUIZ_SESSION, event.payload);
+                if (error) throw error;
+                hasQuizChanges = true;
+                break;
+              }
+
+              case 'quiz_retake_created': {
+                const { error } = await supabase.rpc(DB_RPCS.RETAKE_QUIZ_SESSION, event.payload);
                 if (error) throw error;
                 hasQuizChanges = true;
                 break;
@@ -736,6 +759,10 @@ export const syncService = {
             }
           });
         }
+        };
+
+        await processPhase(creationPhase);
+        await processPhase(mutationPhase);
 
         if (processedIds.length > 0) {
           removeEvents(processedIds);
@@ -850,7 +877,7 @@ export const syncService = {
           supabase.from("user_idiom_interactions").select("*").eq("user_id", userId),
           supabase
             .from(DB_TABLES.QUIZ.SESSIONS)
-            .select(`id, name, created_at, mode, filters, state, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(question_id, sort_order)`)
+            .select(`id, name, created_at, mode, filters, state, source_quiz_id, attempt_number, question_count, ${DB_TABLES.QUIZ.SESSION_QUESTIONS}(question_id, sort_order)`)
             .eq("user_id", userId)
             .neq("status", "result")
             .is("deleted_at", null)
@@ -922,18 +949,56 @@ export const syncService = {
               .filter(e => e.type === "quiz_deleted")
               .map(e => e.payload?.quizId)
           );
+
+          // Batch-fetch root bridge rows once for any lightweight retake sessions
+          const missingSourceIds = Array.from(
+            new Set(
+              remoteSavedQuizzes
+                .filter((rq: any) => {
+                  const directBridge = rq.quiz_session_questions ?? rq.bridge_saved_quiz_questions ?? [];
+                  return directBridge.length === 0 && Boolean(rq.source_quiz_id);
+                })
+                .map((rq: any) => String(rq.source_quiz_id))
+            )
+          );
+          const sourceBridgeMap = new Map<string, Array<{ question_id: string; sort_order: number }>>();
+          if (missingSourceIds.length > 0) {
+            const { data: sourceBridgeRows } = await supabase
+              .from(DB_TABLES.QUIZ.SESSION_QUESTIONS)
+              .select('quiz_id, question_id, sort_order')
+              .in('quiz_id', missingSourceIds)
+              .order('sort_order', { ascending: true });
+            if (Array.isArray(sourceBridgeRows)) {
+              for (const row of sourceBridgeRows) {
+                const key = String(row.quiz_id);
+                const list = sourceBridgeMap.get(key) ?? [];
+                list.push({ question_id: row.question_id, sort_order: row.sort_order });
+                sourceBridgeMap.set(key, list);
+              }
+            }
+          }
+
           for (const rq of remoteSavedQuizzes) {
             if (pendingDeletes.has(rq.id)) continue;
-            const bridgeData = (rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions ?? [];
+            const directBridge = (rq as any).quiz_session_questions ?? (rq as any).bridge_saved_quiz_questions ?? [];
+            const bridgeData =
+              directBridge.length > 0
+                ? directBridge
+                : (rq as any).source_quiz_id
+                  ? sourceBridgeMap.get(String((rq as any).source_quiz_id)) ?? []
+                  : [];
             const quizObj: SavedQuiz = {
               id: rq.id,
+              sourceQuizId: (rq as any).source_quiz_id ?? null,
+              attemptNumber: (rq as any).attempt_number ?? 1,
+              questionCount: (rq as any).question_count ?? bridgeData.length,
               name: rq.name,
               createdAt: parseCreatedAtMs(rq.created_at),
               filters: rq.filters,
               mode: rq.mode as any,
-              questions: bridgeData
+              questions: ([...bridgeData]
                 .sort((a: any, b: any) => a.sort_order - b.sort_order)
-                .map((b: any) => ({ id: b.question_id })),
+                .map((b: any) => ({ id: b.question_id }))) as Question[],
               state: rq.state
             };
             await db.saveQuiz(quizObj, { skipRemotePush: true });
