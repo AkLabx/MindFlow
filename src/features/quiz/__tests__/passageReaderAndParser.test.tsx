@@ -409,8 +409,19 @@ describe('PassageReaderPanel & global passage UX persistence', () => {
 
         const panel = screen.getByTestId('passage-reader-panel');
         expect(panel.getAttribute('data-collapsed')).toBe('false');
-        expect(panel.className).toContain('max-h-[56dvh]');
-        expect(screen.getByTestId('passage-reader-body')).toBeTruthy();
+        // Mobile full natural flow (no height cap or nested scroll trap); desktop keeps split-aside scroll
+        expect(panel.className).not.toContain('max-h-[56dvh]');
+        expect(panel.className).not.toContain('sm:max-h-[54dvh]');
+        expect(panel.className).toContain('lg:max-h-[calc(100dvh-13.5rem)]');
+        const body = screen.getByTestId('passage-reader-body');
+        expect(body.className).not.toMatch(/(^|\s)overflow-y-auto(\s|$)/);
+        expect(body.className).not.toMatch(/(^|\s)overscroll-contain(\s|$)/);
+        expect(body.className).toContain('lg:overflow-y-auto');
+        expect(body.className).toContain('lg:overscroll-contain');
+        expect(body.className).toContain('lg:[scrollbar-gutter:stable]');
+        const bottomCollapseBtn = screen.getByTestId('passage-collapse-bottom-btn');
+        expect(bottomCollapseBtn.className).toContain('min-h-[44px]');
+        expect(bottomCollapseBtn.closest('div')?.className).toContain('lg:hidden');
         expect(screen.getByTestId('passage-stem-divider').tagName).toBe('HR');
         expect(screen.getByText('Question 1 of 2')).toBeTruthy();
 
@@ -421,9 +432,10 @@ describe('PassageReaderPanel & global passage UX persistence', () => {
         fireEvent.click(sourceBtn);
         expect(screen.queryByTestId('cbt-question-source-info-panel')).toBeNull();
 
-        // Collapse on Q1
-        fireEvent.click(screen.getByTestId('passage-collapse-toggle-btn'));
+        // Collapse via mobile bottom Hide Passage button on Q1
+        fireEvent.click(bottomCollapseBtn);
         expect(screen.getByTestId('passage-reader-panel').getAttribute('data-collapsed')).toBe('true');
+        expect(screen.queryByTestId('passage-collapse-bottom-btn')).toBeNull();
 
         // Save & Next to Q2 -> remains collapsed for same passage
         fireEvent.click(screen.getByRole('button', { name: /Save & Next/i }));
@@ -434,5 +446,35 @@ describe('PassageReaderPanel & global passage UX persistence', () => {
         fireEvent.click(screen.getByTestId('passage-collapse-toggle-btn'));
         expect(screen.getByTestId('passage-reader-panel').getAttribute('data-collapsed')).toBe('false');
         expect(screen.getByTestId('passage-reader-body')).toBeTruthy();
+        expect(screen.getByTestId('passage-collapse-bottom-btn')).toBeTruthy();
+
+        // Bottom collapse scrolls panel clear of sticky header and restores focus to top toggle
+        const panelEl = screen.getByTestId('passage-reader-panel');
+        const scrollIntoViewMock = vi.fn();
+        panelEl.scrollIntoView = scrollIntoViewMock;
+        vi.spyOn(panelEl, 'getBoundingClientRect').mockReturnValue({
+            top: 25,
+            bottom: 80,
+            left: 0,
+            right: 360,
+            width: 360,
+            height: 55,
+            x: 0,
+            y: 25,
+            toJSON: () => ({}),
+        } as DOMRect);
+        const origRaf = window.requestAnimationFrame;
+        window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+            cb(0);
+            return 1;
+        }) as typeof window.requestAnimationFrame;
+        try {
+            fireEvent.click(screen.getByTestId('passage-collapse-bottom-btn'));
+            expect(screen.getByTestId('passage-reader-panel').getAttribute('data-collapsed')).toBe('true');
+            expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'start', behavior: 'auto' });
+            expect(document.activeElement).toBe(screen.getByTestId('passage-collapse-toggle-btn'));
+        } finally {
+            window.requestAnimationFrame = origRaf;
+        }
     });
 });
