@@ -128,14 +128,51 @@ Completely overwrite `docs/handovers/CURRENT_HANDOVER.md` with:
 Before committing, inspect staged changes:
 - Verify zero hardcoded API keys, Supabase service tokens, credentials, personal emails, or local OS paths (`D:\MindFlow-main`, `C:\Users\...`).
 
-### Step 7: Git Commit, PR & Branch Housekeeping
-Commit and merge changes via GitHub CLI bridge:
-```powershell
-git add .
-git commit -m "feat(core): release vX.Y.Z - <summary>"
-& "C:\Program Files\GitHub CLI\gh.exe" auth setup-git
-git push -u origin feat/vX.Y.Z-<task-slug>
-& "C:\Program Files\GitHub CLI\gh.exe" pr create --title "vX.Y.Z: <summary>" --body "<Dossier summary>" --base main --head feat/vX.Y.Z-<task-slug>
-```
-Post-merge: Pull `main` in Slot 1, delete local feature branch, and verify clean git status.
-Finally, output the Section 5 copy-paste starter prompt to the user!
+### Step 7: Git Commit, PR, Merge, CI/CD Verification & Post-Merge Housekeeping
+Do **NOT** stop after opening a PR! Complete the full end-to-end release lifecycle via the GitHub CLI bridge:
+
+1. **Commit, Push & Open PR:**
+   ```powershell
+   git add <explicitly-scoped-files>
+   git commit -m "feat(core): release vX.Y.Z - <summary>"
+   & "C:\Program Files\GitHub CLI\gh.exe" auth setup-git
+   git push -u origin feat/vX.Y.Z-<task-slug>
+   & "C:\Program Files\GitHub CLI\gh.exe" pr create --title "vX.Y.Z: <summary>" --body "<Dossier summary>" --base main --head feat/vX.Y.Z-<task-slug>
+   ```
+
+2. **Verify PR CI Checks & Merge into `main`:**
+   ```powershell
+   & "C:\Program Files\GitHub CLI\gh.exe" pr checks <PR_NUM> --watch
+   & "C:\Program Files\GitHub CLI\gh.exe" pr merge <PR_NUM> --squash --delete-branch
+   ```
+   - Never merge if any PR check fails. Fix, push, and re-verify first.
+
+3. **Monitor GitHub Actions Build & Deploy Pipeline on `main` Until Green:**
+   ```powershell
+   & "C:\Program Files\GitHub CLI\gh.exe" run list --branch main --workflow deploy.yml --limit 3
+   & "C:\Program Files\GitHub CLI\gh.exe" run watch <DEPLOY_RUN_ID> --exit-status
+   ```
+   - Confirm **both** `Build Application` and `Deploy to GitHub Pages` complete with `success`.
+   - **Android Build Policy:** `.github/workflows/android-build.yml` is intentionally `workflow_dispatch`-only (manual trigger on demand). Do **NOT** trigger Android builds automatically on routine merges; only run `& "C:\Program Files\GitHub CLI\gh.exe" workflow run android-build.yml --ref main` when the user explicitly requests an Android release build, and watch that run to `success` if triggered.
+
+4. **Execute Post-Merge Local Cleanup Ritual:**
+   - **In Slot 1 (Host `main`):**
+     ```powershell
+     git checkout main
+     git pull --ff-only origin main
+     git branch -D feat/vX.Y.Z-<task-slug>
+     git fetch --prune
+     git status --short
+     ```
+     *(If pre-existing unrelated user edits exist in the working tree, preserve them untouched — never discard or stage them.)*
+   - **In Worker 1 / Worker 2 Worktrees (NEVER checkout `main`):**
+     ```powershell
+     git fetch --prune origin
+     git checkout worker-1 # or worker-2
+     git merge --ff-only origin/main
+     git branch -D feat/vX.Y.Z-<task-slug>
+     git status --short
+     ```
+
+5. **Final Handover Output:**
+   Report the merged PR URL, verified `Deploy to GitHub Pages` run URL/status, clean local sync state, and output the Section 5 copy-paste starter prompt from `CURRENT_HANDOVER.md` to the user!

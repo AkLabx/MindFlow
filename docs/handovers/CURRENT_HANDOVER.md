@@ -5,7 +5,8 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9` (`16 December 2026, 06:30 AM IST`, branch `feat/v1.0.386.9-custom-quiz-timers-retake`)
+- **Latest Version:** `v1.0.386.9` (`16 December 2026`, merged via PR `#1188` into `main`)
+- **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 41`, `versionName "1.41"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
