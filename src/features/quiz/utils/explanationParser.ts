@@ -141,28 +141,71 @@ export function validateExplanation5Keys(raw: unknown): {
   };
 }
 
-function isPureHindiLine(line: string): boolean {
+/**
+ * Strips inline/display math and URLs before counting Latin prose letters so LaTeX
+ * commands like `\text{LCM}` or `\frac{ad - bc}{bc}` do not skew Hindi vs English detection.
+ */
+function stripMathAndUrls(line: string): string {
+  return line
+    .replace(/\$\$[\s\S]*?\$\$/g, ' ')
+    .replace(/\$[^$\n]+\$/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ');
+}
+
+function isBilingualSlashLine(line: string): boolean {
+  if (!line.includes(' / ')) return false;
+  const parts = line.split(' / ');
+  if (parts.length < 2) return false;
+  const hasLatinSide = parts.some((p) => {
+    const clean = stripMathAndUrls(p);
+    return /[A-Za-z]/.test(clean) && !DEVANAGARI_CHAR_REGEX.test(clean);
+  });
+  const hasHindiSide = parts.some((p) => DEVANAGARI_CHAR_REGEX.test(p));
+  return hasLatinSide && hasHindiSide;
+}
+
+/**
+ * Determines whether a Markdown line is Hindi prose (even when it contains emojis,
+ * LaTeX formulas, currency `₹`, numbers, or English exam acronyms like `LCM`, `BPSC`, `SSC`).
+ */
+function isHindiDominantLine(line: string): boolean {
   const trimmed = line.trim();
   if (!trimmed) return false;
   if (/^[-_*#|>\s]+$/.test(trimmed)) return false;
   if (!DEVANAGARI_CHAR_REGEX.test(trimmed)) return false;
-  // Strip Devanagari, common punctuation/numbers/markdown markers — check remaining Latin words
-  const withoutDevanagari = trimmed
-    .replace(/[\u0900-\u097F।॥]/g, '')
-    .replace(/[*_`#>|\-()[\]{}.,:;!?/\\0-9\s]/g, '');
-  return withoutDevanagari.length < 3;
+
+  // English line that only carries parenthetical Devanagari glosses, e.g. `**Option D (उपर्युक्त...):** Incorrect`
+  const withoutParenHindi = trimmed.replace(/\([^()]*[\u0900-\u097F]+[^()]*\)/g, '');
+  if (!DEVANAGARI_CHAR_REGEX.test(withoutParenHindi)) {
+    return false;
+  }
+
+  // Bilingual slash header, e.g. `**Interesting Fact / रोचक तथ्य**` -> keep the chosen side cleanly
+  if (isBilingualSlashLine(trimmed)) {
+    return false;
+  }
+
+  const proseOnly = stripMathAndUrls(withoutParenHindi);
+  const devCount = (proseOnly.match(/[\u0900-\u097F]/g) || []).length;
+  const latinCount = (proseOnly.match(/[A-Za-z]/g) || []).length;
+
+  if (latinCount === 0) return true;
+  if (devCount >= latinCount * 0.5) return true;
+  if (devCount >= 6 && latinCount <= 16) return true;
+
+  return false;
 }
 
 function stripHindiFromInlineLine(line: string): string {
-  // Strip parenthetical Hindi annotations like `(अंग्रेजी शब्द)` or `(सही उत्तर: ...)`
-  let cleaned = line.replace(/\([^()]*[\u0900-\u097F]+[^()]*\)/g, '');
-  // Strip trailing slash/dash separated Hindi on bilingual headings like `**Meaning / अर्थ**` -> `**Meaning**`
-  cleaned = cleaned.replace(/\s*\/\s*[\u0900-\u097F][\u0900-\u097F\s,।:;-]*(?=\*\*|$)/g, '');
+  // Strip parenthetical Hindi annotations like `(अंग्रेजी शब्द)` or `(सही उत्तर: ...)` (along with preceding space)
+  let cleaned = line.replace(/[ \t]*\([^()]*[\u0900-\u097F]+[^()]*\)/g, '');
+  // Strip trailing slash-separated Hindi on bilingual headings like `**Meaning / अर्थ:**` -> `**Meaning:**`
+  cleaned = cleaned.replace(/\s*\/\s*[\u0900-\u097F][\u0900-\u097F\s,।;-]*(?=:?\*\*|:|\s|$)/g, '');
   // Strip any remaining inline Devanagari runs while keeping spaces tidy
   cleaned = cleaned.replace(/[\u0900-\u097F]+[\u0900-\u097F\s।॥]*/g, '');
   return cleaned
     .replace(/\(\s*\)/g, '')
-    .replace(/:\s*$/g, (m) => m)
+    .replace(/\*{4}/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .trimEnd();
 }
@@ -178,7 +221,7 @@ function extractHindiFromLine(line: string): string {
   if (!DEVANAGARI_CHAR_REGEX.test(trimmed)) {
     return trimmed;
   }
-  if (isPureHindiLine(trimmed)) {
+  if (isHindiDominantLine(trimmed)) {
     return trimmed;
   }
 
@@ -206,10 +249,36 @@ function extractHindiFromLine(line: string): string {
   return trimmed;
 }
 
+function tidyMarkdownDividers(lines: string[]): string[] {
+  const result: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^---+$/.test(trimmed)) {
+      // Skip leading or consecutive horizontal dividers left after removing a language block
+      const prevNonEmpty = [...result].reverse().find((item) => item.trim() !== '');
+      if (!prevNonEmpty || /^---+$/.test(prevNonEmpty.trim())) continue;
+      result.push('---');
+      continue;
+    }
+    if (!trimmed) {
+      if (result.length > 0 && result[result.length - 1] !== '') {
+        result.push('');
+      }
+      continue;
+    }
+    result.push(line);
+  }
+  while (result.length > 0 && (result[result.length - 1] === '' || /^---+$/.test(result[result.length - 1].trim()))) {
+    result.pop();
+  }
+  return result;
+}
+
 /**
  * Filters inline-bilingual Markdown explanation sections according to the active `languageMode`.
  * - `'bilingual'` returns trimmed Markdown verbatim (Teacher v3.0 default).
- * - `'english'` removes pure-Hindi lines and parenthetical Devanagari while preserving GFM tables & `---` dividers.
+ * - `'english'` drops Hindi-dominant lines (even with emojis/LaTeX/acronyms), removes parenthetical
+ *   Devanagari glosses, trims orphan `---` dividers, and preserves GFM tables & English formulas.
  * - `'hindi'` emphasizes Devanagari lines/clauses while preserving numeric/formula/table lines for readability.
  */
 export function splitBilingualMarkdown(
@@ -241,7 +310,11 @@ export function splitBilingualMarkdown(
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed) {
-        if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+        out.push('');
+        continue;
+      }
+      if (/^---+$/.test(trimmed)) {
+        out.push('---');
         continue;
       }
       if (trimmed.startsWith('|')) {
@@ -251,7 +324,7 @@ export function splitBilingualMarkdown(
       if (trimmed.includes('सही उत्तर:') && !/[A-Za-z]{4,}/.test(trimmed.replace(/सही उत्तर/g, ''))) {
         continue;
       }
-      if (isPureHindiLine(trimmed)) {
+      if (isHindiDominantLine(trimmed)) {
         continue;
       }
       const englishLine = stripHindiFromInlineLine(line);
@@ -259,7 +332,8 @@ export function splitBilingualMarkdown(
         out.push(englishLine);
       }
     }
-    return setBilingualLru(cacheKey, out.join('\n').replace(/\n{3,}/g, '\n\n').trim() || normalized);
+    const tidied = tidyMarkdownDividers(out);
+    return setBilingualLru(cacheKey, tidied.join('\n').replace(/\n{3,}/g, '\n\n').trim() || normalized);
   }
 
   // 'hindi' mode: keep Devanagari paragraphs, GFM tables, horizontal dividers, and display math blocks;

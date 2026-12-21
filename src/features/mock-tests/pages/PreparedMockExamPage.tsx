@@ -1757,8 +1757,9 @@ export const PreparedMockExamPage: React.FC = () => {
                     hiddenOptions={hiddenOptions}
                     onAnswer={handleLearningAnswer}
                     onNext={() => {
-                        if (currentIndex < questions.length - 1) {
-                            handleJumpToIndex(currentIndex + 1);
+                        const currentIdx = attemptStateRef.current?.currentIndex ?? 0;
+                        if (currentIdx < questions.length - 1) {
+                            handleJumpToIndex(currentIdx + 1);
                         }
                     }}
                     onPrev={handlePrevious}
