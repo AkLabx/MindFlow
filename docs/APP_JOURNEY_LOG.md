@@ -24,6 +24,16 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.3] - 21 December 2026, 07:50 AM IST
+
+### 🐛 Bug Fixes
+- **Fixed Mobile Bottom `Talk to Mindy` CTA Clipping on `#/ai/talk` (`DEC-0082`):** Locked [`AITalkPage.tsx`](../src/features/ai/talk/AITalkPage.tsx) root (`data-testid="ai-talk-root"`) to `h-full max-h-[100dvh] overflow-hidden`, added `flex-1 min-h-0` to the 3D stage column, mounted `<CrewAvatarStage />` inside an `absolute inset-0` wrapper so the Three.js `<canvas>` never inflates flex intrinsic height above `MainLayout`'s `100dvh overflow-hidden` shell, lowered fallback stage dimensions in [`mindyGirlScene.ts`](../src/features/ai/components/mindy/mindyGirlScene.ts) (`360×320`), and switched the 8-emote rail to `w-fit max-w-full mx-auto` (centered with `0` overflow on Desktop and zero left-edge clipping on mobile).
+
+### ✅ Verification
+- Live Chrome DevTools MCP verification on `http://localhost:3000/#/ai/talk`: `360×640` (`ctaVisibleInViewport: true`, `ctaBottomGapPx: 14`, `sub44Count: 0`, Settings female voices `Aoede`/`Kore`), `390×800` (`ctaVisibleInViewport: true`, `ctaHitTestable: true`), `412×915` (`Talk to Mindy` tap opens `Microphone Access Notice` modal cleanly), and Desktop `1280×800` (`emoteOverflow: 0`, `0` console errors); plus `tsc --noEmit` (`0` errors), Vitest AI suites (`20/20` passed), and GitHub Actions CI + GitHub Pages deploy.
+
+---
+
 ## [v1.0.386.9.2] - 21 December 2026, 07:05 AM IST
 
 ### ✨ Features Added

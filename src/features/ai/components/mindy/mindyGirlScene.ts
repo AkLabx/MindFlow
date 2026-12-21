@@ -507,8 +507,8 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   const isStage = (options.sceneMode ?? 'stage') === 'stage';
   const interactive = options.interactive ?? true;
   const getDims = () => ({
-    w: Math.max(120, host.clientWidth || (isStage ? 480 : 220)),
-    h: Math.max(120, host.clientHeight || (isStage ? 560 : 220)),
+    w: Math.max(120, host.clientWidth || (isStage ? 360 : 220)),
+    h: Math.max(120, host.clientHeight || (isStage ? 320 : 220)),
   });
 
   const dims = getDims();

@@ -173,6 +173,11 @@ describe('v1.0.386.7 Mindy 3D Avatar, Strict Mouth Isolation, Harmonic Strings &
     expect(screen.getByRole('group', { name: /Mindy emotes/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Namaste/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Booyah Spin/i })).toBeInTheDocument();
+    // Guard against mobile CTA clipping: root locks to exact viewport height (never expands past 100dvh)
+    const talkRoot = screen.getByTestId('ai-talk-root');
+    expect(talkRoot.className).toContain('h-full');
+    expect(talkRoot.className).toContain('max-h-[100dvh]');
+    expect(talkRoot.className).toContain('overflow-hidden');
   });
 
   it('maps Devanagari Hindi & English letters to 18 named morph targets and joins Namaste palms flush at x=0', () => {
