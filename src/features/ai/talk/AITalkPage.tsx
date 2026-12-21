@@ -215,7 +215,10 @@ export const AITalkPage: React.FC = () => {
     }
 
     return (
-        <div className="min-h-[100dvh] w-full bg-gradient-to-b from-[#e8dcff] via-[#f6e8f8] to-[#e4f0ff] flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),12px)] pb-[max(env(safe-area-inset-bottom,0px),18px)] relative overflow-x-clip font-sans text-slate-900">
+        <div
+            data-testid="ai-talk-root"
+            className="h-full max-h-[100dvh] w-full bg-gradient-to-b from-[#e8dcff] via-[#f6e8f8] to-[#e4f0ff] flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),10px)] pb-[max(env(safe-area-inset-bottom,0px),14px)] relative overflow-hidden font-sans text-slate-900"
+        >
             {/* Soft Luminous Pastel Studio Glow (Bright daylight stage — zero dark veil!) */}
             <div
                 className="pointer-events-none absolute inset-0 opacity-55 transition-opacity duration-700"
@@ -307,24 +310,26 @@ export const AITalkPage: React.FC = () => {
                 </p>
             </div>
 
-            {/* Bright Full-Depth 3D Pastel Studio Stage (Zero dark vignette mask!) */}
-            <div className="flex-1 w-full relative z-10 flex flex-col items-center justify-center min-h-[240px] my-0.5">
-                <div className="relative w-full flex-1 min-h-[230px] flex items-center justify-center rounded-3xl overflow-hidden">
-                    <CrewAvatarStage
-                        crewId={activePersona.id}
-                        agentState={avatar3DState}
-                        size={280}
-                        responsive
-                        sceneMode="stage"
-                        userAnalyser={userAnalyser}
-                        aiAnalyser={aiAnalyser}
-                        audioVolumeRef={audioVolumeRef}
-                        subtitleText={currentSubtitle}
-                        emoteRequest={emoteRequest}
-                        interactive
-                        onAvatarTap={() => triggerHaptic('selection')}
-                        className="w-full h-full"
-                    />
+            {/* Bright Full-Depth 3D Pastel Studio Stage (flex-1 min-h-0 + absolute inset-0 canvas guarantees bottom CTA never clips!) */}
+            <div className="flex-1 min-h-0 w-full relative z-10 flex flex-col items-center justify-center my-0.5">
+                <div className="relative w-full flex-1 min-h-[160px] rounded-3xl overflow-hidden">
+                    <div className="absolute inset-0">
+                        <CrewAvatarStage
+                            crewId={activePersona.id}
+                            agentState={avatar3DState}
+                            size={260}
+                            responsive
+                            sceneMode="stage"
+                            userAnalyser={userAnalyser}
+                            aiAnalyser={aiAnalyser}
+                            audioVolumeRef={audioVolumeRef}
+                            subtitleText={currentSubtitle}
+                            emoteRequest={emoteRequest}
+                            interactive
+                            onAvatarTap={() => triggerHaptic('selection')}
+                            className="w-full h-full"
+                        />
+                    </div>
                     {connectionState === 'connecting' && (
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                             <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/90 border border-indigo-200 backdrop-blur-md text-xs font-bold text-indigo-800 shadow-lg">
@@ -335,11 +340,11 @@ export const AITalkPage: React.FC = () => {
                     )}
                 </div>
 
-                {/* Free Fire–Style 8 Emote Rail (horizontal scroll, 44px touch targets, 0px page overflow) */}
+                {/* Free Fire–Style 8 Emote Rail (horizontal scroll, 44px touch targets, 0px page overflow, zero left-clipping) */}
                 <div
                     role="group"
                     aria-label="Mindy emotes"
-                    className="mf-h-rail w-full max-w-lg flex items-center gap-1.5 overflow-x-auto no-scrollbar px-2 py-1 mt-1"
+                    className="mf-h-rail w-fit max-w-full mx-auto flex items-center gap-1.5 overflow-x-auto no-scrollbar px-1 py-1 mt-1 shrink-0"
                 >
                     {EMOTE_BUTTON_ORDER.map((id) => {
                         const active = emoteRequest?.id === id;
@@ -362,7 +367,7 @@ export const AITalkPage: React.FC = () => {
                 </div>
 
                 {/* Subtle Interactive Hint */}
-                <p className="text-[11px] font-semibold text-slate-600 tracking-wide mt-0.5 select-none">
+                <p className="text-[11px] font-semibold text-slate-600 tracking-wide mt-0.5 shrink-0 select-none">
                     Drag 360° · Tap {MINDY_NAME} or pick an emote
                 </p>
             </div>

@@ -5,17 +5,15 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.2` (`21 December 2026`, `feat/mindy-3d-girl-hindi-voice` -> `main`)
+- **Latest Version:** `v1.0.386.9.3` (`21 December 2026`, `feat/v1.0.386.9.3-mindy-mobile-cta-fix` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
-- **Android Manifest:** `versionCode 43`, `versionName "1.43"` (`android/app/build.gradle`)
+- **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite (AI suites: `v10386_7_mindyStageAndOnboarding.test.tsx`, `v10386_5_sotaElevation.test.tsx`, `liveTalkProxyAndAudio.test.ts`): `3/3` files, `20/20` tests passed (incl. 18 morph targets, Devanagari/English visemes, exact-FK `namaste_bow` palm contact, `FEMALE_VOICES` sanitization, and `MINDY_VOICE_PERSONA_RULES`)
-  - Production Build (`npx.cmd vite build`): `5,610` modules, lazy `CrewAvatar3D` chunk (`560.06 kB` / `148.23 kB` gzip), `223` PWA precache entries (`5987.37 KiB`)
-  - Headless WebGL Visual Verification (v4.1 standalone preview): Verified all 8 Oculus Viseme close-ups, 7 emotes, 32-frame Hindi lip-sync + emotes GIF, and zoomed Namaste palms-joined comparison (`0` console errors)
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9` (`0` DDL/DB/proxy changes in `v1.0.386.9.2`; `Aoede` and `Kore` already allow-listed in both `cloudflare-live-proxy` and `live-proxy-server`)
-  - **Pending Manual Check:** Live Gemini Live proxy audio conversation on `#/ai/talk` (verify `Aoede`/`Kore` voice, short South-Delhi Hinglish opener, feminine Hindi grammar, and real-time `aiAnalyser` mouth sync on device/browser)
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.2.md`](../versions/v1.0.386.9.2.md)
+  - Test Suite (AI suites: `v10386_7_mindyStageAndOnboarding.test.tsx`, `v10386_5_sotaElevation.test.tsx`, `liveTalkProxyAndAudio.test.ts`): `3/3` files, `20/20` tests passed (incl. viewport-locked `ai-talk-root` guard, 18 morph targets, Devanagari/English visemes, exact-FK `namaste_bow` palm contact, `FEMALE_VOICES` sanitization, and `MINDY_VOICE_PERSONA_RULES`)
+  - Live Browser Verification (Chrome DevTools MCP on `http://localhost:3000/#/ai/talk`): Verified `360×640`, `390×800`, `412×915` (`ctaVisibleInViewport: true`, `ctaBottomGapPx: 14`, `ctaHitTestable: true`, `0px` horizontal overflow, `sub44Count: 0`, Settings female-only voices `Aoede`/`Kore`, `Talk to Mindy` opens `Microphone Access Notice`) and Desktop `1280×800` (`emoteOverflow: 0`, `ctaVisible: true`, `0` console errors)
+  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9` (`0` DDL/DB/proxy changes)
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.3.md`](../versions/v1.0.386.9.3.md)
 
 ---
 
@@ -38,7 +36,7 @@
 - `DEC-0079`: Never eagerly import `AdminEditQuestionModal` inside student components — always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
 - `DEC-0080`: Always validate Custom Quiz timers via `customQuizTimer.ts` & `validate_custom_quiz_timer_state()`; route same-user Custom Quiz retakes through `DB_RPCS.RETAKE_QUIZ_SESSION` (`SECURITY INVOKER`) with **0 rows** duplicated in `quiz_session_questions`; hydrate bridge questions via `source_quiz_id ?? id` across guards, Dashboard, history, and `syncOnLogin`.
 - `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, `overscroll-contain`, or `[scrollbar-gutter:stable]` inside `PassageReaderPanel.tsx`; keep Desktop `lg:` sticky `split-aside` scrolling and mobile-only bottom `Hide Passage ^` with sticky-header clearance + focus restoration.
-- `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES` (female identity, feminine Hindi grammar, informal South-Delhi Hinglish, 6–10 word greeting).
+- `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES` (female identity, feminine Hindi grammar, informal South-Delhi Hinglish, 6–10 word greeting).
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
