@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
@@ -147,10 +147,26 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
     }, [blueprintSections, filteredQuestionIds, isQuestionSaved, questions, userAnswers]);
 
     const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+    const sectionKeysSignature = useMemo(() => sections.map((s) => s.key).join('|'), [sections]);
+    const prevOpenRef = useRef(false);
+    const prevActiveQuestionIdRef = useRef<string | null>(activeQuestionId);
+    const prevSectionKeysRef = useRef<string>(sectionKeysSignature);
 
-    // Default expand section containing active question when drawer opens
+    // Default expand section containing active question only when drawer opens, active question changes, or section set changes
     useEffect(() => {
+        const wasOpen = prevOpenRef.current;
+        prevOpenRef.current = isOpen;
         if (!isOpen || sections.length === 0) return;
+
+        const justOpened = !wasOpen;
+        const activeChanged = prevActiveQuestionIdRef.current !== activeQuestionId;
+        const keysChanged = prevSectionKeysRef.current !== sectionKeysSignature;
+
+        prevActiveQuestionIdRef.current = activeQuestionId;
+        prevSectionKeysRef.current = sectionKeysSignature;
+
+        if (!justOpened && !activeChanged && !keysChanged) return;
+
         const next: Record<string, boolean> = {};
         let matchedAny = false;
         for (const sec of sections) {
@@ -164,7 +180,7 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             next[sections[0].key] = true;
         }
         setExpandedKeys(next);
-    }, [activeQuestionId, isOpen, sections]);
+    }, [activeQuestionId, isOpen, sections, sectionKeysSignature]);
 
     const toggleSection = (key: string) => {
         triggerHaptic('light');
