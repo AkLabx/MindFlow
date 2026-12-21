@@ -128,6 +128,8 @@ const mapInitialLanguageToViewMode = (
     return 'bilingual';
 };
 
+const EMPTY_SECTIONS: CbtSectionSummary[] = [];
+
 export const LearningSession: React.FC<LearningSessionProps> = ({
     questions,
     filters,
@@ -163,7 +165,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     onQuestionUpdated,
     onEditModalOpenChange,
     adminSortSlot,
-    sections = [],
+    sections = EMPTY_SECTIONS,
     paperLabelByQId,
 }) => {
     const navigate = useNavigate();

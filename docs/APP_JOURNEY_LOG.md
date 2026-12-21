@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.5] - 21 December 2026, 10:39 AM IST
+
+### 🐛 Bug Fixes
+- **Question Map Accordion Snap-Shut Fix Across All Modes (`DEC-0084`):** Eliminated unstable inline `sections = []` defaults in [`QuizNavigationPanel.tsx`](../src/features/quiz/components/QuizNavigationPanel.tsx) and [`LearningSession.tsx`](../src/features/quiz/learning/LearningSession.tsx), and ref-gated auto-expand effects across `QuizNavigationPanel.tsx` (`Learning`, `God Mode`, `Quiz Review`) and [`QuestionMapDrawer.tsx`](../src/features/mock-tests/components/QuestionMapDrawer.tsx) (`Solution Review`) so timer ticks and re-renders never collapse user-opened groups. Prevented `sections.length > 1` auto-selection from snapping `Group by 25` back to `By Part`, fixed `By Subject` group expansion, added `O(1)` index lookup, `shrink-0`/`min-h-0` guards, `type="button"`, `aria-expanded`, and `>=44px` touch targets.
+- **`AdminEditQuestionModal` Tab Collapse & Explanation Editing Fixes:** Added `shrink-0` to Header, Tab Navigation Strip, and Footer plus `min-h-0` on the scroll body and `max-h-[inherit]` on the panel inside [`AdminEditQuestionModal.tsx`](../src/features/admin/components/AdminEditQuestionModal.tsx), fixing flexbox collapsing the `overflow-x-auto` tab bar to `0px` (which hid Steps 2 & 3). Added bidirectional Visual↔JSON sync for Static/AI explanations, live `explanationImageUrl` preview binding, visual/preview `fun_fact` editing, `flex-wrap` + `>=44px` Tab 3 controls, and `hasUserEditedRef` guards on button-driven edits.
+
+### ✨ Features Added
+- **Responsive Mobile Bottom-Sheet Editor & Stepper Footer:** Upgraded `AdminEditQuestionModal` to open as a native Android bottom-sheet drawer (`variant="bottom-sheet"`, grab handle pill, `visualViewport` keyboard lift) on `<640px` and a centered `max-w-4xl` modal on `>=640px`, with compact `< sm` tab labels (`1. Content` | `2. Exam` | `3. Explain`), hidden horizontal scrollbars, accessible `tablist`/`tab`/`tabpanel` semantics, and `Back`/`Next` stepper controls alongside always-available `Save Changes`.
+
+### ✅ Verification
+- Vitest: `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_8_5_3_adminInlineQuestionEdit.test.tsx` (`12/12`), `preparedMockScoringReview.test.tsx` (`8/8`); `tsc --noEmit` (`0` errors); `vite build` (`5580` modules, `222` PWA entries).
+- Live Chrome DevTools MCP (`150`-Q BPSC TRE Learning Mode): Verified `Group by 25` retention, `Questions 51-75` staying open across timer ticks, `Q1 → Q60` jump, `51px` tab bar height on desktop & narrow mobile bottom sheet (`scrollW === clientW`, `overflowX = 0`, `0` console errors).
+
+---
+
 ## [v1.0.386.9.4] - 21 December 2026, 09:43 AM IST
 
 ### 🐛 Bug Fixes

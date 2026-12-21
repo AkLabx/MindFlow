@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useId, useMemo } from "react";
+import React, { useState, useEffect, useId, useMemo, useRef } from "react";
 import { X, ChevronDown, CheckCircle, Flag, Bookmark } from "lucide-react";
 import { Question, QuizMode } from "../types";
 import { cn } from "../../../utils/cn";
 import { NativeDialog } from "../../../components/ui/NativeDialog";
 import type { CbtSectionSummary } from "@/features/mock-tests/components/cbt/types";
+
+const EMPTY_SECTIONS: CbtSectionSummary[] = [];
 
 /**
  * A side drawer navigation panel for the active quiz session.
@@ -32,7 +34,7 @@ export function QuizNavigationPanel({
   onSubmitAndReview,
   mode,
   onReorderQuestions,
-  sections = [],
+  sections = EMPTY_SECTIONS,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -53,12 +55,30 @@ export function QuizNavigationPanel({
   const [groupByMode, setGroupByMode] = useState<"default" | "subject" | "part">(
     () => (sections.length > 1 ? "part" : "default"),
   );
+  const hasAutoSelectedPartRef = useRef(sections.length > 1);
 
   useEffect(() => {
-    if (sections.length > 1 && groupByMode === "default") {
+    if (sections.length > 1 && !hasAutoSelectedPartRef.current) {
+      hasAutoSelectedPartRef.current = true;
       setGroupByMode("part");
+    } else if (sections.length <= 1 && groupByMode === "part") {
+      hasAutoSelectedPartRef.current = false;
+      setGroupByMode("default");
     }
   }, [sections.length, groupByMode]);
+
+  const sectionsKey = useMemo(
+    () => sections.map((s) => `${s.name}:${s.indices.join(",")}`).join("|"),
+    [sections],
+  );
+
+  const questionIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    questions.forEach((q, idx) => {
+      map.set(q.id, idx);
+    });
+    return map;
+  }, [questions]);
 
   const subjects = useMemo(() => {
     const subs = new Set<string>();
@@ -71,19 +91,57 @@ export function QuizNavigationPanel({
   const hasMultipleSubjects = subjects.length >= 2;
   const chunkSize = 25; // Group questions in chunks for easier navigation of large sets
 
-  // Auto-expand the group containing the current question when opening
+  const prevIsOpenRef = useRef(false);
+  const prevQuestionIdxRef = useRef(currentQuestionIndex);
+  const prevGroupModeRef = useRef(groupByMode);
+  const prevSectionsKeyRef = useRef(sectionsKey);
+
+  // Auto-expand the active group only on drawer open, question change, mode change, or structural section change
   useEffect(() => {
+    const wasOpen = prevIsOpenRef.current;
+    prevIsOpenRef.current = isOpen;
     if (!isOpen) return;
+
+    const justOpened = !wasOpen;
+    const questionChanged = prevQuestionIdxRef.current !== currentQuestionIndex;
+    const modeChanged = prevGroupModeRef.current !== groupByMode;
+    const sectionsChanged = prevSectionsKeyRef.current !== sectionsKey;
+
+    prevQuestionIdxRef.current = currentQuestionIndex;
+    prevGroupModeRef.current = groupByMode;
+    prevSectionsKeyRef.current = sectionsKey;
+
+    if (!justOpened && !questionChanged && !modeChanged && !sectionsChanged) {
+      return;
+    }
+
     if (groupByMode === "part" && hasStructuredParts) {
       const partIdx = sections.findIndex((s) =>
         s.indices.includes(currentQuestionIndex),
       );
       setOpenGroups(new Set([partIdx >= 0 ? partIdx : 0]));
+    } else if (groupByMode === "subject") {
+      if (justOpened || modeChanged || sectionsChanged) {
+        const subjectCount = new Set(
+          questions.map(
+            (q) => q.subject || q.classification?.subject || "Unknown Subject",
+          ),
+        ).size;
+        setOpenGroups(new Set(Array.from({ length: subjectCount }, (_, i) => i)));
+      }
     } else {
       const groupIdx = Math.floor(currentQuestionIndex / chunkSize);
       setOpenGroups(new Set([groupIdx]));
     }
-  }, [isOpen, currentQuestionIndex, groupByMode, hasStructuredParts, sections]);
+  }, [
+    isOpen,
+    currentQuestionIndex,
+    groupByMode,
+    hasStructuredParts,
+    sections,
+    sectionsKey,
+    questions,
+  ]);
 
   // Create question chunks
   const handleGroupModeChange = (mode: "default" | "subject" | "part") => {
@@ -238,7 +296,7 @@ export function QuizNavigationPanel({
       panelClassName="h-full w-full bg-white dark:bg-gray-800 shadow-2xl flex flex-col border-l border-gray-200 dark:border-gray-700"
     >
       {/* Header */}
-      <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 flex justify-between items-center">
+      <div className="shrink-0 px-5 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 flex justify-between items-center">
         <div>
           <h3 id={titleId} className="font-bold text-gray-900 dark:text-white text-lg">
             Question Map
@@ -259,14 +317,14 @@ export function QuizNavigationPanel({
 
         {/* Grouping Controls */}
         {(hasMultipleSubjects || true) && (
-          <div className="px-5 py-3 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
+          <div className="shrink-0 px-5 py-3 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
             <div className="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-1 gap-1">
               {hasStructuredParts && (
                 <button
                   type="button"
                   onClick={() => handleGroupModeChange("part")}
                   className={cn(
-                    "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
+                    "flex-1 min-h-[44px] text-xs font-bold py-1.5 rounded-md transition-all active:scale-95 touch-manipulation cursor-pointer",
                     groupByMode === "part"
                       ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                       : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
@@ -279,7 +337,7 @@ export function QuizNavigationPanel({
                 type="button"
                 onClick={() => handleGroupModeChange("default")}
                 className={cn(
-                  "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
+                  "flex-1 min-h-[44px] text-xs font-bold py-1.5 rounded-md transition-all active:scale-95 touch-manipulation cursor-pointer",
                   groupByMode === "default"
                     ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                     : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
@@ -291,7 +349,7 @@ export function QuizNavigationPanel({
                 type="button"
                 onClick={() => handleGroupModeChange("subject")}
                 className={cn(
-                  "flex-1 min-h-[36px] text-xs font-bold py-1.5 rounded-md transition-all",
+                  "flex-1 min-h-[44px] text-xs font-bold py-1.5 rounded-md transition-all active:scale-95 touch-manipulation cursor-pointer",
                   groupByMode === "subject"
                     ? "bg-white dark:bg-gray-700 text-indigo-600 dark:text-indigo-400 shadow-sm"
                     : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
@@ -304,7 +362,7 @@ export function QuizNavigationPanel({
         )}
 
         {/* Stats Summary Panel */}
-        <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
+        <div className="shrink-0 px-5 py-4 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
           <div className="flex justify-between items-center mb-3">
             <span className="text-xs font-bold uppercase text-gray-400 dark:text-slate-500 tracking-wider">
               Progress
@@ -366,7 +424,7 @@ export function QuizNavigationPanel({
         </div>
 
         {/* Scrollable Question Grid */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-gray-900/30">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-gray-50 dark:bg-gray-900/30">
           {/* Visual Legend */}
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-100 dark:border-gray-800 shadow-sm mb-2">
             {mode === "mock" ? (
@@ -411,8 +469,10 @@ export function QuizNavigationPanel({
                 className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden shadow-sm"
               >
                 <button
+                  type="button"
+                  aria-expanded={isOpenGroup}
                   onClick={() => toggleGroup(i)}
-                  className="w-full flex justify-between items-center p-3 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-slate-800 dark:bg-slate-800/50 transition-colors text-sm font-bold text-gray-700 dark:text-gray-200"
+                  className="w-full min-h-[44px] flex justify-between items-center p-3 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700/60 transition-colors text-sm font-bold text-gray-700 dark:text-gray-200 active:scale-[0.99] touch-manipulation cursor-pointer"
                 >
                   <span>
                     {group.title}{" "}
@@ -432,9 +492,7 @@ export function QuizNavigationPanel({
                 {isOpenGroup && (
                   <div className="p-3 pt-0 grid grid-cols-5 gap-2 bg-white dark:bg-gray-800">
                     {group.items.map((q) => {
-                      const overallIdx = questions.findIndex(
-                        (qu) => qu.id === q.id,
-                      );
+                      const overallIdx = questionIndexById.get(q.id) ?? -1;
                       const isReview = markedForReview.includes(q.id);
                       const isBookmarked = bookmarks.includes(q.id);
                       const isCurrent = overallIdx === currentQuestionIndex;
@@ -442,10 +500,14 @@ export function QuizNavigationPanel({
                       return (
                         <button
                           key={q.id}
+                          type="button"
                           onClick={() => {
-                            onJumpToQuestion(overallIdx);
+                            if (overallIdx >= 0) onJumpToQuestion(overallIdx);
                           }}
-                          className={getStatusStyles(q, isCurrent)}
+                          className={cn(
+                            getStatusStyles(q, isCurrent),
+                            "min-h-[44px] active:scale-95 touch-manipulation cursor-pointer",
+                          )}
                         >
                           {overallIdx + 1}
 
@@ -467,7 +529,7 @@ export function QuizNavigationPanel({
         </div>
 
         {/* Footer: Submit Action / Close */}
-        <div className="p-4 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+        <div className="shrink-0 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
           <button
             type="button"
             onClick={onClose}

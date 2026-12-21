@@ -17,7 +17,9 @@ import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
-  RotateCcw
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { MarkdownRenderer as SharedMarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { useUpdateQuestion } from '../hooks/useAdminUploadGK';
@@ -87,6 +89,12 @@ const MarkdownRenderer: React.FC<{ content: string; className?: string }> = ({ c
   return <SharedMarkdownRenderer content={content} className={`leading-relaxed ${className}`} />;
 };
 
+const TAB_ORDER: ReadonlyArray<'content' | 'classification' | 'explanations'> = [
+  'content',
+  'classification',
+  'explanations',
+];
+
 export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   isOpen,
   onClose,
@@ -95,6 +103,10 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 }) => {
   // --- Navigation & State ---
   const [activeTab, setActiveTab] = useState<'content' | 'classification' | 'explanations'>('content');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(max-width: 639px)').matches;
+  });
   const [explanationSubTab, setExplanationSubTab] = useState<'static' | 'ai'>('static');
   const [explanationMode, setExplanationMode] = useState<'visual' | 'json' | 'preview'>('visual');
   const [aiMode, setAiMode] = useState<'visual' | 'json' | 'preview'>('visual');
@@ -102,6 +114,37 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   const [hydrationError, setHydrationError] = useState<string | null>(null);
   const [hydrationRetrySeq, setHydrationRetrySeq] = useState(0);
   const [isClearAiConfirmOpen, setIsClearAiConfirmOpen] = useState(false);
+
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const tabButtonRefs = useRef<Record<'content' | 'classification' | 'explanations', HTMLButtonElement | null>>({
+    content: null,
+    classification: null,
+    explanations: null,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const handleChange = () => setIsMobileViewport(mq.matches);
+    handleChange();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    tabButtonRefs.current[activeTab]?.scrollIntoView?.({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab, isOpen]);
 
   const { tree: taxonomyTree, subjects: taxonomySubjects } = useQuestionTaxonomy();
 
@@ -434,13 +477,71 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   const handleAddTag = () => {
     const trimmed = newTagInput.trim();
     if (trimmed && !tags.includes(trimmed)) {
+      hasUserEditedRef.current = true;
       setTags([...tags, trimmed]);
       setNewTagInput('');
     }
   };
 
   const handleRemoveTag = (tagToRemove: string) => {
+    hasUserEditedRef.current = true;
     setTags(tags.filter((t) => t !== tagToRemove));
+  };
+
+  // --- Explanation Mode Sync Handlers ---
+  const handleSwitchStaticMode = (nextMode: 'visual' | 'json' | 'preview') => {
+    if (nextMode === explanationMode) return;
+    if (explanationMode === 'json' && nextMode !== 'json') {
+      if (!rawStaticJson.trim()) {
+        setStaticExplanation({});
+        setValidationErrors((prev) => ({ ...prev, explanation: '' }));
+      } else {
+        try {
+          const parsed = JSON.parse(rawStaticJson);
+          if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) {
+            throw new Error('Static explanation JSON must be a valid object.');
+          }
+          setStaticExplanation(parseExplanationPayload(parsed));
+          setValidationErrors((prev) => ({ ...prev, explanation: '' }));
+        } catch (err: any) {
+          const msg = `Invalid Static JSON: ${err?.message || 'Parse error'}`;
+          setValidationErrors((prev) => ({ ...prev, explanation: msg }));
+          showToast({ variant: 'error', message: msg, duration: 3000 });
+          return;
+        }
+      }
+    } else if (nextMode === 'json' && explanationMode !== 'json') {
+      setRawStaticJson(JSON.stringify(staticExplanation, null, 2));
+    }
+    setExplanationMode(nextMode);
+  };
+
+  const handleSwitchAiMode = (nextMode: 'visual' | 'json' | 'preview') => {
+    if (nextMode === aiMode) return;
+    if (aiMode === 'json' && nextMode !== 'json') {
+      const trimmed = rawAiJson.trim();
+      if (!trimmed || trimmed === '{}') {
+        setAiExplanation(null);
+        setValidationErrors((prev) => ({ ...prev, ask_ai_explanation: '' }));
+      } else {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) {
+            throw new Error('AI explanation JSON must be a valid object.');
+          }
+          setAiExplanation(Object.keys(parsed).length > 0 ? parsed : null);
+          setValidationErrors((prev) => ({ ...prev, ask_ai_explanation: '' }));
+        } catch (err: any) {
+          const msg = `Invalid AI JSON: ${err?.message || 'Parse error'}`;
+          setValidationErrors((prev) => ({ ...prev, ask_ai_explanation: msg }));
+          showToast({ variant: 'error', message: msg, duration: 3000 });
+          return;
+        }
+      }
+    } else if (nextMode === 'json' && aiMode !== 'json') {
+      setRawAiJson(aiExplanation ? JSON.stringify(aiExplanation, null, 2) : '');
+    }
+    setAiMode(nextMode);
   };
 
   // --- AI Explanation Actions ---
@@ -491,6 +592,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleAddExamFact = () => {
+    hasUserEditedRef.current = true;
     const currentFacts = aiExplanation?.exam_facts || [];
     setAiExplanation({
       ...aiExplanation,
@@ -499,6 +601,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleUpdateExamFact = (index: number, val: string) => {
+    hasUserEditedRef.current = true;
     const currentFacts = [...(aiExplanation?.exam_facts || [])];
     currentFacts[index] = val;
     setAiExplanation({
@@ -508,6 +611,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleRemoveExamFact = (index: number) => {
+    hasUserEditedRef.current = true;
     const currentFacts = (aiExplanation?.exam_facts || []).filter((_, i) => i !== index);
     setAiExplanation({
       ...aiExplanation,
@@ -516,6 +620,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleAddInterestingFact = () => {
+    hasUserEditedRef.current = true;
     const currentFacts = aiExplanation?.interesting_facts || [];
     setAiExplanation({
       ...aiExplanation,
@@ -524,6 +629,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleUpdateInterestingFact = (index: number, val: string) => {
+    hasUserEditedRef.current = true;
     const currentFacts = [...(aiExplanation?.interesting_facts || [])];
     currentFacts[index] = val;
     setAiExplanation({
@@ -533,6 +639,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   };
 
   const handleRemoveInterestingFact = (index: number) => {
+    hasUserEditedRef.current = true;
     const currentFacts = (aiExplanation?.interesting_facts || []).filter((_, i) => i !== index);
     setAiExplanation({
       ...aiExplanation,
@@ -751,25 +858,55 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     });
   };
 
+  const activeStepIndex = TAB_ORDER.indexOf(activeTab);
+  const canGoBack = activeStepIndex > 0;
+  const canGoNext = activeStepIndex < TAB_ORDER.length - 1;
+
+  const handleGoPrevStep = () => {
+    if (canGoBack) {
+      setActiveTab(TAB_ORDER[activeStepIndex - 1]);
+    }
+  };
+
+  const handleGoNextStep = () => {
+    if (canGoNext) {
+      setActiveTab(TAB_ORDER[activeStepIndex + 1]);
+    }
+  };
+
   return (
     <NativeDialog
       isOpen={isOpen}
       onClose={handleClose}
+      variant={isMobileViewport ? 'bottom-sheet' : 'center'}
       ariaLabelledBy="admin-edit-title"
-      className="max-w-4xl"
-      panelClassName="bg-white dark:bg-gray-900 rounded-2xl w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden border border-gray-200 dark:border-gray-800"
+      dataTestId="admin-edit-question-dialog"
+      className={isMobileViewport ? 'w-full max-w-full overflow-hidden' : 'max-w-4xl overflow-hidden'}
+      panelClassName={
+        isMobileViewport
+          ? 'bg-white dark:bg-gray-900 rounded-t-3xl w-full max-h-[inherit] flex flex-col shadow-2xl overflow-hidden border-t border-gray-200 dark:border-gray-800'
+          : 'bg-white dark:bg-gray-900 rounded-2xl w-full max-h-[inherit] flex flex-col shadow-2xl overflow-hidden border border-gray-200 dark:border-gray-800'
+      }
     >
+        {/* Mobile bottom-sheet drag-handle indicator */}
+        <div
+          aria-hidden="true"
+          className="sm:hidden shrink-0 flex justify-center pt-2.5 pb-1 bg-gray-50/70 dark:bg-gray-800/40"
+        >
+          <span className="w-10 h-1 rounded-full bg-gray-300 dark:bg-gray-600" />
+        </div>
+
         {/* Header */}
-        <div className="px-5 py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between bg-gray-50/70 dark:bg-gray-800/40">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-lg shadow-sm">
+        <div className="shrink-0 px-4 sm:px-5 py-3 sm:py-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-2 bg-gray-50/70 dark:bg-gray-800/40">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-base sm:text-lg shadow-sm">
               ✏️
             </div>
-            <div>
-              <h2 id="admin-edit-title" className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h2 id="admin-edit-title" className="text-base sm:text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2 truncate">
                 Edit Question Command Center
               </h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-2">
+              <p className="text-xs text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span>ID: <code className="font-mono bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">{question.id.slice(0, 8)}...</code></span>
                 {v1Id && (
                   <span>• v1: <code className="font-mono bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">{v1Id}</code></span>
@@ -781,64 +918,87 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-full transition-colors"
+            className="shrink-0 min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-full transition-colors active:scale-95 touch-manipulation cursor-pointer"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Tab Navigation Strip */}
-        <div className="flex border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-3 sm:px-5 pt-2 gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar">
+        {/* Tab Navigation Strip — shrink-0 prevents flexbox min-height:0 collapse caused by overflow-x-auto */}
+        <div
+          role="tablist"
+          aria-label="Question editor sections"
+          data-testid="admin-edit-tablist"
+          className="shrink-0 flex flex-nowrap border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 px-2 sm:px-5 pt-1.5 gap-1 sm:gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           <button
+            ref={(el) => { tabButtonRefs.current.content = el; }}
+            id="admin-edit-tab-content"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'content'}
+            data-testid="admin-edit-tab-btn-content"
             onClick={() => setActiveTab('content')}
-            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
+            className={`shrink-0 flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'content'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
             <FileText className="w-4 h-4 shrink-0" />
-            <span>Content &amp; Options</span>
+            <span className="sm:hidden">1. Content</span>
+            <span className="hidden sm:inline">1. Content &amp; Options</span>
             {validationErrors.question || validationErrors.options || validationErrors.correct ? (
-              <span className="w-2 h-2 rounded-full bg-red-500"></span>
+              <span className="w-2 h-2 rounded-full bg-red-500" aria-label="Has validation errors"></span>
             ) : null}
           </button>
 
           <button
+            ref={(el) => { tabButtonRefs.current.classification = el; }}
+            id="admin-edit-tab-classification"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'classification'}
+            data-testid="admin-edit-tab-btn-classification"
             onClick={() => setActiveTab('classification')}
-            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
+            className={`shrink-0 flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'classification'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
             <TagIcon className="w-4 h-4 shrink-0" />
-            <span>Exam &amp; Classification</span>
+            <span className="sm:hidden">2. Exam</span>
+            <span className="hidden sm:inline">2. Exam &amp; Classification</span>
             {validationErrors.examYear || validationErrors.taxonomy ? (
-              <span className="w-2 h-2 rounded-full bg-red-500"></span>
+              <span className="w-2 h-2 rounded-full bg-red-500" aria-label="Has validation errors"></span>
             ) : null}
           </button>
 
           <button
+            ref={(el) => { tabButtonRefs.current.explanations = el; }}
+            id="admin-edit-tab-explanations"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'explanations'}
+            data-testid="admin-edit-tab-btn-explanations"
             onClick={() => setActiveTab('explanations')}
-            className={`min-h-[44px] flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
+            className={`shrink-0 flex-1 sm:flex-initial min-h-[44px] flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-all whitespace-nowrap active:scale-95 touch-manipulation cursor-pointer ${
               activeTab === 'explanations'
                 ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-gray-300'
             }`}
           >
             <Lightbulb className="w-4 h-4 shrink-0" />
-            <span>Explanations &amp; AI</span>
+            <span className="sm:hidden">3. Explain</span>
+            <span className="hidden sm:inline">3. Explanations &amp; AI</span>
             {aiExplanation ? (
-              <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <span className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                 AI Active
               </span>
             ) : (
-              <span className="px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400">
+              <span className="hidden sm:inline-flex px-1.5 py-0.5 text-[10px] font-medium rounded-full bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400">
                 Static Only
               </span>
             )}
@@ -847,7 +1007,8 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 
         {/* Scrollable Tab Body */}
         <div
-          className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 scrollbar-thin"
+          ref={bodyScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-6 scrollbar-thin"
           onInputCapture={() => {
             hasUserEditedRef.current = true;
           }}
@@ -896,7 +1057,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           {/* TAB 1: CONTENT & OPTIONS                                        */}
           {/* ============================================================== */}
           {activeTab === 'content' && (
-            <div className="space-y-6 animate-in fade-in-50 duration-150">
+            <div role="tabpanel" aria-labelledby="admin-edit-tab-content" className="space-y-6 animate-in fade-in-50 duration-150">
               {/* Question Text (English) */}
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
@@ -1114,7 +1275,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           {/* TAB 2: EXAM & CLASSIFICATION                                   */}
           {/* ============================================================== */}
           {activeTab === 'classification' && (
-            <div className="space-y-6 animate-in fade-in-50 duration-150">
+            <div role="tabpanel" aria-labelledby="admin-edit-tab-classification" className="space-y-6 animate-in fade-in-50 duration-150">
               {/* Subject, Topic, SubTopic Cascading SSOT Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
@@ -1273,8 +1434,11 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                         <button
                           key={lvl}
                           type="button"
-                          onClick={() => setDifficulty(lvl)}
-                          className={`flex-1 py-2 px-3 text-xs font-bold rounded-xl border transition-all ${
+                          onClick={() => {
+                            hasUserEditedRef.current = true;
+                            setDifficulty(lvl);
+                          }}
+                          className={`flex-1 min-h-[44px] py-2 px-3 text-xs font-bold rounded-xl border transition-all active:scale-95 touch-manipulation cursor-pointer ${
                             isSelected
                               ? lvl === 'Easy'
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-400 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -1360,50 +1524,50 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           {/* TAB 3: EXPLANATIONS & AI TUTOR                                 */}
           {/* ============================================================== */}
           {activeTab === 'explanations' && (
-            <div className="space-y-6 animate-in fade-in-50 duration-150">
+            <div role="tabpanel" aria-labelledby="admin-edit-tab-explanations" className="space-y-6 animate-in fade-in-50 duration-150">
               {/* Sub-tab selection: Static vs AI */}
-              <div className="flex items-center justify-between p-1 bg-gray-100 dark:bg-gray-800 rounded-xl">
-                <div className="flex gap-1">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-1.5 bg-gray-100 dark:bg-gray-800 rounded-xl">
+                <div className="flex flex-wrap gap-1">
                   <button
                     type="button"
                     onClick={() => setExplanationSubTab('static')}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                    className={`min-h-[44px] sm:min-h-[38px] flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all active:scale-95 touch-manipulation cursor-pointer ${
                       explanationSubTab === 'static'
                         ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-xs'
-                        : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'
+                        : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200'
                     }`}
                   >
-                    <FileText className="w-3.5 h-3.5" />
-                    Standard Explanation (Static)
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Standard Explanation</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setExplanationSubTab('ai')}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                    className={`min-h-[44px] sm:min-h-[38px] flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all active:scale-95 touch-manipulation cursor-pointer ${
                       explanationSubTab === 'ai'
                         ? 'bg-gradient-to-r from-indigo-500 to-purple-600 text-white shadow-sm'
-                        : 'text-gray-600 dark:text-gray-400 hover:text-indigo-600'
+                        : 'text-gray-600 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400'
                     }`}
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Ask AI Tutor Cache (Server-Side)
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ask AI Tutor Cache</span>
                   </button>
                 </div>
 
                 {/* Mode Selector for Active Subtab */}
-                <div className="flex items-center gap-1 bg-white dark:bg-gray-900 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-1 bg-white dark:bg-gray-900 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700 self-stretch sm:self-auto">
                   {(['visual', 'preview', 'json'] as const).map((mode) => {
                     const currentMode = explanationSubTab === 'static' ? explanationMode : aiMode;
-                    const setMode = explanationSubTab === 'static' ? setExplanationMode : setAiMode;
+                    const switchMode = explanationSubTab === 'static' ? handleSwitchStaticMode : handleSwitchAiMode;
                     const isSelected = currentMode === mode;
 
                     return (
                       <button
                         key={mode}
                         type="button"
-                        onClick={() => setMode(mode)}
-                        className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all capitalize ${
+                        onClick={() => switchMode(mode)}
+                        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all capitalize active:scale-95 touch-manipulation cursor-pointer ${
                           isSelected
                             ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
                             : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
@@ -1526,7 +1690,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                       <QuizExplanation
                         explanation={staticExplanation}
                         questionId={question.id}
-                        imageUrl={question.explanation_image_url}
+                        imageUrl={explanationImageUrl || undefined}
                       />
                     </div>
                   )}
@@ -1623,6 +1787,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              hasUserEditedRef.current = true;
                               setAiExplanation({
                                 correct_answer: correctAnswer || '',
                                 reasoning: '',
@@ -1632,7 +1797,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                                 fun_fact: '',
                               });
                             }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-gray-100 dark:bg-gray-800 text-xs font-semibold rounded-lg hover:bg-gray-200 transition-colors"
+                            className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-gray-100 dark:bg-gray-800 text-xs font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors active:scale-95 touch-manipulation cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" /> Create Explanation Manually
                           </button>
@@ -1760,6 +1925,21 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                               ))}
                             </div>
                           </div>
+
+                          {/* 6. Fun Fact */}
+                          <div className="space-y-1 p-3.5 bg-purple-50/50 dark:bg-purple-950/20 border border-purple-100 dark:border-purple-900/40 rounded-2xl">
+                            <label className="text-xs font-bold text-purple-800 dark:text-purple-300 flex items-center gap-1.5">
+                              <span>✨</span> Quick Fun Fact / Memory Hook
+                            </label>
+                            <textarea
+                              value={aiExplanation.fun_fact || ''}
+                              onChange={(e) => setAiExplanation({ ...aiExplanation, fun_fact: e.target.value })}
+                              rows={2}
+                              aria-label="Quick Fun Fact"
+                              className="w-full px-2.5 py-1.5 bg-white dark:bg-gray-800 border border-purple-200 dark:border-purple-800 rounded-lg text-xs text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-purple-500"
+                              placeholder="One memorable takeaway or mnemonic..."
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1839,6 +2019,17 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                           </ul>
                         </div>
                       )}
+
+                      {aiExplanation?.fun_fact && (
+                        <div className="bg-purple-50 dark:bg-purple-900/20 rounded-xl p-4 border border-purple-100 dark:border-purple-800/30">
+                          <h4 className="text-xs font-bold text-purple-800 dark:text-purple-400 mb-1 flex items-center gap-1.5">
+                            <span>✨</span> Quick Fun Fact
+                          </h4>
+                          <p className="text-purple-900 dark:text-purple-100 text-xs leading-relaxed">
+                            {aiExplanation.fun_fact}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1864,32 +2055,57 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           )}
         </div>
 
-        {/* Footer Controls */}
-        <div className="p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center justify-between gap-3 bg-gray-50/70 dark:bg-gray-800/40">
-          <div className="hidden sm:flex items-center gap-2">
-            <span className="text-xs text-gray-400">
+        {/* Footer Controls — shrink-0 keeps stepper & Save visible even on tall forms or soft keyboards */}
+        <div className="shrink-0 p-3.5 sm:p-5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-gray-50/70 dark:bg-gray-800/40">
+          <div className="flex items-center justify-between sm:justify-start gap-2">
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
               {activeTab === 'content' && 'Step 1 of 3: Core Statement & Key'}
               {activeTab === 'classification' && 'Step 2 of 3: Exam Metadata'}
               {activeTab === 'explanations' && 'Step 3 of 3: Explanations & AI'}
             </span>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="min-h-[44px] flex-1 sm:flex-initial px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
-            >
-              Cancel
-            </button>
+          <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
+            {canGoBack ? (
+              <button
+                type="button"
+                onClick={handleGoPrevStep}
+                data-testid="admin-edit-prev-step-btn"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1 px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4 shrink-0" />
+                <span>Back</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="min-h-[44px] inline-flex items-center justify-center px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-200/50 dark:hover:bg-gray-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+              >
+                Cancel
+              </button>
+            )}
+
+            {canGoNext && (
+              <button
+                type="button"
+                onClick={handleGoNextStep}
+                data-testid="admin-edit-next-step-btn"
+                className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleSave}
               disabled={isPending || hydrationStatus !== 'ready'}
               data-testid="admin-edit-save-btn"
-              className="min-h-[44px] flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              className="min-h-[44px] flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
             >
-              {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              {isPending ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Save className="w-4 h-4 shrink-0" />}
               <span>Save Changes</span>
             </button>
           </div>

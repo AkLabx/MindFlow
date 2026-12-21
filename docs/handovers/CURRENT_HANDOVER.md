@@ -5,16 +5,16 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.4` (`21 December 2026`, `feat/v1.0.386.9.4-math-markdown-pipeline-fix` -> `main`)
+- **Latest Version:** `v1.0.386.9.5` (`21 December 2026`, `feat/v1.0.386.9.5-question-map-and-admin-editor-fix` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite: Full Vitest suite ran (`85/86` files, `612/613` tests passed) + fixed `TextExporter` DOM XSS assertion in `MarkdownRenderer.test.tsx` (`9/9` passed)
-  - Build (`vite build`): Verified green in local build & release CI
-  - Supabase (`sjcfagpjstbfxuiwhlps`): `14,346` active questions (`290` `Mathematics` after reclassifying 32 `BPSC CCE PRE` items `SGK558`–`SGK598` → `MAT318`–`MAT349`); `public.audit_question_format_issues()` (`SECURITY INVOKER`, `anon` revoked) returns **`0` issues** (down from `139`); Security Advisor reported `0` findings on the new RPC.
-  - Note: Recommend a quick live visual check on `MAT183`, `MAT48`, `PHY565`, and one currency-`$` Economics/CA question on deployed app.
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.4.md`](../versions/v1.0.386.9.4.md)
+  - Test Suite: `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_8_5_3_adminInlineQuestionEdit.test.tsx` (`12/12`), `preparedMockScoringReview.test.tsx` (`8/8`) passed
+  - Build (`vite build`): `5580` modules transformed, `222` PWA precache entries (`5830.65 KiB`)
+  - Live Browser (Chrome DevTools MCP on `150`-Q BPSC TRE Learning Mode): Verified Question Map `Group by 25` retention, `Questions 51-75` staying open across timer ticks, `Q1 → Q60` jump, `>=44px` controls, Desktop centered `Edit Question Command Center` (`51px` tab bar), and narrow Mobile bottom-sheet (`mf-dialog--bottom-sheet`, `1. Content | 2. Exam | 3. Explain`, `scrollW === clientW`, `overflowX = 0`, `0` console errors).
+  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9.4` (`14,346` active questions, `0` issues from `public.audit_question_format_issues()`).
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.5.md`](../versions/v1.0.386.9.5.md)
 
 ---
 
@@ -37,8 +37,9 @@
 - `DEC-0079`: Never eagerly import `AdminEditQuestionModal` inside student components — always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
 - `DEC-0080`: Always validate Custom Quiz timers via `customQuizTimer.ts` & `validate_custom_quiz_timer_state()`; route same-user Custom Quiz retakes through `DB_RPCS.RETAKE_QUIZ_SESSION` (`SECURITY INVOKER`) with **0 rows** duplicated in `quiz_session_questions`; hydrate bridge questions via `source_quiz_id ?? id` across guards, Dashboard, history, and `syncOnLogin`.
 - `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, `overscroll-contain`, or `[scrollbar-gutter:stable]` inside `PassageReaderPanel.tsx`; keep Desktop `lg:` sticky `split-aside` scrolling and mobile-only bottom `Hide Passage ^` with sticky-header clearance + focus restoration.
-- `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES` (female identity, feminine Hindi grammar, informal South-Delhi Hinglish, 6–10 word greeting).
-- `DEC-0083`: Never run `DOMPurify.sanitize()` **before** `<ReactMarkdown>` or enable `rehypeRaw` on untrusted/DB question content; route all Markdown/KaTeX previews through `MarkdownRenderer.tsx` (native `react-markdown` XSS safety + `escapeCurrencyDollars()` + `rehypeKatex({ strict: 'ignore' })`), keep `TextExporter.tsx` `.html` downloads on `renderSafeExportHtml()` (`markdown-it({ html: false })` + post-render `DOMPurify`), guard `formatOptionText()` so numeric options like `1-4` are never Romanized, and run `SELECT * FROM public.audit_question_format_issues();` (`0` rows required) after bulk question uploads.
+- `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES`.
+- `DEC-0083`: Never run `DOMPurify.sanitize()` **before** `<ReactMarkdown>` or enable `rehypeRaw` on untrusted/DB question content; route all Markdown/KaTeX previews through `MarkdownRenderer.tsx`, keep `TextExporter.tsx` `.html` downloads on `renderSafeExportHtml()`, guard `formatOptionText()`, and run `SELECT * FROM public.audit_question_format_issues();` (`0` rows required) after bulk question uploads.
+- `DEC-0084`: Keep `EMPTY_SECTIONS` + ref-gated auto-expand effects across `QuizNavigationPanel.tsx`, `LearningSession.tsx`, and `QuestionMapDrawer.tsx` (preserving `hasAutoSelectedPartRef` and the `subject` branch); keep `shrink-0` on Header/Tablist/Footer, `min-h-0` on scroll body, `max-h-[inherit]` on panel, responsive `bottom-sheet` (`<640px`) / `center` (`>=640px`) `NativeDialog`, `Back`/`Next` stepper alongside `Save Changes`, and bidirectional Visual↔JSON sync inside `AdminEditQuestionModal.tsx`.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
