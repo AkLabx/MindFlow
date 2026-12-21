@@ -55,8 +55,10 @@ export function formatOptionText(option?: string | null): string {
 
     return option
         .replace(/([A-Da-d])-l\b/g, '$1-1') // Replace letter l with digit 1 in code matching (e.g. D-l -> D-1)
-        .replace(/(^|[\s,])11-([0-9a-zA-Z])/g, '$1II-$2')
-        .replace(/(^|[\s,])111-([0-9a-zA-Z])/g, '$1III-$2')
-        .replace(/(^|[\s,])1-([0-9a-zA-Z])/g, '$1I-$2')
+        // Only normalize OCR Roman-numeral prefixes in list-matching codes (e.g. "11-a", "1-b, 2-a"),
+        // never corrupt pure numeric ranges/expressions like "1-4" or "$1-x$".
+        .replace(/(^|[\s,])11-([a-zA-Z])/g, '$1II-$2')
+        .replace(/(^|[\s,])111-([a-zA-Z])/g, '$1III-$2')
+        .replace(/(^|[\s,])1-([a-zA-Z])/g, '$1I-$2')
         .trim();
 }

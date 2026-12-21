@@ -1,12 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
-import rehypeRaw from 'rehype-raw';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Download, FileText, FileCode, File, Eye, Edit3, Settings } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeKatex from 'rehype-katex';
+import { ArrowLeft, Download, FileText, FileCode, Eye, Edit3 } from 'lucide-react';
+import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useNotification } from '../../../stores/useNotificationStore';
@@ -33,6 +30,20 @@ function helloWorld() {
 
 ### Start typing to replace this text!`;
 
+const exportMarkdown = new MarkdownIt({ html: false });
+
+/**
+ * Renders Markdown to sanitized HTML for `.html` downloads.
+ * Runs `html: false` in markdown-it and applies DOMPurify on the rendered HTML output
+ * (post-Markdown, never pre-Markdown) to strip scripts, event handlers, and unsafe URIs.
+ */
+export function renderSafeExportHtml(markdown: string): string {
+    return DOMPurify.sanitize(exportMarkdown.render(markdown || ''), {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+    });
+}
+
 const TextExporter: React.FC = () => {
     const navigate = useNavigate();
     const { showToast } = useNotification();
@@ -48,13 +59,26 @@ const TextExporter: React.FC = () => {
         return { words, characters, readingTime };
     }, [text]);
 
-    const sanitizedMarkdown = useMemo(() => {
-        if (!text) return '';
-        return DOMPurify.sanitize(text, {
-            ADD_TAGS: ['math', 'semantics', 'mrow', 'annotation', 'mfrac', 'msup', 'msub', 'mi', 'mn', 'mo'],
-            ADD_ATTR: ['target', 'rel']
-        });
-    }, [text]);
+    const markdownComponents = useMemo(() => ({
+        code({ node, inline, className, children, ...props }: any) {
+            const match = /language-(\w+)/.exec(className || '');
+            return !inline && match ? (
+                <SyntaxHighlighter
+                    style={vscDarkPlus as any}
+                    language={match[1]}
+                    PreTag="div"
+                    className="rounded-xl shadow-sm !my-4 !bg-slate-900 border border-slate-800"
+                    {...props}
+                >
+                    {String(children).replace(/\n$/, '')}
+                </SyntaxHighlighter>
+            ) : (
+                <code className="bg-gray-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md text-rose-500 dark:text-rose-400 font-mono text-sm" {...props}>
+                    {children}
+                </code>
+            );
+        }
+    }), []);
 
     const handleDownload = (format: 'txt' | 'md' | 'html') => {
         let content = text;
@@ -85,7 +109,7 @@ const TextExporter: React.FC = () => {
 </head>
 <body>
     <div id="content">
-    ${new MarkdownIt({ html: true }).render(text)}
+    ${renderSafeExportHtml(text)}
     </div>
 </body>
 </html>`;
@@ -182,34 +206,12 @@ const TextExporter: React.FC = () => {
                                     sandbox="allow-scripts"
                                 />
                             ) : (
-                                <div className="prose prose-rose dark:prose-invert max-w-none">
-                                    <ReactMarkdown
-                                        remarkPlugins={[remarkGfm]}
-                                        rehypePlugins={[rehypeKatex, rehypeRaw]}
-                                        components={{
-                                            code({ node, inline, className, children, ...props }: any) {
-                                                const match = /language-(\w+)/.exec(className || '');
-                                                return !inline && match ? (
-                                                    <SyntaxHighlighter
-                                                        style={vscDarkPlus as any}
-                                                        language={match[1]}
-                                                        PreTag="div"
-                                                        className="rounded-xl shadow-sm !my-4 !bg-slate-900 border border-slate-800"
-                                                        {...props}
-                                                    >
-                                                        {String(children).replace(/\n$/, '')}
-                                                    </SyntaxHighlighter>
-                                                ) : (
-                                                    <code className="bg-gray-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md text-rose-500 dark:text-rose-400 font-mono text-sm" {...props}>
-                                                        {children}
-                                                    </code>
-                                                );
-                                            }
-                                        }}
-                                    >
-                                        {sanitizedMarkdown || '*Nothing to preview.*'}
-                                    </ReactMarkdown>
-                                </div>
+                                <MarkdownRenderer
+                                    content={text || '*Nothing to preview.*'}
+                                    className="prose-rose"
+                                    disableBreaks
+                                    components={markdownComponents}
+                                />
                             )}
                         </div>
                     </div>

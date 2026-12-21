@@ -19,11 +19,7 @@ import {
   HelpCircle,
   RotateCcw
 } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkMath from 'remark-math';
-import remarkGfm from 'remark-gfm';
-import rehypeKatex from 'rehype-katex';
-import DOMPurify from 'dompurify';
+import { MarkdownRenderer as SharedMarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { useUpdateQuestion } from '../hooks/useAdminUploadGK';
 import { Question } from '../../quiz/types';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
@@ -84,28 +80,11 @@ export interface ExplanationData {
   [key: string]: any;
 }
 
-const purifyConfig = {
-  ALLOWED_TAGS: [
-    'b', 'i', 'em', 'strong', 'a', 'p', 'br', 'ul', 'ol', 'li',
-    'span', 'sub', 'sup', 'code', 'pre', 'h1', 'h2', 'h3', 'h4', 'blockquote'
-  ],
-  ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'style']
-};
-
 const MarkdownRenderer: React.FC<{ content: string; className?: string }> = ({ content, className = '' }) => {
   if (!content || !content.trim()) {
     return <p className="text-gray-400 dark:text-gray-500 italic text-sm">No content provided.</p>;
   }
-  return (
-    <div className={`prose dark:prose-invert max-w-none prose-sm leading-relaxed ${className}`}>
-      <ReactMarkdown
-        remarkPlugins={[remarkMath, remarkGfm]}
-        rehypePlugins={[rehypeKatex]}
-      >
-        {DOMPurify.sanitize(content, purifyConfig)}
-      </ReactMarkdown>
-    </div>
-  );
+  return <SharedMarkdownRenderer content={content} className={`leading-relaxed ${className}`} />;
 };
 
 export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({

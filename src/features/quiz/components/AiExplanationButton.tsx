@@ -3,26 +3,10 @@ import { Bot, X, Loader2, Sparkles, AlertCircle, Copy, Download, ThumbsUp, Thumb
 import html2canvas from 'html2canvas';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { useNotification } from '../../../stores/useNotificationStore';
-import ReactMarkdown from 'react-markdown';
-import remarkMath from 'remark-math';
-import remarkGfm from 'remark-gfm';
-import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
+import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { Question } from '../types';
 import { supabase } from '../../../lib/supabase';
-import DOMPurify from 'dompurify';
-
-// Configure DOMPurify to allow KaTeX math classes and markdown elements (strictly forbid style attr per #29)
-const purifyConfig = {
-    ALLOWED_TAGS: [
-        'b', 'i', 'em', 'strong', 'a', 'p', 'ul', 'ol', 'li', 'br', 'span',
-        'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'code', 'pre', 'blockquote',
-        'math', 'mrow', 'mi', 'mo', 'mn', 'msup', 'msub', 'mfrac', 'msqrt', 'mroot' // Basic MathML tags
-    ],
-    ALLOWED_ATTR: ['href', 'class', 'target', 'rel'],
-    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['on*', 'style']
-};
 
 
 interface AiExplanationButtonProps {
@@ -483,7 +467,7 @@ Fun Fact: ${data.fun_fact}
                                                 <span>✅</span> Correct Answer
                                             </h4>
                                             <div className="text-emerald-900 dark:text-emerald-100 text-lg font-bold leading-relaxed">
-                                                <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(data.correct_answer || "", purifyConfig)}</ReactMarkdown>
+                                                <MarkdownRenderer content={data.correct_answer || ''} className="!text-current [&_p]:mb-0" />
                                             </div>
                                         </div>
                                     )}
@@ -495,7 +479,7 @@ Fun Fact: ${data.fun_fact}
                                                 <span>🧠</span> Analysis & Reasoning
                                             </h4>
                                             <div className="text-gray-800 dark:text-gray-100 leading-relaxed text-[0.95rem] prose dark:prose-invert max-w-none prose-sm sm:prose-base prose-p:my-1 prose-li:my-0">
-                                                <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(data.reasoning || "", purifyConfig)}</ReactMarkdown>
+                                                <MarkdownRenderer content={data.reasoning || ''} className="!text-current prose-p:my-1 prose-li:my-0" />
                                             </div>
                                         </div>
                                     )}
@@ -511,7 +495,7 @@ Fun Fact: ${data.fun_fact}
                                                     <li key={i} className="text-blue-900 dark:text-blue-100 text-sm flex gap-2 items-start">
                                                         <span className="text-blue-500 mt-0.5 font-bold">✓</span>
                                                         <span className="flex-1">
-                                                             <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(fact || "", purifyConfig)}</ReactMarkdown>
+                                                             <MarkdownRenderer content={fact || ''} className="!text-current [&_p]:mb-0" />
                                                         </span>
                                                     </li>
                                                 ))}
@@ -526,7 +510,7 @@ Fun Fact: ${data.fun_fact}
                                                 <span className="text-lg">📰</span> Recent News & Updates
                                             </h4>
                                             <div className="text-rose-900 dark:text-rose-100 text-sm prose dark:prose-invert max-w-none prose-sm">
-                                                 <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(data.recent_news || "", purifyConfig)}</ReactMarkdown>
+                                                 <MarkdownRenderer content={data.recent_news || ''} className="!text-current [&_p]:mb-0" />
                                             </div>
                                         </div>
                                     )}
@@ -542,7 +526,7 @@ Fun Fact: ${data.fun_fact}
                                                     <li key={i} className="text-amber-900 dark:text-amber-100 text-sm flex gap-2 items-start">
                                                         <span className="text-amber-400 mt-0.5 font-bold">•</span>
                                                         <span className="flex-1">
-                                                            <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(fact || "", purifyConfig)}</ReactMarkdown>
+                                                            <MarkdownRenderer content={fact || ''} className="!text-current [&_p]:mb-0" />
                                                         </span>
                                                     </li>
                                                 ))}
@@ -557,7 +541,7 @@ Fun Fact: ${data.fun_fact}
                                                 <span>🎉</span> Fun Fact
                                             </h4>
                                             <div className="text-purple-900 dark:text-purple-200 text-sm italic prose dark:prose-invert max-w-none prose-sm">
-                                                <ReactMarkdown remarkPlugins={[remarkMath, remarkGfm]} rehypePlugins={[rehypeKatex]}>{DOMPurify.sanitize(data.fun_fact || "", purifyConfig)}</ReactMarkdown>
+                                                <MarkdownRenderer content={data.fun_fact || ''} className="!text-current [&_p]:mb-0" />
                                             </div>
                                         </div>
                                     )}
