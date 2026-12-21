@@ -24,6 +24,16 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7] - 21 December 2026, 05:51 PM IST
+
+### ✨ Features Added
+- **BPSC TRE 4.0 English Series & Week-1 Live Rollout (`DEC-0086`):** Created free published `MOCK` series `BPSC TRE 4.0 English` (`slug: bpsc-tre-4-0-english`) inside `BPSC TRE ( Teacher Rec. Exam)`, migrated all `30` existing `BPSC TRE 4 • Daily RC Practice` tests intact (preserving all UUIDs and `16` student attempts) while cleaning `TRE 3.0 ENGLISH` back to pure PYQs, and seeded all `35` Week-1 sectional expert mock tests (`420` questions across `Lit`, `Grammar`, `GS`, `Science`, `Math`, Days `01–07`, `22–28 Dec 2026`) in exact numeric `v1_id` order with midnight-IST `release_date` gating.
+- **Horizontal Scrollable Square-Box Track Filter (`ExpertMockTrackRail`):** Added [`expertMockTracks.ts`](../src/features/mock-tests/utils/expertMockTracks.ts) and [`ExpertMockTrackRail.tsx`](../src/features/mock-tests/components/ExpertMockTrackRail.tsx) wired into [`TestsListPage.tsx`](../src/features/mock-tests/pages/TestsListPage.tsx) under the `Expert Mocks` tab (`All Tracks`, `Reading`, `Literature`, `Grammar`, `GS / GK`, `Science`, `Math`), with `data-h-rail="true"` swipe arbitration, MWG scroll-driven `.mf-h-rail-fade` edge fades (`src/index.css`) with `IntersectionObserver` fallback, live match counts, and 1-tap `Show All Tracks` search recovery.
+
+### ✅ Verification
+- Live Supabase (`GK LLM`): Verified `65` tests (`620` question refs; `8` unlocked + `57` scheduled), `16/16` RC attempts preserved, `0` duplicate test names, and exact first/last numeric `v1_id` ranges (`ENG934–ENG1073`, `HIS2538–HIS2642`, `BIO564–BIO668`, `MAT350–MAT419`). Noted `MAT356` `rupee_inside_inline_math` from `audit_question_format_issues()`.
+- Vitest: `paidCoursesAndCbtUX.test.tsx` (`18/18`), `roadmapLockView.test.tsx` (`5/5`), `v10386_9_7_tre4ExpertTracks.test.tsx` (`3/3`, re-verified post subtitle polish); `tsc --noEmit` (`0` errors); `vite build` (`5582` modules, `222` PWA entries / `5847.82 KiB`). Desktop (`1280x800`) & Mobile (`390x844`) Chrome DevTools MCP verified `0px` page overflow and `0` truncated square-box labels/subtitles.
+
 ## [v1.0.386.9.6] - 21 December 2026, 11:18 AM IST
 
 ### 🐛 Bug Fixes

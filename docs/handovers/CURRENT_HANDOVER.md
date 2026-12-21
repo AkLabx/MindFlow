@@ -5,16 +5,16 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.6` (`21 December 2026`, `feat/v1.0.386.9.6-en-explanation-and-swipe-fix` -> `main`)
+- **Latest Version:** `v1.0.386.9.7` (`21 December 2026`, `feat/v1.0.386.9.7-tre4-week1-expert-track-rail` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite: `v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` (`6/6`), `questionStandardsAndExplanation.test.tsx` (`14/14`), `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_5_sotaElevation.test.tsx` (`8/8`) passed
-  - Build (`vite build`): `5580` modules transformed, `222` PWA precache entries (`5831.82 KiB`)
-  - Live Browser (Chrome DevTools MCP on `150`-Q BPSC TRE Learning Mode): Verified unanswered `Q60` `Next` enabled and bidirectional `TouchEvent` swipe (`60 → 61 → 62 → 61 → 60`, `translate3d(±468px, 0px, 0px)` resetting to `0px`, `0` console errors).
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Read-only query confirmed verbatim `MAT180` bilingual explanation format; `14,346` active questions, `0` issues from `public.audit_question_format_issues()`.
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.6.md`](../versions/v1.0.386.9.6.md)
+  - Test Suite: `paidCoursesAndCbtUX.test.tsx` (`18/18`), `roadmapLockView.test.tsx` (`5/5`), `v10386_9_7_tre4ExpertTracks.test.tsx` (`3/3`, post-polish) passed
+  - Build (`vite build`): `5582` modules transformed, `222` PWA precache entries (`5847.82 KiB`)
+  - Live Browser (Chrome DevTools MCP): Desktop (`1280x800`) & Mobile (`390x844`) verified on `BPSC TRE 4.0 English` (`65` Expert Mocks, `0px` page overflow, `0/7` truncated square-box labels/subtitles, `Math` filter `#01..#07`, existing RC Day 02 attempt intact, category page lists `4 Series`).
+  - Supabase (`sjcfagpjstbfxuiwhlps`): `BPSC TRE 4.0 English` (`577f6437-cdb6-4f78-a405-dfac02186d02`, `slug: bpsc-tre-4-0-english`) holds `65` tests (`620` question refs: `30` migrated RC preserving `16/16` attempts + `35` Week-1 tests in exact numeric `v1_id` order; `8` unlocked + `57` scheduled). Known upstream format note: `MAT356` has `rupee_inside_inline_math` (`7` rows in `audit_question_format_issues()`).
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.md`](../versions/v1.0.386.9.7.md)
 
 ---
 
@@ -39,8 +39,9 @@
 - `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, `overscroll-contain`, or `[scrollbar-gutter:stable]` inside `PassageReaderPanel.tsx`; keep Desktop `lg:` sticky `split-aside` scrolling and mobile-only bottom `Hide Passage ^` with sticky-header clearance + focus restoration.
 - `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES`.
 - `DEC-0083`: Never run `DOMPurify.sanitize()` **before** `<ReactMarkdown>` or enable `rehypeRaw` on untrusted/DB question content; route all Markdown/KaTeX previews through `MarkdownRenderer.tsx`, keep `TextExporter.tsx` `.html` downloads on `renderSafeExportHtml()`, guard `formatOptionText()`, and run `SELECT * FROM public.audit_question_format_issues();` (`0` rows required) after bulk question uploads.
-- `DEC-0084`: Keep `EMPTY_SECTIONS` + ref-gated auto-expand effects across `QuizNavigationPanel.tsx`, `LearningSession.tsx`, and `QuestionMapDrawer.tsx` (preserving `hasAutoSelectedPartRef` and the `subject` branch); keep `shrink-0` on Header/Tablist/Footer, `min-h-0` on scroll body, `max-h-[inherit]` on panel, responsive `bottom-sheet` (`<640px`) / `center` (`>=640px`) `NativeDialog`, `Back`/`Next` stepper alongside `Save Changes`, and bidirectional Visual↔JSON sync inside `AdminEditQuestionModal.tsx`.
-- `DEC-0085`: Keep `isHindiDominantLine()` + `stripMathAndUrls()` + `isBilingualSlashLine()` + `tidyMarkdownDividers()` in `explanationParser.ts` (never revert to `< 3` non-Devanagari checks); keep `canSwipeNext = currentIndex < questions.length - 1` in `LearningSession.tsx` (last-Q swipe-submit blocked) plus `cancelPendingOffsetRaf()` and `e.target === track && e.propertyName === 'transform'` filtering in `useActiveQuestionSwipe.ts`.
+- `DEC-0084`: Keep `EMPTY_SECTIONS` + ref-gated auto-expand effects across `QuizNavigationPanel.tsx`, `LearningSession.tsx`, and `QuestionMapDrawer.tsx`; keep `shrink-0` on Header/Tablist/Footer, `min-h-0` on scroll body, `max-h-[inherit]` on panel, responsive `bottom-sheet`/`center` `NativeDialog`, `Back`/`Next` stepper alongside `Save Changes`, and bidirectional Visual↔JSON sync inside `AdminEditQuestionModal.tsx`.
+- `DEC-0085`: Keep `isHindiDominantLine()` + `stripMathAndUrls()` + `isBilingualSlashLine()` + `tidyMarkdownDividers()` in `explanationParser.ts`; keep `canSwipeNext = currentIndex < questions.length - 1` in `LearningSession.tsx` plus `cancelPendingOffsetRaf()` and filtered `transitionend` in `useActiveQuestionSwipe.ts`.
+- `DEC-0086`: Never recreate existing `BPSC TRE 4` RC tests with new UUIDs (`mock_test_attempts` links to `test_id`); keep track-ranged `display_order` (`1–30` RC, `101+` Lit, `201+` Grammar, `301+` GS, `401+` Science, `501+` Math); keep `expertMockTracks.ts` `showRail` strictly gated on `>=2` distinct tracks (`other` bucket preventing orphaned tests); and preserve `data-h-rail="true"` + `.mf-h-rail` + `.mf-h-rail-fade` on `<ExpertMockTrackRail />` with non-truncating square buttons and 1-tap `Show All Tracks` search recovery.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
@@ -51,6 +52,7 @@
   1. **Admin Course/Pricing & Enrollment Diagnostic Tools (`src/features/admin/test-series/`, `src/features/admin/financials/`):** Upgrade Admin CMS and Financials views with bulk course/demo controls, Admin `MIND-*` Student-ID enrollment diagnostic lookup (`LOOKUP_STUDENT_FOR_ENROLLMENT`), revoke/extend entitlement diagnostics, and `invalidateAdminCmsCatalogCaches()` propagation.
   2. **Hardened RLS & Locked Question Verification (`supabase/migrations/*`, `PreparedMockExamPage.tsx`, `examQuestionsAndAttempts.ts`):** Verify database RLS/RPC policies (`user_course_entitlements`, `payments`, `questions`, `mock_test_attempts`) so expired or revoked entitlements cleanly reject unauthorized question fetches and attempt starts at both Postgres RLS and client layers.
   3. **Idempotent Payment Retry & Receipt Recovery (`CourseCheckoutDialog.tsx`, `PurchasedCoursesPage.tsx`, `entitlementsAndPayments.ts`):** Harden interrupted mobile UPI / Razorpay verification retry UX so flaky reconnects reconcile cleanly without double-charging or duplicating `My Purchase` receipt records.
+- **Optional Quick Follow-Ups:** Fix upstream `MAT356` (`rupee_inside_inline_math`) and upload a 16:9 Cloudinary cover for `BPSC TRE 4.0 English` via Admin SeriesDrawer (`mock-cover-ritual`).
 - **Circuit Breakers to Check Before Editing:** Check `CB#1` (`>10` files), `CB#3` (if any Postgres RLS/RPC migration is needed), and `CB#5` (entitlement/payment boundary changes).
 
 ---

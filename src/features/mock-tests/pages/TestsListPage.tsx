@@ -49,8 +49,13 @@ import {
     type CourseCheckoutSeriesInfo,
 } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
+import { ExpertMockTrackRail } from '../components/ExpertMockTrackRail';
 import { MockTestListCard } from '../components/MockTestListCard';
 import { ListSkeleton } from '../components/Skeletons';
+import {
+    buildExpertMockTrackBuckets,
+    type ExpertMockTrackId,
+} from '../utils/expertMockTracks';
 
 const SERIES_SOURCE_TYPE_OPTIONS: Array<{ id: MockTestType; label: string }> = [
     { id: 'PYQ', label: 'PYQ Papers' },
@@ -138,6 +143,7 @@ export const TestsListPage: React.FC = () => {
     const [sourceFilter, setSourceFilter] = useState<MockTestType>(() =>
         resolveDefaultSourceTab(initialBundle?.series, initialBundle?.tests ?? [], [])
     );
+    const [selectedTrackId, setSelectedTrackId] = useState<ExpertMockTrackId>('all');
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -348,6 +354,7 @@ export const TestsListPage: React.FC = () => {
 
     useEffect(() => {
         hasUserSelectedSourceTabRef.current = false;
+        setSelectedTrackId('all');
         setProgressModeFilter('all');
         setIsSearchOpen(false);
         setSearchQuery('');
@@ -555,6 +562,33 @@ export const TestsListPage: React.FC = () => {
             MOCK: filterList(testsByTab.MOCK),
         };
     }, [activeSearchLower, testsByTab]);
+
+    const expertTrackData = useMemo(
+        () =>
+            buildExpertMockTrackBuckets(testsByTab.MOCK, {
+                bypassScheduleLock: isAdminUser,
+            }),
+        [isAdminUser, testsByTab.MOCK]
+    );
+
+    const effectiveTrackId: ExpertMockTrackId =
+        expertTrackData.showRail && expertTrackData.buckets.some((b) => b.id === selectedTrackId)
+            ? selectedTrackId
+            : 'all';
+
+    const searchMatchCountByTrack = useMemo(() => {
+        if (!activeSearchLower || !expertTrackData.showRail) return undefined;
+        const counts: Partial<Record<ExpertMockTrackId, number>> = {
+            all: filteredTestsByTab.MOCK.length,
+        };
+        for (const t of filteredTestsByTab.MOCK) {
+            const trackId = expertTrackData.trackByTest.get(t);
+            if (trackId) {
+                counts[trackId] = (counts[trackId] ?? 0) + 1;
+            }
+        }
+        return counts;
+    }, [activeSearchLower, expertTrackData, filteredTestsByTab.MOCK]);
 
     const checkoutSeriesInfo: CourseCheckoutSeriesInfo | null = useMemo(() => {
         if (!series?.id) return null;
@@ -856,6 +890,16 @@ export const TestsListPage: React.FC = () => {
                                 renderPanel={(tabId) => {
                                     const tabFilter = tabId as MockTestType;
                                     const tabTests = filteredTestsByTab[tabFilter];
+                                    const showExpertTrackRail =
+                                        tabFilter === 'MOCK' && expertTrackData.showRail;
+                                    const displayTests =
+                                        showExpertTrackRail && effectiveTrackId !== 'all'
+                                            ? tabTests.filter(
+                                                  (t) =>
+                                                      expertTrackData.trackByTest.get(t) ===
+                                                      effectiveTrackId
+                                              )
+                                            : tabTests;
                                     const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
                                     const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
                                     const otherTabTotal = testsByTab[otherTabId].length;
@@ -882,91 +926,117 @@ export const TestsListPage: React.FC = () => {
                                         );
                                     }
 
-                                    if (tabTests.length === 0) {
+                                    const trackRailNode = showExpertTrackRail ? (
+                                        <ExpertMockTrackRail
+                                            buckets={expertTrackData.buckets}
+                                            selectedTrackId={effectiveTrackId}
+                                            onSelectTrack={setSelectedTrackId}
+                                            activeSearchTerm={activeSearchTerm}
+                                            searchMatchCountByTrack={searchMatchCountByTrack}
+                                        />
+                                    ) : null;
+
+                                    if (displayTests.length === 0) {
                                         const hasActiveSearch = Boolean(activeSearchTerm);
+                                        const isFilteredByTrack =
+                                            showExpertTrackRail && effectiveTrackId !== 'all';
+                                        const hasOtherTrackMatches =
+                                            isFilteredByTrack && tabTests.length > 0;
                                         const hasOtherTabMatches =
                                             hasActiveSearch && otherTabSearchMatches > 0;
                                         return (
-                                            <EmptyState
-                                                title={
-                                                    hasActiveSearch
-                                                        ? 'No Matching Tests'
-                                                        : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
-                                                }
-                                                description={
-                                                    hasOtherTabMatches
-                                                        ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
-                                                        : hasActiveSearch
-                                                          ? 'No tests match that search query in this series.'
-                                                          : otherTabTotal > 0
-                                                            ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
-                                                            : 'Tests for this category will appear here once added.'
-                                                }
-                                                icon={<FileText className="w-8 h-8" />}
-                                                actionLabel={
-                                                    hasOtherTabMatches
-                                                        ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
-                                                        : hasActiveSearch
-                                                          ? 'Clear Search'
-                                                          : otherTabTotal > 0
-                                                            ? `Show ${otherTabLabel}`
-                                                            : undefined
-                                                }
-                                                onAction={() => {
-                                                    if (hasOtherTabMatches || (!hasActiveSearch && otherTabTotal > 0)) {
-                                                        hasUserSelectedSourceTabRef.current = true;
-                                                        setSourceFilter(otherTabId);
-                                                    } else {
-                                                        setSearchQuery('');
+                                            <div className="space-y-3">
+                                                {trackRailNode}
+                                                <EmptyState
+                                                    title={
+                                                        hasActiveSearch
+                                                            ? 'No Matching Tests'
+                                                            : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
                                                     }
-                                                }}
-                                            />
+                                                    description={
+                                                        hasOtherTrackMatches
+                                                            ? `Found ${tabTests.length} matching test${tabTests.length === 1 ? '' : 's'} in other tracks.`
+                                                            : hasOtherTabMatches
+                                                              ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
+                                                              : hasActiveSearch
+                                                                ? 'No tests match that search query in this series.'
+                                                                : otherTabTotal > 0
+                                                                  ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
+                                                                  : 'Tests for this category will appear here once added.'
+                                                    }
+                                                    icon={<FileText className="w-8 h-8" />}
+                                                    actionLabel={
+                                                        hasOtherTrackMatches
+                                                            ? `Show All Tracks (${tabTests.length})`
+                                                            : hasOtherTabMatches
+                                                              ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
+                                                              : hasActiveSearch
+                                                                ? 'Clear Search'
+                                                                : otherTabTotal > 0
+                                                                  ? `Show ${otherTabLabel}`
+                                                                  : undefined
+                                                    }
+                                                    onAction={() => {
+                                                        if (hasOtherTrackMatches) {
+                                                            setSelectedTrackId('all');
+                                                        } else if (hasOtherTabMatches || (!hasActiveSearch && otherTabTotal > 0)) {
+                                                            hasUserSelectedSourceTabRef.current = true;
+                                                            setSourceFilter(otherTabId);
+                                                        } else {
+                                                            setSearchQuery('');
+                                                        }
+                                                    }}
+                                                />
+                                            </div>
                                         );
                                     }
 
                                     return (
-                                        <div className="flex flex-col gap-3">
-                                            {tabTests.map((t, index) => {
-                                                const isInProgress = progressStats.inProgressTestIds.includes(t.id);
-                                                const bestAttempt = progressStats.bestAttemptByTestId[t.id];
-                                                const attemptIds = attemptLookupByTestId.get(String(t.id));
-                                                const isTestPyq =
-                                                    t?.test_type !== undefined &&
-                                                    t?.test_type !== null &&
-                                                    String(t.test_type).trim() !== ''
-                                                        ? normalizeMockTestType(t.test_type) === 'PYQ'
-                                                        : isSeriesPyq;
-                                                const access = resolveMockTestAccess({
-                                                    test: t,
-                                                    series,
-                                                    entitlements,
-                                                    orderedSeriesTests: tests,
-                                                });
+                                        <div className="space-y-3">
+                                            {trackRailNode}
+                                            <div className="flex flex-col gap-3">
+                                                {displayTests.map((t, index) => {
+                                                    const isInProgress = progressStats.inProgressTestIds.includes(t.id);
+                                                    const bestAttempt = progressStats.bestAttemptByTestId[t.id];
+                                                    const attemptIds = attemptLookupByTestId.get(String(t.id));
+                                                    const isTestPyq =
+                                                        t?.test_type !== undefined &&
+                                                        t?.test_type !== null &&
+                                                        String(t.test_type).trim() !== ''
+                                                            ? normalizeMockTestType(t.test_type) === 'PYQ'
+                                                            : isSeriesPyq;
+                                                    const access = resolveMockTestAccess({
+                                                        test: t,
+                                                        series,
+                                                        entitlements,
+                                                        orderedSeriesTests: tests,
+                                                    });
 
-                                                return (
-                                                    <MockTestListCard
-                                                        key={t.id}
-                                                        test={t}
-                                                        index={index}
-                                                        access={access}
-                                                        hideTypeBadge={isTestPyq === isSeriesPyq}
-                                                        isSeriesPyq={isSeriesPyq}
-                                                        isInProgress={isInProgress}
-                                                        inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
-                                                        completedAttemptId={attemptIds?.completedAttemptId ?? null}
-                                                        mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
-                                                        instantInProgressAttemptId={attemptIds?.instantInProgressAttemptId ?? null}
-                                                        mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
-                                                        instantCompletedAttemptId={attemptIds?.instantCompletedAttemptId ?? null}
-                                                        bestScore={bestAttempt?.score ?? null}
-                                                        returnTo={location.pathname}
-                                                        offscreenOptimize={index >= 6}
-                                                        bypassScheduleLock={isAdminUser}
-                                                        highlightQuery={activeSearchTerm}
-                                                        onUnlock={() => setIsCheckoutOpen(true)}
-                                                    />
-                                                );
-                                            })}
+                                                    return (
+                                                        <MockTestListCard
+                                                            key={t.id}
+                                                            test={t}
+                                                            index={index}
+                                                            access={access}
+                                                            hideTypeBadge={isTestPyq === isSeriesPyq}
+                                                            isSeriesPyq={isSeriesPyq}
+                                                            isInProgress={isInProgress}
+                                                            inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
+                                                            completedAttemptId={attemptIds?.completedAttemptId ?? null}
+                                                            mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
+                                                            instantInProgressAttemptId={attemptIds?.instantInProgressAttemptId ?? null}
+                                                            mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
+                                                            instantCompletedAttemptId={attemptIds?.instantCompletedAttemptId ?? null}
+                                                            bestScore={bestAttempt?.score ?? null}
+                                                            returnTo={location.pathname}
+                                                            offscreenOptimize={index >= 6}
+                                                            bypassScheduleLock={isAdminUser}
+                                                            highlightQuery={activeSearchTerm}
+                                                            onUnlock={() => setIsCheckoutOpen(true)}
+                                                        />
+                                                    );
+                                                })}
+                                            </div>
                                         </div>
                                     );
                                 }}
