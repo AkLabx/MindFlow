@@ -85,7 +85,14 @@ Always populate:
      - **Plausible, Parallel Distractors:** Build distractors from realistic misconceptions/neighbour concepts with identical grammatical structure, punctuation, and units.
      - **Zero Test-Wiseness Clues:** No `a`/`an` grammar mismatches, no clang word-echo only in `correct`, no asymmetric absolutes (`always`/`never`/`only`) in distractors only, no overlapping/subset numeric ranges, ascending/descending numeric sorting, bolded `**NOT**`/`**नहीं**` in negative stems, and balanced `A/B/C/D/(E)` positions.
      - **PYQ Protection:** If converting verbatim PYQs, preserve authentic official commission wording and test-wiseness checks stay advisory only.
-3. **LaTeX Math:** Preserve `$...$` and `$$...$$` cleanly in `Mathematics`, `Physics`, `Chemistry`, `Reasoning`, and explanations.
+3. **LaTeX Math & Formatting Integrity:**
+   - Wrap ALL LaTeX commands (`\frac`, `\sqrt`, `\log`, `\times`, `\div`, `\pi`, `\theta`, etc.) strictly inside `$...$` (inline) or `$$...$$` (display) across `question`, `question_hi`, `options`, `options_hi`, `correct`, and all 5 `explanation` keys.
+   - Never break an inline `$...$` expression across a newline (`\n`).
+   - Double-escape every backslash inside JSON (`\\frac`, `\\text`, `\\times`, `\\right`, `\\rho`, `\\begin{pmatrix}`) and verify **0 ASCII control characters** (`\x08`, `\x09`, `\x0c`, `\x0d`) after parsing.
+   - Keep `₹` **outside** inline `$...$` math mode (e.g., `₹ $1,500$` or `= ₹ 1,500`, never `$₹\,1,500$`).
+   - In prose containing multiple USD currency amounts on one line (e.g., `$863.1 billion ... $441.8 billion`), either write `USD 863.1 billion` or escape as `\$863.1 billion` so Markdown math parsers never treat prose as equations.
+   - **Zero raw HTML & zero HTML entities:** Never emit `<br>`, `<pre>`, `<b>`, `<i>`, `<span>`, `&lt;`, `&gt;`, `&amp;`, or `&nbsp;`. Use raw `<` / `>` inside `$...$` (e.g., `$\frac{13}{18} < \frac{29}{36}$`), fenced code blocks (` ``` `) for aligned tables/lists, and `\n\n` for line breaks.
+   - Run `SELECT * FROM public.audit_question_format_issues();` after any bulk upload/enrichment batch and confirm **0 issues**.
 
 ---
 

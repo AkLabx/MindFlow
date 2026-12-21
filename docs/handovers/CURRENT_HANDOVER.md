@@ -5,15 +5,16 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.3` (`21 December 2026`, `feat/v1.0.386.9.3-mindy-mobile-cta-fix` -> `main`)
+- **Latest Version:** `v1.0.386.9.4` (`21 December 2026`, `feat/v1.0.386.9.4-math-markdown-pipeline-fix` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite (AI suites: `v10386_7_mindyStageAndOnboarding.test.tsx`, `v10386_5_sotaElevation.test.tsx`, `liveTalkProxyAndAudio.test.ts`): `3/3` files, `20/20` tests passed (incl. viewport-locked `ai-talk-root` guard, 18 morph targets, Devanagari/English visemes, exact-FK `namaste_bow` palm contact, `FEMALE_VOICES` sanitization, and `MINDY_VOICE_PERSONA_RULES`)
-  - Live Browser Verification (Chrome DevTools MCP on `http://localhost:3000/#/ai/talk`): Verified `360×640`, `390×800`, `412×915` (`ctaVisibleInViewport: true`, `ctaBottomGapPx: 14`, `ctaHitTestable: true`, `0px` horizontal overflow, `sub44Count: 0`, Settings female-only voices `Aoede`/`Kore`, `Talk to Mindy` opens `Microphone Access Notice`) and Desktop `1280×800` (`emoteOverflow: 0`, `ctaVisible: true`, `0` console errors)
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9` (`0` DDL/DB/proxy changes)
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.3.md`](../versions/v1.0.386.9.3.md)
+  - Test Suite: Full Vitest suite ran (`85/86` files, `612/613` tests passed) + fixed `TextExporter` DOM XSS assertion in `MarkdownRenderer.test.tsx` (`9/9` passed)
+  - Build (`vite build`): Verified green in local build & release CI
+  - Supabase (`sjcfagpjstbfxuiwhlps`): `14,346` active questions (`290` `Mathematics` after reclassifying 32 `BPSC CCE PRE` items `SGK558`–`SGK598` → `MAT318`–`MAT349`); `public.audit_question_format_issues()` (`SECURITY INVOKER`, `anon` revoked) returns **`0` issues** (down from `139`); Security Advisor reported `0` findings on the new RPC.
+  - Note: Recommend a quick live visual check on `MAT183`, `MAT48`, `PHY565`, and one currency-`$` Economics/CA question on deployed app.
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.4.md`](../versions/v1.0.386.9.4.md)
 
 ---
 
@@ -37,6 +38,7 @@
 - `DEC-0080`: Always validate Custom Quiz timers via `customQuizTimer.ts` & `validate_custom_quiz_timer_state()`; route same-user Custom Quiz retakes through `DB_RPCS.RETAKE_QUIZ_SESSION` (`SECURITY INVOKER`) with **0 rows** duplicated in `quiz_session_questions`; hydrate bridge questions via `source_quiz_id ?? id` across guards, Dashboard, history, and `syncOnLogin`.
 - `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, `overscroll-contain`, or `[scrollbar-gutter:stable]` inside `PassageReaderPanel.tsx`; keep Desktop `lg:` sticky `split-aside` scrolling and mobile-only bottom `Hide Passage ^` with sticky-header clearance + focus restoration.
 - `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES` (female identity, feminine Hindi grammar, informal South-Delhi Hinglish, 6–10 word greeting).
+- `DEC-0083`: Never run `DOMPurify.sanitize()` **before** `<ReactMarkdown>` or enable `rehypeRaw` on untrusted/DB question content; route all Markdown/KaTeX previews through `MarkdownRenderer.tsx` (native `react-markdown` XSS safety + `escapeCurrencyDollars()` + `rehypeKatex({ strict: 'ignore' })`), keep `TextExporter.tsx` `.html` downloads on `renderSafeExportHtml()` (`markdown-it({ html: false })` + post-render `DOMPurify`), guard `formatOptionText()` so numeric options like `1-4` are never Romanized, and run `SELECT * FROM public.audit_question_format_issues();` (`0` rows required) after bulk question uploads.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---

@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.4] - 21 December 2026, 09:43 AM IST
+
+### 🐛 Bug Fixes
+- **Root-Cause Math/KaTeX Rendering Fix (`DEC-0083`):** Removed pre-Markdown `DOMPurify.sanitize()` and `rehypeRaw` across [`MarkdownRenderer.tsx`](../src/components/ui/MarkdownRenderer.tsx), [`AdminEditQuestionModal.tsx`](../src/features/admin/components/AdminEditQuestionModal.tsx), [`AiExplanationButton.tsx`](../src/features/quiz/components/AiExplanationButton.tsx), and [`TextExporter.tsx`](../src/features/tools/text-exporter/TextExporter.tsx) — fixing the `v1.0.342` regression that turned `<`/`>` inside `$...$` into `&lt;`/`&gt;` KaTeX red errors, double-escaped backticked `` `<` ``, and deleted `<letter...>` spans like `0<n<2`. Added render-time `escapeCurrencyDollars()` (USD ranges/pairs safe outside code & `$$...$$`) and guarded `formatOptionText()` in [`questionFormatter.ts`](../src/features/quiz/utils/questionFormatter.ts) against numeric Romanization (`1-4`).
+- **Live Question Bank Format Cleanup & Math Reclassification (`GK LLM`):** Cleaned 67 affected rows + `MAT48`/`PHY565` dollar delimiters (bare LaTeX, control-char escapes, `<br>`/`<pre>` tags, inline `₹`-in-math, `BIO477` newline/typo, `PHY505`/`PHY515` OCR fractions), reducing `public.audit_question_format_issues()` from **139 → 0** across `14,346` active rows. Reclassified **32** `BPSC CCE PRE` Mathematics questions from `Static GK` (`SGK558`–`SGK598`) to canonical `Mathematics` taxonomy (`MAT318`–`MAT349`, `258 → 290` active Math questions).
+
+### 🔒 Security & Architecture
+- **Canonical XSS-Safe Markdown & Hardened HTML Export:** Consolidated Markdown/KaTeX previews onto `react-markdown@10.1.0` without `rehypeRaw` (native XSS escaping, zero pre-Markdown DOM parsing), hardened `TextExporter.tsx` `.html` downloads via `renderSafeExportHtml()` (`markdown-it({ html: false })` + post-render `DOMPurify.sanitize()`), added `public.audit_question_format_issues()` (`SECURITY INVOKER`, `SET search_path = public, pg_temp`, `anon` revoked) in [`20261221093000_question_format_audit_rpc.sql`](../supabase/migrations/20261221093000_question_format_audit_rpc.sql), and added matching ingestion guardrails to [`full_prompt_batch_1.md`](../docs/prompts/full_prompt_batch_1.md).
+
+### ✅ Verification
+- `audit_question_format_issues()`: **`0` rows** across `14,346` active questions (`290` `Mathematics`); Security Advisor: `0` lints on the new RPC.
+- Vitest full suite (`85/86` files, `612/613` tests passed; fixed new DOM assertion in `MarkdownRenderer.test.tsx` → `9/9` passed), `tsc --noEmit` (`0` errors), `vite build` + GitHub Actions CI & Pages deploy.
+
+---
+
 ## [v1.0.386.9.3] - 21 December 2026, 07:50 AM IST
 
 ### 🐛 Bug Fixes
