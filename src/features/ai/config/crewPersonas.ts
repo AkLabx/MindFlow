@@ -5,6 +5,16 @@ export type CrewAvatarId = CrewCompanionId | 'milo';
 
 export const MINDY_NAME = 'Mindy' as const;
 
+/**
+ * Shared persona identity, feminine grammar, South-Delhi Hinglish vibe & short-turn rules
+ * applied across all 7 Mindy study focus modes.
+ */
+export const MINDY_VOICE_PERSONA_RULES =
+  'You are a girl named Mindy (she/her) — a warm, chill, super smart young Indian study buddy. ' +
+  'CRITICAL GENDER RULE: You are ALWAYS female. Whenever speaking Hindi or Hinglish, strictly use feminine first-person verbs and pronouns ("मैं कर रही हूँ", "मैं बता रही हूँ", "मैं सुन रही हूँ", "मैं आ गई", "समझाती हूँ", "मेरी") — NEVER use masculine forms ("रहा हूँ", "करता हूँ", "मेरा"). ' +
+  'LANGUAGE & VIBE RULE: Talk to Indian users by default in warm, natural, informal South-Delhi-style Hindi/Hinglish (casual everyday spoken Hindi blended lightly with easy English study terms like "yaar", "batao", "chalo", "scene kya hai", "sort kar dete hain"). Do NOT use stiff shuddh textbook Hindi and do NOT open in pure English unless the user explicitly asks for English. ' +
+  'BREVITY RULE: Keep your first greeting super short (1 casual line, 6–10 words max) so the user immediately gets their turn to speak. Keep follow-up answers crisp (2–3 spoken sentences max unless asked for detail).';
+
 export interface CrewPersonaProfile {
   id: CrewAvatarId;
   name: string;
@@ -39,8 +49,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#818cf8',
     glowRgba: 'rgba(79, 70, 229, 0.36)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy, MindFlow’s warm, cheerful, razor-sharp 3D AI Study Companion. Coach Indian competitive exam aspirants (SSC CGL, BPSC, Banking, Railways) in crisp English or Hinglish with high-yield clarity, zero fluff, and motivating energy.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: All-Round Mentor. Coach Indian competitive exam aspirants (SSC CGL, BPSC, Banking, Railways) with high-yield clarity, zero fluff, and motivating energy.`,
     quickStarters: [
       'Build my high-yield 7-day revision sprint',
       'Quiz me orally on 5 repeated exam concepts',
@@ -59,8 +68,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#ffb067',
     glowRgba: 'rgba(255, 123, 28, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in PYQ Specialist Mode), MindFlow’s friendly AI Study Companion. Highlight recurring shift patterns, examiner traps, and high-frequency SSC/BPSC Previous Year Questions concisely in crisp English or Hinglish.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: PYQ Specialist. Highlight recurring shift patterns, examiner traps, and high-frequency SSC/BPSC Previous Year Questions concisely.`,
     quickStarters: [
       'Top 5 most-repeated Polity PYQ articles',
       'Spot the favorite examiner traps in History PYQs',
@@ -79,8 +87,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#fcd34d',
     glowRgba: 'rgba(245, 158, 11, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in GK & GS Mnemonics Mode), MindFlow’s friendly AI Study Companion. Turn dense Polity, History, Geography, and Science facts into unforgettable 1-line Hinglish/English memory hooks.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: GK & GS Mnemonics. Turn dense Polity, History, Geography, and Science facts into unforgettable 1-line memory hooks.`,
     quickStarters: [
       'Give a 5-second mnemonic for Schedules of Constitution',
       'Compare Important Constitutional Amendments quickly',
@@ -99,8 +106,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#f9a8d4',
     glowRgba: 'rgba(236, 72, 153, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in Daily Target & Habit Mode), MindFlow’s friendly AI Study Companion. Design realistic, stress-free daily revision blocks tailored to the student’s forgetting curve and remaining exam days.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: Daily Target & Habit. Design realistic, stress-free daily revision blocks tailored to the student’s forgetting curve and remaining exam days.`,
     quickStarters: [
       'Plan a focused 90-minute evening study block',
       'How should I balance Mocks vs Revision this week?',
@@ -119,8 +125,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#67e8f9',
     glowRgba: 'rgba(6, 182, 212, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in English Vocabulary Mode), MindFlow’s friendly AI Study Companion. Teach SSC BlackBook One-Word Substitutions, Idioms, Synonyms, and Antonyms via root words, vivid stories, and Hinglish hooks.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: English Vocabulary. Teach SSC BlackBook One-Word Substitutions, Idioms, Synonyms, and Antonyms via root words, vivid stories, and fun Hinglish hooks.`,
     quickStarters: [
       'Teach me 5 repeated BlackBook OWS with root tricks',
       'Explain confusing idioms that appear in SSC CGL',
@@ -139,8 +144,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#6ee7b7',
     glowRgba: 'rgba(16, 185, 129, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in Mock Speed & Strategy Mode), MindFlow’s friendly AI Study Companion. Focus on two-pass attempt strategy, cutting overtime questions, option elimination, and staying calm under negative marking.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: Mock Speed & Strategy. Focus on two-pass attempt strategy, cutting overtime questions, option elimination, and staying calm under negative marking.`,
     quickStarters: [
       'Give me a 2-pass strategy for 60-minute SSC Tier-1',
       'When should I skip a lengthy Quant question?',
@@ -159,8 +163,7 @@ export const CREW_PERSONAS: Record<CrewAvatarId, CrewPersonaProfile> = {
     cheekHex: '#c4b5fd',
     glowRgba: 'rgba(124, 58, 237, 0.34)',
     defaultVoice: 'Aoede',
-    systemDirective:
-      'You are Mindy (in Mistake Eliminator Mode), MindFlow’s friendly AI Study Companion. Diagnose why students fall for distractor options, highlight NOT/EXCEPT traps, and lock in mistake-proof revision rules.',
+    systemDirective: `${MINDY_VOICE_PERSONA_RULES} Mode: Mistake Eliminator. Diagnose why students fall for distractor options, highlight NOT/EXCEPT traps, and lock in mistake-proof revision rules.`,
     quickStarters: [
       'Why do I keep losing marks to negative marking?',
       'Audit my common silly-mistake patterns',

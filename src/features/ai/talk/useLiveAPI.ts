@@ -3,6 +3,18 @@ import { useLiveSession } from '../../ai/live/useLiveSession';
 
 export type VoicePersonality = 'Aoede' | 'Puck' | 'Fenrir' | 'Kore' | 'Charon';
 
+/** Mindy is a girl — default & allowed Gemini Live voices are female (supported by Cloudflare & Render proxies). */
+export const FEMALE_VOICES: VoicePersonality[] = ['Aoede', 'Kore'];
+
+export const MINDY_DEFAULT_VOICE: VoicePersonality = 'Aoede';
+
+export function sanitizeMindyVoice(voice?: string | null): VoicePersonality {
+    if (voice && FEMALE_VOICES.includes(voice as VoicePersonality)) {
+        return voice as VoicePersonality;
+    }
+    return MINDY_DEFAULT_VOICE;
+}
+
 export interface ChatMessage {
     role: 'user' | 'model';
     text: string;
@@ -54,12 +66,10 @@ export function useLiveAPI() {
     const [errorMsg, setErrorMsg] = useState<string | null>(error);
     const [voiceName, setVoiceName] = useState<VoicePersonality>(() => {
         try {
-            const saved = localStorage.getItem(VOICE_STORAGE_KEY) as VoicePersonality | null;
-            if (saved && ['Aoede', 'Puck', 'Fenrir', 'Kore', 'Charon'].includes(saved)) {
-                return saved;
-            }
+            const saved = localStorage.getItem(VOICE_STORAGE_KEY);
+            return sanitizeMindyVoice(saved);
         } catch {}
-        return 'Aoede';
+        return MINDY_DEFAULT_VOICE;
     });
 
     useEffect(() => {
@@ -67,17 +77,18 @@ export function useLiveAPI() {
     }, [error]);
 
     const changeVoice = useCallback((v: VoicePersonality) => {
-        setVoiceName(v);
+        const safeVoice = sanitizeMindyVoice(v);
+        setVoiceName(safeVoice);
         try {
-            localStorage.setItem(VOICE_STORAGE_KEY, v);
+            localStorage.setItem(VOICE_STORAGE_KEY, safeVoice);
         } catch {}
     }, []);
 
     const connectToGemini = useCallback(
         async (sysPrompt?: string, voice?: VoicePersonality) => {
-            const chosenVoice = voice || voiceName;
-            if (voice && voice !== voiceName) {
-                changeVoice(voice);
+            const chosenVoice = sanitizeMindyVoice(voice || voiceName);
+            if (chosenVoice !== voiceName) {
+                changeVoice(chosenVoice);
             }
             wasConnectedRef.current = false;
             setManualTranscript([]);
@@ -85,7 +96,7 @@ export function useLiveAPI() {
                 voiceName: chosenVoice,
                 systemInstruction: sysPrompt,
                 initialGreetingPrompt: sysPrompt
-                    ? 'Greet me warmly in one short natural sentence matching your persona and ask what topic we should cover right now.'
+                    ? 'Greet the user with ONE super short, warm, casual South-Delhi-style Hindi/Hinglish line (6 to 10 words max, e.g. "Hii yaar! Main Mindy, batao aaj kya padhna hai?" using feminine Hindi grammar only). Do NOT speak pure formal Hindi or full English, and stop right there so the user can talk!'
                     : undefined,
             });
         },

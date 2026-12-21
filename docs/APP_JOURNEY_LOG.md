@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.2] - 21 December 2026, 07:05 AM IST
+
+### ✨ Features Added
+- **Mindy 3D Girl Avatar, 18 Morph Targets & 8 Free Fire–Style Emotes (`DEC-0082`):** Replaced the legacy procedural robot rig in [`CrewAvatar3D.tsx`](../src/features/ai/components/CrewAvatar3D.tsx) with modular zero-cost Three.js modules under `src/features/ai/components/mindy/` ([`hindiVisemeEngine.ts`](../src/features/ai/components/mindy/hindiVisemeEngine.ts), [`mindyEmotes.ts`](../src/features/ai/components/mindy/mindyEmotes.ts), [`mindyGirlScene.ts`](../src/features/ai/components/mindy/mindyGirlScene.ts)). Features fine silky hair bunches, knee-bending run-in entrance, forward open-palm `ZYX` wave, 360° pastel hearts/stars/orbs/sparkles, sculpted dual-lobe human lips + separate upper/lower teeth + tongue, **14 Oculus Visemes** driven by Devanagari/English G2P + live 5-band FFT `aiAnalyser` audio (`speaking` state only), and **8 emotes** (`wave`, `namaste_bow`, `heart_pop`, `thumbs_up`, `peace_pose`, `victory_dance`, `thinking_chin`, `hero_spin`).
+- **Bright Pastel Live Talk Stage & Horizontal Emote Rail:** Upgraded [`AITalkPage.tsx`](../src/features/ai/talk/AITalkPage.tsx) from dark `bg-slate-950` + radial dark mask to a luminous pastel daylight stage with accessible frosted-white glass controls, live subtitle lip-sync wiring, and a `>=44px` horizontally scrollable 8-emote bar.
+- **Female Gemini Voice Lock & South-Delhi Hinglish Persona:** Locked [`useLiveAPI.ts`](../src/features/ai/talk/useLiveAPI.ts) to proxy-allowlisted female voices (`FEMALE_VOICES = ['Aoede', 'Kore']`, auto-migrating saved male voices to `Aoede`) with a short 6–10 word casual South-Delhi Hindi/Hinglish greeting opener, and added shared `MINDY_VOICE_PERSONA_RULES` across all 7 modes in [`crewPersonas.ts`](../src/features/ai/config/crewPersonas.ts) enforcing explicit female identity (`You are a girl named Mindy`), feminine Hindi grammar, informal South-Delhi Hinglish, and concise turns.
+
+### 🐛 Bug Fixes
+- **Exact-FK Joined Namaste Palms & Forward Wave Orientation:** Fixed `namaste_bow` Euler angles so both inner palms press flush at `x = ±0.005` (`z = 0.335`) and fingertips meet at `x = ±0.001` (`y = 0.491`) with tucked thumbs, and aligned wave pose in front (`+Z`) facing the user.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors), Vitest AI suites (`3/3` files, `20/20` tests incl. [`v10386_7_mindyStageAndOnboarding.test.tsx`](../src/features/ai/__tests__/v10386_7_mindyStageAndOnboarding.test.tsx) Devanagari viseme, Namaste FK contact, female voice & prompt rules), `npx.cmd vite build` (`5,610` modules, lazy `CrewAvatar3D` chunk `560.06 kB` / `148.23 kB` gzip, PWA `223` entries / `5987.37 KiB`), and headless WebGL v4.1 preview visual verification (`0` console errors).
+
+---
+
 ## [v1.0.386.9.1] - 16 December 2026, 07:35 AM IST
 
 ### ✨ Features Added
