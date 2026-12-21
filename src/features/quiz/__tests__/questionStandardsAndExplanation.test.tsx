@@ -170,6 +170,64 @@ describe('Explanation v3.0 Parser, Language Filter & Unified Renderers', () => {
     expect(hiOnly).not.toContain('Correct Answer: Raj Kumar Shukla');
   });
 
+  it('strips Hindi-dominant lines containing emojis, LaTeX, currency, and acronyms cleanly in English-only mode (MAT180 regression)', () => {
+    const mat180Fact = [
+      '💡 **Interesting Fact / रोचक तथ्य**',
+      '',
+      '- 🤯 **Surprising Fact & 📜 Anecdote:** Equalizing the *number of items* using LCM instead of pricing 1 item avoids repeating decimals altogether—crucial when denominators are $3, 6, 7,$ or $11$!',
+      "- 🏛 **Lesser-known Info:** This exact 'buy $a$ for ₹$b$, sell $c$ for ₹$d$' problem has a universal closed formula: $\\text{Profit/Loss}\\% = \\frac{ad - bc}{bc} \\times 100$.",
+      '- 🔍 **Misconception Clarified:** Profit percentage is always calculated on **Cost Price (₹ 5)** unless explicitly stated otherwise.',
+      '- 🎯 **Repeated PYQ Insight:** Lemon/orange/toffee rate-conversion profit-loss items are among the top 5 most repeated questions in CTET, BPSC TRE, and SSC GD/CHSL.',
+      '- 🌍 **Interesting Connection:** Retail business distinguishes *markup* (profit/CP $= 20\\%$) from *gross margin* (profit/SP $= 16.67\\%$).',
+      '',
+      '---',
+      '',
+      '- 🤯 **रोचक तथ्य एवं प्रसंग:** एक वस्तु का मूल्य निकालने के बजाय LCM से *वस्तुओं की संख्या* बराबर करने से आवर्ती दशमलव की परेशानी समाप्त हो जाती है—विशेषकर जब हर $3, 6, 7$ या $11$ हो।',
+      "- 🏛 **कम ज्ञात जानकारी:** '$a$ वस्तुएँ ₹$b$ में खरीदकर $c$ वस्तुएँ ₹$d$ में बेचना' का सार्वत्रिक सूत्र $\\frac{ad - bc}{bc} \\times 100$ है (धनात्मक $=$ लाभ, ऋणात्मक $=$ हानि)।",
+      '- 🔍 **भ्रांति का निवारण:** लाभ प्रतिशत हमेशा **क्रय मूल्य (₹ 5)** पर निकाला जाता है; विक्रय मूल्य (₹ 6) पर गणना करने से लाभ नहीं बल्कि *मार्जिन* ($16.67\\%$) मिलता है।',
+      '- 🎯 **प्रमुख परीक्षा बिंदु:** नींबू/संतरे/टॉफी की दर वाले लाभ-हानि प्रश्न BPSC TRE, CTET और SSC परीक्षाओं के सर्वाधिक दोहराए जाने वाले प्रश्नों में से हैं।',
+      '- 🌍 **महत्वपूर्ण जुड़ाव:** लेखाशास्त्र और व्यवसाय में *मार्कअप* (लाभ/CP $= 20\\%$) तथा *सकल मार्जिन* (लाभ/SP $= 16.67\\%$) को अलग-अलग मापदंडों के रूप में उपयोग किया जाता है।',
+    ].join('\n');
+
+    const enFact = splitBilingualMarkdown(mat180Fact, 'english');
+    expect(enFact).not.toMatch(/[\u0900-\u097F]/);
+    expect(enFact).not.toContain('---');
+    expect(enFact).not.toContain('BPSC TRE, CTET');
+    expect(enFact).not.toContain('** **');
+    expect(enFact).not.toContain('LCM **');
+    expect(enFact).toContain('**Interesting Fact**');
+    expect(enFact).toContain('Equalizing the *number of items* using LCM');
+    expect(enFact).toContain('Repeated PYQ Insight:');
+    expect(enFact).toContain('Interesting Connection:');
+
+    // Genuine English lines with parenthetical Hindi glosses or slash headings remain intact
+    const mixedGloss =
+      '- **Option D (उपर्युक्त में से एक से अधिक):** Incorrect, as the profit is 20%.\n- **Meaning / अर्थ:** The literal sense.';
+    const enMixed = splitBilingualMarkdown(mixedGloss, 'english');
+    expect(enMixed).not.toMatch(/[\u0900-\u097F]/);
+    expect(enMixed).toContain('**Option D:** Incorrect, as the profit is 20%.');
+    expect(enMixed).toContain('**Meaning:** The literal sense.');
+
+    // Summary, analysis_correct, analysis_incorrect, conclusion Hindi lines with formulas/acronyms are fully dropped
+    const mat180Summary =
+      'Correct Answer: C) 20% — Profit is $\\frac{1}{5} \\times 100 = 20\\%$.\n\nसही उत्तर: C) 20% — ल० स० प० विधि से 10 नींबुओं का क्रय मूल्य ₹ 5 और विक्रय मूल्य ₹ 6 आता है।';
+    expect(splitBilingualMarkdown(mat180Summary, 'english')).toBe(
+      'Correct Answer: C) 20% — Profit is $\\frac{1}{5} \\times 100 = 20\\%$.'
+    );
+
+    const mat180Incorrect =
+      '- **Option A (15%):** Incorrect; SP would be ₹ 5.75.\n\n- **विकल्प A (15%):** गलत; ₹ 5 पर $15\\%$ लाभ से विक्रय मूल्य ₹ 5.75 होगा, ₹ 6 नहीं।';
+    expect(splitBilingualMarkdown(mat180Incorrect, 'english')).toBe(
+      '- **Option A (15%):** Incorrect; SP would be ₹ 5.75.'
+    );
+
+    // Hindi mode preserves Hindi content cleanly
+    const hiFact = splitBilingualMarkdown(mat180Fact, 'hindi');
+    expect(hiFact).toContain('रोचक तथ्य एवं प्रसंग');
+    expect(hiFact).toContain('महत्वपूर्ण जुड़ाव');
+    expect(hiFact).not.toContain('Equalizing the *number of items*');
+  });
+
   it('renders all 5 canonical sections in QuizExplanation across bilingual, english, and hindi modes', () => {
     const { rerender } = render(
       <QuizExplanation explanation={V3_SAMPLE_EXPLANATION} languageMode="bilingual" />

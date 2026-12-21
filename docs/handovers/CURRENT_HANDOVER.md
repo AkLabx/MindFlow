@@ -5,16 +5,16 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.5` (`21 December 2026`, `feat/v1.0.386.9.5-question-map-and-admin-editor-fix` -> `main`)
+- **Latest Version:** `v1.0.386.9.6` (`21 December 2026`, `feat/v1.0.386.9.6-en-explanation-and-swipe-fix` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite: `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_8_5_3_adminInlineQuestionEdit.test.tsx` (`12/12`), `preparedMockScoringReview.test.tsx` (`8/8`) passed
-  - Build (`vite build`): `5580` modules transformed, `222` PWA precache entries (`5830.65 KiB`)
-  - Live Browser (Chrome DevTools MCP on `150`-Q BPSC TRE Learning Mode): Verified Question Map `Group by 25` retention, `Questions 51-75` staying open across timer ticks, `Q1 → Q60` jump, `>=44px` controls, Desktop centered `Edit Question Command Center` (`51px` tab bar), and narrow Mobile bottom-sheet (`mf-dialog--bottom-sheet`, `1. Content | 2. Exam | 3. Explain`, `scrollW === clientW`, `overflowX = 0`, `0` console errors).
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9.4` (`14,346` active questions, `0` issues from `public.audit_question_format_issues()`).
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.5.md`](../versions/v1.0.386.9.5.md)
+  - Test Suite: `v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` (`6/6`), `questionStandardsAndExplanation.test.tsx` (`14/14`), `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_5_sotaElevation.test.tsx` (`8/8`) passed
+  - Build (`vite build`): `5580` modules transformed, `222` PWA precache entries (`5831.82 KiB`)
+  - Live Browser (Chrome DevTools MCP on `150`-Q BPSC TRE Learning Mode): Verified unanswered `Q60` `Next` enabled and bidirectional `TouchEvent` swipe (`60 → 61 → 62 → 61 → 60`, `translate3d(±468px, 0px, 0px)` resetting to `0px`, `0` console errors).
+  - Supabase (`sjcfagpjstbfxuiwhlps`): Read-only query confirmed verbatim `MAT180` bilingual explanation format; `14,346` active questions, `0` issues from `public.audit_question_format_issues()`.
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.6.md`](../versions/v1.0.386.9.6.md)
 
 ---
 
@@ -40,6 +40,7 @@
 - `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, lock `AITalkPage` to `h-full max-h-[100dvh] overflow-hidden` with `flex-1 min-h-0` + `absolute inset-0` canvas isolation and `w-fit max-w-full mx-auto` emote rail, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES`.
 - `DEC-0083`: Never run `DOMPurify.sanitize()` **before** `<ReactMarkdown>` or enable `rehypeRaw` on untrusted/DB question content; route all Markdown/KaTeX previews through `MarkdownRenderer.tsx`, keep `TextExporter.tsx` `.html` downloads on `renderSafeExportHtml()`, guard `formatOptionText()`, and run `SELECT * FROM public.audit_question_format_issues();` (`0` rows required) after bulk question uploads.
 - `DEC-0084`: Keep `EMPTY_SECTIONS` + ref-gated auto-expand effects across `QuizNavigationPanel.tsx`, `LearningSession.tsx`, and `QuestionMapDrawer.tsx` (preserving `hasAutoSelectedPartRef` and the `subject` branch); keep `shrink-0` on Header/Tablist/Footer, `min-h-0` on scroll body, `max-h-[inherit]` on panel, responsive `bottom-sheet` (`<640px`) / `center` (`>=640px`) `NativeDialog`, `Back`/`Next` stepper alongside `Save Changes`, and bidirectional Visual↔JSON sync inside `AdminEditQuestionModal.tsx`.
+- `DEC-0085`: Keep `isHindiDominantLine()` + `stripMathAndUrls()` + `isBilingualSlashLine()` + `tidyMarkdownDividers()` in `explanationParser.ts` (never revert to `< 3` non-Devanagari checks); keep `canSwipeNext = currentIndex < questions.length - 1` in `LearningSession.tsx` (last-Q swipe-submit blocked) plus `cancelPendingOffsetRaf()` and `e.target === track && e.propertyName === 'transform'` filtering in `useActiveQuestionSwipe.ts`.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---

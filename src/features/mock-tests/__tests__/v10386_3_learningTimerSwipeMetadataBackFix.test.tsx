@@ -647,7 +647,7 @@ describe('v1.0.386.3 — Learning Timer, Calm Scroll + Coach-Mark, Compact Meta 
         expect(screen.queryByTestId('bookmark-snackbar-pill')).toBeNull();
     });
 
-    it('5. Supports 1:1 axis-locked horizontal swipe in Learning Mode (blocking Next until answered) and all 3 CBT exam shells', () => {
+    it('5. Supports 1:1 axis-locked horizontal swipe in Learning Mode (forward & backward across Q1..Q(N-1), blocking last-Q submit) and all 3 CBT exam shells', () => {
         const onNextMock = vi.fn();
         const onPrevMock = vi.fn();
 
@@ -679,11 +679,12 @@ describe('v1.0.386.3 — Learning Timer, Calm Scroll + Coach-Mark, Compact Meta 
         );
 
         const stage = screen.getByTestId('learning-swipe-stage');
-        // Unanswered Q1 -> left swipe MUST stay blocked
+        // Unanswered Q1 -> left swipe advances cleanly to Q2 (forward browsing parity with backward swipe)
         simulateSwipe(stage, 280, 200, 110, 204);
-        expect(onNextMock).not.toHaveBeenCalled();
+        expect(onNextMock).toHaveBeenCalledTimes(1);
 
-        // Answered Q1 -> left swipe advances to Q2
+        // Answered Q1 -> left swipe advances to Q2 as well
+        onNextMock.mockClear();
         rerender(
             <MemoryRouter>
                 <LearningSession
@@ -747,6 +748,37 @@ describe('v1.0.386.3 — Learning Timer, Calm Scroll + Coach-Mark, Compact Meta 
         );
         simulateSwipe(stage, 100, 200, 270, 205);
         expect(onPrevMock).toHaveBeenCalledTimes(1);
+
+        // Last question Q3 (index 2 of 3) -> left swipe MUST NOT trigger Finish/submit
+        rerender(
+            <MemoryRouter>
+                <LearningSession
+                    questions={QUESTIONS}
+                    filters={{} as any}
+                    remainingTimes={{}}
+                    isPaused={false}
+                    currentIndex={QUESTIONS.length - 1}
+                    answers={{ [QUESTIONS[0].id]: 'Article 14' }}
+                    bookmarks={[]}
+                    timeTaken={{}}
+                    hiddenOptions={{}}
+                    onAnswer={vi.fn()}
+                    onNext={onNextMock}
+                    onPrev={onPrevMock}
+                    onJump={vi.fn()}
+                    onToggleBookmark={vi.fn()}
+                    onFiftyFifty={vi.fn()}
+                    onComplete={vi.fn()}
+                    onGoHome={vi.fn()}
+                    onPause={vi.fn()}
+                    onResume={vi.fn()}
+                    onSaveTimer={vi.fn()}
+                />
+            </MemoryRouter>
+        );
+        onNextMock.mockClear();
+        simulateSwipe(stage, 280, 200, 110, 204);
+        expect(onNextMock).not.toHaveBeenCalled();
         cleanup();
 
         // CBT Shells: BPSC, TCS iON, Eduquity swipe Next & Prev cleanly

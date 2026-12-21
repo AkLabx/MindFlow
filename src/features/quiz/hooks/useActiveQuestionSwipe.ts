@@ -123,9 +123,18 @@ export function useActiveQuestionSwipe({
     }
   }, []);
 
+  const cancelPendingOffsetRaf = useCallback(() => {
+    if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
   const commitSlideTo = useCallback((direction: -1 | 1) => {
     const canMove = direction === -1 ? canSwipeNext : canSwipePrev;
     if (!canMove) return;
+
+    cancelPendingOffsetRaf();
 
     const triggerTarget = () => {
       if (direction === -1) {
@@ -149,6 +158,10 @@ export function useActiveQuestionSwipe({
     track.style.transform = `translate3d(${direction * width}px, 0px, 0px)`;
 
     let finished = false;
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target !== track || e.propertyName !== 'transform') return;
+      finalize();
+    };
     const finalize = () => {
       if (finished) return;
       finished = true;
@@ -156,14 +169,14 @@ export function useActiveQuestionSwipe({
         clearTimeout(transitionTimeoutRef.current);
         transitionTimeoutRef.current = null;
       }
-      track.removeEventListener('transitionend', finalize);
+      track.removeEventListener('transitionend', onTransitionEnd);
       isAnimatingRef.current = false;
       triggerTarget();
     };
 
-    track.addEventListener('transitionend', finalize, { once: true });
+    track.addEventListener('transitionend', onTransitionEnd);
     transitionTimeoutRef.current = setTimeout(finalize, TRANSITION_DURATION_MS + 40);
-  }, [canSwipeNext, canSwipePrev]);
+  }, [canSwipeNext, canSwipePrev, cancelPendingOffsetRaf]);
 
   const handleTouchStart = useCallback(
     (e: React.TouchEvent<HTMLElement>) => {
@@ -235,6 +248,7 @@ export function useActiveQuestionSwipe({
   );
 
   const snapBackToOrigin = useCallback(() => {
+    cancelPendingOffsetRaf();
     if (trackRef.current) {
       const hasWidth = (viewportRef.current?.clientWidth || trackRef.current?.clientWidth || 0) > 0;
       trackRef.current.style.transition =
@@ -243,7 +257,7 @@ export function useActiveQuestionSwipe({
           : 'none';
       trackRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
     }
-  }, []);
+  }, [cancelPendingOffsetRaf]);
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent<HTMLElement>) => {
@@ -298,12 +312,9 @@ export function useActiveQuestionSwipe({
 
   const handleTouchCancel = useCallback(() => {
     swipeRef.current = null;
-    if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
+    cancelPendingOffsetRaf();
     snapBackToOrigin();
-  }, [snapBackToOrigin]);
+  }, [cancelPendingOffsetRaf, snapBackToOrigin]);
 
   return {
     viewportRef,

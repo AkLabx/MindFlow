@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.6] - 21 December 2026, 11:18 AM IST
+
+### 🐛 Bug Fixes
+- **English-Only Explanation Hindi-Skeleton Leak Fix (`DEC-0085`):** Replaced naive `isPureHindiLine()` (`withoutDevanagari.length < 3`) in [`explanationParser.ts`](../src/features/quiz/utils/explanationParser.ts) with `isHindiDominantLine()` (`stripMathAndUrls()`, parenthetical gloss awareness with preceding-whitespace trimming, `isBilingualSlashLine()`, and `tidyMarkdownDividers()`), eliminating shredded Hindi skeleton lines containing emojis, LaTeX, `₹`, or acronyms (`MAT180` regression) and trailing `---` dividers in `EN` mode.
+- **Bidirectional Question Swipe & Learning Mode Forward Navigation Fix:** Unlocked `canSwipeNext`, bottom `Next`, and `N / →` across Q1..Q(N-1) in [`LearningSession.tsx`](../src/features/quiz/learning/LearningSession.tsx) (keeping last-question left-swipe and unanswered `Finish` safely blocked), added `cancelPendingOffsetRaf()` and `e.target === track && e.propertyName === 'transform'` filtering in [`useActiveQuestionSwipe.ts`](../src/features/quiz/hooks/useActiveQuestionSwipe.ts), and switched `onNext` in [`PreparedMockExamPage.tsx`](../src/features/mock-tests/pages/PreparedMockExamPage.tsx) to read `attemptStateRef.current?.currentIndex`.
+
+### ✅ Verification
+- Vitest: `v10386_3_learningTimerSwipeMetadataBackFix.test.tsx` (`6/6`), `questionStandardsAndExplanation.test.tsx` (`14/14` incl. verbatim `MAT180`), `v10386_9_5_questionMapAndAdminEditor.test.tsx` (`5/5`), `v10386_5_sotaElevation.test.tsx` (`8/8`); `tsc --noEmit` (`0` errors); `vite build` (`5580` modules, `222` PWA entries).
+- Live Chrome DevTools MCP (`150`-Q BPSC TRE Learning Mode): Verified unanswered `Q60` `Next` enabled and live `TouchEvent` swipes `60 → 61 → 62 → 61 → 60` (`translate3d(±468px, 0px, 0px)` resetting to `0px`), `0` console errors.
+
+---
+
 ## [v1.0.386.9.5] - 21 December 2026, 10:39 AM IST
 
 ### 🐛 Bug Fixes
