@@ -5,16 +5,17 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.1` (`16 December 2026`, `feat/v1.0.386.9.1-passage-mobile-full-flow` -> `main`)
+- **Latest Version:** `v1.0.386.9.2` (`21 December 2026`, `feat/mindy-3d-girl-hindi-voice` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
-- **Android Manifest:** `versionCode 42`, `versionName "1.42"` (`android/app/build.gradle`)
+- **Android Manifest:** `versionCode 43`, `versionName "1.43"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite (`passageReaderAndParser.test.tsx`): `1/1` file, `6/6` tests passed (mobile full-flow, desktop `lg:` split-aside scroll, bottom `44px` `Hide Passage`, header-clearance `scrollIntoView`, focus restore, Q1->Q2 collapse persistence)
-  - Production Build (`npx.cmd vite build`): `5,607` modules, `222` PWA precache entries (`5935.81 KiB`)
-  - Live Browser Check (Chrome DevTools MCP on `BPSC TRE 4 • Daily RC Practice — Day 02`): Verified `360×640`, `390×800`, `412×915` (`hasInnerScroll: false`, `overflowY: visible`, `maxHeight: none`, `0px` horizontal overflow, bottom `Hide Passage` `44px`, `clearedHeader: true` at `panelRectTop: 80px >= 57px`, `focusOnTopToggle: true`, Q2 collapse persistence) and Desktop `1280×800` (`sticky` split-aside, `hasInnerScroll: true`, `bottomBtnDisplay: none`, `0` console errors/warnings)
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9` (`0` DDL/DB changes in `v1.0.386.9.1`; `0` Security/Performance Advisor `ERROR`s)
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.1.md`](../versions/v1.0.386.9.1.md)
+  - Test Suite (AI suites: `v10386_7_mindyStageAndOnboarding.test.tsx`, `v10386_5_sotaElevation.test.tsx`, `liveTalkProxyAndAudio.test.ts`): `3/3` files, `20/20` tests passed (incl. 18 morph targets, Devanagari/English visemes, exact-FK `namaste_bow` palm contact, `FEMALE_VOICES` sanitization, and `MINDY_VOICE_PERSONA_RULES`)
+  - Production Build (`npx.cmd vite build`): `5,610` modules, lazy `CrewAvatar3D` chunk (`560.06 kB` / `148.23 kB` gzip), `223` PWA precache entries (`5987.37 KiB`)
+  - Headless WebGL Visual Verification (v4.1 standalone preview): Verified all 8 Oculus Viseme close-ups, 7 emotes, 32-frame Hindi lip-sync + emotes GIF, and zoomed Namaste palms-joined comparison (`0` console errors)
+  - Supabase (`sjcfagpjstbfxuiwhlps`): Unchanged from `v1.0.386.9` (`0` DDL/DB/proxy changes in `v1.0.386.9.2`; `Aoede` and `Kore` already allow-listed in both `cloudflare-live-proxy` and `live-proxy-server`)
+  - **Pending Manual Check:** Live Gemini Live proxy audio conversation on `#/ai/talk` (verify `Aoede`/`Kore` voice, short South-Delhi Hinglish opener, feminine Hindi grammar, and real-time `aiAnalyser` mouth sync on device/browser)
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.2.md`](../versions/v1.0.386.9.2.md)
 
 ---
 
@@ -37,6 +38,7 @@
 - `DEC-0079`: Never eagerly import `AdminEditQuestionModal` inside student components — always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
 - `DEC-0080`: Always validate Custom Quiz timers via `customQuizTimer.ts` & `validate_custom_quiz_timer_state()`; route same-user Custom Quiz retakes through `DB_RPCS.RETAKE_QUIZ_SESSION` (`SECURITY INVOKER`) with **0 rows** duplicated in `quiz_session_questions`; hydrate bridge questions via `source_quiz_id ?? id` across guards, Dashboard, history, and `syncOnLogin`.
 - `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, `overscroll-contain`, or `[scrollbar-gutter:stable]` inside `PassageReaderPanel.tsx`; keep Desktop `lg:` sticky `split-aside` scrolling and mobile-only bottom `Hide Passage ^` with sticky-header clearance + focus restoration.
+- `DEC-0082`: Keep `CrewAvatar3D` lazy-loaded behind `CrewAvatarStage` (`src/features/ai/components/mindy/`), strictly isolate mouth morphs to `agentState === 'speaking'`, preserve exact-FK flush `namaste_bow` palms (`|L.x - R.x| < 0.02`), lock Mindy to female voices (`FEMALE_VOICES = ['Aoede', 'Kore']` + `sanitizeMindyVoice`), and preserve `MINDY_VOICE_PERSONA_RULES` (female identity, feminine Hindi grammar, informal South-Delhi Hinglish, 6–10 word greeting).
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
