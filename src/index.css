@@ -657,4 +657,58 @@ input, textarea, [contenteditable] {
   .mf-h-rail::-webkit-scrollbar {
     display: none;
   }
+
+  /* MWG scrollability-affordance-hints: horizontal scroll-driven edge fades */
+  .mf-h-rail-fade {
+    --mf-fade-size: 1.75rem;
+    --mf-fade-dir: right;
+    --mf-fade-start-pos: 0;
+    --mf-fade-end-pos: 100%;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--mf-fade-dir), black, transparent) var(--mf-fade-start-pos) 0 / var(--mf-fade-start, 0px) 100% no-repeat no-clip,
+      linear-gradient(to var(--mf-fade-dir), transparent, black) var(--mf-fade-end-pos) 0 / var(--mf-fade-end, 0px) 100% no-repeat no-clip;
+    animation: mf-reveal-fade-start linear both, mf-hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--mf-fade-size), calc(100% - var(--mf-fade-size)) 100%;
+    transition: --mf-fade-start 0.2s ease, --mf-fade-end 0.2s ease;
+  }
+
+  .mf-h-rail-fade:dir(rtl) {
+    --mf-fade-dir: left;
+    --mf-fade-start-pos: 100%;
+    --mf-fade-end-pos: 0;
+  }
+
+  .mf-h-rail-fade.more-start {
+    --mf-fade-start: var(--mf-fade-size);
+  }
+
+  .mf-h-rail-fade.more-end {
+    --mf-fade-end: var(--mf-fade-size);
+  }
+}
+
+@property --mf-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --mf-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes mf-reveal-fade-start {
+  to {
+    --mf-fade-start: var(--mf-fade-size);
+  }
+}
+
+@keyframes mf-hide-fade-end {
+  from {
+    --mf-fade-end: var(--mf-fade-size);
+  }
 }
