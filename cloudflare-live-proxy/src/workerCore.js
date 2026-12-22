@@ -8,18 +8,36 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.386.6';
+export const WORKER_VERSION = '1.0.386.9.7.2';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
-  'gemini-2.5-flash-native-audio-preview-12-2025',
   'gemini-3.8-live',
+  'gemini-2.5-flash-native-audio-preview-12-2025',
 ];
 
 export const ALLOWED_VOICES = new Set(['Aoede', 'Puck', 'Charon', 'Kore', 'Fenrir']);
+export const ALLOWED_THINKING_MODES = new Set(['off', 'low', 'high']);
 
 export const DEFAULT_SYSTEM_INSTRUCTION =
-  'You are MindFlow AI, a helpful bilingual voice mentor for competitive exam preparation. Keep answers concise, warm, clear, and conversational.';
+  'You are Mindy (she/her), a knowledgeable, warm Indian competitive-exam mentor built by Aalok (your creator and owner). Give rich, fact-backed spoken Hinglish answers with zero raw markdown.';
+
+export const SEARCH_TOOL_DECLARATION = {
+  name: 'search_latest_news_and_facts',
+  description:
+    'Fetch live current affairs, today India headlines, government appointments, schemes, exams, sports, and latest facts from Indian news feeds and Wikipedia. Call whenever the user asks about today news, current affairs, recent events, or up-to-date facts.',
+  behavior: 'NON_BLOCKING',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      query: {
+        type: 'STRING',
+        description: 'Concise search query (e.g. "India news today" or "SSC CGL notification 2026")',
+      },
+    },
+    required: ['query'],
+  },
+};
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -27,10 +45,24 @@ export const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
-const MAX_SYSTEM_INSTRUCTION_CHARS = 4000;
+const MAX_SYSTEM_INSTRUCTION_CHARS = 6000;
 const AUTH_TIMEOUT_MS = 10000;
 const SETUP_TIMEOUT_MS = 5000;
 const MAX_SESSION_DURATION_MS = 20 * 60 * 1000;
+const RSS_TIMEOUT_MS = 2500;
+const HEADLINE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const INDIA_RSS_FEEDS = [
+  { name: 'The Hindu', url: 'https://www.thehindu.com/news/national/feeder/default.rss' },
+  { name: 'Indian Express', url: 'https://indianexpress.com/section/india/feed/' },
+  { name: 'Times of India', url: 'https://timesofindia.indiatimes.com/rssfeedstopstories.cms' },
+  { name: 'BBC India', url: 'https://feeds.bbci.co.uk/news/world/asia/india/rss.xml' },
+];
+
+let headlineCache = {
+  fetchedAt: 0,
+  items: [],
+};
 
 const sharedDecoder = new TextDecoder();
 
@@ -129,39 +161,287 @@ export function sanitizeVoiceName(voice) {
 }
 
 /**
- * Builds a Gemini BidiGenerateContent `setup` payload compliant with
- * gemini-4-live, gemini-2.5-flash-native-audio-preview-12-2025, and gemini-3.8-live.
+ * Normalizes Thinking Mode to 'off' | 'low' | 'high'.
  */
-export function buildGeminiSetupPayload(model, setup = {}) {
+export function sanitizeThinkingMode(mode) {
+  if (typeof mode !== 'string') return 'off';
+  const lower = mode.trim().toLowerCase();
+  return ALLOWED_THINKING_MODES.has(lower) ? lower : 'off';
+}
+
+function decodeXmlEntities(text) {
+  return String(text || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) ? String.fromCharCode(code) : '';
+    })
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Extracts item titles from an RSS XML payload cleanly without heavy XML dependencies.
+ */
+export function parseRssTitles(xmlText, limit = 6) {
+  const results = [];
+  const itemMatches = String(xmlText || '').matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
+  for (const match of itemMatches) {
+    const titleMatch = match[1].match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+    if (!titleMatch) continue;
+    const clean = decodeXmlEntities(titleMatch[1]);
+    if (clean && clean.length >= 12) {
+      results.push(clean);
+      if (results.length >= limit) break;
+    }
+  }
+  return results;
+}
+
+async function fetchTextWithTimeout(fetchFn, url, timeoutMs = RSS_TIMEOUT_MS) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetchFn(url, {
+      headers: { 'User-Agent': 'MindFlowBot/1.0 (+https://aklabx.github.io/MindFlow/)' },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!res.ok) return '';
+    return await res.text();
+  } catch {
+    return '';
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function formatIstDateStamp() {
+  try {
+    return new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * Fetches & caches top India headlines from 4 free RSS sources for 5 minutes.
+ */
+export async function fetchTopIndiaHeadlines(fetchFn = fetch, options = {}) {
+  const now = Date.now();
+  const force = Boolean(options?.force);
+  if (!force && headlineCache.items.length > 0 && now - headlineCache.fetchedAt < HEADLINE_CACHE_TTL_MS) {
+    return headlineCache.items;
+  }
+
+  const settled = await Promise.all(
+    INDIA_RSS_FEEDS.map(async (feed) => {
+      const xml = await fetchTextWithTimeout(fetchFn, feed.url, RSS_TIMEOUT_MS);
+      if (!xml) return [];
+      return parseRssTitles(xml, 5).map((title) => ({ source: feed.name, title }));
+    })
+  );
+
+  const seen = new Set();
+  const combined = [];
+  for (const list of settled) {
+    for (const entry of list) {
+      const norm = entry.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      combined.push(entry);
+    }
+  }
+
+  if (combined.length > 0) {
+    headlineCache = { fetchedAt: now, items: combined.slice(0, 20) };
+  }
+  return combined.length > 0 ? combined.slice(0, 20) : headlineCache.items;
+}
+
+/**
+ * Formats top cached headlines into a compact (~100 token) system prompt injection block.
+ */
+export function formatCachedHeadlinesBlock(items, maxItems = 5) {
+  if (!Array.isArray(items) || items.length === 0) return '';
+  const lines = items
+    .slice(0, maxItems)
+    .map((h, i) => `${i + 1}. [${h.source}] ${h.title}`);
+  return `\n<todays_india_headlines date="${formatIstDateStamp()}">\n${lines.join('\n')}\n</todays_india_headlines>`;
+}
+
+/**
+ * Zero-cost Cloudflare Edge Aggregator fulfilling `search_latest_news_and_facts(query)`
+ * via parallel RSS feeds (The Hindu, Indian Express, TOI, BBC India, Google News query RSS)
+ * + Wikipedia Search API (<300ms warm, ₹0 cost, unlimited quota).
+ */
+export async function fetchLiveNewsAndFacts(query, fetchFn = fetch) {
+  const cleanQuery = String(query || 'India news today').trim().slice(0, 140) || 'India news today';
+  const gnewsUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanQuery)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQuery)}&format=json&srlimit=3&utf8=1`;
+
+  const [indiaHeadlines, gnewsXml, wikiText] = await Promise.all([
+    fetchTopIndiaHeadlines(fetchFn),
+    fetchTextWithTimeout(fetchFn, gnewsUrl, RSS_TIMEOUT_MS),
+    fetchTextWithTimeout(fetchFn, wikiUrl, RSS_TIMEOUT_MS),
+  ]);
+
+  const gnewsTitles = parseRssTitles(gnewsXml, 4).map((t) => `[Google News] ${t}`);
+
+  const queryTerms = cleanQuery
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'today', 'latest', 'news', 'what', 'india', 'happened'].includes(w));
+
+  const rankedIndia = [...indiaHeadlines].sort((a, b) => {
+    const scoreA = queryTerms.reduce((s, kw) => s + (a.title.toLowerCase().includes(kw) ? 1 : 0), 0);
+    const scoreB = queryTerms.reduce((s, kw) => s + (b.title.toLowerCase().includes(kw) ? 1 : 0), 0);
+    return scoreB - scoreA;
+  });
+
+  const sections = [`Date (IST): ${formatIstDateStamp()}`, `Query: ${cleanQuery}`];
+
+  const newsLines = [
+    ...gnewsTitles,
+    ...rankedIndia.slice(0, 6).map((h) => `[${h.source}] ${h.title}`),
+  ];
+  const dedupNews = [];
+  const seen = new Set();
+  for (const line of newsLines) {
+    const norm = line.toLowerCase().replace(/^\[[^\]]+\]\s*/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    dedupNews.push(`- ${line}`);
+    if (dedupNews.length >= 7) break;
+  }
+  if (dedupNews.length > 0) {
+    sections.push(`Latest Headlines:\n${dedupNews.join('\n')}`);
+  }
+
+  if (wikiText) {
+    try {
+      const wikiJson = JSON.parse(wikiText);
+      const hits = wikiJson?.query?.search || [];
+      const wikiLines = hits
+        .slice(0, 2)
+        .map((h) => `- ${decodeXmlEntities(h.title)}: ${decodeXmlEntities(h.snippet).slice(0, 180)}`)
+        .filter((l) => l.length > 10);
+      if (wikiLines.length > 0) {
+        sections.push(`Background Reference (Wikipedia):\n${wikiLines.join('\n')}`);
+      }
+    } catch {
+      // Ignore malformed Wikipedia JSON
+    }
+  }
+
+  if (sections.length === 2) {
+    sections.push('No live external results returned right now; answer clearly from your verified knowledge and mention live feed is temporarily unavailable.');
+  }
+
+  return sections.join('\n\n').slice(0, 1400);
+}
+
+/**
+ * Builds a Gemini BidiGenerateContent `setup` payload compliant with:
+ *  - gemini-4-live (primary #1):
+ *      * thinkingMode === 'off' -> NON_BLOCKING search function tool (no thinkingConfig)
+ *      * thinkingMode === 'low'|'high' -> thinkingLevel (NO functionDeclarations to prevent upstream crash) + cached headlines
+ *  - gemini-3.8-live: NON_BLOCKING search function tool (no thinkingLevel)
+ *  - gemini-2.5-flash-native-audio-*: native googleSearch + thinkingBudget
+ *  - gemini-3.8-live-extended-thinking: thinkingLevel only (required by model)
+ */
+export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
   const cleanModel = String(model || DEFAULT_LIVE_MODEL_CHAIN[0]).replace(/^models\//, '').trim();
   const voiceName = sanitizeVoiceName(setup?.voiceName);
+  const thinkingMode = sanitizeThinkingMode(setup?.thinkingMode);
+  const enableSearch = setup?.enableSearch !== false;
+
   const rawInstruction =
     typeof setup?.systemInstruction === 'string' ? setup.systemInstruction.trim() : '';
-  const systemText = rawInstruction
-    ? rawInstruction.slice(0, MAX_SYSTEM_INSTRUCTION_CHARS)
-    : DEFAULT_SYSTEM_INSTRUCTION;
+  const baseSystemText = rawInstruction || DEFAULT_SYSTEM_INSTRUCTION;
+
+  const isG4 = cleanModel.startsWith('gemini-4-live');
+  const isG38Ext = cleanModel === 'gemini-3.8-live-extended-thinking';
+  const isG25Native = cleanModel.startsWith('gemini-2.5-flash-native-audio');
+
+  const generationConfig = {
+    responseModalities: ['AUDIO'],
+    speechConfig: {
+      voiceConfig: {
+        prebuiltVoiceConfig: { voiceName },
+      },
+    },
+  };
+
+  let tools = undefined;
+  let headlinesSuffix = '';
+
+  if (isG4) {
+    if (thinkingMode === 'low' || thinkingMode === 'high') {
+      // NEVER combine thinkingLevel and functionDeclarations on gemini-4-live (upstream server error)
+      generationConfig.thinkingConfig = { thinkingLevel: thinkingMode.toUpperCase() };
+      if (options?.cachedHeadlinesText) {
+        headlinesSuffix = options.cachedHeadlinesText;
+      }
+    } else if (enableSearch) {
+      tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+    }
+  } else if (isG25Native) {
+    const budget = thinkingMode === 'high' ? 2048 : thinkingMode === 'low' ? 512 : 0;
+    generationConfig.thinkingConfig = { thinkingBudget: budget };
+    if (enableSearch) {
+      tools = [{ googleSearch: {} }];
+    }
+  } else if (isG38Ext) {
+    generationConfig.thinkingConfig = { thinkingLevel: thinkingMode === 'high' ? 'HIGH' : 'LOW' };
+    if (options?.cachedHeadlinesText) {
+      headlinesSuffix = options.cachedHeadlinesText;
+    }
+  } else {
+    // gemini-3.8-live & other live models
+    if (enableSearch) {
+      tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+    }
+    if (options?.cachedHeadlinesText) {
+      headlinesSuffix = options.cachedHeadlinesText;
+    }
+  }
+
+  const combinedText = headlinesSuffix
+    ? `${baseSystemText.slice(0, MAX_SYSTEM_INSTRUCTION_CHARS - headlinesSuffix.length)}${headlinesSuffix}`
+    : baseSystemText.slice(0, MAX_SYSTEM_INSTRUCTION_CHARS);
+
   const resumptionHandle =
     typeof setup?.resumptionHandle === 'string' ? setup.resumptionHandle.trim() : '';
 
-  return {
+  const payload = {
     setup: {
       model: `models/${cleanModel}`,
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
-          },
-        },
-      },
+      generationConfig,
       systemInstruction: {
-        parts: [{ text: systemText }],
+        parts: [{ text: combinedText }],
       },
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
     },
   };
+
+  if (tools) {
+    payload.setup.tools = tools;
+  }
+
+  return payload;
 }
 
 /**
@@ -235,7 +515,7 @@ async function fetchSupabaseJson(url, options) {
   return { ok: res.ok, status: res.status, json, text };
 }
 
-async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, createWebSocket }) {
+async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, createWebSocket, cachedHeadlinesText }) {
   const startAt = Date.now();
   const wssEndpoint = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
     apiKey
@@ -302,7 +582,7 @@ async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, crea
       setupSent = true;
       stage = 'setup_sent';
       try {
-        gws.send(JSON.stringify(buildGeminiSetupPayload(candidateModel, setup)));
+        gws.send(JSON.stringify(buildGeminiSetupPayload(candidateModel, setup, { cachedHeadlinesText })));
       } catch (err) {
         fail(new Error(`${candidateModel} [${stage}]: ${err instanceof Error ? err.message : String(err)}`));
       }
@@ -622,7 +902,8 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             'Content-Type': 'application/json',
           };
 
-          const [quotaResp, featureResp] = await Promise.all([
+          const requestedThinking = sanitizeThinkingMode(msg.setup?.thinkingMode);
+          const [quotaResp, featureResp, prefetchedHeadlines] = await Promise.all([
             fetchSupabaseJson(`${supabaseUrl}/rest/v1/rpc/check_live_audio_quota`, {
               method: 'POST',
               headers: baseHeaders,
@@ -638,7 +919,11 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
                 },
               }
             ),
+            requestedThinking !== 'off'
+              ? fetchTopIndiaHeadlines(fetchFn).catch(() => [])
+              : Promise.resolve([]),
           ]);
+          const cachedHeadlinesText = formatCachedHeadlinesBlock(prefetchedHeadlines, 5);
 
           const remainingMinutes =
             typeof quotaResp.json?.remaining_minutes === 'number'
@@ -690,6 +975,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
                 setup: msg.setup,
                 fetchFn,
                 createWebSocket,
+                cachedHeadlinesText,
               });
               break;
             } catch (err) {
@@ -719,9 +1005,67 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           setupCompleteMs = Date.now();
           const latencyMs = Math.max(0, setupCompleteMs - connectStartMs);
 
+          const handleSearchToolCalls = async (functionCalls) => {
+            for (const call of functionCalls) {
+              if (!call || call.name !== SEARCH_TOOL_DECLARATION.name) continue;
+              const query = String(call.args?.query || 'India news today').trim();
+              sendJson(serverSocket, {
+                type: 'tool_status',
+                name: call.name,
+                status: 'searching',
+                query,
+              });
+              try {
+                const result = await fetchLiveNewsAndFacts(query, fetchFn);
+                if (!sessionClosed && geminiSocket && geminiSocket.readyState === WebSocket.OPEN) {
+                  geminiSocket.send(
+                    JSON.stringify({
+                      toolResponse: {
+                        functionResponses: [
+                          {
+                            id: call.id,
+                            name: call.name,
+                            response: { result },
+                            scheduling: 'WHEN_IDLE',
+                          },
+                        ],
+                      },
+                    })
+                  );
+                }
+              } catch (err) {
+                if (!sessionClosed && geminiSocket && geminiSocket.readyState === WebSocket.OPEN) {
+                  geminiSocket.send(
+                    JSON.stringify({
+                      toolResponse: {
+                        functionResponses: [
+                          {
+                            id: call.id,
+                            name: call.name,
+                            response: {
+                              result: `Search temporarily unavailable (${err instanceof Error ? err.message : 'error'}). Answer with verified knowledge and mention live updates could not be fetched.`,
+                            },
+                            scheduling: 'WHEN_IDLE',
+                          },
+                        ],
+                      },
+                    })
+                  );
+                }
+              } finally {
+                sendJson(serverSocket, {
+                  type: 'tool_status',
+                  name: call.name,
+                  status: 'done',
+                });
+              }
+            }
+          };
+
           const forwardGeminiFrame = (rawText) => {
+            let parsed = null;
             try {
-              const parsed = JSON.parse(rawText);
+              parsed = JSON.parse(rawText);
               const parts = parsed?.serverContent?.modelTurn?.parts;
               if (Array.isArray(parts)) {
                 for (const part of parts) {
@@ -733,6 +1077,13 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             } catch {
               // Forward raw frame even if non-JSON
             }
+
+            if (Array.isArray(parsed?.toolCall?.functionCalls) && parsed.toolCall.functionCalls.length > 0) {
+              // Non-blocking background execution: never stalls the live audio relay loop!
+              scheduleBackground(handleSearchToolCalls(parsed.toolCall.functionCalls));
+              return;
+            }
+
             if (!sessionClosed && serverSocket.readyState === WebSocket.OPEN) {
               serverSocket.send(rawText);
             }

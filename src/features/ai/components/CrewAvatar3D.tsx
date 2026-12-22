@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CrewMascot, MascotVisualState } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { MindyGirlPortrait } from './MindyAvatar';
 import type { CrewAvatarId } from '../config/crewPersonas';
 import {
   mountMindyGirlScene,
@@ -73,11 +73,8 @@ export function computeAvatarMouthEnergy(
   };
 }
 
-function mapStateToSvgFallback(state: Avatar3DState): MascotVisualState {
-  if (state === 'sleeping') return 'sleeping';
-  if (state === 'cheering' || state === 'speaking') return 'cheering';
-  if (state === 'thinking' || state === 'listening') return 'curious';
-  return 'waving';
+function mapStateToPortraitState(state: Avatar3DState): Avatar3DState {
+  return state;
 }
 
 function prefersReducedMotion(): boolean {
@@ -168,10 +165,10 @@ export const CrewAvatar3D: React.FC<CrewAvatar3DProps> = ({
         style={responsive ? undefined : { width: size, height: size }}
         data-testid="crew-avatar-3d-fallback"
       >
-        <CrewMascot
-          id={crewId}
+        <MindyGirlPortrait
+          crewId={crewId}
           size={fallbackSize}
-          state={mapStateToSvgFallback(agentState)}
+          state={mapStateToPortraitState(agentState)}
           disableFlightAnchor
         />
       </div>

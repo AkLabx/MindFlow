@@ -1,10 +1,11 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { CREW_PERSONA_LIST, resolveCrewPersona } from '../config/crewPersonas';
 import { CrewAvatar3D } from '../components/CrewAvatar3D';
+import { FsrsMemoryCurveCard } from '../components/FsrsMemoryCurveCard';
 import {
   computeFsrsRetrievability,
   computeCognitiveTwinSnapshot,
@@ -51,7 +52,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf & Security)', () => {
+describe('v1.0.386.9.7.2 SOTA Suite (Unified Mindy, Decluttered AIHome, Relocated FSRS v5, Perf & Security)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -65,9 +66,10 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     expect(resolveCrewPersona('unknown').name).toBe('Mindy');
   });
 
-  it('gracefully falls back to crisp SVG CrewMascot when WebGL context is unavailable (jsdom)', () => {
+  it('gracefully falls back to crisp Mindy Girl portrait when WebGL context is unavailable (jsdom)', () => {
     render(<CrewAvatar3D crewId="milo" agentState="speaking" size={160} />);
     expect(screen.getByTestId('crew-avatar-3d-fallback')).toBeInTheDocument();
+    expect(screen.getByTestId('mindy-avatar-portrait')).toBeInTheDocument();
   });
 
   it('computes monotonic FSRS v5 power-law retrievability and offline Cognitive Digital Twin', async () => {
@@ -85,8 +87,8 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     expect(snapshot.smartDaily15.focusSubjects).toContain('Polity');
   });
 
-  it('renders upgraded AIHome with 3D Mindy hero, focus selector, FSRS Smart Daily 15 card, and semantic buttons', async () => {
-    render(
+  it('renders decluttered AIHome (Meet Mindy + single Talk to Mindy CTA, no Ask Mindy/mode chips/FSRS) and standalone FsrsMemoryCurveCard', async () => {
+    const { unmount } = render(
       <MemoryRouter initialEntries={['/ai']}>
         <AIHome />
       </MemoryRouter>
@@ -95,16 +97,26 @@ describe('v1.0.386.5 SOTA Elevation Suite (3D Crew, FSRS v5, Spatial MWG, Perf &
     expect(screen.getByRole('heading', { name: /MindFlow AI/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Meet Mindy/i })).toBeInTheDocument();
 
-    // Switch Mindy focus mode to Mistake Audit ('mocky')
-    fireEvent.click(screen.getByRole('tab', { name: /Mistake Audit/i }));
-    expect(screen.getByText(/Mistake Eliminator Mode/i)).toBeInTheDocument();
+    // Single primary CTA on hero card — Ask Mindy, mode chips, and FSRS card removed
+    expect(screen.getByRole('button', { name: /Talk to Mindy/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Ask Mindy/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Mistake Audit/i })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('fsrs-memory-curve-card')).not.toBeInTheDocument();
 
-    // All 4 AI bento cards are accessible semantic buttons
+    // All 4 bottom bento cards intact
     expect(screen.getByRole('button', { name: /Chat with AI/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Talk to 3D AI/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /AI Quizzes/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Study Planner/i })).toBeInTheDocument();
+    unmount();
 
+    // Standalone relocated FSRS card renders properly inside Today's Plan
+    render(
+      <MemoryRouter initialEntries={['/todays-plan']}>
+        <FsrsMemoryCurveCard />
+      </MemoryRouter>
+    );
+    expect(screen.getByTestId('fsrs-memory-curve-card')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText(/Refresh Polity/i)).toBeInTheDocument();
     });

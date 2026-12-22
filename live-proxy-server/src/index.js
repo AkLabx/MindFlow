@@ -51,11 +51,22 @@ const MAX_TRANSCRIPT_LENGTH = 20;
 
 const DEFAULT_MODEL_CHAIN = [
     'gemini-4-live',
-    'gemini-2.5-flash-native-audio-preview-12-2025',
-    'gemini-3.8-live'
+    'gemini-3.8-live',
+    'gemini-2.5-flash-native-audio-preview-12-2025'
 ];
 const ALLOWED_VOICES = new Set(['Aoede', 'Puck', 'Charon', 'Kore', 'Fenrir']);
-const DEFAULT_SYSTEM_INSTRUCTION = "You are MindFlow AI, a helpful voice assistant. Keep answers concise.";
+const ALLOWED_THINKING_MODES = new Set(['off', 'low', 'high']);
+const DEFAULT_SYSTEM_INSTRUCTION = "You are Mindy (she/her), a knowledgeable Indian competitive-exam mentor built by Aalok (your creator and owner). Give fact-rich spoken Hinglish answers with zero raw markdown.";
+const SEARCH_TOOL_DECLARATION = {
+    name: 'search_latest_news_and_facts',
+    description: 'Fetch live current affairs, today India headlines, schemes, exams, and latest facts.',
+    behavior: 'NON_BLOCKING',
+    parameters: {
+        type: 'OBJECT',
+        properties: { query: { type: 'STRING', description: 'Search query' } },
+        required: ['query']
+    }
+};
 
 const sessionRegistry = new Map();
 
@@ -220,13 +231,16 @@ class LiveSession {
 
                 const requestedVoice = this.clientSetup?.voiceName;
                 const voiceName = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Aoede';
+                const rawThink = typeof this.clientSetup?.thinkingMode === 'string' ? this.clientSetup.thinkingMode.toLowerCase() : 'off';
+                const thinkingMode = ALLOWED_THINKING_MODES.has(rawThink) ? rawThink : 'off';
+                const enableSearch = this.clientSetup?.enableSearch !== false;
 
                 let systemInstruction = {
                     parts: [{ text: DEFAULT_SYSTEM_INSTRUCTION }]
                 };
                 if (typeof this.clientSetup?.systemInstruction === 'string' && this.clientSetup.systemInstruction.trim()) {
                     systemInstruction = {
-                        parts: [{ text: this.clientSetup.systemInstruction.trim() }]
+                        parts: [{ text: this.clientSetup.systemInstruction.trim().slice(0, 6000) }]
                     };
                 } else if (
                     this.clientSetup?.systemInstruction &&
@@ -241,21 +255,37 @@ class LiveSession {
                         ? this.clientSetup.resumptionHandle.trim()
                         : null;
 
+                const generationConfig = {
+                    responseModalities: ["AUDIO"],
+                    speechConfig: {
+                        voiceConfig: {
+                            prebuiltVoiceConfig: { voiceName }
+                        }
+                    }
+                };
+                let tools;
+                if (model.startsWith('gemini-4-live')) {
+                    if (thinkingMode === 'low' || thinkingMode === 'high') {
+                        generationConfig.thinkingConfig = { thinkingLevel: thinkingMode.toUpperCase() };
+                    } else if (enableSearch) {
+                        tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+                    }
+                } else if (model.startsWith('gemini-2.5-flash-native-audio')) {
+                    generationConfig.thinkingConfig = { thinkingBudget: thinkingMode === 'high' ? 2048 : thinkingMode === 'low' ? 512 : 0 };
+                    if (enableSearch) tools = [{ googleSearch: {} }];
+                } else if (enableSearch) {
+                    tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+                }
+
                 const setupMessage = {
                     setup: {
                         model: `models/${model}`,
-                        generationConfig: {
-                            responseModalities: ["AUDIO"],
-                            speechConfig: {
-                                voiceConfig: {
-                                    prebuiltVoiceConfig: { voiceName }
-                                }
-                            }
-                        },
+                        generationConfig,
                         systemInstruction,
                         inputAudioTranscription: {},
                         outputAudioTranscription: {},
-                        sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {}
+                        sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
+                        ...(tools ? { tools } : {})
                     }
                 };
                 socket.send(JSON.stringify(setupMessage));

@@ -372,10 +372,18 @@ export function smoothMorphWeights(
   current: MindyMorphWeights,
   target: MindyMorphWeights,
   dt: number,
-  speed = 20
+  attackSpeed = 18,
+  releaseSpeed = 7.5
 ): void {
-  const alpha = Math.min(1, dt * speed);
+  const safeDt = Math.max(0, Math.min(0.1, dt));
   for (const key of MINDY_18_MORPH_TARGETS) {
+    const rising = target[key] > current[key];
+    const rate = rising
+      ? attackSpeed
+      : key === 'browInnerUp'
+        ? releaseSpeed * 0.55
+        : releaseSpeed;
+    const alpha = 1 - Math.exp(-rate * safeDt);
     current[key] += (target[key] - current[key]) * alpha;
   }
 }

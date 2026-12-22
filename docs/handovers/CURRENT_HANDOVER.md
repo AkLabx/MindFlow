@@ -5,16 +5,17 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.7.1` (`22 December 2026`, `feat/v1.0.386.9.7.1-daywise-dual-view-rc-sync` -> `main`)
+- **Latest Version:** `v1.0.386.9.7.2` (`22 December 2026`, `feat/v1.0.386.9.7.2-talk-to-mindy-overhaul` -> `main`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only (trigger on demand via `gh workflow run android-build.yml --ref main` when requested).
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
 - **Baseline Health (Verified Post-Final-Edit):**
   - Typecheck (`tsc --noEmit`): `0` errors
-  - Test Suite: `paidCoursesAndCbtUX` (`18/18`), `v10386_9_7_tre4ExpertTracks` (`3/3`), `v10386_9_7_1_dualViewAndPypHide` (`4/4`), `roadmapLockView` (`5/5`) passed (`30/30`)
-  - Build (`vite build`): `5583` modules transformed, `222` PWA precache entries (`5866.36 KiB`)
-  - Live Browser (Chrome DevTools MCP): Desktop (`1280x800`) & Mobile (`390x844`) verified on `BPSC TRE 4.0 English` — `PYQ Papers` hidden, `Expert Mocks 57`, `Day-Wise` default, `W1–W9` + `60` day pills, color-coded subject chips, `?view=day&day=8` + `localStorage` persistence, `POST /rpc/get_series_published_tests_summary [200]`, `0px` overflow, `0` console errors.
-  - Supabase (`sjcfagpjstbfxuiwhlps`): Migration `20261222083000_add_mock_test_track_schedule_and_light_rpc.sql` applied; `57` tests (`22` RC `Day 01–22`, `7` each `Lit`/`Grammar`/`GS`/`Science`/`Math` `Day 01–07`), `53` obsolete RC questions soft-deleted (`deleted_at = now()`, `block_question_delete` kept intact), `MAT356` normalized, `audit_question_format_issues()` → **`0` rows**.
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.1.md`](../versions/v1.0.386.9.7.1.md)
+  - Vitest AI Suites: `v10386_5_sotaElevation` (`8/8`), `v10386_7_mindyStageAndOnboarding` (`6/6`), `liveTalkProxyAndAudio` (`8/8`) passed (`22/22`)
+  - Build (`vite build`): `5586` modules transformed, `223` PWA precache entries (`5883.37 KiB`)
+  - Live Cloudflare Worker (`mindflow-live-proxy`): `version: "1.0.386.9.7.2"`, `hasSecrets: true`, `defaultModels: ["gemini-4-live","gemini-3.8-live","gemini-2.5-flash-native-audio-preview-12-2025"]`
+  - Live Supabase (`sjcfagpjstbfxuiwhlps`): Migration `20261222100000_mindy_audio_bucket_and_live_search_model.sql` applied; `mindy-audio` public bucket (`11/11` HTTP `200`, 4 RLS policies); `ai_feature_config.live_talk` updated; Security Advisors `0` ERRORs (`0` Mindy/storage lints)
+  - Live Browser (Chrome DevTools MCP): Desktop (`1280x800`) & Mobile (`390x844`) verified on `#/dashboard`, `#/onboarding?preview=1`, `#/todays-plan`, `#/ai`, `#/ai/talk` — unified `<MindyAvatar />`, decluttered `AIHome`, relocated `<FsrsMemoryCurveCard />`, `11/11` `mindy-audio` HTTP `200`, Settings sheet verified, `>=44x44px` buttons, `0px` overflow
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.2.md`](../versions/v1.0.386.9.7.2.md)
 
 ---
 
@@ -32,11 +33,9 @@
 ## 3. Critical Active Invariants (Quick Reference)
 - `DEC-0005`: Never remove `<HashRouter>` (`src/App.tsx`) or OAuth hash token interception (`useAppBootstrap.ts`). Zero Guest Mode (`DEC-0006`).
 - `DEC-0007` / `DEC-0008`: Native Android APK feel (`>=44x44px` `type="button"` controls, `<KeyboardAwareBottomBar>`, `0px` horizontal overflow), HTML `<dialog>` / `popover="auto"` Top-Layer UI, `<16ms` INP.
-- `DEC-0075` / `DEC-0076`: `{ includeScheduled }` defaults strictly to `false` outside Admin callers; slim `PassageReaderPanel` header, clean `Cancel | Pause & Exit` pause dialogs.
-- `DEC-0079`: Always use `LazyAdminEditQuestionModal` and pause timers/shortcuts/swipes while open.
-- `DEC-0083`: Never run `DOMPurify.sanitize()` before `<ReactMarkdown>`; keep `audit_question_format_issues()` at `0` rows after uploads.
-- `DEC-0085`: Keep `isHindiDominantLine()` in `explanationParser.ts` and bidirectional `LearningSession` swipe (last-Q blocked).
-- `DEC-0086` / `DEC-0087`: Keep `PYQ Papers` tab hidden strictly when count is `0` (`visibleSourceTabs`); keep `Day-Wise` default when `track_key`/dated multi-track schedule exists (`Subject-Wise` square-box rail intact); prefer explicit `mock_tests.track_key`/`schedule_day` over title regex; use `SECURITY INVOKER` `get_series_published_tests_summary()` for list views (omitting `question_ids`); keep `returnTo = pathname + search` & `mindflow:series-back-request` search dismissal; keep `block_question_delete` trigger intact (soft-delete via `deleted_at`).
+- `DEC-0083` / `DEC-0085`: Never run `DOMPurify.sanitize()` before `<ReactMarkdown>`; keep `audit_question_format_issues()` at `0` rows after uploads; keep `isHindiDominantLine()` and bidirectional `LearningSession` swipe.
+- `DEC-0086` / `DEC-0087`: Keep `PYQ Papers` tab hidden strictly when count is `0`; keep `Day-Wise` default when `track_key`/dated multi-track schedule exists (`Subject-Wise` square-box rail intact); use `SECURITY INVOKER` `get_series_published_tests_summary()` for list views; keep `block_question_delete` trigger intact.
+- `DEC-0088`: Keep `gemini-4-live` strictly #1 in `ai_feature_config.live_talk` and `workerCore.js`; NEVER combine `thinkingLevel` and `functionDeclarations` on `gemini-4-live`; keep `mindyAudioService.stopAll()` synchronous before live mic connect; keep `<MindyAvatar />` single source of truth (zero legacy robot SVG); keep `AIHome` hero clean (3D Mindy + single `Talk to Mindy` CTA; `FsrsMemoryCurveCard` on `/todays-plan`); keep immutable **Aalok** creator attribution & sanitized `<user_preferences>`.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
