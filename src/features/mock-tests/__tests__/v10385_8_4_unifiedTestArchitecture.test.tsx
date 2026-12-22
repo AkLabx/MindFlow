@@ -280,7 +280,7 @@ describe('v1.0.385.8.4 (Step 5R) Unified 4-Interface Test Architecture, AI Chat 
         const revealPanel = await screen.findByTestId('instant-answer-reveal-panel');
         expect(revealPanel.textContent).toContain('Fundamental Right under Part III');
         expect(revealPanel.textContent).toContain('Ask MindFlow AI');
-        expect(revealPanel.textContent).toContain('Why is 1 correct?');
+        expect(revealPanel.textContent).toContain('Why is A correct?');
         expect(screen.queryByRole('button', { name: /Upload Diagram/i })).toBeNull();
     });
 

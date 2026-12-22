@@ -94,19 +94,23 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
         }
     };
 
-    const chips = useMemo(
-        () => [
-            correctOptionNumber
-                ? `Why is ${correctOptionNumber} correct?`
-                : 'Why is this correct?',
+    const chips = useMemo(() => {
+        const optionLabel =
+            typeof correctOptionNumber === 'number' &&
+            Number.isFinite(correctOptionNumber) &&
+            correctOptionNumber >= 1 &&
+            correctOptionNumber <= 26
+                ? String.fromCharCode(64 + Math.trunc(correctOptionNumber))
+                : null;
+        return [
+            optionLabel ? `Why is ${optionLabel} correct?` : 'Why is this correct?',
             'Why are other options traps?',
             '5-sec memory trick',
             'Shortcut trick',
             'Explain step by step',
             'Similar question',
-        ],
-        [correctOptionNumber]
-    );
+        ];
+    }, [correctOptionNumber]);
 
     // Cancel any active stream and reset card state when switching questions
     useEffect(() => {

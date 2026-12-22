@@ -132,7 +132,7 @@ export const QuizExplanation = React.memo(function QuizExplanation({
             {summaryContent && (
                 <div className="p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm border-l-4 border-l-indigo-500">
                     <h3 className="text-xs font-bold text-gray-400 uppercase tracking-widest mb-1">Answer</h3>
-                    <div className="font-bold text-indigo-700 dark:text-indigo-400 text-[1em] whitespace-pre-line">
+                    <div className="font-normal text-indigo-800 dark:text-indigo-300 text-[0.98em] leading-relaxed whitespace-pre-line">
                         <MarkdownRenderer content={summaryContent} className="!text-current [&_p]:mb-0" />
                     </div>
                 </div>

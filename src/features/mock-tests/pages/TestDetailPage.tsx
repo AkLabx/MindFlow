@@ -16,9 +16,11 @@ import {
     History,
     Layers,
     Lock,
+    MoreVertical,
     PlayCircle,
     RefreshCw,
     Share2,
+    ShieldCheck,
     Sparkles,
     Target,
     Trophy,
@@ -229,6 +231,28 @@ export const TestDetailPage: React.FC = () => {
 
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
     const [isModeChooserOpen, setIsModeChooserOpen] = useState<boolean>(false);
+    const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState<boolean>(false);
+    const headerMenuRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        if (!isHeaderMenuOpen) return;
+        const onPointerDown = (e: MouseEvent | TouchEvent) => {
+            if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
+                setIsHeaderMenuOpen(false);
+            }
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsHeaderMenuOpen(false);
+        };
+        document.addEventListener('mousedown', onPointerDown);
+        document.addEventListener('touchstart', onPointerDown, { passive: true });
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('touchstart', onPointerDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [isHeaderMenuOpen]);
     const [historyModeFilter, setHistoryModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [attemptsLoading, setAttemptsLoading] = useState<boolean>(() =>
         Boolean(testId && userId && getCachedUserTestAttemptsSnapshot(testId, userId) === null)
@@ -785,23 +809,74 @@ export const TestDetailPage: React.FC = () => {
             <button
                 type="button"
                 onClick={handleShare}
-                className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
+                className="hidden sm:inline-flex min-h-[44px] min-w-[44px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold items-center justify-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
             >
                 <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">Share</span>
+                <span>Share</span>
             </button>
             <button
                 type="button"
                 onClick={handleRetry}
                 disabled={isRefreshing}
                 aria-label="Refresh test details"
-                className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60"
+                className="hidden sm:inline-flex min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-60"
             >
                 <RefreshCw
                     className={`w-4 h-4 shrink-0 ${isRefreshing ? 'animate-spin text-indigo-500' : ''}`}
                     aria-hidden="true"
                 />
             </button>
+
+            <div ref={headerMenuRef} className="relative sm:hidden">
+                <button
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={isHeaderMenuOpen}
+                    aria-label="More test options"
+                    onClick={() => {
+                        triggerHaptic('light');
+                        setIsHeaderMenuOpen((open) => !open);
+                    }}
+                    className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer"
+                >
+                    <MoreVertical className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </button>
+                {isHeaderMenuOpen && (
+                    <div
+                        role="menu"
+                        className="absolute right-0 mt-1.5 w-44 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40"
+                    >
+                        <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                                setIsHeaderMenuOpen(false);
+                                handleShare();
+                            }}
+                            className="w-full min-h-[44px] px-3.5 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2.5 cursor-pointer"
+                        >
+                            <Share2 className="w-4 h-4 shrink-0 text-indigo-500" aria-hidden="true" />
+                            <span>Share Test</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            disabled={isRefreshing}
+                            onClick={() => {
+                                setIsHeaderMenuOpen(false);
+                                handleRetry();
+                            }}
+                            className="w-full min-h-[44px] px-3.5 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2.5 disabled:opacity-60 cursor-pointer"
+                        >
+                            <RefreshCw
+                                className={`w-4 h-4 shrink-0 text-indigo-500 ${isRefreshing ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                            />
+                            <span>Refresh Details</span>
+                        </button>
+                    </div>
+                )}
+            </div>
         </div>
     ) : null;
 
@@ -1071,6 +1146,15 @@ export const TestDetailPage: React.FC = () => {
                                         ? 'PRO'
                                         : 'Free'}
                             </span>
+                            {testAttemptPolicy === 'both' && (
+                                <span
+                                    data-testid="test-detail-modes-hint"
+                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60"
+                                >
+                                    <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span>Mock &amp; Learning</span>
+                                </span>
+                            )}
                             {shiftInfo && (
                                 <span
                                     data-testid="test-detail-shift-badge"
@@ -1188,14 +1272,20 @@ export const TestDetailPage: React.FC = () => {
                                         </dt>
                                     </div>
 
-                                    <div className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-slate-900/50 p-3.5 rounded-2xl flex flex-col items-center justify-center text-center border border-slate-100 dark:border-slate-700/50">
-                                        <AlertTriangle className="w-4 h-4 text-rose-500 mb-1.5" aria-hidden="true" />
-                                        <dd className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-none mb-1">
-                                            {negativeMarks > 0 ? `-${negativeMarks}` : 'None'}
-                                        </dd>
-                                        <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                            Negative Marking
-                                        </dt>
+                                    <div className="col-span-2 sm:col-span-1 bg-slate-50 dark:bg-slate-900/50 px-3.5 py-2.5 sm:p-3.5 rounded-2xl flex sm:flex-col items-center justify-center gap-2 sm:gap-0 text-center border border-slate-100 dark:border-slate-700/50">
+                                        {negativeMarks > 0 ? (
+                                            <AlertTriangle className="w-4 h-4 text-rose-500 sm:mb-1.5 shrink-0" aria-hidden="true" />
+                                        ) : (
+                                            <ShieldCheck className="w-4 h-4 text-emerald-500 sm:mb-1.5 shrink-0" aria-hidden="true" />
+                                        )}
+                                        <div className="flex sm:flex-col items-center gap-1.5 sm:gap-0">
+                                            <dd className="text-sm sm:text-lg font-black text-slate-900 dark:text-white leading-none sm:mb-1">
+                                                {negativeMarks > 0 ? `-${negativeMarks}` : 'None'}
+                                            </dd>
+                                            <dt className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                                Negative Marking
+                                            </dt>
+                                        </div>
                                     </div>
                                 </>
                             )}
@@ -1534,10 +1624,16 @@ export const TestDetailPage: React.FC = () => {
                                 type="button"
                                 onClick={handleResumeInProgress}
                                 data-testid="test-detail-primary-cta"
-                                className="flex-1 min-h-[44px] min-w-[44px] px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md"
+                                className="flex-1 min-h-[44px] min-w-[44px] px-4 sm:px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md whitespace-nowrap"
                             >
                                 <PlayCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
-                                <span>Resume Attempt</span>
+                                <span>
+                                    {normalizeStudentAttemptMode(
+                                        attemptStats.inProgressAttempt.attempt_mode
+                                    ) === 'instant'
+                                        ? 'Resume Learning'
+                                        : 'Resume Mock'}
+                                </span>
                             </button>
                         </>
                     ) : (

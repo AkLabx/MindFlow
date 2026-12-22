@@ -88,7 +88,10 @@ export function QuizNavigationPanel({
     return Array.from(subs);
   }, [questions]);
 
+  const markedForReviewSet = useMemo(() => new Set(markedForReview), [markedForReview]);
+  const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
   const hasMultipleSubjects = subjects.length >= 2;
+  const showGroupingControls = hasStructuredParts || hasMultipleSubjects || questions.length > 25;
   const chunkSize = 25; // Group questions in chunks for easier navigation of large sets
 
   const prevIsOpenRef = useRef(false);
@@ -315,8 +318,8 @@ export function QuizNavigationPanel({
         </button>
       </div>
 
-        {/* Grouping Controls */}
-        {(hasMultipleSubjects || true) && (
+        {/* Grouping Controls (only when multi-part, multi-subject, or >25 questions) */}
+        {showGroupingControls && (
           <div className="shrink-0 px-5 py-3 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-800">
             <div className="flex bg-gray-100 dark:bg-gray-900 rounded-lg p-1 gap-1">
               {hasStructuredParts && (
@@ -493,14 +496,24 @@ export function QuizNavigationPanel({
                   <div className="p-3 pt-0 grid grid-cols-5 gap-2 bg-white dark:bg-gray-800">
                     {group.items.map((q) => {
                       const overallIdx = questionIndexById.get(q.id) ?? -1;
-                      const isReview = markedForReview.includes(q.id);
-                      const isBookmarked = bookmarks.includes(q.id);
+                      const isReview = markedForReviewSet.has(q.id);
+                      const isBookmarked = bookmarkSet.has(q.id);
                       const isCurrent = overallIdx === currentQuestionIndex;
+                      const ans = userAnswers[q.id];
+                      const statusLabel = !ans
+                        ? "unanswered"
+                        : mode === "mock"
+                          ? "answered"
+                          : ans === q.correct
+                            ? "correct"
+                            : "wrong";
 
                       return (
                         <button
                           key={q.id}
                           type="button"
+                          aria-current={isCurrent ? "step" : undefined}
+                          aria-label={`Question ${overallIdx + 1}, ${statusLabel}${isReview ? ", marked for review" : ""}${isBookmarked ? ", saved" : ""}${isCurrent ? ", current" : ""}`}
                           onClick={() => {
                             if (overallIdx >= 0) onJumpToQuestion(overallIdx);
                           }}
@@ -528,14 +541,35 @@ export function QuizNavigationPanel({
           })}
         </div>
 
-        {/* Footer: Submit Action / Close */}
-        <div className="shrink-0 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+        {/* Footer: Finish Session / Close Map */}
+        <div className="shrink-0 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 space-y-2">
+          {stats.answered > 0 && (
+            <button
+              type="button"
+              data-testid="quiz-nav-finish-btn"
+              onClick={() => {
+                onClose();
+                onSubmitAndReview();
+              }}
+              className="w-full min-h-[44px] py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-sm active:scale-95 touch-manipulation cursor-pointer"
+            >
+              <CheckCircle className="w-5 h-5" aria-hidden="true" />
+              <span>
+                Finish Session ({stats.answered}/{stats.total})
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="w-full min-h-[44px] py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg shadow-indigo-200 hover:shadow-indigo-300 active:scale-95"
+            className={`w-full min-h-[44px] py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer ${
+              stats.answered > 0
+                ? "bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100"
+                : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-200 hover:shadow-indigo-300"
+            }`}
           >
-            <CheckCircle className="w-5 h-5" /> Close Map
+            {stats.answered === 0 && <CheckCircle className="w-5 h-5" aria-hidden="true" />}
+            <span>Close Map</span>
           </button>
         </div>
     </NativeDialog>

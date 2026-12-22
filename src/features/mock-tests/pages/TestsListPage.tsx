@@ -1097,8 +1097,18 @@ export const TestsListPage: React.FC = () => {
         <div className="flex flex-col min-h-[100dvh] w-full bg-[#E8ECF2] dark:bg-slate-900 pb-28 scroll-mb-28 overflow-x-clip transition-colors duration-300">
             <DedicatedPageHeader
                 title={series?.name || 'Test Series'}
-                subtitle={category?.name || undefined}
-                badge={series ? (isSeriesPyq ? pyqBadge : expertBadge) : undefined}
+                subtitle={
+                    category?.name
+                        ? category.name
+                        : undefined
+                }
+                badge={
+                    series ? (
+                        <span className="hidden sm:inline-flex">
+                            {isSeriesPyq ? pyqBadge : expertBadge}
+                        </span>
+                    ) : undefined
+                }
                 rightActions={
                     <button
                         type="button"
@@ -1201,6 +1211,16 @@ export const TestsListPage: React.FC = () => {
             </DedicatedPageHeader>
 
             <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-2.5 pb-12 space-y-5">
+                {series && (
+                    <div className="flex sm:hidden items-center gap-2 px-0.5 -mb-2">
+                        {isSeriesPyq ? pyqBadge : expertBadge}
+                        {!isPaidSeries && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                Free
+                            </span>
+                        )}
+                    </div>
+                )}
                 {offlineNotice && (
                     <div
                         role="status"

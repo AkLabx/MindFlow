@@ -112,67 +112,82 @@ export const PreparedMockSolutionPage: React.FC = () => {
         const seq = ++seqRef.current;
         setLoadError(null);
 
-        let resolvedAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
-        if (resolvedAttempt) setAttempt(resolvedAttempt);
-        else {
-            resolvedAttempt = await readPreparedMockAttemptByIdIndexedDBCache(attemptId);
-            if (resolvedAttempt && isMountedRef.current && seqRef.current === seq) {
-                setAttempt(resolvedAttempt);
-            }
-        }
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-        try {
-            if (!resolvedAttempt || (typeof navigator !== 'undefined' && navigator.onLine !== false)) {
-                const liveAttempt = await fetchPreparedMockAttemptById(testId, attemptId, userId);
-                if (isMountedRef.current && seqRef.current === seq) {
-                    resolvedAttempt = liveAttempt;
-                    setAttempt(liveAttempt);
+        fetchMockTestQuestionStats(testId)
+            .then((stats) => {
+                if (isMountedRef.current && seqRef.current === seq && Object.keys(stats).length > 0) {
+                    setPeerStatsByQId(stats);
+                }
+            })
+            .catch(() => {});
+
+        const hydrateAttempt = async () => {
+            let localAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
+            if (localAttempt) setAttempt(localAttempt);
+            else {
+                localAttempt = await readPreparedMockAttemptByIdIndexedDBCache(attemptId);
+                if (localAttempt && isMountedRef.current && seqRef.current === seq) {
+                    setAttempt(localAttempt);
                 }
             }
-        } catch (err: any) {
-            if (!resolvedAttempt && isMountedRef.current && seqRef.current === seq) {
-                setLoadError(err?.message || 'Could not load attempt details.');
-                setLoading(false);
-                return;
+            if (!localAttempt || isOnline) {
+                try {
+                    const liveAttempt = await fetchPreparedMockAttemptById(testId, attemptId, userId);
+                    if (isMountedRef.current && seqRef.current === seq) {
+                        setAttempt(liveAttempt);
+                    }
+                    return { data: liveAttempt, error: null as any };
+                } catch (err: any) {
+                    return { data: localAttempt, error: localAttempt ? null : err };
+                }
             }
-        }
+            return { data: localAttempt, error: null as any };
+        };
 
-        let resolvedTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
-            includeScheduled: isAdminUser,
-        });
-        if (resolvedTest) setTest(resolvedTest);
-        else {
-            resolvedTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
+        const hydrateTest = async () => {
+            let localTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
                 includeScheduled: isAdminUser,
             });
-            if (resolvedTest && isMountedRef.current && seqRef.current === seq) {
-                setTest(resolvedTest);
-            }
-        }
-
-        try {
-            if (!resolvedTest || (typeof navigator !== 'undefined' && navigator.onLine !== false)) {
-                const liveTest = await fetchTestDetails(testId, Date.now(), {
+            if (localTest) setTest(localTest);
+            else {
+                localTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
                     includeScheduled: isAdminUser,
                 });
-                if (isMountedRef.current && seqRef.current === seq) {
-                    resolvedTest = liveTest;
-                    setTest(liveTest);
+                if (localTest && isMountedRef.current && seqRef.current === seq) {
+                    setTest(localTest);
                 }
             }
-        } catch (err: any) {
-            if (!resolvedTest && isMountedRef.current && seqRef.current === seq) {
-                setLoadError(err?.message || 'Could not load mock test details.');
-                setLoading(false);
-                return;
+            if (!localTest || isOnline) {
+                try {
+                    const liveTest = await fetchTestDetails(testId, Date.now(), {
+                        includeScheduled: isAdminUser,
+                    });
+                    if (isMountedRef.current && seqRef.current === seq) {
+                        setTest(liveTest);
+                    }
+                    return { data: liveTest, error: null as any };
+                } catch (err: any) {
+                    return { data: localTest, error: localTest ? null : err };
+                }
             }
-        }
+            return { data: localTest, error: null as any };
+        };
+
+        const [attemptRes, testRes] = await Promise.all([hydrateAttempt(), hydrateTest()]);
+        if (!isMountedRef.current || seqRef.current !== seq) return;
+
+        const resolvedAttempt = attemptRes.data;
+        const resolvedTest = testRes.data;
 
         if (!resolvedAttempt) {
-            if (isMountedRef.current && seqRef.current === seq) {
-                setLoadError('Could not load attempt details.');
-                setLoading(false);
-            }
+            setLoadError(attemptRes.error?.message || 'Could not load attempt details.');
+            setLoading(false);
+            return;
+        }
+        if (!resolvedTest && testRes.error) {
+            setLoadError(testRes.error?.message || 'Could not load mock test details.');
+            setLoading(false);
             return;
         }
 
@@ -204,16 +219,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
         }
 
         await yieldToMainThread();
-        if (!isMountedRef.current || seqRef.current !== seq) return;
-
-        fetchMockTestQuestionStats(testId)
-            .then((stats) => {
-                if (isMountedRef.current && seqRef.current === seq && Object.keys(stats).length > 0) {
-                    setPeerStatsByQId(stats);
-                }
-            })
-            .catch(() => {});
-    }, [attemptId, testId, userId]);
+    }, [attemptId, isAdminUser, testId, userId]);
 
     useEffect(() => {
         loadSolutionData();
@@ -276,11 +282,18 @@ export const PreparedMockSolutionPage: React.FC = () => {
 
     if (loading) {
         return (
-            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
+            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6 gap-4">
                 <SynapticLoader />
-                <p className="mt-4 text-sm font-semibold text-slate-600 dark:text-slate-400">
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-400">
                     Loading detailed solution viewer...
                 </p>
+                <button
+                    type="button"
+                    onClick={handleBackToResultSolutions}
+                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 touch-manipulation cursor-pointer"
+                >
+                    Back
+                </button>
             </div>
         );
     }
@@ -324,6 +337,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
             selectedLanguageTrack={
                 attempt.selected_language_track ?? activePaperSlice?.selectedTrackId ?? null
             }
+            test={test}
             peerStatsByQId={peerStatsByQId}
             showPeerStats={true}
             testId={testId ?? null}

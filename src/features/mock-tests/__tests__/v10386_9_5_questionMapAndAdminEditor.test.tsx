@@ -149,7 +149,7 @@ describe('v1.0.386.9.5 — Question Map Accordion & AdminEditQuestionModal', () 
         // Expand Questions 51-75
         fireEvent.click(screen.getByRole('button', { name: /Questions 51-75/i }));
         expect(screen.getByRole('button', { name: /Questions 51-75/i }).getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getByRole('button', { name: '60' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Question 60/i })).toBeTruthy();
 
         // Simulate 1s timer tick parent re-render (sections omitted -> previously snapped shut!)
         rerender(
@@ -168,7 +168,7 @@ describe('v1.0.386.9.5 — Question Map Accordion & AdminEditQuestionModal', () 
         );
 
         expect(screen.getByRole('button', { name: /Questions 51-75/i }).getAttribute('aria-expanded')).toBe('true');
-        fireEvent.click(screen.getByRole('button', { name: '60' }));
+        fireEvent.click(screen.getByRole('button', { name: /Question 60/i }));
         expect(onJump).toHaveBeenCalledWith(59);
     });
 
