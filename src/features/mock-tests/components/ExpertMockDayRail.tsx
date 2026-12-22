@@ -7,11 +7,13 @@ import type { ExpertMockDaySlot, ExpertMockViewMode } from '../utils/expertMockT
 export interface ExpertMockViewToggleProps {
     viewMode: ExpertMockViewMode;
     onChange: (mode: ExpertMockViewMode) => void;
+    fullWidth?: boolean;
 }
 
 export const ExpertMockViewToggle: React.FC<ExpertMockViewToggleProps> = ({
     viewMode,
     onChange,
+    fullWidth = false,
 }) => {
     const options: Array<{ id: ExpertMockViewMode; label: string }> = [
         { id: 'day', label: 'Day-Wise' },
@@ -23,7 +25,10 @@ export const ExpertMockViewToggle: React.FC<ExpertMockViewToggleProps> = ({
             role="group"
             aria-label="Switch Expert Mock view mode"
             data-testid="expert-mock-view-toggle"
-            className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 gap-1"
+            className={cn(
+                'items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70 gap-1',
+                fullWidth ? 'grid grid-cols-2 w-full' : 'inline-flex'
+            )}
         >
             {options.map((opt) => {
                 const active = viewMode === opt.id;
@@ -61,6 +66,7 @@ export interface ExpertMockDayRailProps {
     onSelectDay: (dayNumber: number) => void;
     completedCountByDay?: Map<number, number>;
     activeSearchTerm?: string;
+    rightSlot?: React.ReactNode;
 }
 
 export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
@@ -71,6 +77,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
     onSelectDay,
     completedCountByDay,
     activeSearchTerm,
+    rightSlot,
 }) => {
     const railRef = useRef<HTMLDivElement>(null);
     const activeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -152,57 +159,15 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
 
     const selectedCompleted = completedCountByDay?.get(selectedDay.dayNumber) ?? 0;
     const hasSearch = Boolean(activeSearchTerm?.trim());
-    const weekRanges: Array<{ week: number; startDay: number; endDay: number }> = [];
-    for (let start = 1; start <= days.length; start += 7) {
-        const end = Math.min(days.length, start + 6);
-        weekRanges.push({ week: Math.floor((start - 1) / 7) + 1, startDay: start, endDay: end });
-    }
-    const activeWeek = Math.floor((selectedDay.dayNumber - 1) / 7) + 1;
 
     return (
         <section
             aria-label="Browse expert mocks day by day"
             data-testid="expert-mock-day-rail-section"
-            className="space-y-2 pb-1"
+            className="space-y-1.5 pb-1"
         >
-            {/* W1-W9 Week-Jump Quick Pills (UI/UX #4) */}
-            {weekRanges.length > 1 && (
-                <div
-                    role="group"
-                    aria-label="Jump to week"
-                    data-h-rail="true"
-                    data-testid="expert-mock-week-pills"
-                    className="mf-h-rail gap-1.5 py-0.5 px-0.5 overscroll-x-contain touch-pan-x"
-                >
-                    {weekRanges.map((w) => {
-                        const isActiveWeek = !hasSearch && activeWeek === w.week;
-                        return (
-                            <button
-                                key={w.week}
-                                type="button"
-                                aria-pressed={isActiveWeek}
-                                aria-label={`Jump to Week ${w.week}, Days ${w.startDay} to ${w.endDay}`}
-                                data-testid={`expert-week-pill-${w.week}`}
-                                onClick={() => {
-                                    triggerHaptic('light');
-                                    onSelectDay(w.startDay);
-                                }}
-                                className={cn(
-                                    'min-h-[44px] min-w-[44px] px-3 rounded-xl text-[11px] font-extrabold shrink-0 snap-start transition-all active:scale-95 touch-manipulation cursor-pointer whitespace-nowrap border focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500',
-                                    isActiveWeek
-                                        ? 'bg-indigo-50 dark:bg-indigo-950/70 border-indigo-400 dark:border-indigo-500 text-indigo-700 dark:text-indigo-200'
-                                        : 'bg-white dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-300 dark:hover:border-indigo-600'
-                                )}
-                            >
-                                W{w.week}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
                     <CalendarDays
                         className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0"
                         aria-hidden="true"
@@ -236,7 +201,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                                 triggerHaptic('light');
                                 onSelectDay(todayDayNumber);
                             }}
-                            className="min-h-[44px] min-w-[44px] px-3 rounded-xl text-xs font-extrabold text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 active:scale-95 transition-all touch-manipulation cursor-pointer inline-flex items-center justify-center gap-1"
+                            className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-extrabold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer inline-flex items-center justify-center gap-1 shadow-2xs"
                         >
                             <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>Today</span>
@@ -246,7 +211,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                         type="button"
                         onClick={() => scrollRail(-1)}
                         aria-label="Scroll days left"
-                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer shadow-2xs"
                     >
                         <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -254,10 +219,11 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                         type="button"
                         onClick={() => scrollRail(1)}
                         aria-label="Scroll days right"
-                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer shadow-2xs"
                     >
                         <ChevronRight className="w-4 h-4" aria-hidden="true" />
                     </button>
+                    {rightSlot}
                 </div>
             </div>
 
@@ -299,8 +265,8 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                                 isSelected
                                     ? 'border-indigo-600 dark:border-indigo-400 bg-indigo-600 dark:bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-500/30'
                                     : hasTests
-                                      ? 'bg-white dark:bg-slate-800 border-slate-200/90 dark:border-slate-700/80 text-slate-900 dark:text-white hover:border-indigo-300 dark:hover:border-indigo-600 shadow-2xs'
-                                      : 'bg-slate-50/70 dark:bg-slate-800/40 border-dashed border-slate-300/80 dark:border-slate-700/70 text-slate-500 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-600'
+                                      ? 'bg-white dark:bg-slate-800 border-slate-300/75 dark:border-slate-700/80 text-slate-900 dark:text-white hover:border-indigo-300 dark:hover:border-indigo-600 shadow-xs'
+                                      : 'bg-white/75 dark:bg-slate-800/40 border-dashed border-slate-300 dark:border-slate-700/70 text-slate-500 dark:text-slate-400 hover:border-slate-400 dark:hover:border-slate-600'
                             )}
                         >
                             {day.isToday && !isSelected && (

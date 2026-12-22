@@ -76,7 +76,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const { isReviewMode } = useQuizContext();
   const { isDarkMode, toggleDarkMode } = useSettingsStore();
   const { isSocialMode, toggleSocialMode } = useSocialStore();
-  const { hideGlobalFooter, hideGlobalHeader } = useLayoutStore();
+  const {
+    hideGlobalFooter,
+    hideGlobalHeader,
+    isBottomNavHidden: storeBottomNavHidden = false,
+    setIsBottomNavHidden,
+  } = useLayoutStore();
+  const isBottomNavHidden = Boolean(storeBottomNavHidden);
   const location = useLocation();
   const navigate = useNavigate();
   const pendingShare = usePendingShareStore((s) => s.pendingShare);
@@ -172,6 +178,132 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
+  const bottomNavContainerRef = useRef<HTMLElement>(null);
+  const isNavHiddenRef = useRef<boolean>(isBottomNavHidden);
+  isNavHiddenRef.current = isBottomNavHidden;
+
+  // Keep offscreen hidden nav non-interactive for keyboard / assistive tech
+  useEffect(() => {
+    const el = bottomNavContainerRef.current;
+    if (!el) return;
+    if (isBottomNavHidden) {
+      el.setAttribute('inert', '');
+    } else {
+      el.removeAttribute('inert');
+    }
+  }, [isBottomNavHidden]);
+
+  // Smooth scroll-direction auto-hide for global bottom navigation bar
+  useEffect(() => {
+    const setHidden = (next: boolean) => {
+      if (isNavHiddenRef.current === next) return;
+      isNavHiddenRef.current = next;
+      if (typeof setIsBottomNavHidden === 'function') {
+        setIsBottomNavHidden(next);
+      }
+    };
+
+    const isNavDisabled =
+      isReviewMode || isAIFullScreen || isReelsFullScreen || isMessagingFullScreen || hideGlobalFooter;
+
+    setHidden(false);
+    if (isNavDisabled || typeof window === 'undefined') {
+      return () => {
+        setHidden(false);
+      };
+    }
+
+    const SCROLL_DELTA_THRESHOLD = 10;
+    const TOP_REVEAL_OFFSET = 12;
+    const MIN_SCROLLABLE_RANGE = 64;
+
+    let lastWindowY = Math.max(0, window.scrollY || 0);
+    let lastMainY = Math.max(0, mainRef.current?.scrollTop ?? 0);
+    let rafId: number | null = null;
+    let pendingSource: 'window' | 'main' | null = null;
+
+    const processScroll = () => {
+      rafId = null;
+      const source = pendingSource ?? 'window';
+      pendingSource = null;
+
+      // Never toggle nav behind an active modal/bottom sheet
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
+        return;
+      }
+
+      const mainEl = mainRef.current;
+      if (source === 'main' && mainEl) {
+        const scrollTop = mainEl.scrollTop;
+        const maxScroll = Math.max(0, mainEl.scrollHeight - mainEl.clientHeight);
+        if (maxScroll < MIN_SCROLLABLE_RANGE || scrollTop <= TOP_REVEAL_OFFSET) {
+          setHidden(false);
+          lastMainY = Math.max(0, scrollTop);
+          return;
+        }
+        if (scrollTop < 0 || scrollTop >= maxScroll - 2) {
+          return;
+        }
+        const delta = scrollTop - lastMainY;
+        if (Math.abs(delta) < SCROLL_DELTA_THRESHOLD) {
+          return;
+        }
+        setHidden(delta > 0);
+        lastMainY = scrollTop;
+        return;
+      }
+
+      const docEl = document.scrollingElement || document.documentElement;
+      const scrollTop = window.scrollY || docEl.scrollTop || 0;
+      const viewportHeight = window.innerHeight || docEl.clientHeight || 0;
+      const maxScroll = Math.max(0, docEl.scrollHeight - viewportHeight);
+
+      if (maxScroll < MIN_SCROLLABLE_RANGE || scrollTop <= TOP_REVEAL_OFFSET) {
+        setHidden(false);
+        lastWindowY = Math.max(0, scrollTop);
+        return;
+      }
+      if (scrollTop < 0 || scrollTop >= maxScroll - 2) {
+        return;
+      }
+      const delta = scrollTop - lastWindowY;
+      if (Math.abs(delta) < SCROLL_DELTA_THRESHOLD) {
+        return;
+      }
+      setHidden(delta > 0);
+      lastWindowY = scrollTop;
+    };
+
+    const schedule = (source: 'window' | 'main') => {
+      pendingSource = source;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(processScroll);
+    };
+
+    const onWindowScroll = () => schedule('window');
+    const onMainScroll = () => schedule('main');
+
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+    const mainEl = mainRef.current;
+    mainEl?.addEventListener('scroll', onMainScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', onWindowScroll);
+      mainEl?.removeEventListener('scroll', onMainScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      setHidden(false);
+    };
+  }, [
+    location.pathname,
+    isReviewMode,
+    isAIFullScreen,
+    isReelsFullScreen,
+    isMessagingFullScreen,
+    hideGlobalFooter,
+    setIsBottomNavHidden,
+  ]);
 
   const handleBottomTabPress = (tab: TabID) => {
     if (tab === activeTab) {
@@ -430,11 +562,17 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
       {/* --- Sticky Bottom Tab Bar --- */}
 
-      <nav className={cn(
-        "main-layout-nav",
-        "fixed bottom-0 left-0 w-full z-[10000] transition-colors duration-300 pb-[max(0.25rem,env(safe-area-inset-bottom,0px))] pt-2 group overflow-visible",
-        isReviewMode || isAIFullScreen || isMessagingFullScreen || hideGlobalFooter ? 'hidden' : 'block'
-      )}>
+      <nav
+        ref={bottomNavContainerRef}
+        data-nav-hidden={isBottomNavHidden ? 'true' : 'false'}
+        aria-hidden={isBottomNavHidden || undefined}
+        className={cn(
+          "main-layout-nav",
+          "fixed bottom-0 left-0 w-full z-[10000] transition-[transform,colors] duration-300 ease-out will-change-transform motion-reduce:transition-none pb-[max(0.25rem,env(safe-area-inset-bottom,0px))] pt-2 group overflow-visible",
+          isBottomNavHidden ? 'translate-y-[calc(100%+2.5rem)] pointer-events-none' : 'translate-y-0',
+          isReviewMode || isAIFullScreen || isMessagingFullScreen || hideGlobalFooter ? 'hidden' : 'block'
+        )}
+      >
         {/* Glow Background Layer */}
         <div className="absolute inset-0 bg-white/40 dark:bg-slate-900/40 backdrop-blur-2xl transition-colors duration-300 z-0"></div>
         <div className="absolute inset-0 bg-gradient-to-tr from-white/60 to-white/10 dark:from-white/10 dark:to-transparent z-0"></div>
@@ -609,7 +747,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           role="status"
           aria-live="polite"
           data-testid="offline-sync-queue-pill"
-          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-3 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 dark:bg-slate-800/95 text-white text-[11px] font-bold shadow-md border border-slate-700/80 backdrop-blur-md pointer-events-none"
+          className={cn(
+            "fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-3 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 dark:bg-slate-800/95 text-white text-[11px] font-bold shadow-md border border-slate-700/80 backdrop-blur-md pointer-events-none transition-transform duration-300 ease-out will-change-transform motion-reduce:transition-none",
+            isBottomNavHidden ? 'translate-y-[4.4rem]' : 'translate-y-0'
+          )}
         >
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" aria-hidden="true" />
           <span>{pendingSyncCount} saved offline · auto-syncing</span>

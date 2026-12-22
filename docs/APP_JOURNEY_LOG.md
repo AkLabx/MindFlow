@@ -24,6 +24,17 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.3] - 22 December 2026, 11:03 AM IST
+
+### ✨ Features Added
+- **Decluttered Above-the-Fold Test Series Detail Layout (`DEC-0089`):** Removed the top `Tests in this Series` heading, source tab bar, `Day-Wise / Subject-Wise` toggle, and inline `W1–W9` week pills from above the Day cards in [`TestsListPage.tsx`](../src/features/mock-tests/pages/TestsListPage.tsx) and [`ExpertMockDayRail.tsx`](../src/features/mock-tests/components/ExpertMockDayRail.tsx), rendering `Day X · Date [TODAY]`, Day cards, and test cards immediately beneath `DedicatedPageHeader`. Relocated `Tests in this Series (completed/total)` (+ `+N Upcoming`) cleanly into the bottom `series-bottom-info-section`.
+- **Consolidated `SeriesViewSettingsSheet` Bottom Sheet:** Added MWG `<NativeDialog variant="bottom-sheet">` [`SeriesViewSettingsSheet.tsx`](../src/features/mock-tests/components/SeriesViewSettingsSheet.tsx) opened from a `44x44px` `SlidersHorizontal` trigger (`rightSlot`) pinned on the far right of both `ExpertMockDayRail` (`Day-Wise`) and `ExpertMockTrackRail` (`Subject-Wise`), housing `View Mode`, 3-column `Jump to Week` (`W1–W9`, instant jump + auto-close), and `Categories & Test Counts` (instant switch keeping sheet open).
+- **Global Scroll-Aware Auto-Hiding Bottom Navigation Bar:** Added `isBottomNavHidden` to [`useLayoutStore.ts`](../src/stores/useLayoutStore.ts) and a passive, `rAF`-throttled scroll tracker in [`MainLayout.tsx`](../src/layouts/MainLayout.tsx) (`10px` threshold, overscroll bounce guard, `<dialog open>` guard, `maxScroll < 64` short-page guard, `inert` offscreen protection, route-change reset) translating the entire nav bar including the raised center AI orb (`translate-y-[calc(100%+2.5rem)]`) out of view on scroll down and gliding back on scroll up, synced with `offline-sync-queue-pill` and [`ExamCategoriesPage.tsx`](../src/features/mock-tests/pages/ExamCategoriesPage.tsx)'s `test-series-bottom-action-strip`.
+- **Cleaner Test Cards & Stronger `#E8ECF2` Canvas Contrast:** Removed `Mock + Instant` and `Instant Answer` mode pills globally from [`MockTestListCard.tsx`](../src/features/mock-tests/components/MockTestListCard.tsx), upgraded `#01`/`#02`/`#03` index pills to `bg-amber-500 dark:bg-amber-400 text-black font-black rounded-full` (`9.7:1` WCAG AAA contrast), darkened `TestsListPage` light canvas to `#E8ECF2` (`slate-900` dark), and sharpened white card borders/shadows across cards and day/track rails.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors); Vitest `6/6` files (`33/33` tests passed); `vite build` (`5587` modules, `223` PWA entries / `5891.97 KiB`); Chrome DevTools MCP Mobile `390x844` & Desktop `1280x800` (`#E8ECF2` / dark `slate-900` canvas, `navTop: 776 -> 884` & `aiTop: 764 -> 872` zero AI orb peek, `5px` jitter guard, `SeriesViewSettingsSheet` `W5` jump + `Subject-Wise` persistence, `test-series-bottom-action-strip` synced glide, `0px` overflow, `0` console errors).
+
 ## [v1.0.386.9.7.2] - 22 December 2026, 10:08 AM IST
 
 ### ✨ Features Added

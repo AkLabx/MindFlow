@@ -105,6 +105,7 @@ export interface ExpertMockTrackRailProps {
     onSelectTrack: (trackId: ExpertMockTrackId) => void;
     activeSearchTerm?: string;
     searchMatchCountByTrack?: Partial<Record<ExpertMockTrackId, number>>;
+    rightSlot?: React.ReactNode;
 }
 
 export const ExpertMockTrackRail: React.FC<ExpertMockTrackRailProps> = ({
@@ -113,6 +114,7 @@ export const ExpertMockTrackRail: React.FC<ExpertMockTrackRailProps> = ({
     onSelectTrack,
     activeSearchTerm,
     searchMatchCountByTrack,
+    rightSlot,
 }) => {
     const railRef = useRef<HTMLDivElement>(null);
 
@@ -214,10 +216,11 @@ export const ExpertMockTrackRail: React.FC<ExpertMockTrackRailProps> = ({
                         type="button"
                         onClick={() => scrollRail(1)}
                         aria-label="Scroll section boxes right"
-                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                        className="hidden md:inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700/70 text-slate-600 dark:text-slate-300 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer shadow-2xs"
                     >
                         <ChevronRight className="w-4 h-4" aria-hidden="true" />
                     </button>
+                    {rightSlot}
                 </div>
             </div>
 
@@ -251,7 +254,7 @@ export const ExpertMockTrackRail: React.FC<ExpertMockTrackRailProps> = ({
                                 'relative w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] shrink-0 snap-start rounded-2xl border p-2.5 flex flex-col items-start justify-between text-left transition-all active:scale-95 touch-manipulation cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900',
                                 isSelected
                                     ? visual.activeCard
-                                    : 'bg-white dark:bg-slate-800 border-slate-200/90 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 shadow-2xs'
+                                    : 'bg-white dark:bg-slate-800 border-slate-300/75 dark:border-slate-700/80 hover:border-slate-400 dark:hover:border-slate-600 shadow-xs'
                             )}
                         >
                             {isSelected && (

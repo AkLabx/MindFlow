@@ -1,6 +1,6 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { CalendarClock, CheckCircle2, FileText, Lock, PlayCircle, Search, WifiOff, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, FileText, Lock, PlayCircle, Search, SlidersHorizontal, WifiOff, X } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
 import { triggerHaptic } from '@/lib/haptics';
@@ -41,12 +41,14 @@ import {
     type CourseCheckoutSeriesInfo,
 } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
-import {
-    ExpertMockDayRail,
-    ExpertMockViewToggle,
-} from '../components/ExpertMockDayRail';
+import { ExpertMockDayRail } from '../components/ExpertMockDayRail';
 import { ExpertMockTrackRail } from '../components/ExpertMockTrackRail';
 import { MockTestListCard } from '../components/MockTestListCard';
+import {
+    SeriesViewSettingsSheet,
+    type SeriesCategoryBreakdownItem,
+    type SeriesWeekRange,
+} from '../components/SeriesViewSettingsSheet';
 import { ListSkeleton } from '../components/Skeletons';
 import {
     EXPERT_MOCK_TRACK_CATALOG,
@@ -215,6 +217,7 @@ export const TestsListPage: React.FC = () => {
     const [searchQuery, setSearchQuery] = useState<string>('');
     const deferredSearchQuery = useDeferredValue(searchQuery);
     const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
+    const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
     const [loading, setLoading] = useState<boolean>(() => Boolean(seriesId && !initialBundle));
     const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
@@ -426,6 +429,7 @@ export const TestsListPage: React.FC = () => {
         setSelectedTrackId('all');
         setProgressModeFilter('all');
         setIsSearchOpen(false);
+        setIsSettingsOpen(false);
         setSearchQuery('');
         setUpcomingTests([]);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -746,6 +750,62 @@ export const TestsListPage: React.FC = () => {
         return counts;
     }, [activeSearchLower, expertTrackData, filteredTestsByTab.MOCK]);
 
+    const weekRanges: SeriesWeekRange[] = useMemo(() => {
+        const ranges: SeriesWeekRange[] = [];
+        const total = expertDaySchedule.days.length;
+        for (let start = 1; start <= total; start += 7) {
+            const end = Math.min(total, start + 6);
+            ranges.push({
+                week: Math.floor((start - 1) / 7) + 1,
+                startDay: start,
+                endDay: end,
+            });
+        }
+        return ranges;
+    }, [expertDaySchedule.days.length]);
+
+    const activeWeek = Math.floor((effectiveDayNumber - 1) / 7) + 1;
+
+    const settingsCategories: SeriesCategoryBreakdownItem[] = useMemo(
+        () =>
+            visibleSourceTabs.map((opt) => ({
+                id: opt.id,
+                label: opt.label,
+                count: testsByTab[opt.id].length,
+                searchMatchCount: activeSearchTerm ? filteredTestsByTab[opt.id].length : undefined,
+            })),
+        [activeSearchTerm, filteredTestsByTab, testsByTab, visibleSourceTabs]
+    );
+
+    const activeShowDualView = effectiveSourceFilter === 'MOCK' && expertDaySchedule.showDayView;
+    const activeSheetViewMode: ExpertMockViewMode = activeShowDualView ? expertViewMode : 'subject';
+    const hasNonDefaultView =
+        (activeShowDualView && expertViewMode === 'subject') ||
+        (visibleSourceTabs.length > 1 && effectiveSourceFilter !== visibleSourceTabs[0].id);
+
+    const settingsTriggerButton = (
+        <button
+            type="button"
+            onClick={() => {
+                triggerHaptic('light');
+                setIsSettingsOpen(true);
+            }}
+            aria-label="View and filter options"
+            aria-haspopup="dialog"
+            aria-expanded={isSettingsOpen}
+            data-testid="series-view-settings-btn"
+            className="relative min-h-[44px] min-w-[44px] shrink-0 active:scale-95 touch-manipulation rounded-xl bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700/70 text-slate-700 dark:text-slate-200 hover:border-indigo-400 dark:hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-300 inline-flex items-center justify-center shadow-2xs transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        >
+            <SlidersHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
+            {hasNonDefaultView && (
+                <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-indigo-600 dark:bg-indigo-400 ring-2 ring-white dark:ring-slate-800"
+                />
+            )}
+        </button>
+    );
+
     const checkoutSeriesInfo: CourseCheckoutSeriesInfo | null = useMemo(() => {
         if (!series?.id) return null;
         return {
@@ -798,8 +858,243 @@ export const TestsListPage: React.FC = () => {
               ? `${progressStats.averageScorePercent}%`
               : '—';
 
+    const renderTestsTabPanel = (tabId: string) => {
+        const tabFilter = tabId as MockTestType;
+        const tabTests = filteredTestsByTab[tabFilter];
+        const showDualView = tabFilter === 'MOCK' && expertDaySchedule.showDayView;
+        const activeExpertView: ExpertMockViewMode = showDualView ? expertViewMode : 'subject';
+        const showExpertDayRail = showDualView && activeExpertView === 'day';
+        const showExpertTrackRail =
+            tabFilter === 'MOCK' && expertTrackData.showRail && activeExpertView === 'subject';
+        const selectedDaySlot = showExpertDayRail
+            ? expertDaySchedule.days.find((d) => d.dayNumber === effectiveDayNumber) ??
+              expertDaySchedule.days[0]
+            : null;
+        const displayTests = showExpertDayRail
+            ? activeSearchLower
+                ? tabTests
+                : (selectedDaySlot?.tests ?? [])
+            : showExpertTrackRail && effectiveTrackId !== 'all'
+              ? tabTests.filter((t) => expertTrackData.trackByTest.get(t) === effectiveTrackId)
+              : tabTests;
+        const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
+        const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
+        const otherTabTotal = testsByTab[otherTabId].length;
+        const otherTabSearchMatches = filteredTestsByTab[otherTabId].length;
+
+        const compactFilterBar =
+            !showExpertDayRail && !showExpertTrackRail && visibleSourceTabs.length > 1 ? (
+                <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        {tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} ({tabTests.length})
+                    </span>
+                    {settingsTriggerButton}
+                </div>
+            ) : null;
+
+        if (roadmapTests.length === 0) {
+            return offlineNotice ? (
+                <EmptyState
+                    icon={<WifiOff className="w-8 h-8 text-amber-500" />}
+                    title="Tests Unavailable Offline"
+                    description={offlineNotice}
+                    actionLabel="Retry"
+                    onAction={() => {
+                        triggerHaptic('light');
+                        void loadSeriesData(true);
+                    }}
+                />
+            ) : (
+                <EmptyState
+                    title="No Tests Uploaded"
+                    description="Tests for this series will be available soon."
+                    icon={<FileText className="w-8 h-8" />}
+                />
+            );
+        }
+
+        const dayRailNode = showExpertDayRail ? (
+            <ExpertMockDayRail
+                days={expertDaySchedule.days}
+                selectedDayNumber={effectiveDayNumber}
+                todayDayNumber={expertDaySchedule.todayDayNumber}
+                isTodayInWindow={expertDaySchedule.isTodayInWindow}
+                onSelectDay={handleSelectExpertDay}
+                completedCountByDay={completedCountByDay}
+                activeSearchTerm={activeSearchTerm}
+                rightSlot={settingsTriggerButton}
+            />
+        ) : null;
+
+        const trackRailNode = showExpertTrackRail ? (
+            <ExpertMockTrackRail
+                buckets={expertTrackData.buckets}
+                selectedTrackId={effectiveTrackId}
+                onSelectTrack={setSelectedTrackId}
+                activeSearchTerm={activeSearchTerm}
+                searchMatchCountByTrack={searchMatchCountByTrack}
+                rightSlot={settingsTriggerButton}
+            />
+        ) : null;
+
+        if (displayTests.length === 0) {
+            if (showExpertDayRail && !activeSearchTerm && selectedDaySlot) {
+                return (
+                    <div className="space-y-3">
+                        {dayRailNode}
+                        <div data-testid="expert-day-coming-soon">
+                            <EmptyState
+                                icon={<CalendarClock className="w-8 h-8 text-indigo-500" />}
+                                title="Coming Soon"
+                                description={`Tests for Day ${selectedDaySlot.dayNumber} (${selectedDaySlot.fullDateLabel}) are not published yet. Check back soon or explore available days.`}
+                                actionLabel={
+                                    selectedDaySlot.dayNumber !== expertDaySchedule.todayDayNumber
+                                        ? `Go to Day ${expertDaySchedule.todayDayNumber}${
+                                              expertDaySchedule.isTodayInWindow ? ' (Today)' : ''
+                                          }`
+                                        : undefined
+                                }
+                                onAction={
+                                    selectedDaySlot.dayNumber !== expertDaySchedule.todayDayNumber
+                                        ? () =>
+                                              handleSelectExpertDay(
+                                                  expertDaySchedule.todayDayNumber
+                                              )
+                                        : undefined
+                                }
+                                secondaryActionLabel="Browse Subject-Wise"
+                                onSecondaryAction={() => handleSelectExpertViewMode('subject')}
+                            />
+                        </div>
+                    </div>
+                );
+            }
+
+            const hasActiveSearch = Boolean(activeSearchTerm);
+            const isFilteredByTrack = showExpertTrackRail && effectiveTrackId !== 'all';
+            const hasOtherTrackMatches = isFilteredByTrack && tabTests.length > 0;
+            const hasOtherTabMatches = hasActiveSearch && otherTabSearchMatches > 0;
+            return (
+                <div className="space-y-3">
+                    {compactFilterBar}
+                    {dayRailNode}
+                    {trackRailNode}
+                    <EmptyState
+                        title={
+                            hasActiveSearch
+                                ? 'No Matching Tests'
+                                : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
+                        }
+                        description={
+                            hasOtherTrackMatches
+                                ? `Found ${tabTests.length} matching test${tabTests.length === 1 ? '' : 's'} in other tracks.`
+                                : hasOtherTabMatches
+                                  ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
+                                  : hasActiveSearch
+                                    ? 'No tests match that search query in this series.'
+                                    : otherTabTotal > 0
+                                      ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
+                                      : 'Tests for this category will appear here once added.'
+                        }
+                        icon={<FileText className="w-8 h-8" />}
+                        actionLabel={
+                            hasOtherTrackMatches
+                                ? `Show All Tracks (${tabTests.length})`
+                                : hasOtherTabMatches
+                                  ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
+                                  : hasActiveSearch
+                                    ? 'Clear Search'
+                                    : otherTabTotal > 0
+                                      ? `Show ${otherTabLabel}`
+                                      : undefined
+                        }
+                        onAction={() => {
+                            if (hasOtherTrackMatches) {
+                                setSelectedTrackId('all');
+                            } else if (
+                                hasOtherTabMatches ||
+                                (!hasActiveSearch && otherTabTotal > 0)
+                            ) {
+                                hasUserSelectedSourceTabRef.current = true;
+                                setSourceFilter(otherTabId);
+                            } else {
+                                setSearchQuery('');
+                            }
+                        }}
+                    />
+                </div>
+            );
+        }
+
+        return (
+            <div className="space-y-3">
+                {compactFilterBar}
+                {dayRailNode}
+                {trackRailNode}
+                <div className="flex flex-col gap-3">
+                    {displayTests.map((t, index) => {
+                        const isInProgress = progressStats.inProgressTestIds.includes(t.id);
+                        const bestAttempt = progressStats.bestAttemptByTestId[t.id];
+                        const attemptIds = attemptLookupByTestId.get(String(t.id));
+                        const isTestPyq =
+                            t?.test_type !== undefined &&
+                            t?.test_type !== null &&
+                            String(t.test_type).trim() !== ''
+                                ? normalizeMockTestType(t.test_type) === 'PYQ'
+                                : isSeriesPyq;
+                        const access = resolveMockTestAccess({
+                            test: t,
+                            series,
+                            entitlements,
+                            orderedSeriesTests: tests,
+                        });
+
+                        const detectedTrack = showExpertDayRail
+                            ? detectExpertMockTrack(t)
+                            : null;
+                        const trackChip = detectedTrack
+                            ? {
+                                  label: EXPERT_MOCK_TRACK_CATALOG[detectedTrack].label,
+                                  className: EXPERT_MOCK_TRACK_CHIP_CLASSES[detectedTrack],
+                              }
+                            : null;
+
+                        return (
+                            <MockTestListCard
+                                key={t.id}
+                                test={t}
+                                index={index}
+                                access={access}
+                                trackChip={trackChip}
+                                hideTypeBadge={Boolean(trackChip) || isTestPyq === isSeriesPyq}
+                                isSeriesPyq={isSeriesPyq}
+                                isInProgress={isInProgress}
+                                inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
+                                completedAttemptId={attemptIds?.completedAttemptId ?? null}
+                                mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
+                                instantInProgressAttemptId={
+                                    attemptIds?.instantInProgressAttemptId ?? null
+                                }
+                                mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
+                                instantCompletedAttemptId={
+                                    attemptIds?.instantCompletedAttemptId ?? null
+                                }
+                                bestScore={bestAttempt?.score ?? null}
+                                returnTo={currentReturnTo}
+                                offscreenOptimize={index >= 6}
+                                bypassScheduleLock={isAdminUser}
+                                highlightQuery={activeSearchTerm}
+                                onUnlock={() => setIsCheckoutOpen(true)}
+                            />
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    };
+
     return (
-        <div className="flex flex-col min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 pb-28 scroll-mb-28 overflow-x-clip transition-colors duration-300">
+        <div className="flex flex-col min-h-[100dvh] w-full bg-[#E8ECF2] dark:bg-slate-900 pb-28 scroll-mb-28 overflow-x-clip transition-colors duration-300">
             <DedicatedPageHeader
                 title={series?.name || 'Test Series'}
                 subtitle={category?.name || undefined}
@@ -905,7 +1200,7 @@ export const TestsListPage: React.FC = () => {
                 ) : null}
             </DedicatedPageHeader>
 
-            <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-12 space-y-5">
+            <div className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-2.5 pb-12 space-y-5">
                 {offlineNotice && (
                     <div
                         role="status"
@@ -954,13 +1249,37 @@ export const TestsListPage: React.FC = () => {
                     )
                 ) : (
                     <>
-                        {/* Minimal Content-First Layout: Start directly with "Tests in this Series (completed/total)" */}
-                        <section className="space-y-3.5" aria-labelledby="series-tests-heading">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-0.5">
+                        {/* Decluttered Content-First Layout: Day strip / track boxes / test cards immediately below header */}
+                        <section className="space-y-3" aria-label="Tests in this series">
+                            {visibleSourceTabs.length > 1 ? (
+                                <SwipeableTabViewport
+                                    tabs={visibleSourceTabs}
+                                    activeTabId={effectiveSourceFilter}
+                                    onTabChange={(tabId) => {
+                                        hasUserSelectedSourceTabRef.current = true;
+                                        setSourceFilter(tabId as MockTestType);
+                                    }}
+                                    ariaLabel="Series Tests by Type"
+                                    tabIdPrefix="series-tests-tab"
+                                    panelIdPrefix="series-tests-panel"
+                                    renderPanel={renderTestsTabPanel}
+                                />
+                            ) : (
+                                renderTestsTabPanel(visibleSourceTabs[0].id)
+                            )}
+                        </section>
+
+                        {/* Bottom Consolidated Info & Progress Section (includes relocated Tests in this Series summary) */}
+                        <section
+                            aria-labelledby="series-tests-heading"
+                            data-testid="series-bottom-info-section"
+                            className="space-y-3.5 pt-2"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                                 <h2
                                     id="series-tests-heading"
                                     data-testid="series-tests-heading"
-                                    className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight"
+                                    className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight"
                                 >
                                     Tests in this Series{' '}
                                     <span className="text-indigo-600 dark:text-indigo-400 font-black tabular-nums">
@@ -975,335 +1294,11 @@ export const TestsListPage: React.FC = () => {
                                         </span>
                                     )}
                                 </h2>
-
-                                <div
-                                    role="tablist"
-                                    aria-label="Filter series tests by source type"
-                                    data-testid="series-tests-source-filter"
-                                    className="flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
-                                >
-                                    {visibleSourceTabs.map((opt) => {
-                                        const isSelected = effectiveSourceFilter === opt.id;
-                                        const tabTotal = testsByTab[opt.id].length;
-                                        const tabSearchMatches = filteredTestsByTab[opt.id].length;
-                                        const showOtherTabSearchBadge =
-                                            Boolean(activeSearchTerm) &&
-                                            !isSelected &&
-                                            tabSearchMatches > 0;
-                                        return (
-                                            <button
-                                                key={opt.id}
-                                                id={`series-tests-tab-${opt.id}`}
-                                                type="button"
-                                                role="tab"
-                                                aria-selected={isSelected}
-                                                aria-controls={`series-tests-panel-${opt.id}`}
-                                                onClick={() => {
-                                                    triggerHaptic('light');
-                                                    hasUserSelectedSourceTabRef.current = true;
-                                                    setSourceFilter(opt.id);
-                                                }}
-                                                className={`min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 border-b-2 transition-all active:scale-95 touch-manipulation cursor-pointer inline-flex items-center gap-1.5 ${
-                                                    isSelected
-                                                        ? 'border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400'
-                                                        : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                                }`}
-                                            >
-                                                <span>{opt.label}</span>
-                                                <span
-                                                    className={`text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md ${
-                                                        isSelected
-                                                            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                                                    }`}
-                                                >
-                                                    {tabTotal}
-                                                </span>
-                                                {showOtherTabSearchBadge && (
-                                                    <span
-                                                        data-testid={`series-tab-search-matches-${opt.id}`}
-                                                        className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-black bg-yellow-200 dark:bg-yellow-300 text-slate-950 tabular-nums"
-                                                    >
-                                                        {tabSearchMatches} match{tabSearchMatches === 1 ? '' : 'es'}
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                    })}
-                                </div>
                             </div>
 
-                            <SwipeableTabViewport
-                                tabs={visibleSourceTabs}
-                                activeTabId={effectiveSourceFilter}
-                                onTabChange={(tabId) => {
-                                    hasUserSelectedSourceTabRef.current = true;
-                                    setSourceFilter(tabId as MockTestType);
-                                }}
-                                ariaLabel="Series Tests by Type"
-                                tabIdPrefix="series-tests-tab"
-                                panelIdPrefix="series-tests-panel"
-                                renderPanel={(tabId) => {
-                                    const tabFilter = tabId as MockTestType;
-                                    const tabTests = filteredTestsByTab[tabFilter];
-                                    const showDualView =
-                                        tabFilter === 'MOCK' && expertDaySchedule.showDayView;
-                                    const activeExpertView: ExpertMockViewMode = showDualView
-                                        ? expertViewMode
-                                        : 'subject';
-                                    const showExpertDayRail =
-                                        showDualView && activeExpertView === 'day';
-                                    const showExpertTrackRail =
-                                        tabFilter === 'MOCK' &&
-                                        expertTrackData.showRail &&
-                                        activeExpertView === 'subject';
-                                    const selectedDaySlot = showExpertDayRail
-                                        ? expertDaySchedule.days.find(
-                                              (d) => d.dayNumber === effectiveDayNumber
-                                          ) ?? expertDaySchedule.days[0]
-                                        : null;
-                                    const displayTests = showExpertDayRail
-                                        ? activeSearchLower
-                                            ? tabTests
-                                            : (selectedDaySlot?.tests ?? [])
-                                        : showExpertTrackRail && effectiveTrackId !== 'all'
-                                          ? tabTests.filter(
-                                                (t) =>
-                                                    expertTrackData.trackByTest.get(t) ===
-                                                    effectiveTrackId
-                                            )
-                                          : tabTests;
-                                    const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
-                                    const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
-                                    const otherTabTotal = testsByTab[otherTabId].length;
-                                    const otherTabSearchMatches = filteredTestsByTab[otherTabId].length;
-
-                                    if (roadmapTests.length === 0) {
-                                        return offlineNotice ? (
-                                            <EmptyState
-                                                icon={<WifiOff className="w-8 h-8 text-amber-500" />}
-                                                title="Tests Unavailable Offline"
-                                                description={offlineNotice}
-                                                actionLabel="Retry"
-                                                onAction={() => {
-                                                    triggerHaptic('light');
-                                                    void loadSeriesData(true);
-                                                }}
-                                            />
-                                        ) : (
-                                            <EmptyState
-                                                title="No Tests Uploaded"
-                                                description="Tests for this series will be available soon."
-                                                icon={<FileText className="w-8 h-8" />}
-                                            />
-                                        );
-                                    }
-
-                                    const dualViewControls = showDualView ? (
-                                        <div className="flex flex-wrap items-center justify-between gap-2">
-                                            <ExpertMockViewToggle
-                                                viewMode={activeExpertView}
-                                                onChange={handleSelectExpertViewMode}
-                                            />
-                                        </div>
-                                    ) : null;
-
-                                    const dayRailNode = showExpertDayRail ? (
-                                        <ExpertMockDayRail
-                                            days={expertDaySchedule.days}
-                                            selectedDayNumber={effectiveDayNumber}
-                                            todayDayNumber={expertDaySchedule.todayDayNumber}
-                                            isTodayInWindow={expertDaySchedule.isTodayInWindow}
-                                            onSelectDay={handleSelectExpertDay}
-                                            completedCountByDay={completedCountByDay}
-                                            activeSearchTerm={activeSearchTerm}
-                                        />
-                                    ) : null;
-
-                                    const trackRailNode = showExpertTrackRail ? (
-                                        <ExpertMockTrackRail
-                                            buckets={expertTrackData.buckets}
-                                            selectedTrackId={effectiveTrackId}
-                                            onSelectTrack={setSelectedTrackId}
-                                            activeSearchTerm={activeSearchTerm}
-                                            searchMatchCountByTrack={searchMatchCountByTrack}
-                                        />
-                                    ) : null;
-
-                                    if (displayTests.length === 0) {
-                                        if (showExpertDayRail && !activeSearchTerm && selectedDaySlot) {
-                                            return (
-                                                <div className="space-y-3">
-                                                    {dualViewControls}
-                                                    {dayRailNode}
-                                                    <div data-testid="expert-day-coming-soon">
-                                                        <EmptyState
-                                                            icon={
-                                                                <CalendarClock className="w-8 h-8 text-indigo-500" />
-                                                            }
-                                                            title="Coming Soon"
-                                                            description={`Tests for Day ${selectedDaySlot.dayNumber} (${selectedDaySlot.fullDateLabel}) are not published yet. Check back soon or explore available days.`}
-                                                            actionLabel={
-                                                                selectedDaySlot.dayNumber !==
-                                                                expertDaySchedule.todayDayNumber
-                                                                    ? `Go to Day ${expertDaySchedule.todayDayNumber}${
-                                                                          expertDaySchedule.isTodayInWindow
-                                                                              ? ' (Today)'
-                                                                              : ''
-                                                                      }`
-                                                                    : undefined
-                                                            }
-                                                            onAction={
-                                                                selectedDaySlot.dayNumber !==
-                                                                expertDaySchedule.todayDayNumber
-                                                                    ? () =>
-                                                                          handleSelectExpertDay(
-                                                                              expertDaySchedule.todayDayNumber
-                                                                          )
-                                                                    : undefined
-                                                            }
-                                                            secondaryActionLabel="Browse Subject-Wise"
-                                                            onSecondaryAction={() =>
-                                                                handleSelectExpertViewMode('subject')
-                                                            }
-                                                        />
-                                                    </div>
-                                                </div>
-                                            );
-                                        }
-
-                                        const hasActiveSearch = Boolean(activeSearchTerm);
-                                        const isFilteredByTrack =
-                                            showExpertTrackRail && effectiveTrackId !== 'all';
-                                        const hasOtherTrackMatches =
-                                            isFilteredByTrack && tabTests.length > 0;
-                                        const hasOtherTabMatches =
-                                            hasActiveSearch && otherTabSearchMatches > 0;
-                                        return (
-                                            <div className="space-y-3">
-                                                {dualViewControls}
-                                                {dayRailNode}
-                                                {trackRailNode}
-                                                <EmptyState
-                                                    title={
-                                                        hasActiveSearch
-                                                            ? 'No Matching Tests'
-                                                            : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
-                                                    }
-                                                    description={
-                                                        hasOtherTrackMatches
-                                                            ? `Found ${tabTests.length} matching test${tabTests.length === 1 ? '' : 's'} in other tracks.`
-                                                            : hasOtherTabMatches
-                                                              ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
-                                                              : hasActiveSearch
-                                                                ? 'No tests match that search query in this series.'
-                                                                : otherTabTotal > 0
-                                                                  ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
-                                                                  : 'Tests for this category will appear here once added.'
-                                                    }
-                                                    icon={<FileText className="w-8 h-8" />}
-                                                    actionLabel={
-                                                        hasOtherTrackMatches
-                                                            ? `Show All Tracks (${tabTests.length})`
-                                                            : hasOtherTabMatches
-                                                              ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
-                                                              : hasActiveSearch
-                                                                ? 'Clear Search'
-                                                                : otherTabTotal > 0
-                                                                  ? `Show ${otherTabLabel}`
-                                                                  : undefined
-                                                    }
-                                                    onAction={() => {
-                                                        if (hasOtherTrackMatches) {
-                                                            setSelectedTrackId('all');
-                                                        } else if (hasOtherTabMatches || (!hasActiveSearch && otherTabTotal > 0)) {
-                                                            hasUserSelectedSourceTabRef.current = true;
-                                                            setSourceFilter(otherTabId);
-                                                        } else {
-                                                            setSearchQuery('');
-                                                        }
-                                                    }}
-                                                />
-                                            </div>
-                                        );
-                                    }
-
-                                    return (
-                                        <div className="space-y-3">
-                                            {dualViewControls}
-                                            {dayRailNode}
-                                            {trackRailNode}
-                                            <div className="flex flex-col gap-3">
-                                                {displayTests.map((t, index) => {
-                                                    const isInProgress = progressStats.inProgressTestIds.includes(t.id);
-                                                    const bestAttempt = progressStats.bestAttemptByTestId[t.id];
-                                                    const attemptIds = attemptLookupByTestId.get(String(t.id));
-                                                    const isTestPyq =
-                                                        t?.test_type !== undefined &&
-                                                        t?.test_type !== null &&
-                                                        String(t.test_type).trim() !== ''
-                                                            ? normalizeMockTestType(t.test_type) === 'PYQ'
-                                                            : isSeriesPyq;
-                                                    const access = resolveMockTestAccess({
-                                                        test: t,
-                                                        series,
-                                                        entitlements,
-                                                        orderedSeriesTests: tests,
-                                                    });
-
-                                                    const detectedTrack =
-                                                        showExpertDayRail ? detectExpertMockTrack(t) : null;
-                                                    const trackChip = detectedTrack
-                                                        ? {
-                                                              label: EXPERT_MOCK_TRACK_CATALOG[detectedTrack].label,
-                                                              className:
-                                                                  EXPERT_MOCK_TRACK_CHIP_CLASSES[detectedTrack],
-                                                          }
-                                                        : null;
-
-                                                    return (
-                                                        <MockTestListCard
-                                                            key={t.id}
-                                                            test={t}
-                                                            index={index}
-                                                            access={access}
-                                                            trackChip={trackChip}
-                                                            hideTypeBadge={
-                                                                Boolean(trackChip) ||
-                                                                isTestPyq === isSeriesPyq
-                                                            }
-                                                            isSeriesPyq={isSeriesPyq}
-                                                            isInProgress={isInProgress}
-                                                            inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
-                                                            completedAttemptId={attemptIds?.completedAttemptId ?? null}
-                                                            mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
-                                                            instantInProgressAttemptId={attemptIds?.instantInProgressAttemptId ?? null}
-                                                            mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
-                                                            instantCompletedAttemptId={attemptIds?.instantCompletedAttemptId ?? null}
-                                                            bestScore={bestAttempt?.score ?? null}
-                                                            returnTo={currentReturnTo}
-                                                            offscreenOptimize={index >= 6}
-                                                            bypassScheduleLock={isAdminUser}
-                                                            highlightQuery={activeSearchTerm}
-                                                            onUnlock={() => setIsCheckoutOpen(true)}
-                                                        />
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    );
-                                }}
-                            />
-                        </section>
-
-                        {/* Bottom Consolidated Info & Progress Section (zero top duplication) */}
-                        <section
-                            aria-label="Series details and your progress"
-                            data-testid="series-bottom-info-section"
-                            className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2"
-                        >
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                             {/* Your Progress Card */}
-                            <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-xs border border-slate-200/80 dark:border-slate-700/70 space-y-4">
+                            <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-slate-300/80 dark:border-slate-700/70 space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
                                         Your Progress
@@ -1433,7 +1428,7 @@ export const TestsListPage: React.FC = () => {
                             </div>
 
                             {/* Series Overview & Access Card (relocated to bottom) */}
-                            <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-xs border border-slate-200/80 dark:border-slate-700/70 flex flex-col justify-between gap-4">
+                            <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-slate-300/80 dark:border-slate-700/70 flex flex-col justify-between gap-4">
                                 <div className="space-y-2.5">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
@@ -1501,10 +1496,30 @@ export const TestsListPage: React.FC = () => {
                                     </button>
                                 )}
                             </div>
+                            </div>
                         </section>
                     </>
                 )}
             </div>
+
+            <SeriesViewSettingsSheet
+                isOpen={isSettingsOpen}
+                onClose={() => setIsSettingsOpen(false)}
+                showDualView={activeShowDualView}
+                activeViewMode={activeSheetViewMode}
+                onChangeViewMode={handleSelectExpertViewMode}
+                weekRanges={weekRanges}
+                activeWeek={activeWeek}
+                onJumpToWeek={handleSelectExpertDay}
+                categories={settingsCategories}
+                activeSourceFilter={effectiveSourceFilter}
+                onSelectSourceFilter={(nextType) => {
+                    hasUserSelectedSourceTabRef.current = true;
+                    setSourceFilter(nextType);
+                }}
+                upcomingCount={upcomingTests.length}
+                hasActiveSearch={Boolean(activeSearchTerm)}
+            />
 
             <CourseCheckoutDialog
                 isOpen={isCheckoutOpen}

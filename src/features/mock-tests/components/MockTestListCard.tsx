@@ -230,17 +230,20 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
         <article
             data-testid={`mock-test-card-${testId}`}
             className={cn(
-                'w-full rounded-2xl p-4 sm:p-5 shadow-xs border transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3.5',
+                'w-full rounded-2xl p-4 sm:p-5 shadow-sm border transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3.5',
                 isUpcomingLocked
-                    ? 'bg-slate-50/85 dark:bg-slate-800/75 border-slate-200/80 dark:border-slate-700/70'
-                    : 'bg-white dark:bg-slate-800 hover:shadow-md border-slate-200/80 dark:border-slate-700/70',
+                    ? 'bg-slate-50/90 dark:bg-slate-800/75 border-slate-300/75 dark:border-slate-700/70'
+                    : 'bg-white dark:bg-slate-800 hover:shadow-md border-slate-300/80 dark:border-slate-700/70',
                 offscreenOptimize && '[content-visibility:auto] [contain-intrinsic-size:auto_170px]'
             )}
         >
             <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                     {typeof index === 'number' && index >= 0 && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-black bg-slate-100 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
+                        <span
+                            data-testid={`mock-test-index-badge-${testId}`}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono font-black tracking-tight bg-amber-500 dark:bg-amber-400 text-black border border-amber-600/50 dark:border-amber-300/70 shadow-2xs"
+                        >
                             #{String(index + 1).padStart(2, '0')}
                         </span>
                     )}
@@ -266,24 +269,6 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                             }`}
                         >
                             {isTestPyq ? 'PYQ Paper' : 'Expert Mock'}
-                        </span>
-                    )}
-
-                    {testAttemptMode === 'instant_only' && (
-                        <span
-                            data-testid={`mock-test-mode-badge-${testId}`}
-                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
-                        >
-                            Instant Answer
-                        </span>
-                    )}
-
-                    {testAttemptMode === 'both' && (
-                        <span
-                            data-testid={`mock-test-mode-badge-${testId}`}
-                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-violet-50 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-200/80 dark:border-violet-800/60"
-                        >
-                            Mock + Instant
                         </span>
                     )}
 

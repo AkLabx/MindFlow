@@ -37,6 +37,8 @@ import { useAuth } from '@/features/auth';
 import { ROUTES } from '@/config/routes';
 import { triggerHaptic } from '@/lib/haptics';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
+import { cn } from '@/utils/cn';
+import { useLayoutStore } from '@/stores/useLayoutStore';
 import { InfoHintPopover } from '@/components/ui/InfoHintPopover';
 import { formatLearningTimerBadge } from '../utils/learningTimerPolicy';
 import { NativeDialog } from '@/components/ui/NativeDialog';
@@ -179,6 +181,7 @@ export const ExamCategoriesPage: React.FC = () => {
     const [statusFilter, setStatusFilter] = useState<SeriesHubAccessStatusFilter>('all');
     const [isMyAttemptsOpen, setIsMyAttemptsOpen] = useState<boolean>(false);
     const [isLiveTestsOpen, setIsLiveTestsOpen] = useState<boolean>(false);
+    const isBottomNavHidden = useLayoutStore((s) => s.isBottomNavHidden);
 
     const hasHydratedRef = useRef<boolean>(Boolean(initialSnapshot));
     const isMountedRef = useRef<boolean>(true);
@@ -802,7 +805,10 @@ export const ExamCategoriesPage: React.FC = () => {
             <div
                 aria-label="Test Series Quick Actions"
                 data-testid="test-series-bottom-action-strip"
-                className="fixed left-0 right-0 z-40 bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] pointer-events-none px-4"
+                className={cn(
+                    'fixed left-0 right-0 z-40 bottom-[calc(5.75rem+env(safe-area-inset-bottom,0px))] pointer-events-none px-4 transition-transform duration-300 ease-out will-change-transform motion-reduce:transition-none',
+                    isBottomNavHidden ? 'translate-y-[4.75rem]' : 'translate-y-0'
+                )}
             >
                 <div className="max-w-3xl mx-auto flex justify-center">
                     <div
