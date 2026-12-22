@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.2] - 22 December 2026, 10:08 AM IST
+
+### ✨ Features Added
+- **Unified `<MindyAvatar />` Source of Truth (`DEC-0088`):** Built [`MindyAvatar.tsx`](../src/features/ai/components/MindyAvatar.tsx) (`3d` | `portrait` | `auto`) with a crisp 1:1 vector Mindy Girl portrait replacing the legacy robot SVG across Dashboard (`DashboardGreeting.tsx`), all Onboarding screens (`MindFlowCrewMascots.tsx`), `CrewAvatar3D.tsx`, `CrewAvatarStage.tsx`, Chat, and Solution Ask AI.
+- **Pre-Recorded Supabase Intro & 8 Emote Clips (₹0 Live API Calls):** Created public `mindy-audio` Storage bucket + RLS policies ([`20261222100000_mindy_audio_bucket_and_live_search_model.sql`](../supabase/migrations/20261222100000_mindy_audio_bucket_and_live_search_model.sql)), uploaded 10 Hinglish `Aoede` MP3 clips + `manifest.json` (`291.6 KB`), and built [`mindyAudioService.ts`](../src/features/ai/services/mindyAudioService.ts) with preloading, dedicated `AnalyserNode` lip-sync, autoplay fallback, and instant `stopAll()` before live mic connect.
+- **Hybrid `gemini-4-live` #1 + Free Edge Search Bridge & Upgraded Settings:** Kept `gemini-4-live` #1 primary (`cloudflare-live-proxy/src/workerCore.js` `v1.0.386.9.7.2`, deployed preserving secrets; mirrored in `live-proxy-server/src/index.js`). Standard (`Off`) mode exposes `NON_BLOCKING` `search_latest_news_and_facts` backed by parallel Indian RSS feeds + Wikipedia API; Thinking (`Low`/`High`) enables `thinkingLevel` without `functionDeclarations` and pre-injects top 5 cached today's India headlines. Updated `AITalkPage.tsx` Settings to hide Study Focus Mode (`All-Round Mentor` default) and add Female Voice, pitch-preserved Voice Speed (`0.85x`–`1.25x`), Thinking Mode (`Off`/`Low`/`High`), and sanitized Custom Instructions (`0/250`).
+- **Rich Mentor Prompt, Student Context & Creator Attribution:** Updated [`crewPersonas.ts`](../src/features/ai/config/crewPersonas.ts) with immutable **Aalok** creator attribution, detailed 4–7 sentence exam-focused spoken Hinglish explanations, TTS hygiene, `<student_context>` injection, and injection-hardened `<user_preferences>`.
+- **Decluttered MindFlow AI Page & Relocated FSRS v5:** Simplified [`AIHome.tsx`](../src/features/ai/AIHome.tsx) hero card to 3D Mindy + single `Talk to Mindy` CTA (removing `Ask Mindy`, mode chips, and FSRS card; keeping 4 bottom bento cards) and mounted [`FsrsMemoryCurveCard.tsx`](../src/features/ai/components/FsrsMemoryCurveCard.tsx) inside [`TodaysPlanPage.tsx`](../src/pages/TodaysPlanPage.tsx).
+
+### 🐛 Bug Fixes & Resiliency Improvements
+- **Eliminated Word-by-Word Lag & Neutral-Face Snapping:** Upgraded [`useLiveSession.ts`](../src/features/ai/live/useLiveSession.ts) (`90ms` jitter pre-buffer, `380ms` end-of-speech grace timer, `120ms` coalesced subtitle flush, zero-copy-at-`1.0x` WSOLA speed scaling in [`audio-helpers.ts`](../src/features/ai/talk/audio-helpers.ts)), [`hindiVisemeEngine.ts`](../src/features/ai/components/mindy/hindiVisemeEngine.ts) (asymmetric attack/release exponential smoothing), and [`mindyGirlScene.ts`](../src/features/ai/components/mindy/mindyGirlScene.ts) (decoupled `aiAnalyser` lip-sync from rAF subtitle re-tokenization, `0.22s` pause hold, smooth `speakingPostureBlend`, `1.9s`/`5.4s` intro timing).
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors); Vitest AI suites `3/3` (`22/22` passed); `vite build` (`5586` modules, `223` PWA entries / `5883.37 KiB`); Cloudflare Worker `/health` (`1.0.386.9.7.2`, `hasSecrets: true`); Supabase `mindy-audio` (`11/11` HTTP `200`, Advisors `0` ERRORs); Chrome DevTools MCP Desktop `1280x800` & Mobile `390x844` (`0px` overflow, `>=44x44px` controls).
+
 ## [v1.0.386.9.7.1] - 22 December 2026, 08:35 AM IST
 
 ### ✨ Features Added

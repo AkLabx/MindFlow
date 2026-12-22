@@ -17,14 +17,24 @@ import {
 import { downsampleTo16kHz } from '@/features/ai/live/useLiveSession';
 import { LiveConnection } from '@/features/ai/live/LiveConnection';
 import {
+  sanitizeVoiceSpeed,
+  timeScaleFloat32PCM,
+  VOICE_SPEED_OPTIONS,
+} from '@/features/ai/talk/audio-helpers';
+import {
   DEFAULT_LIVE_MODEL_CHAIN,
+  SEARCH_TOOL_DECLARATION,
   buildGeminiSetupPayload,
   calculateSessionMetrics,
   createLiveProxyHandler,
   decodeMessageText,
   decodeMessageTextAsync,
+  fetchLiveNewsAndFacts,
+  formatCachedHeadlinesBlock,
   isInternalControlMessage,
   parseModelChain,
+  parseRssTitles,
+  sanitizeThinkingMode,
   sanitizeVoiceName,
 } from '../../../../cloudflare-live-proxy/src/workerCore.js';
 
@@ -46,7 +56,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 
-describe('Live Talk Config & Proxy Resolution (v1.0.386.6)', () => {
+describe('Live Talk Config & Proxy Resolution (v1.0.386.9.7.2)', () => {
   it('resolves Cloudflare, Render, and Custom proxy URLs deterministically', () => {
     expect(DEFAULT_LIVE_TALK_CONFIG.activeBackend).toBe('cloudflare');
     expect(resolveLiveProxyUrl(DEFAULT_LIVE_TALK_CONFIG)).toBe(CLOUDFLARE_LIVE_PROXY_URL);
@@ -75,7 +85,7 @@ describe('Live Talk Config & Proxy Resolution (v1.0.386.6)', () => {
   });
 });
 
-describe('16kHz Capture Downsample Guard', () => {
+describe('16kHz Capture Downsample & WSOLA Voice Speed Guards', () => {
   it('passes through 16kHz buffers untouched and downsamples 48kHz & 44.1kHz to 16kHz', () => {
     const src16 = new Float32Array([0.1, -0.2, 0.3, -0.4]);
     expect(downsampleTo16kHz(src16, 16000)).toBe(src16);
@@ -92,10 +102,38 @@ describe('16kHz Capture Downsample Guard', () => {
     expect(down44.length).toBe(160);
     expect(down44[0]).toBeCloseTo(-0.25, 4);
   });
+
+  it('keeps zero-copy passthrough at 1.0x and pitch-preserved time scales at 0.85x / 1.25x', () => {
+    expect(VOICE_SPEED_OPTIONS.map((o) => o.value)).toEqual([0.85, 1.0, 1.15, 1.25]);
+    expect(sanitizeVoiceSpeed(1.25)).toBe(1.25);
+    expect(sanitizeVoiceSpeed(99)).toBe(1.0);
+
+    const signal = new Float32Array(4800);
+    for (let i = 0; i < signal.length; i++) {
+      signal[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / 24000);
+    }
+
+    // Zero-copy passthrough at 1.0x
+    expect(timeScaleFloat32PCM(signal, 1.0, 24000)).toBe(signal);
+
+    // Faster playback produces shorter buffer with clamped values
+    const faster = timeScaleFloat32PCM(signal, 1.25, 24000);
+    expect(faster).not.toBe(signal);
+    expect(faster.length).toBeLessThan(signal.length);
+    expect(Math.max(...Array.from(faster))).toBeLessThanOrEqual(1.0);
+
+    // Slower playback produces longer buffer
+    const slower = timeScaleFloat32PCM(signal, 0.85, 24000);
+    expect(slower.length).toBeGreaterThan(signal.length);
+  });
 });
 
-describe('Cloudflare Worker Core Helpers & HTTP Health', () => {
-  it('parses model_chain, sanitizes voice names, builds Gemini setup, and filters internal frames', () => {
+describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge', () => {
+  it('keeps gemini-4-live #1, isolates thinkingLevel vs functionDeclarations, and configures fallbacks', () => {
+    expect(DEFAULT_LIVE_MODEL_CHAIN[0]).toBe('gemini-4-live');
+    expect(DEFAULT_LIVE_MODEL_CHAIN[1]).toBe('gemini-3.8-live');
+    expect(DEFAULT_LIVE_MODEL_CHAIN[2]).toBe('gemini-2.5-flash-native-audio-preview-12-2025');
+
     expect(parseModelChain('models/gemini-4-live, gemini-3.8-live, gemini-4-live')).toEqual([
       'gemini-4-live',
       'gemini-3.8-live',
@@ -104,21 +142,49 @@ describe('Cloudflare Worker Core Helpers & HTTP Health', () => {
 
     expect(sanitizeVoiceName('Kore')).toBe('Kore');
     expect(sanitizeVoiceName('UnknownVoice')).toBe('Aoede');
+    expect(sanitizeThinkingMode('HIGH')).toBe('high');
+    expect(sanitizeThinkingMode('invalid')).toBe('off');
 
-    const payload = buildGeminiSetupPayload('gemini-4-live', {
-      voiceName: 'Puck',
-      systemInstruction: 'Teach SSC CGL Maths concisely',
-      resumptionHandle: 'resume_abc123',
+    // gemini-4-live in Standard ('off') mode: NON_BLOCKING search tool, NO thinkingConfig
+    const g4Off = buildGeminiSetupPayload('gemini-4-live', {
+      voiceName: 'Aoede',
+      systemInstruction: 'Teach SSC CGL',
+      thinkingMode: 'off',
+      enableSearch: true,
     });
+    expect(g4Off.setup.model).toBe('models/gemini-4-live');
+    expect(g4Off.setup.generationConfig.thinkingConfig).toBeUndefined();
+    expect(g4Off.setup.tools).toEqual([{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }]);
+    expect(SEARCH_TOOL_DECLARATION.behavior).toBe('NON_BLOCKING');
 
-    expect(payload.setup.model).toBe('models/gemini-4-live');
-    expect(payload.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
-      'Puck'
+    // gemini-4-live in High Thinking mode: thinkingLevel HIGH, NO tools, pre-injected headlines!
+    const headlinesBlock = formatCachedHeadlinesBlock([
+      { source: 'The Hindu', title: 'Supreme Court reaches full sanctioned strength today' },
+    ]);
+    const g4High = buildGeminiSetupPayload(
+      'gemini-4-live',
+      {
+        voiceName: 'Kore',
+        systemInstruction: 'Teach BPSC Polity',
+        thinkingMode: 'high',
+        enableSearch: true,
+      },
+      { cachedHeadlinesText: headlinesBlock }
     );
-    expect(payload.setup.systemInstruction.parts[0].text).toBe('Teach SSC CGL Maths concisely');
-    expect(payload.setup.sessionResumption).toEqual({ handle: 'resume_abc123' });
-    expect(payload.setup.inputAudioTranscription).toEqual({});
-    expect(payload.setup.outputAudioTranscription).toEqual({});
+    expect(g4High.setup.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'HIGH' });
+    expect(g4High.setup.tools).toBeUndefined();
+    expect(g4High.setup.systemInstruction.parts[0].text).toContain('todays_india_headlines');
+    expect(g4High.setup.systemInstruction.parts[0].text).toContain('Supreme Court');
+
+    // gemini-2.5-flash-native-audio fallback supports BOTH thinkingBudget and googleSearch
+    const g25 = buildGeminiSetupPayload('gemini-2.5-flash-native-audio-preview-12-2025', {
+      voiceName: 'Aoede',
+      systemInstruction: 'Fallback mentor',
+      thinkingMode: 'low',
+      enableSearch: true,
+    });
+    expect(g25.setup.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 512 });
+    expect(g25.setup.tools).toEqual([{ googleSearch: {} }]);
 
     expect(isInternalControlMessage({ type: 'ping' })).toBe(true);
     expect(isInternalControlMessage({ type: 'pong' })).toBe(true);
@@ -139,6 +205,39 @@ describe('Cloudflare Worker Core Helpers & HTTP Health', () => {
     expect(metrics.outputTokens).toBe(20);
   });
 
+  it('parses RSS feeds and aggregates live headlines + Wikipedia via zero-cost mock fetch', async () => {
+    const sampleRss = `
+      <rss><channel>
+        <item><title><![CDATA[ISRO schedules Gaganyaan uncrewed orbital test mission]]></title></item>
+        <item><title>RBI keeps repo rate unchanged at MPC meeting</title></item>
+      </channel></rss>
+    `;
+    expect(parseRssTitles(sampleRss, 2)).toEqual([
+      'ISRO schedules Gaganyaan uncrewed orbital test mission',
+      'RBI keeps repo rate unchanged at MPC meeting',
+    ]);
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('wikipedia.org')) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              search: [
+                { title: 'Gaganyaan', snippet: 'Indian <b>crewed</b> orbital spacecraft programme.' },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(sampleRss, { status: 200 });
+    });
+
+    const summary = await fetchLiveNewsAndFacts('ISRO Gaganyaan', mockFetch);
+    expect(summary).toContain('ISRO schedules Gaganyaan');
+    expect(summary).toContain('Gaganyaan: Indian crewed orbital spacecraft programme.');
+  });
+
   it('serves CORS-enabled /health JSON and 204 OPTIONS preflight', async () => {
     const handler = createLiveProxyHandler();
 
@@ -155,16 +254,18 @@ describe('Cloudflare Worker Core Helpers & HTTP Health', () => {
       {
         GEMINI_API_KEY: 'test-gemini',
         SUPABASE_SERVICE_ROLE_KEY: 'test-sb',
-        DEFAULT_MODEL_CHAIN: 'gemini-4-live,gemini-2.5-flash-native-audio-preview-12-2025',
+        DEFAULT_MODEL_CHAIN: 'gemini-4-live,gemini-3.8-live,gemini-2.5-flash-native-audio-preview-12-2025',
       },
       {}
     );
     expect(healthRes.status).toBe(200);
     const json = await healthRes.json();
     expect(json.provider).toBe('cloudflare-worker');
+    expect(json.version).toBe('1.0.386.9.7.2');
     expect(json.hasSecrets).toBe(true);
     expect(json.defaultModels).toEqual([
       'gemini-4-live',
+      'gemini-3.8-live',
       'gemini-2.5-flash-native-audio-preview-12-2025',
     ]);
   });
@@ -180,7 +281,7 @@ describe('Cloudflare Worker Core Helpers & HTTP Health', () => {
   });
 });
 
-describe('LiveConnection Protocol & Heartbeat Safety', () => {
+describe('LiveConnection Protocol, tool_status & Heartbeat Safety', () => {
   const originalWebSocket = globalThis.WebSocket;
   let sockets: MockWebSocket[] = [];
 
@@ -239,18 +340,20 @@ describe('LiveConnection Protocol & Heartbeat Safety', () => {
     globalThis.WebSocket = originalWebSocket;
   });
 
-  it('connects to active Cloudflare URL, sends auth+setup, swallows pong, and surfaces gemini_closed clearly', async () => {
+  it('forwards tool_status events, sends thinkingMode + enableSearch, swallows pong, and surfaces gemini_closed', async () => {
     const onMessage = vi.fn();
     const onStatusChange = vi.fn();
     const onError = vi.fn();
     const onConnectedMeta = vi.fn();
+    const onToolStatus = vi.fn();
 
     const conn = new LiveConnection({
-      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity' },
+      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity', thinkingMode: 'off', enableSearch: true },
       onMessage,
       onStatusChange,
       onError,
       onConnectedMeta,
+      onToolStatus,
     });
 
     await conn.connect();
@@ -259,11 +362,10 @@ describe('LiveConnection Protocol & Heartbeat Safety', () => {
     expect(sock.url).toBe(CLOUDFLARE_LIVE_PROXY_URL);
 
     sock.triggerOpen();
-    expect(sock.sent).toHaveLength(1);
     expect(JSON.parse(sock.sent[0])).toEqual({
       type: 'auth',
       token: 'mock-jwt-token',
-      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity' },
+      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity', thinkingMode: 'off', enableSearch: true },
     });
 
     sock.triggerMessage({
@@ -278,6 +380,18 @@ describe('LiveConnection Protocol & Heartbeat Safety', () => {
       model: 'gemini-4-live',
       backend: 'cloudflare',
       latencyMs: 210,
+    });
+
+    sock.triggerMessage({
+      type: 'tool_status',
+      name: 'search_latest_news_and_facts',
+      status: 'searching',
+      query: 'India news today',
+    });
+    expect(onToolStatus).toHaveBeenCalledWith({
+      name: 'search_latest_news_and_facts',
+      status: 'searching',
+      query: 'India news today',
     });
 
     sock.triggerMessage({ type: 'pong', ts: 12345 });

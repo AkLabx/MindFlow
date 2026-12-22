@@ -13,7 +13,7 @@ import { useAuth } from "@/features/auth";
 import { getUserDisplayName } from "@/utils/user";
 import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard';
 import { triggerHaptic } from '@/lib/haptics';
-import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { MindyAvatar } from '@/features/ai/components/MindyAvatar';
 import { useIntentPrefetch } from '@/hooks/useIntentPrefetch';
 import { navigateWithViewTransition } from '@/lib/navigation/viewTransition';
 
@@ -190,9 +190,10 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
             aria-label="Open Mindy 3D AI Companion"
             className="min-h-[44px] min-w-[44px] -my-2 -mr-1 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all shrink-0"
           >
-            <CrewMascot
-              id="milo"
-              size="xs"
+            <MindyAvatar
+              variant="portrait"
+              crewId="milo"
+              size="sm"
               state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'waving'}
               disableFlightAnchor
             />

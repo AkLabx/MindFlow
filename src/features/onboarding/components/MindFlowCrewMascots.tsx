@@ -1,16 +1,11 @@
-import React, { useState, useEffect, useId, lazy, Suspense } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FileText, BookOpen, Gauge, Sparkles } from 'lucide-react';
+import { MindyAvatar, MindyGirlPortrait } from '@/features/ai/components/MindyAvatar';
 import {
   CrewCompanionConfig,
   CrewCompanionId,
 } from '../config/onboardingConfigSchema';
-
-const LazyCrewAvatarStage = lazy(() =>
-  import('@/features/ai/components/CrewAvatarStage').then((m) => ({
-    default: m.CrewAvatarStage,
-  }))
-);
 
 export type MascotVisualState = 'awake' | 'sleeping' | 'cheering' | 'curious' | 'waving';
 
@@ -25,15 +20,6 @@ export interface CrewMascotProps {
   /** Temporarily hides the destination mascot while its flying counterpart lands */
   isFlightHidden?: boolean;
 }
-
-const SIZE_MAP: Record<NonNullable<CrewMascotProps['size']>, string> = {
-  xs: 'w-7 h-7',
-  sm: 'w-10 h-10',
-  md: 'w-14 h-14',
-  lg: 'w-20 h-20',
-  xl: 'w-28 h-28',
-  hero: 'w-36 h-36',
-};
 
 interface MascotPalette {
   face: string;
@@ -99,9 +85,9 @@ export const MASCOT_PALETTE: Record<CrewCompanionId | 'milo', MascotPalette> = {
 };
 
 /**
- * Crisp 2D Vector Cute Chibi Companion Bot ("Mindy") matching the 3D Three.js character 1:1.
- * Features distinct arms & waving hand, distinct legs & chunky shoes, headphone ear pods,
- * luminous top antenna, glossy visor, sparkling eyes, blushing cheeks, and a sweet sculpted smile.
+ * Centralized Mindy Girl Portrait wrapper (replaces legacy white robot SVG everywhere).
+ * All consumers (`OnboardingFlow`, `OnboardingInteractiveStages`, `AIChatPage`, `SolutionAskAiCard`)
+ * automatically stay unified with `<MindyAvatar />`.
  */
 export const CrewMascot: React.FC<CrewMascotProps> = ({
   id = 'milo',
@@ -111,210 +97,17 @@ export const CrewMascot: React.FC<CrewMascotProps> = ({
   tiltDeg = 0,
   disableFlightAnchor = false,
   isFlightHidden = false,
-}) => {
-  const uid = useId().replace(/:/g, '');
-  const palette = MASCOT_PALETTE[id] || MASCOT_PALETTE.milo;
-  const isSleeping = state === 'sleeping';
-  const isWaving = state === 'waving' || state === 'cheering';
-  const isHappy = state === 'cheering' || state === 'waving';
-
-  const accent = isSleeping ? '#94a3b8' : palette.face;
-  const accentDark = isSleeping ? '#64748b' : palette.extrude;
-  const glow = isSleeping ? '#cbd5e1' : '#38bdf8';
-
-  return (
-    <div
-      data-mascot-id={disableFlightAnchor ? undefined : id}
-      className={`relative inline-flex items-center justify-center select-none shrink-0 ${SIZE_MAP[size]} ${className}`}
-      style={{
-        transform: tiltDeg ? `rotate(${tiltDeg}deg)` : undefined,
-        opacity: isFlightHidden ? 0 : 1,
-        transition: 'opacity 0.08s ease',
-        filter: isSleeping
-          ? 'none'
-          : 'drop-shadow(0 6px 12px rgba(30, 27, 75, 0.16))',
-      }}
-      aria-hidden="true"
-    >
-      <svg viewBox="0 0 120 124" className="w-full h-full overflow-visible">
-        <defs>
-          <linearGradient id={`shell-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="100%" stopColor="#e2e8f0" />
-          </linearGradient>
-          <linearGradient id={`visor-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#1e293b" />
-            <stop offset="100%" stopColor="#090d1a" />
-          </linearGradient>
-        </defs>
-
-        {/* Ground Shadow Ellipse */}
-        <ellipse cx="60" cy="116" rx="26" ry="4.5" fill="rgba(15, 23, 42, 0.14)" />
-
-        {/* Left & Right Distinct Legs + Chunky Shoes */}
-        <g>
-          {/* Left Leg */}
-          <rect x="43" y="88" width="11" height="16" rx="5.5" fill={`url(#shell-${uid})`} />
-          <ellipse cx="48" cy="107" rx="10" ry="6.5" fill={accent} />
-          <rect x="38.5" y="109" width="19" height="4" rx="2" fill="#f8fafc" />
-
-          {/* Right Leg */}
-          <rect x="66" y="88" width="11" height="16" rx="5.5" fill={`url(#shell-${uid})`} />
-          <ellipse cx="72" cy="107" rx="10" ry="6.5" fill={accent} />
-          <rect x="62.5" y="109" width="19" height="4" rx="2" fill="#f8fafc" />
-        </g>
-
-        {/* Left Arm */}
-        <g transform={isHappy ? 'rotate(18 35 72)' : 'rotate(8 35 72)'}>
-          <circle cx="34" cy="70" r="6" fill={accent} />
-          <rect x="24" y="69" width="10" height="20" rx="5" fill={`url(#shell-${uid})`} />
-          <circle cx="29" cy="90" r="6.5" fill={accent} />
-        </g>
-
-        {/* Chubby Rounded Torso + MindFlow Core */}
-        <rect
-          x="36"
-          y="63"
-          width="48"
-          height="32"
-          rx="16"
-          fill={`url(#shell-${uid})`}
-          stroke="#cbd5e1"
-          strokeWidth="1"
-        />
-        <path d="M 43 66 Q 60 72 77 66" fill="none" stroke={accent} strokeWidth="5" strokeLinecap="round" />
-        <circle cx="60" cy="80" r="8.5" fill={accentDark} />
-        <circle cx="60" cy="80" r="5.5" fill={glow} />
-
-        {/* Right Arm (Raised Waving Hello!) */}
-        <g transform={isWaving ? 'rotate(-122 86 70)' : 'rotate(-8 86 70)'}>
-          <circle cx="86" cy="70" r="6" fill={accent} />
-          <rect x="85" y="69" width="10" height="20" rx="5" fill={`url(#shell-${uid})`} />
-          <circle cx="90" cy="90" r="6.5" fill={accent} />
-          <circle cx="84.5" cy="90" r="2.6" fill={accent} />
-        </g>
-
-        {/* Top Antenna Stem & Luminous Bud */}
-        <line x1="60" y1="18" x2="60" y2="8" stroke={accentDark} strokeWidth="3.2" strokeLinecap="round" />
-        <circle cx="60" cy="7" r="5" fill={glow} />
-        <circle cx="58.5" cy="5.5" r="1.6" fill="#ffffff" />
-
-        {/* Left & Right Headphone Ear Pods */}
-        <rect x="19" y="34" width="10" height="19" rx="5" fill={accent} />
-        <rect x="91" y="34" width="10" height="19" rx="5" fill={accent} />
-        <line x1="22" y1="38" x2="22" y2="49" stroke={glow} strokeWidth="2" strokeLinecap="round" />
-        <line x1="98" y1="38" x2="98" y2="49" stroke={glow} strokeWidth="2" strokeLinecap="round" />
-
-        {/* Cute Chibi Head Shell */}
-        <rect
-          x="26"
-          y="17"
-          width="68"
-          height="50"
-          rx="24"
-          fill={`url(#shell-${uid})`}
-          stroke="#cbd5e1"
-          strokeWidth="1"
-        />
-
-        {/* Dark Glass Visor */}
-        <rect x="32" y="23" width="56" height="38" rx="18" fill={`url(#visor-${uid})`} />
-
-        {/* Top Specular Gloss on Head */}
-        <path
-          d="M 40 21 Q 60 17 80 21"
-          fill="none"
-          stroke="#ffffff"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          opacity="0.7"
-        />
-
-        {/* Facial Expressions inside Visor */}
-        {isSleeping ? (
-          <g>
-            <path
-              d="M 42 40 Q 47 45 52 40"
-              fill="none"
-              stroke="#94a3b8"
-              strokeWidth="2.8"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 68 40 Q 73 45 78 40"
-              fill="none"
-              stroke="#94a3b8"
-              strokeWidth="2.8"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 55 50 Q 60 53 65 50"
-              fill="none"
-              stroke="#94a3b8"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-            />
-          </g>
-        ) : (
-          <g>
-            {/* Rosy Cheeks */}
-            <ellipse cx="42" cy="48" rx="4.5" ry="2.6" fill="#fb7185" opacity="0.68" />
-            <ellipse cx="78" cy="48" rx="4.5" ry="2.6" fill="#fb7185" opacity="0.68" />
-
-            {/* Sparkling Eyes or Happy Curved Cheering Eyes */}
-            {state === 'cheering' ? (
-              <>
-                <path
-                  d="M 42 40 Q 47 34 52 40"
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M 68 40 Q 73 34 78 40"
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-              </>
-            ) : (
-              <>
-                <circle cx="47" cy="39" r="6" fill="#090d16" stroke="#38bdf8" strokeWidth="1.5" />
-                <circle cx="45" cy="36.8" r="2.2" fill="#ffffff" />
-                <circle cx="49" cy="41.2" r="1" fill="#ffffff" />
-
-                <circle cx="73" cy="39" r="6" fill="#090d16" stroke="#38bdf8" strokeWidth="1.5" />
-                <circle cx="71" cy="36.8" r="2.2" fill="#ffffff" />
-                <circle cx="75" cy="41.2" r="1" fill="#ffffff" />
-              </>
-            )}
-
-            {/* Cute Sculpted Warm Smile Mouth */}
-            {state === 'cheering' ? (
-              <g>
-                <path
-                  d="M 52 49 Q 60 58 68 49 Z"
-                  fill="#fb7185"
-                />
-                <ellipse cx="60" cy="53.5" rx="4.5" ry="2.2" fill="#fda4af" />
-              </g>
-            ) : (
-              <path
-                d="M 53 49.5 Q 60 55 67 49.5"
-                fill="none"
-                stroke="#fb7185"
-                strokeWidth="2.8"
-                strokeLinecap="round"
-              />
-            )}
-          </g>
-        )}
-      </svg>
-    </div>
-  );
-};
+}) => (
+  <MindyGirlPortrait
+    crewId={id}
+    state={state}
+    size={size}
+    tiltDeg={tiltDeg}
+    disableFlightAnchor={disableFlightAnchor}
+    isFlightHidden={isFlightHidden}
+    className={className}
+  />
+);
 
 export const MindyMascot = CrewMascot;
 
@@ -466,7 +259,7 @@ export const HeroCrewConstellation: React.FC<{
           </AnimatePresence>
         </div>
 
-        {/* Interactive 3D Mindy Waving Hello (with 0ms SVG fallback) */}
+        {/* Interactive 3D Mindy Waving Hello (with 0ms Mindy portrait fallback) */}
         <div
           data-mascot-id="milo"
           style={{
@@ -475,24 +268,14 @@ export const HeroCrewConstellation: React.FC<{
           }}
           className="relative flex items-center justify-center w-[212px] h-[212px]"
         >
-          <Suspense
-            fallback={
-              <CrewMascot
-                id="milo"
-                size="hero"
-                state="waving"
-                disableFlightAnchor
-              />
-            }
-          >
-            <LazyCrewAvatarStage
-              crewId="milo"
-              agentState={phase === 'second' ? 'curious' : 'cheering'}
-              size={212}
-              sceneMode="compact"
-              interactive
-            />
-          </Suspense>
+          <MindyAvatar
+            variant="3d"
+            crewId="milo"
+            agentState={phase === 'second' ? 'curious' : 'cheering'}
+            size={212}
+            sceneMode="compact"
+            interactive
+          />
         </div>
       </div>
     </div>
@@ -649,24 +432,14 @@ export const FinaleCrewCelebration: React.FC<{
         }}
         className="w-[168px] h-[168px] flex items-center justify-center"
       >
-        <Suspense
-          fallback={
-            <CrewMascot
-              id="milo"
-              size="hero"
-              state="cheering"
-              disableFlightAnchor
-            />
-          }
-        >
-          <LazyCrewAvatarStage
-            crewId="milo"
-            agentState="cheering"
-            size={168}
-            sceneMode="compact"
-            interactive
-          />
-        </Suspense>
+        <MindyAvatar
+          variant="3d"
+          crewId="milo"
+          agentState="cheering"
+          size={168}
+          sceneMode="compact"
+          interactive
+        />
       </div>
     </div>
   );

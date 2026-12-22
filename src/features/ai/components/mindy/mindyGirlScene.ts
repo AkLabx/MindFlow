@@ -1961,8 +1961,8 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   let simOverride: number | null = null;
   let entranceActive = isStage;
   let entranceElapsed = 0;
-  const ENTRANCE_RUN_DURATION = 2.45;
-  const ENTRANCE_WAVE_END = 4.15;
+  const ENTRANCE_RUN_DURATION = 1.9;
+  const ENTRANCE_WAVE_END = 5.4;
 
   let activeEmote: MindyEmoteId = isStage ? 'none' : 'wave';
   let emoteElapsed = 0;
@@ -1975,6 +1975,8 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   let externalSubClock = 0;
   const audioFreqBuf = new Uint8Array(new ArrayBuffer(256));
   let speechClock = 0;
+  let speechHoldSec = 0;
+  let speakingPostureBlend = 0;
   let pinnedViseme: OculusVisemeName | null = null;
   const currentMorphs: MindyMorphWeights = createZeroMorphWeights();
   let telemetryCb: ((t: MindyTelemetry) => void) | null = null;
@@ -2264,7 +2266,9 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     }
 
     const breathe = Math.sin(t * 2.2) * 0.014;
-    const speakBounce = currentState === 'speaking' ? Math.sin(t * 4.2) * 0.014 : 0;
+    const postureTarget = currentState === 'speaking' && runBlend <= 0.02 && !emoteEval ? 1 : 0;
+    speakingPostureBlend += (postureTarget - speakingPostureBlend) * (1 - Math.exp(-4.5 * Math.max(0, Math.min(0.1, dt))));
+    const speakBounce = Math.sin(t * 4.2) * 0.014 * speakingPostureBlend;
 
     characterRoot.position.set(
       posX,
@@ -2307,53 +2311,44 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       Object.assign(currentMorphs, targetMorphs);
     } else if (currentState === 'speaking') {
       speechClock += dt;
-      const extSub = options.getSubtitleText?.() ?? '';
-      if (extSub && extSub !== lastExternalSubtitle) {
-        // Align phoneme sequence strictly to the newly streamed suffix so words never replay from start
-        const delta =
-          extSub.startsWith(lastExternalSubtitle) && lastExternalSubtitle.length > 0
-            ? extSub.slice(lastExternalSubtitle.length)
-            : extSub;
-        lastExternalSubtitle = extSub;
-        if (delta.trim()) {
-          externalSubTimeline = textToHindiEnglishVisemes(delta);
-          externalSubClock = 0;
-        }
-      }
-      externalSubClock += dt;
-
       const aiAnalyser = options.getAiAnalyser?.();
+
       if (aiAnalyser) {
+        // Decoupled live audio lip-sync: NEVER re-tokenize subtitles inside rAF!
         const audioSample = classifyAudioToVisemes(aiAnalyser, audioFreqBuf);
         if (audioSample.energy > 0.05) {
+          speechHoldSec = 0.22;
           targetMorphs = { ...audioSample.target };
           activeViseme = audioSample.dominant;
           activeChar = audioSample.dominant.replace('viseme_', '');
-          // Blend live Hindi/English subtitle phoneme articulation gated by real voice energy!
-          if (lastExternalSubtitle && externalSubClock <= externalSubTimeline.totalDurationSec + 0.15) {
-            const txtSample = sampleTimelineMorphs(externalSubTimeline, externalSubClock);
-            for (const k of Object.keys(targetMorphs) as Array<keyof MindyMorphWeights>) {
-              if (k === 'eyeBlinkLeft' || k === 'eyeBlinkRight') continue;
-              if (k === 'jawOpen') {
-                targetMorphs[k] = Math.min(0.95, Math.max(audioSample.target.jawOpen, txtSample.target.jawOpen * audioSample.energy * 1.15));
-              } else if (k === 'browInnerUp') {
-                targetMorphs[k] = Math.min(1, Math.max(audioSample.target.browInnerUp, txtSample.target.browInnerUp * audioSample.energy));
-              } else {
-                targetMorphs[k] = Math.min(1, audioSample.target[k] * 0.48 + txtSample.target[k] * audioSample.energy * 0.92);
-              }
-            }
-            if (txtSample.activeCue?.viseme && txtSample.activeCue.viseme !== 'sil') {
-              activeViseme = txtSample.activeCue.viseme;
-              activeChar = txtSample.activeCue.label;
-            }
-          }
         } else {
-          // Real audio is silent between words -> softly rest closed lips!
-          targetMorphs.viseme_PP = 0.25;
+          speechHoldSec = Math.max(0, speechHoldSec - dt);
+          if (speechHoldSec > 0) {
+            // Conversational micro-pause hold: warm expression stays engaged instead of deadpan snap!
+            targetMorphs.viseme_PP = 0.14;
+            targetMorphs.browInnerUp = 0.24;
+            targetMorphs.jawOpen = 0.02;
+          } else {
+            targetMorphs.viseme_PP = 0.2;
+            targetMorphs.browInnerUp = 0.16;
+          }
           activeViseme = 'sil';
           activeChar = '';
         }
       } else {
+        const extSub = options.getSubtitleText?.() ?? '';
+        if (extSub && extSub !== lastExternalSubtitle) {
+          const delta =
+            extSub.startsWith(lastExternalSubtitle) && lastExternalSubtitle.length > 0
+              ? extSub.slice(lastExternalSubtitle.length)
+              : extSub;
+          lastExternalSubtitle = extSub;
+          if (delta.trim()) {
+            externalSubTimeline = textToHindiEnglishVisemes(delta);
+            externalSubClock = 0;
+          }
+        }
+        externalSubClock += dt;
         const sample = sampleTimelineMorphs(
           lastExternalSubtitle ? externalSubTimeline : speechTimeline,
           simOverride !== null ? t : lastExternalSubtitle ? externalSubClock : speechClock
@@ -2366,14 +2361,15 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       if (simOverride !== null) {
         Object.assign(currentMorphs, targetMorphs);
       } else {
-        smoothMorphWeights(currentMorphs, targetMorphs, dt, 24);
+        smoothMorphWeights(currentMorphs, targetMorphs, dt, 18, 7.5);
       }
     } else {
+      speechHoldSec = 0;
       lastExternalSubtitle = '';
       if (simOverride !== null) {
         Object.assign(currentMorphs, targetMorphs);
       } else {
-        smoothMorphWeights(currentMorphs, targetMorphs, dt, 18);
+        smoothMorphWeights(currentMorphs, targetMorphs, dt, 14, 6.2);
       }
     }
 
@@ -2480,19 +2476,38 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     } else if (emoteEval) {
       applyArmPose(leftArm, emoteEval.leftArm);
       applyArmPose(rightArm, emoteEval.rightArm);
-    } else if (currentState === 'speaking') {
+    } else if (speakingPostureBlend > 0.02) {
+      const sb = speakingPostureBlend;
       const emp = currentMorphs.browInnerUp;
       applyArmPose(leftArm, {
-        shX: -0.38 + Math.cos(t * 3.5) * 0.18, shY: 0, shZ: -0.25 - Math.sin(t * 4.0) * (0.14 + emp * 0.12), shOrder: 'XYZ',
-        elX: -0.64 - emp * 0.24, elY: 0, elZ: -0.15, elOrder: 'XYZ',
-        haX: 0, haY: 0, haZ: Math.sin(t * 5.0) * 0.14, haOrder: 'XYZ',
-        fingers: 'open',
+        shX: -0.06 + (-0.32 + Math.cos(t * 3.5) * 0.18) * sb,
+        shY: 0,
+        shZ: -0.19 - Math.sin(t * 1.9) * 0.03 * (1 - sb) - (0.06 + Math.sin(t * 4.0) * (0.14 + emp * 0.12)) * sb,
+        shOrder: 'XYZ',
+        elX: -0.16 + (-0.48 - emp * 0.24) * sb,
+        elY: 0,
+        elZ: -0.08 - 0.07 * sb,
+        elOrder: 'XYZ',
+        haX: 0,
+        haY: 0,
+        haZ: Math.sin(t * 5.0) * 0.14 * sb,
+        haOrder: 'XYZ',
+        fingers: sb > 0.35 ? 'open' : 'relaxed',
       });
       applyArmPose(rightArm, {
-        shX: -0.32 + Math.sin(t * 3.0) * 0.16, shY: 0, shZ: 0.25 + Math.cos(t * 3.6) * (0.14 + emp * 0.1), shOrder: 'XYZ',
-        elX: -0.58 - emp * 0.2, elY: 0, elZ: 0.15, elOrder: 'XYZ',
-        haX: 0, haY: 0, haZ: -Math.sin(t * 4.6) * 0.12, haOrder: 'XYZ',
-        fingers: 'open',
+        shX: -0.16 + (-0.16 + Math.sin(t * 3.0) * 0.16) * sb,
+        shY: 0,
+        shZ: 0.22 + Math.sin(t * 1.9) * 0.03 * (1 - sb) + (0.03 + Math.cos(t * 3.6) * (0.14 + emp * 0.1)) * sb,
+        shOrder: 'XYZ',
+        elX: -0.42 + (-0.16 - emp * 0.2) * sb,
+        elY: 0,
+        elZ: 0.28 - 0.13 * sb,
+        elOrder: 'XYZ',
+        haX: 0,
+        haY: 0,
+        haZ: -Math.sin(t * 4.6) * 0.12 * sb,
+        haOrder: 'XYZ',
+        fingers: sb > 0.35 ? 'open' : 'relaxed',
       });
     } else {
       applyArmPose(leftArm, {
@@ -2526,10 +2541,10 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
 
     // 6. Expressive Head, Gaze, Independent Left/Right Eye Blinks/Winks, Nose & Brows!
     const emphasis = currentMorphs.browInnerUp;
-    const curiosity = currentState === 'speaking' ? Math.sin(t * 1.7) : currentState === 'listening' ? 0.65 : 0;
+    const curiosity = speakingPostureBlend > 0.1 ? Math.sin(t * 1.7) * speakingPostureBlend : currentState === 'listening' ? 0.65 : 0;
     const listenTilt = currentState === 'listening' ? 0.1 : 0;
-    const speakNodX = currentState === 'speaking' ? -emphasis * 0.06 + Math.sin(t * 3.8) * 0.025 : 0;
-    const speakTiltZ = currentState === 'speaking' ? curiosity * 0.05 : 0;
+    const speakNodX = (-emphasis * 0.06 + Math.sin(t * 3.8) * 0.025) * speakingPostureBlend;
+    const speakTiltZ = curiosity * 0.05 * speakingPostureBlend;
 
     headGroup.rotation.y =
       (emoteEval?.headY ?? 0) +

@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft, RotateCw, BookOpen, BookA } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
+import { FsrsMemoryCurveCard } from '@/features/ai/components/FsrsMemoryCurveCard';
 import {
   useTodaysPlan,
   TodaysPlanHeroCard,
@@ -93,7 +94,10 @@ export const TodaysPlanPage: React.FC = () => {
                   isLaunching={isLaunching}
                 />
 
-                {/* 2. Breakout Cards: Mistake Vault & Spaced Retention */}
+                {/* 2. Mindy's Forgetting-Curve Engine (FSRS v5 — relocated from MindFlow AI) */}
+                <FsrsMemoryCurveCard returnFrom={ROUTES.TODAYS_PLAN} />
+
+                {/* 3. Breakout Cards: Mistake Vault & Spaced Retention */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <MistakeVaultCard
                     mistakeItems={planState.items.filter(i => i.category === 'mistake')}

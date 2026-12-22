@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
     Mic,
     MicOff,
@@ -10,27 +10,44 @@ import {
     Settings2,
     Captions,
     X,
+    Volume2,
+    Globe,
+    Sparkles,
 } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { ROUTES } from '@/config/routes';
 import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { triggerHaptic } from '@/lib/haptics';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { useAuth, useProfileStats } from '@/features/auth';
+import { getUserDisplayName } from '@/utils/user';
 import { useExamContextStore } from '@/stores/useExamContextStore';
 import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
-import { FEMALE_VOICES, sanitizeMindyVoice, useLiveAPI, VoicePersonality } from './useLiveAPI';
+import type { MindyThinkingMode } from '../live/LiveConnection';
+import {
+    FEMALE_VOICES,
+    sanitizeMindyVoice,
+    useLiveAPI,
+    VoicePersonality,
+} from './useLiveAPI';
+import { VOICE_SPEED_OPTIONS } from './audio-helpers';
 import { HarmonicStringVisualizer } from './HarmonicStringVisualizer';
 import { AITalkSummary } from './AITalkSummary';
 import { MicrophoneDisclosureModal } from '../../../components/modals/MicrophoneDisclosureModal';
-import { CrewAvatarStage } from '../components/CrewAvatarStage';
+import { MindyAvatar } from '../components/MindyAvatar';
 import type { MindyEmoteRequest } from '../components/CrewAvatar3D';
 import { EMOTE_META, type MindyEmoteId } from '../components/mindy/mindyEmotes';
+import { mindyAudioService } from '../services/mindyAudioService';
 import {
-    CREW_PERSONA_LIST,
-    CrewAvatarId,
+    readCachedCognitiveTwin,
+    type CognitiveTwinSnapshot,
+} from '../services/fsrsMasteryEngine';
+import {
+    buildMindySystemInstruction,
+    CREW_PERSONAS,
     MINDY_NAME,
-    resolveCrewPersona,
+    type MindyStudentContext,
 } from '../config/crewPersonas';
 
 const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
@@ -51,19 +68,29 @@ const FEMALE_VOICE_LABELS: Record<string, string> = {
     Kore: 'Bright & Crisp',
 };
 
+const THINKING_OPTIONS: Array<{
+    value: MindyThinkingMode;
+    label: string;
+    caption: string;
+}> = [
+    { value: 'off', label: 'Off', caption: 'Fast + Live Search' },
+    { value: 'low', label: 'Low', caption: 'Balanced' },
+    { value: 'high', label: 'High', caption: 'Deep Think' },
+];
+
 export const AITalkPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const { user, profile } = useAuth();
+    const { stats } = useProfileStats();
     const activeExamId = useExamContextStore((s) => s.activeExamId);
     const activeExam = useMemo(
         () => CANONICAL_EXAMS.find((e) => e.id === activeExamId) ?? CANONICAL_EXAMS[0],
         [activeExamId]
     );
 
-    const initialCrew = resolveCrewPersona(searchParams.get('crew')).id;
-    const [selectedCrewId, setSelectedCrewId] = useState<CrewAvatarId>(initialCrew);
-    const activePersona = useMemo(() => resolveCrewPersona(selectedCrewId), [selectedCrewId]);
+    // Study Focus Mode is intentionally hidden from UI and locked to All-Round Mentor ('milo')
+    const activePersona = CREW_PERSONAS.milo;
 
     const {
         connectionState,
@@ -74,6 +101,10 @@ export const AITalkPage: React.FC = () => {
         audioVolumeRef,
         isMuted,
         voiceName,
+        voiceSpeed,
+        thinkingMode,
+        customInstructions,
+        activeToolStatus,
         currentSubtitle,
         activeModel,
         activeBackend,
@@ -83,6 +114,9 @@ export const AITalkPage: React.FC = () => {
         disconnect,
         toggleMute,
         changeVoice,
+        changeVoiceSpeed,
+        changeThinkingMode,
+        changeCustomInstructions,
     } = useLiveAPI();
 
     const [secondsElapsed, setSecondsElapsed] = useState(0);
@@ -92,13 +126,78 @@ export const AITalkPage: React.FC = () => {
     const [sessionEnded, setSessionEnded] = useState(false);
     const [showMicDisclosure, setShowMicDisclosure] = useState(false);
     const [emoteRequest, setEmoteRequest] = useState<MindyEmoteRequest | null>(null);
+    const [isPlayingCachedAudio, setIsPlayingCachedAudio] = useState(false);
+    const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+    const [twinSnapshot, setTwinSnapshot] = useState<CognitiveTwinSnapshot | null>(null);
+
     const finalDurationRef = useRef(0);
     const secondsRef = useRef(0);
     secondsRef.current = secondsElapsed;
+    const isMountedRef = useRef(true);
+    const introPlayedRef = useRef(false);
 
     useEffect(() => {
+        isMountedRef.current = true;
         void useAppConfigStore.getState().initialize();
+        mindyAudioService.preloadAll();
+
+        if (user?.id) {
+            void readCachedCognitiveTwin(user.id).then((cached) => {
+                if (isMountedRef.current && cached) setTwinSnapshot(cached);
+            });
+        }
+
+        return () => {
+            isMountedRef.current = false;
+            mindyAudioService.stopAll();
+        };
+    }, [user?.id]);
+
+    // Pre-connection instant entry voice sequence (0 Live API calls!)
+    useEffect(() => {
+        if (introPlayedRef.current || connectionState !== 'idle') return;
+        introPlayedRef.current = true;
+
+        void mindyAudioService
+            .playIntroSequence({
+                speed: voiceSpeed,
+                onPhase: (phase) => {
+                    if (!isMountedRef.current) return;
+                    if (phase === 'run' || phase === 'greet') {
+                        setIsPlayingCachedAudio(true);
+                        if (phase === 'greet') {
+                            setEmoteRequest((prev) => ({ id: 'wave', nonce: (prev?.nonce ?? 0) + 1 }));
+                        }
+                    } else {
+                        setIsPlayingCachedAudio(false);
+                    }
+                },
+                onEnd: () => {
+                    if (isMountedRef.current) setIsPlayingCachedAudio(false);
+                },
+            })
+            .then((res) => {
+                if (!isMountedRef.current) return;
+                if (!res.started && res.blockedByAutoplay) {
+                    setAutoplayBlocked(true);
+                    setIsPlayingCachedAudio(false);
+                } else if (res.started) {
+                    setAutoplayBlocked(false);
+                }
+            });
+        // Run intro once on entry mount
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // Trigger subtle Deep Think pose whenever Cloudflare Edge search bridge is fetching live news
+    const lastSearchingRef = useRef(false);
+    useEffect(() => {
+        const searching = activeToolStatus?.status === 'searching';
+        if (searching && !lastSearchingRef.current) {
+            setEmoteRequest((prev) => ({ id: 'thinking_chin', nonce: (prev?.nonce ?? 0) + 1 }));
+        }
+        lastSearchingRef.current = searching;
+    }, [activeToolStatus?.status]);
 
     useEffect(() => {
         if (connectionState === 'connected') {
@@ -127,9 +226,58 @@ export const AITalkPage: React.FC = () => {
         return `${m}:${s}`;
     };
 
+    const buildCurrentStudentContext = (): MindyStudentContext => {
+        const fullName = getUserDisplayName(profile, user, '');
+        const firstName = fullName ? fullName.split(/\s+/)[0] : undefined;
+        return {
+            firstName: firstName || undefined,
+            targetExam: activeExam?.displayName || undefined,
+            readinessPct: twinSnapshot?.readinessScore ?? undefined,
+            quizzesCompleted: stats?.quizzesCompleted ?? undefined,
+            averageScorePct: stats?.averageScore ?? undefined,
+            weakSubjects: twinSnapshot?.trapNodes?.slice(0, 2).map((n) => n.subject) ?? [],
+            decayingSubjects: twinSnapshot?.decayingNodes?.slice(0, 2).map((n) => n.subject) ?? [],
+        };
+    };
+
     const startPersonaSession = () => {
-        const examContext = activeExam?.displayName ? ` Target exam: ${activeExam.displayName}.` : '';
-        connect(`${activePersona.systemDirective}${examContext}`, sanitizeMindyVoice(voiceName));
+        // Synchronously stop any cached intro/emote audio so it never bleeds into the live mic
+        mindyAudioService.stopAll();
+        setIsPlayingCachedAudio(false);
+        setAutoplayBlocked(false);
+
+        const fullPrompt = buildMindySystemInstruction({
+            baseDirective: activePersona.systemDirective,
+            studentContext: buildCurrentStudentContext(),
+            voiceSpeed,
+            customInstructions,
+        });
+        connect(fullPrompt, sanitizeMindyVoice(voiceName), {
+            speed: voiceSpeed,
+            thinkingMode,
+        });
+    };
+
+    const handleUnlockIntroAudio = () => {
+        triggerHaptic('selection');
+        setAutoplayBlocked(false);
+        void mindyAudioService
+            .playIntroSequence({
+                speed: voiceSpeed,
+                onPhase: (phase) => {
+                    if (!isMountedRef.current) return;
+                    setIsPlayingCachedAudio(phase === 'run' || phase === 'greet');
+                    if (phase === 'greet') {
+                        setEmoteRequest((prev) => ({ id: 'wave', nonce: (prev?.nonce ?? 0) + 1 }));
+                    }
+                },
+                onEnd: () => {
+                    if (isMountedRef.current) setIsPlayingCachedAudio(false);
+                },
+            })
+            .then((res) => {
+                if (!res.started && isMountedRef.current) setIsPlayingCachedAudio(false);
+            });
     };
 
     const handleToggleConnection = () => {
@@ -137,6 +285,8 @@ export const AITalkPage: React.FC = () => {
         if (connectionState === 'connected' || connectionState === 'connecting') {
             disconnect();
         } else {
+            mindyAudioService.stopAll();
+            setIsPlayingCachedAudio(false);
             const hasConsented = localStorage.getItem('mindflow_mic_disclosure_agreed') === 'true';
             if (!hasConsented) {
                 setShowMicDisclosure(true);
@@ -157,26 +307,24 @@ export const AITalkPage: React.FC = () => {
         setSecondsElapsed(0);
     };
 
-    const handleSelectCrew = (crewId: CrewAvatarId) => {
-        triggerHaptic('selection');
-        setSelectedCrewId(crewId);
-        const persona = resolveCrewPersona(crewId);
-        changeVoice(persona.defaultVoice);
-        setSearchParams({ crew: crewId }, { replace: true });
-    };
-
     const handleBack = () => {
         triggerHaptic('light');
+        mindyAudioService.stopAll();
+        setIsPlayingCachedAudio(false);
         disconnect();
         const returnTo = resolveSafeReturnPath(location.state) ?? ROUTES.AI;
         navigate(returnTo, { replace: true });
     };
 
+    const isSearchingLive = activeToolStatus?.status === 'searching';
+    const isActiveSpeaking = agentState === 'speaking';
+
     const getStatusText = () => {
         if (connectionState === 'error') return 'Connection Error';
         if (connectionState === 'connecting') return `Connecting to ${MINDY_NAME}…`;
         if (connectionState === 'connected') {
-            if (agentState === 'speaking') return `${MINDY_NAME} is speaking…`;
+            if (isSearchingLive) return 'Checking today’s updates…';
+            if (isActiveSpeaking) return `${MINDY_NAME} is speaking…`;
             if (agentState === 'listening') return isMuted ? 'Microphone Muted' : `${MINDY_NAME} is listening…`;
             return 'Ready';
         }
@@ -186,13 +334,23 @@ export const AITalkPage: React.FC = () => {
     const triggerEmote = (id: Exclude<MindyEmoteId, 'none'>) => {
         triggerHaptic('selection');
         setEmoteRequest((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+
+        // Play cached Supabase voice/SFX ONLY when not actively speaking in a live AI turn (0 Live API calls!)
+        if (connectionState !== 'connected' || (!isActiveSpeaking && !isSearchingLive)) {
+            if (connectionState !== 'connected') {
+                setAutoplayBlocked(false);
+                setIsPlayingCachedAudio(true);
+                void mindyAudioService.playEmote(id, voiceSpeed, () => {
+                    if (isMountedRef.current) setIsPlayingCachedAudio(false);
+                });
+            }
+        }
     };
 
-    const isActiveSpeaking = agentState === 'speaking';
     const voices: VoicePersonality[] = FEMALE_VOICES;
 
     const avatar3DState =
-        connectionState === 'connecting'
+        connectionState === 'connecting' || isSearchingLive
             ? 'thinking'
             : connectionState === 'connected'
                 ? isActiveSpeaking
@@ -200,7 +358,16 @@ export const AITalkPage: React.FC = () => {
                     : isMuted
                         ? 'idle'
                         : 'listening'
-                : 'idle';
+                : isPlayingCachedAudio
+                    ? 'speaking'
+                    : 'idle';
+
+    const effectiveAiAnalyser =
+        connectionState === 'connected'
+            ? aiAnalyser
+            : isPlayingCachedAudio
+                ? mindyAudioService.getAnalyser()
+                : null;
 
     const subtitleHasHindi = DEVANAGARI_REGEX.test(currentSubtitle);
 
@@ -219,7 +386,7 @@ export const AITalkPage: React.FC = () => {
             data-testid="ai-talk-root"
             className="h-full max-h-[100dvh] w-full bg-gradient-to-b from-[#e8dcff] via-[#f6e8f8] to-[#e4f0ff] flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),10px)] pb-[max(env(safe-area-inset-bottom,0px),14px)] relative overflow-hidden font-sans text-slate-900"
         >
-            {/* Soft Luminous Pastel Studio Glow (Bright daylight stage — zero dark veil!) */}
+            {/* Soft Luminous Pastel Studio Glow */}
             <div
                 className="pointer-events-none absolute inset-0 opacity-55 transition-opacity duration-700"
                 style={{
@@ -247,7 +414,11 @@ export const AITalkPage: React.FC = () => {
                                 <span
                                     className={cn(
                                         'w-2 h-2 rounded-full animate-pulse',
-                                        isMuted ? 'bg-rose-500' : 'bg-emerald-500'
+                                        isSearchingLive
+                                            ? 'bg-amber-500'
+                                            : isMuted
+                                                ? 'bg-rose-500'
+                                                : 'bg-emerald-500'
                                     )}
                                 />
                                 <span className="text-xs font-extrabold text-slate-900 tracking-wider font-mono">
@@ -265,13 +436,13 @@ export const AITalkPage: React.FC = () => {
                     ) : (
                         <div className="text-center px-3.5 py-1.5 rounded-full bg-white/75 backdrop-blur-md border border-indigo-200/70 shadow-sm">
                             <div className="text-xs uppercase tracking-widest font-extrabold text-indigo-900">
-                                {MINDY_NAME} · {activePersona.focusTitle}
+                                {thinkingMode === 'off' ? MINDY_NAME : `${MINDY_NAME} · Deep Think`}
                             </div>
                         </div>
                     )}
                 </div>
 
-                {/* Settings Sheet Trigger (Top-Layer NativeDialog) */}
+                {/* Settings Sheet Trigger */}
                 <button
                     type="button"
                     onClick={() => {
@@ -280,13 +451,13 @@ export const AITalkPage: React.FC = () => {
                     }}
                     disabled={connectionState === 'connecting'}
                     className="w-11 h-11 rounded-full flex items-center justify-center bg-white/75 backdrop-blur-md border border-indigo-200/70 text-slate-800 hover:bg-white active:scale-95 transition-all shadow-sm disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-                    aria-label="Mindy focus and voice settings"
+                    aria-label="Mindy voice settings"
                 >
                     <Settings2 className="w-5 h-5" />
                 </button>
             </header>
 
-            {/* Status Headline / Error Banner */}
+            {/* Status Headline / Error / Live Search / Autoplay Unlock */}
             <div className="w-full max-w-md px-4 text-center z-10 mt-1.5 space-y-1 shrink-0" aria-live="polite">
                 {connectionState === 'error' && (
                     <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-4 py-2 rounded-full text-xs font-semibold shadow-sm">
@@ -294,15 +465,26 @@ export const AITalkPage: React.FC = () => {
                         <span>{errorMsg || 'Connection failed'}</span>
                     </div>
                 )}
+                {isSearchingLive && (
+                    <div
+                        data-testid="mindy-live-search-pill"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50/95 border border-amber-300/80 text-amber-900 text-xs font-bold shadow-xs"
+                    >
+                        <Globe className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>Searching today&apos;s updates…</span>
+                    </div>
+                )}
                 <p
                     className={cn(
                         'text-base sm:text-lg font-extrabold transition-colors',
                         connectionState === 'connected'
-                            ? isActiveSpeaking
-                                ? 'text-indigo-800'
-                                : isMuted
-                                    ? 'text-rose-700'
-                                    : 'text-emerald-800'
+                            ? isSearchingLive
+                                ? 'text-amber-800'
+                                : isActiveSpeaking
+                                    ? 'text-indigo-800'
+                                    : isMuted
+                                        ? 'text-rose-700'
+                                        : 'text-emerald-800'
                             : 'text-slate-800'
                     )}
                 >
@@ -310,26 +492,39 @@ export const AITalkPage: React.FC = () => {
                 </p>
             </div>
 
-            {/* Bright Full-Depth 3D Pastel Studio Stage (flex-1 min-h-0 + absolute inset-0 canvas guarantees bottom CTA never clips!) */}
+            {/* Bright Full-Depth 3D Pastel Studio Stage */}
             <div className="flex-1 min-h-0 w-full relative z-10 flex flex-col items-center justify-center my-0.5">
                 <div className="relative w-full flex-1 min-h-[160px] rounded-3xl overflow-hidden">
                     <div className="absolute inset-0">
-                        <CrewAvatarStage
+                        <MindyAvatar
+                            variant="3d"
                             crewId={activePersona.id}
                             agentState={avatar3DState}
                             size={260}
                             responsive
                             sceneMode="stage"
                             userAnalyser={userAnalyser}
-                            aiAnalyser={aiAnalyser}
+                            aiAnalyser={effectiveAiAnalyser}
                             audioVolumeRef={audioVolumeRef}
-                            subtitleText={currentSubtitle}
+                            subtitleText={connectionState === 'connected' ? currentSubtitle : ''}
                             emoteRequest={emoteRequest}
                             interactive
                             onAvatarTap={() => triggerHaptic('selection')}
                             className="w-full h-full"
                         />
                     </div>
+
+                    {autoplayBlocked && connectionState === 'idle' && (
+                        <button
+                            type="button"
+                            onClick={handleUnlockIntroAudio}
+                            className="absolute top-3 right-3 min-h-[44px] px-3.5 rounded-full bg-white/90 hover:bg-white border border-indigo-200 text-indigo-900 text-xs font-bold inline-flex items-center gap-1.5 shadow-md active:scale-95 transition-transform"
+                        >
+                            <Volume2 className="w-4 h-4 shrink-0" />
+                            <span>Tap for Mindy&apos;s voice</span>
+                        </button>
+                    )}
+
                     {connectionState === 'connecting' && (
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                             <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/90 border border-indigo-200 backdrop-blur-md text-xs font-bold text-indigo-800 shadow-lg">
@@ -340,7 +535,7 @@ export const AITalkPage: React.FC = () => {
                     )}
                 </div>
 
-                {/* Free Fire–Style 8 Emote Rail (horizontal scroll, 44px touch targets, 0px page overflow, zero left-clipping) */}
+                {/* Free Fire–Style 8 Emote Rail with Cached Supabase Voice + SFX */}
                 <div
                     role="group"
                     aria-label="Mindy emotes"
@@ -366,20 +561,19 @@ export const AITalkPage: React.FC = () => {
                     })}
                 </div>
 
-                {/* Subtle Interactive Hint */}
                 <p className="text-[11px] font-semibold text-slate-600 tracking-wide mt-0.5 shrink-0 select-none">
                     Drag 360° · Tap {MINDY_NAME} or pick an emote
                 </p>
             </div>
 
-            {/* Gemini / NotebookLM-Style 3-Strand Harmonic Waveform Strings (User Emerald/Cyan vs AI Indigo/Violet) */}
+            {/* 3-Strand Harmonic Waveform Strings */}
             <div className="w-full max-w-lg px-2 z-20 shrink-0">
                 <HarmonicStringVisualizer
                     userAnalyser={userAnalyser}
-                    aiAnalyser={aiAnalyser}
+                    aiAnalyser={effectiveAiAnalyser}
                     audioVolumeRef={audioVolumeRef}
-                    agentState={agentState}
-                    connectionState={connectionState}
+                    agentState={isPlayingCachedAudio && connectionState !== 'connected' ? 'speaking' : agentState}
+                    connectionState={isPlayingCachedAudio && connectionState !== 'connected' ? 'connected' : connectionState}
                     isMuted={isMuted}
                     height={42}
                 />
@@ -484,17 +678,17 @@ export const AITalkPage: React.FC = () => {
                 )}
             </div>
 
-            {/* Top-Layer NativeDialog for Mindy Focus & Female Voice Settings */}
+            {/* Top-Layer NativeDialog — Voice, Speed, Thinking Mode & Safe Custom Instructions */}
             <NativeDialog
                 isOpen={isSettingsSheetOpen}
                 onClose={() => setIsSettingsSheetOpen(false)}
                 variant="bottom-sheet"
                 ariaLabelledBy="ai-talk-settings-title"
-                className="bg-white border-t border-indigo-200/80 text-slate-900 p-5 space-y-5 max-w-lg mx-auto"
+                className="bg-white border-t border-indigo-200/80 text-slate-900 p-5 space-y-5 max-w-lg mx-auto max-h-[85dvh] overflow-y-auto"
             >
                 <div className="flex items-center justify-between">
                     <h2 id="ai-talk-settings-title" className="text-base font-black text-slate-900">
-                        {MINDY_NAME} Focus &amp; Voice Settings
+                        {MINDY_NAME} Voice Settings
                     </h2>
                     <button
                         type="button"
@@ -506,43 +700,8 @@ export const AITalkPage: React.FC = () => {
                     </button>
                 </div>
 
-                {/* Study Focus Selector */}
-                <div className="space-y-2">
-                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        {MINDY_NAME}&apos;s Study Focus Mode
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                        {CREW_PERSONA_LIST.map((member) => {
-                            const active = member.id === activePersona.id;
-                            return (
-                                <button
-                                    key={member.id}
-                                    type="button"
-                                    onClick={() => handleSelectCrew(member.id)}
-                                    className={cn(
-                                        'min-h-[46px] px-3 py-2 rounded-2xl border text-left flex items-center gap-2.5 active:scale-95 transition-all',
-                                        active
-                                            ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
-                                            : 'bg-slate-50 border-slate-200 text-slate-700'
-                                    )}
-                                >
-                                    <span
-                                        className="w-3 h-3 rounded-full shrink-0"
-                                        style={{ backgroundColor: member.accentHex }}
-                                        aria-hidden="true"
-                                    />
-                                    <span className="min-w-0">
-                                        <span className="block text-xs font-extrabold truncate">{member.focusTitle}</span>
-                                        <span className="block text-[10px] text-slate-500 truncate">{member.roleLabel}</span>
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
                 {/* Female Voice Personality Selector */}
-                <div className="space-y-2 pb-2">
+                <div className="space-y-2">
                     <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         {MINDY_NAME}&apos;s Voice (Female)
                     </div>
@@ -551,6 +710,7 @@ export const AITalkPage: React.FC = () => {
                             <button
                                 key={v}
                                 type="button"
+                                aria-pressed={voiceName === v}
                                 onClick={() => {
                                     triggerHaptic('selection');
                                     changeVoice(v);
@@ -569,6 +729,112 @@ export const AITalkPage: React.FC = () => {
                             </button>
                         ))}
                     </div>
+                </div>
+
+                {/* Voice Speed Control (Pitch-Preserved WSOLA) */}
+                <div className="space-y-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Voice Speed (Pitch-Preserved)
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Voice speed">
+                        {VOICE_SPEED_OPTIONS.map((opt) => {
+                            const active = voiceSpeed === opt.value;
+                            return (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                        triggerHaptic('selection');
+                                        changeVoiceSpeed(opt.value);
+                                    }}
+                                    className={cn(
+                                        'min-h-[48px] px-1.5 py-2 rounded-xl border active:scale-95 transition-all flex flex-col items-center justify-center',
+                                        active
+                                            ? 'bg-indigo-600 border-indigo-500 text-white'
+                                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                                    )}
+                                >
+                                    <span className="text-xs font-extrabold">{opt.label}</span>
+                                    <span className={cn('text-[10px] font-medium leading-tight', active ? 'text-indigo-100' : 'text-slate-500')}>
+                                        {opt.caption}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* Thinking Mode Toggle (Free Tier — gemini-4-live Hybrid Architecture) */}
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                            <span>Thinking Mode (Free)</span>
+                        </span>
+                        <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                            gemini-4-live
+                        </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2" role="group" aria-label="Thinking mode">
+                        {THINKING_OPTIONS.map((opt) => {
+                            const active = thinkingMode === opt.value;
+                            return (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                        triggerHaptic('selection');
+                                        changeThinkingMode(opt.value);
+                                    }}
+                                    className={cn(
+                                        'min-h-[48px] px-2 py-2 rounded-xl border active:scale-95 transition-all flex flex-col items-center justify-center text-center',
+                                        active
+                                            ? 'bg-indigo-600 border-indigo-500 text-white'
+                                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                                    )}
+                                >
+                                    <span className="text-xs font-extrabold">{opt.label}</span>
+                                    <span className={cn('text-[10px] font-medium leading-tight', active ? 'text-indigo-100' : 'text-slate-500')}>
+                                        {opt.caption}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                        {thinkingMode === 'off'
+                            ? 'Fast answers with real-time India news & Wikipedia search.'
+                            : 'Deeper reasoning enabled; today’s top India headlines are pre-loaded at session start. Reconnect to apply.'}
+                    </p>
+                </div>
+
+                {/* Safe Supplementary Custom Instructions */}
+                <div className="space-y-1.5 pb-1">
+                    <div className="flex items-center justify-between">
+                        <label
+                            htmlFor="mindy-custom-instructions"
+                            className="text-xs font-bold uppercase tracking-wider text-slate-500"
+                        >
+                            Custom Instructions (Optional)
+                        </label>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                            {customInstructions.length}/250
+                        </span>
+                    </div>
+                    <textarea
+                        id="mindy-custom-instructions"
+                        rows={3}
+                        maxLength={250}
+                        value={customInstructions}
+                        onChange={(e) => changeCustomInstructions(e.target.value)}
+                        placeholder="e.g. Give extra mnemonic tricks for Polity Articles or quiz me after every explanation."
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 resize-none"
+                    />
+                    <p className="text-[10.5px] text-slate-500 leading-snug">
+                        Applied safely as style preferences for your next live call.
+                    </p>
                 </div>
             </NativeDialog>
 

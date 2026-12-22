@@ -1,14 +1,21 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { LiveConnection } from './LiveConnection';
+import { LiveConnection, LiveToolStatus, MindyThinkingMode } from './LiveConnection';
 import {
     arrayBufferToBase64,
     floatTo16BitPCM,
     base64ToUint8Array,
     AudioRecorderWorkletCode,
+    sanitizeVoiceSpeed,
+    timeScaleFloat32PCM,
+    type VoiceSpeed,
 } from '../talk/audio-helpers';
 
 export const TARGET_CAPTURE_SAMPLE_RATE = 16000;
 export const OUTPUT_PLAYBACK_SAMPLE_RATE = 24000;
+export const INITIAL_JITTER_BUFFER_SEC = 0.09;
+export const SPEAKING_END_GRACE_MS = 380;
+export const TURN_COMPLETE_GRACE_MS = 90;
+export const SUBTITLE_FLUSH_INTERVAL_MS = 120;
 
 /**
  * Downsamples Float32 PCM audio from hardware rates (44.1kHz / 48kHz) to Gemini's 16kHz input rate.
@@ -41,6 +48,9 @@ export interface LiveConnectOptions {
     systemInstruction?: string;
     initialGreetingPrompt?: string;
     proxyUrl?: string;
+    speechRate?: VoiceSpeed;
+    thinkingMode?: MindyThinkingMode;
+    enableSearch?: boolean;
 }
 
 export interface LiveSessionState {
@@ -56,6 +66,7 @@ export interface LiveSessionState {
     activeModel: string | null;
     activeBackend: string | null;
     connectionLatencyMs: number | null;
+    activeToolStatus: LiveToolStatus | null;
 }
 
 export interface LiveTranscriptItem {
@@ -78,6 +89,7 @@ export function useLiveSession() {
         activeModel: null,
         activeBackend: null,
         connectionLatencyMs: null,
+        activeToolStatus: null,
     });
     const [transcript, setTranscript] = useState<LiveTranscriptItem[]>([]);
 
@@ -93,15 +105,78 @@ export function useLiveSession() {
     const aiAnalyserRef = useRef<AnalyserNode | null>(null);
     const audioVolumeRef = useRef<number>(0);
     const isMutedRef = useRef<boolean>(false);
+    const speechRateRef = useRef<VoiceSpeed>(1.0);
     const pendingGreetingRef = useRef<string | null>(null);
     const resumptionHandleRef = useRef<string | null>(null);
 
     const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
     const nextStartTimeRef = useRef<number>(0);
+    const speakingEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const turnCompleteReceivedRef = useRef<boolean>(false);
+    const subtitleFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pendingUserTurnTextRef = useRef<string>('');
     const pendingModelTurnTextRef = useRef<string>('');
 
+    const cancelSpeakingEndTimer = useCallback(() => {
+        if (speakingEndTimerRef.current) {
+            clearTimeout(speakingEndTimerRef.current);
+            speakingEndTimerRef.current = null;
+        }
+    }, []);
+
+    const cancelSubtitleTimer = useCallback(() => {
+        if (subtitleFlushTimerRef.current) {
+            clearTimeout(subtitleFlushTimerRef.current);
+            subtitleFlushTimerRef.current = null;
+        }
+    }, []);
+
+    const scheduleSubtitleFlush = useCallback(
+        (immediate = false) => {
+            const flush = () => {
+                subtitleFlushTimerRef.current = null;
+                const cleaned = pendingModelTurnTextRef.current.trim();
+                setState((s) => (s.currentSubtitle === cleaned ? s : { ...s, currentSubtitle: cleaned }));
+            };
+
+            if (immediate) {
+                cancelSubtitleTimer();
+                flush();
+                return;
+            }
+
+            if (!subtitleFlushTimerRef.current) {
+                subtitleFlushTimerRef.current = setTimeout(flush, SUBTITLE_FLUSH_INTERVAL_MS);
+            }
+        },
+        [cancelSubtitleTimer]
+    );
+
+    const scheduleSpeakingEnd = useCallback(
+        (delayMs: number) => {
+            cancelSpeakingEndTimer();
+            speakingEndTimerRef.current = setTimeout(() => {
+                speakingEndTimerRef.current = null;
+                if (activeSourcesRef.current.size > 0) return;
+                nextStartTimeRef.current = 0;
+                turnCompleteReceivedRef.current = false;
+                setState((s) =>
+                    s.isSpeaking || s.agentState === 'speaking'
+                        ? {
+                              ...s,
+                              isSpeaking: false,
+                              agentState: connectionRef.current?.status === 'connected' ? 'listening' : 'idle',
+                          }
+                        : s
+                );
+            }, delayMs);
+        },
+        [cancelSpeakingEndTimer]
+    );
+
     const clearPlaybackQueue = useCallback(() => {
+        cancelSpeakingEndTimer();
+        turnCompleteReceivedRef.current = false;
         activeSourcesRef.current.forEach((source) => {
             try {
                 source.onended = null;
@@ -120,66 +195,81 @@ export function useLiveSession() {
                   }
                 : s
         );
-    }, []);
+    }, [cancelSpeakingEndTimer]);
 
-    const handleAudioData = useCallback((base64Data: string) => {
-        const playbackCtx = playbackCtxRef.current;
-        if (!playbackCtx || playbackCtx.state === 'closed') return;
+    const handleAudioData = useCallback(
+        (base64Data: string) => {
+            const playbackCtx = playbackCtxRef.current;
+            if (!playbackCtx || playbackCtx.state === 'closed') return;
 
-        try {
-            if (playbackCtx.state === 'suspended') {
-                void playbackCtx.resume();
-            }
-
-            const pcmData = base64ToUint8Array(base64Data);
-            const sampleCount = Math.floor(pcmData.length / 2);
-            if (sampleCount <= 0) return;
-
-            const int16Array = new Int16Array(pcmData.buffer, pcmData.byteOffset, sampleCount);
-            const float32Array = new Float32Array(sampleCount);
-            for (let i = 0; i < sampleCount; i++) {
-                float32Array[i] = int16Array[i] / 32768.0;
-            }
-
-            const audioBuffer = playbackCtx.createBuffer(1, float32Array.length, OUTPUT_PLAYBACK_SAMPLE_RATE);
-            audioBuffer.getChannelData(0).set(float32Array);
-
-            const source = playbackCtx.createBufferSource();
-            source.buffer = audioBuffer;
-
-            if (aiAnalyserRef.current) {
-                source.connect(aiAnalyserRef.current);
-            } else {
-                source.connect(playbackCtx.destination);
-            }
-
-            const startAt = Math.max(playbackCtx.currentTime + 0.015, nextStartTimeRef.current);
-            nextStartTimeRef.current = startAt + audioBuffer.duration;
-            activeSourcesRef.current.add(source);
-
-            setState((s) =>
-                s.agentState === 'speaking' && s.isSpeaking
-                    ? s
-                    : { ...s, isSpeaking: true, agentState: 'speaking' }
-            );
-
-            source.onended = () => {
-                activeSourcesRef.current.delete(source);
-                if (activeSourcesRef.current.size === 0) {
-                    nextStartTimeRef.current = 0;
-                    setState((s) => ({
-                        ...s,
-                        isSpeaking: false,
-                        agentState: connectionRef.current?.status === 'connected' ? 'listening' : 'idle',
-                    }));
+            try {
+                if (playbackCtx.state === 'suspended') {
+                    void playbackCtx.resume();
                 }
-            };
 
-            source.start(startAt);
-        } catch (e) {
-            console.error('Audio playback error', e);
-        }
-    }, []);
+                // Incoming audio cancels any pending end-of-speech grace timer immediately
+                cancelSpeakingEndTimer();
+                turnCompleteReceivedRef.current = false;
+
+                const pcmData = base64ToUint8Array(base64Data);
+                const sampleCount = Math.floor(pcmData.length / 2);
+                if (sampleCount <= 0) return;
+
+                const int16Array = new Int16Array(pcmData.buffer, pcmData.byteOffset, sampleCount);
+                const rawFloat32 = new Float32Array(sampleCount);
+                for (let i = 0; i < sampleCount; i++) {
+                    rawFloat32[i] = int16Array[i] / 32768.0;
+                }
+
+                // Pitch-preserved time scaling (zero-copy passthrough at 1.0x)
+                const float32Array = timeScaleFloat32PCM(
+                    rawFloat32,
+                    speechRateRef.current,
+                    OUTPUT_PLAYBACK_SAMPLE_RATE
+                );
+
+                const audioBuffer = playbackCtx.createBuffer(1, float32Array.length, OUTPUT_PLAYBACK_SAMPLE_RATE);
+                audioBuffer.getChannelData(0).set(float32Array);
+
+                const source = playbackCtx.createBufferSource();
+                source.buffer = audioBuffer;
+
+                if (aiAnalyserRef.current) {
+                    source.connect(aiAnalyserRef.current);
+                } else {
+                    source.connect(playbackCtx.destination);
+                }
+
+                const now = playbackCtx.currentTime;
+                const needsLeadIn =
+                    activeSourcesRef.current.size === 0 || nextStartTimeRef.current <= now + 0.005;
+                const startAt = needsLeadIn ? now + INITIAL_JITTER_BUFFER_SEC : nextStartTimeRef.current;
+
+                nextStartTimeRef.current = startAt + audioBuffer.duration;
+                activeSourcesRef.current.add(source);
+
+                setState((s) =>
+                    s.agentState === 'speaking' && s.isSpeaking
+                        ? s
+                        : { ...s, isSpeaking: true, agentState: 'speaking' }
+                );
+
+                source.onended = () => {
+                    activeSourcesRef.current.delete(source);
+                    if (activeSourcesRef.current.size === 0) {
+                        scheduleSpeakingEnd(
+                            turnCompleteReceivedRef.current ? TURN_COMPLETE_GRACE_MS : SPEAKING_END_GRACE_MS
+                        );
+                    }
+                };
+
+                source.start(startAt);
+            } catch (e) {
+                console.error('Audio playback error', e);
+            }
+        },
+        [cancelSpeakingEndTimer, scheduleSpeakingEnd]
+    );
 
     const handleCapturedFloatBuffer = useCallback((inputData: Float32Array) => {
         if (isMutedRef.current) {
@@ -194,7 +284,7 @@ export function useLiveSession() {
         const rms = Math.sqrt(sum / Math.max(1, inputData.length));
         audioVolumeRef.current = rms;
 
-        if (rms > 0.015 && activeSourcesRef.current.size === 0) {
+        if (rms > 0.015 && activeSourcesRef.current.size === 0 && !speakingEndTimerRef.current) {
             setState((s) => (s.agentState === 'listening' ? s : { ...s, agentState: 'listening' }));
         }
 
@@ -207,6 +297,7 @@ export function useLiveSession() {
     }, []);
 
     const teardownAudio = useCallback(() => {
+        cancelSubtitleTimer();
         clearPlaybackQueue();
         try {
             workletNodeRef.current?.disconnect();
@@ -243,7 +334,7 @@ export function useLiveSession() {
             playbackCtxRef.current.close().catch(() => {});
         }
         playbackCtxRef.current = null;
-    }, [clearPlaybackQueue]);
+    }, [cancelSubtitleTimer, clearPlaybackQueue]);
 
     const flushTurnTranscript = useCallback((role: 'user' | 'model', text: string) => {
         const cleaned = text.trim();
@@ -257,6 +348,10 @@ export function useLiveSession() {
         });
     }, []);
 
+    const setSpeechRate = useCallback((rate: VoiceSpeed) => {
+        speechRateRef.current = sanitizeVoiceSpeed(rate);
+    }, []);
+
     const connect = useCallback(
         async (contextOrOptions?: string | LiveConnectOptions) => {
             const options: LiveConnectOptions =
@@ -266,9 +361,14 @@ export function useLiveSession() {
                       }
                     : contextOrOptions || {};
 
+            if (options.speechRate !== undefined) {
+                speechRateRef.current = sanitizeVoiceSpeed(options.speechRate);
+            }
+
             pendingGreetingRef.current = options.initialGreetingPrompt?.trim() || null;
             pendingUserTurnTextRef.current = '';
             pendingModelTurnTextRef.current = '';
+            turnCompleteReceivedRef.current = false;
 
             setTranscript([]);
             setState((s) => ({
@@ -279,6 +379,7 @@ export function useLiveSession() {
                 activeModel: null,
                 activeBackend: null,
                 connectionLatencyMs: null,
+                activeToolStatus: null,
             }));
 
             try {
@@ -316,7 +417,7 @@ export function useLiveSession() {
 
                 const aiAnalyser = playbackCtx.createAnalyser();
                 aiAnalyser.fftSize = 256;
-                aiAnalyser.smoothingTimeConstant = 0.76;
+                aiAnalyser.smoothingTimeConstant = 0.74;
                 aiAnalyser.connect(playbackCtx.destination);
                 aiAnalyserRef.current = aiAnalyser;
 
@@ -359,12 +460,16 @@ export function useLiveSession() {
                     aiAnalyser,
                 }));
 
+                const thinkingMode: MindyThinkingMode = options.thinkingMode ?? 'off';
+
                 connectionRef.current = new LiveConnection({
                     proxyUrl: options.proxyUrl,
                     setup: {
                         voiceName: options.voiceName,
                         systemInstruction: options.systemInstruction,
                         resumptionHandle: resumptionHandleRef.current || undefined,
+                        thinkingMode,
+                        enableSearch: options.enableSearch ?? thinkingMode === 'off',
                     },
                     onConnectedMeta: (meta) => {
                         setState((s) => ({
@@ -373,6 +478,12 @@ export function useLiveSession() {
                             activeBackend: meta.backend ?? s.activeBackend,
                             connectionLatencyMs:
                                 typeof meta.latencyMs === 'number' ? meta.latencyMs : s.connectionLatencyMs,
+                        }));
+                    },
+                    onToolStatus: (toolStatus) => {
+                        setState((s) => ({
+                            ...s,
+                            activeToolStatus: toolStatus.status === 'done' ? null : toolStatus,
                         }));
                     },
                     onMessage: (msg) => {
@@ -385,6 +496,7 @@ export function useLiveSession() {
                         if (msg?.serverContent?.interrupted) {
                             clearPlaybackQueue();
                             pendingModelTurnTextRef.current = '';
+                            scheduleSubtitleFlush(true);
                         }
 
                         const modelParts = msg?.serverContent?.modelTurn?.parts;
@@ -400,8 +512,7 @@ export function useLiveSession() {
                             }
                             if (chunkText.trim()) {
                                 pendingModelTurnTextRef.current += chunkText;
-                                const cleaned = pendingModelTurnTextRef.current.trim();
-                                setState((s) => ({ ...s, currentSubtitle: cleaned }));
+                                scheduleSubtitleFlush(false);
                             }
                         }
 
@@ -410,8 +521,7 @@ export function useLiveSession() {
                             pendingModelTurnTextRef.current = pendingModelTurnTextRef.current
                                 ? `${pendingModelTurnTextRef.current}${outTranscription}`
                                 : outTranscription;
-                            const cleaned = pendingModelTurnTextRef.current.trim();
-                            setState((s) => ({ ...s, currentSubtitle: cleaned }));
+                            scheduleSubtitleFlush(false);
                         }
 
                         const inTranscription = msg?.serverContent?.inputTranscription?.text;
@@ -422,10 +532,16 @@ export function useLiveSession() {
                         }
 
                         if (msg?.serverContent?.turnComplete) {
+                            turnCompleteReceivedRef.current = true;
+                            scheduleSubtitleFlush(true);
                             flushTurnTranscript('user', pendingUserTurnTextRef.current);
                             flushTurnTranscript('model', pendingModelTurnTextRef.current);
                             pendingUserTurnTextRef.current = '';
                             pendingModelTurnTextRef.current = '';
+                            setState((s) => (s.activeToolStatus ? { ...s, activeToolStatus: null } : s));
+                            if (activeSourcesRef.current.size === 0) {
+                                scheduleSpeakingEnd(TURN_COMPLETE_GRACE_MS);
+                            }
                         }
                     },
                     onStatusChange: (status, reason) => {
@@ -441,7 +557,11 @@ export function useLiveSession() {
                             status,
                             isSpeaking: status === 'connected' ? s.isSpeaking : false,
                             agentState: status === 'connected' ? 'listening' : 'idle',
-                            error: status === 'connected' ? null : s.error || (reason && reason !== 'Network disconnect' ? reason : null),
+                            activeToolStatus: status === 'connected' ? s.activeToolStatus : null,
+                            error:
+                                status === 'connected'
+                                    ? null
+                                    : s.error || (reason && reason !== 'Network disconnect' ? reason : null),
                         }));
                         if (status === 'connected' && pendingGreetingRef.current) {
                             const prompt = pendingGreetingRef.current;
@@ -464,10 +584,19 @@ export function useLiveSession() {
                     status: 'disconnected',
                     userAnalyser: null,
                     aiAnalyser: null,
+                    activeToolStatus: null,
                 }));
             }
         },
-        [clearPlaybackQueue, flushTurnTranscript, handleAudioData, handleCapturedFloatBuffer, teardownAudio]
+        [
+            clearPlaybackQueue,
+            flushTurnTranscript,
+            handleAudioData,
+            handleCapturedFloatBuffer,
+            scheduleSpeakingEnd,
+            scheduleSubtitleFlush,
+            teardownAudio,
+        ]
     );
 
     const disconnect = useCallback(() => {
@@ -483,6 +612,7 @@ export function useLiveSession() {
             agentState: 'idle',
             userAnalyser: null,
             aiAnalyser: null,
+            activeToolStatus: null,
         }));
     }, [teardownAudio]);
 
@@ -517,5 +647,6 @@ export function useLiveSession() {
         disconnect,
         toggleMute,
         sendMessage,
+        setSpeechRate,
     };
 }

@@ -2,10 +2,20 @@ import { supabase } from '../../../lib/supabase';
 import { RUNTIME_CONFIG } from '../../../lib/runtimeConfig';
 import { resolveLiveProxyUrl, useAppConfigStore } from '../../../stores/useAppConfigStore';
 
+export type MindyThinkingMode = 'off' | 'low' | 'high';
+
+export interface LiveToolStatus {
+    name: string;
+    status: 'searching' | 'done';
+    query?: string;
+}
+
 export interface LiveConnectionSetup {
     voiceName?: string;
     systemInstruction?: string;
     resumptionHandle?: string;
+    thinkingMode?: MindyThinkingMode;
+    enableSearch?: boolean;
 }
 
 export interface LiveConnectedMeta {
@@ -21,6 +31,7 @@ export interface LiveConnectionConfig {
     onStatusChange: (status: 'disconnected' | 'connecting' | 'connected', reason?: string) => void;
     onError: (err: string) => void;
     onConnectedMeta?: (meta: LiveConnectedMeta) => void;
+    onToolStatus?: (status: LiveToolStatus) => void;
 }
 
 export class LiveConnection {
@@ -129,6 +140,12 @@ export class LiveConnection {
                         this.fatalErrorReceived = true;
                         this.config.onError(msg.error || 'Voice proxy error');
                         this.disconnect(msg.error);
+                    } else if (msg.type === 'tool_status') {
+                        this.config.onToolStatus?.({
+                            name: String(msg.name || 'search_latest_news_and_facts'),
+                            status: msg.status === 'done' ? 'done' : 'searching',
+                            query: typeof msg.query === 'string' ? msg.query : undefined,
+                        });
                     } else if (msg.type === 'ping') {
                         this.ws?.send(JSON.stringify({ type: 'pong' }));
                     } else if (msg.type === 'pong') {
