@@ -105,6 +105,7 @@ export {
     getCachedLiveMockTestsSnapshot,
     readLiveMockTestsIndexedDBCache,
     fetchLiveMockTests,
+    fetchSeriesPublishedTestsSummary,
     fetchSeriesUpcomingTestsPreview,
 } from './catalogAndBundles';
 

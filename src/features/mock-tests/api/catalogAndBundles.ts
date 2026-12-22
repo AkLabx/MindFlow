@@ -250,6 +250,53 @@ export const readSeriesBundleIndexedDBCache = async (
     return null;
 };
 
+/**
+ * Light-payload series listing query via `SECURITY INVOKER` RPC
+ * `get_series_published_tests_summary` (omits `question_ids` & `sections` UUID arrays).
+ * Falls back cleanly to `fetchPublishedTests()` if the RPC is unavailable.
+ */
+export const fetchSeriesPublishedTestsSummary = async (
+    seriesId: string,
+    nowMs: number = Date.now(),
+    options?: { includeScheduled?: boolean }
+) => {
+    const trimmedSeriesId = String(seriesId ?? '').trim();
+    if (!trimmedSeriesId) return [];
+
+    if (typeof (supabase as any)?.rpc === 'function') {
+        try {
+            const { data, error } = await supabase.rpc(DB_RPCS.GET_SERIES_PUBLISHED_TESTS_SUMMARY, {
+                p_series_id: trimmedSeriesId,
+            });
+            if (!error && Array.isArray(data) && data.length > 0) {
+                const filtered = data
+                    .filter((row: any) => row && row.id)
+                    .filter((test: any) => options?.includeScheduled || isTestWithinScheduleWindow(test, nowMs))
+                    .map((row: any) =>
+                        normalizeTestRecord({
+                            ...row,
+                            question_ids: [],
+                            question_count: Math.max(0, Number(row.question_count ?? 0)),
+                            sections: [],
+                        })
+                    );
+                const existing = readSeriesBundleSyncRaw(trimmedSeriesId);
+                writeSeriesBundleCache(trimmedSeriesId, {
+                    series: existing?.series ? normalizeSeriesRecord(existing.series) : null,
+                    tests: filtered,
+                    fetchedAt: Date.now(),
+                    testsLoaded: true,
+                });
+                return filtered;
+            }
+        } catch {
+            // Fall through to table query fallback
+        }
+    }
+
+    return fetchPublishedTests(trimmedSeriesId, nowMs, options);
+};
+
 export const fetchPublishedTests = async (
     seriesId: string,
     nowMs: number = Date.now(),
@@ -1705,6 +1752,16 @@ export const fetchSeriesUpcomingTestsPreview = async (
                     is_upcoming_locked: true,
                     shift_slot: explicitShiftSlot ?? inferredShift?.slot ?? null,
                     shift_timing: explicitShiftTiming ?? inferredShift?.timing ?? null,
+                    track_key:
+                        typeof row.track_key === 'string' && row.track_key.trim()
+                            ? row.track_key.trim().toLowerCase()
+                            : null,
+                    schedule_day:
+                        row.schedule_day !== null &&
+                        row.schedule_day !== undefined &&
+                        Number.isFinite(Number(row.schedule_day))
+                            ? Number(row.schedule_day)
+                            : null,
                     series_name: '',
                     series_is_premium: false,
                     category_id: null,

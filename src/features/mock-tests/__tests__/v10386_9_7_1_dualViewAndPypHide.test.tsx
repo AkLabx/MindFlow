@@ -1,0 +1,450 @@
+/**
+ * @vitest-environment jsdom
+ */
+import React from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
+import { ROUTES } from '@/config/routes';
+import {
+    buildExpertMockDaySchedule,
+    detectExpertMockTrack,
+    extractTestScheduleIsoDate,
+} from '../utils/expertMockTracks';
+import { extractShiftBadgeInfo } from '../utils/shiftMetadata';
+import {
+    clearPreparedMockTestsCache,
+    fetchSeriesPublishedTestsSummary,
+} from '../api/mockTestsApi';
+import { TestsListPage } from '../pages/TestsListPage';
+
+const { fromMock, rpcMock, getCacheEntryMock, setCacheEntryMock, authState } = vi.hoisted(() => ({
+    fromMock: vi.fn(),
+    rpcMock: vi.fn(),
+    getCacheEntryMock: vi.fn().mockResolvedValue(null),
+    setCacheEntryMock: vi.fn().mockResolvedValue(undefined),
+    authState: {
+        isAdmin: false,
+        role: 'student',
+    },
+}));
+
+vi.mock('@/lib/supabase', () => ({
+    supabase: {
+        from: fromMock,
+        rpc: rpcMock,
+    },
+}));
+
+vi.mock('@/lib/db', () => ({
+    db: {
+        getCacheEntry: getCacheEntryMock,
+        setCacheEntry: setCacheEntryMock,
+    },
+}));
+
+vi.mock('@/features/auth', () => ({
+    useAuth: () => ({
+        user: { id: 'tre4-dv-user', email: 'tre4@mindflow.app' },
+        profile: {
+            id: 'tre4-dv-user',
+            role: authState.role,
+            student_id: 'MIND-TRE402',
+            full_name: 'TRE 4 Learner',
+        },
+        isAdmin: authState.isAdmin,
+        loading: false,
+    }),
+}));
+
+vi.mock('@/lib/haptics', () => ({ triggerHaptic: vi.fn() }));
+vi.mock('@/lib/telemetry', () => ({ telemetry: { emit: vi.fn() } }));
+vi.mock('../components/CourseCheckoutDialog', () => ({ CourseCheckoutDialog: () => null }));
+
+const TRE4_SERIES_ID = '577f6437-cdb6-4f78-a405-dfac02186d02';
+
+const createChain = (result: { data: any; error: any }) => {
+    const chain: Record<string, any> = {
+        select: vi.fn(() => chain),
+        eq: vi.fn(() => chain),
+        in: vi.fn(() => chain),
+        order: vi.fn(() => chain),
+        single: vi.fn().mockResolvedValue(result),
+        maybeSingle: vi.fn().mockResolvedValue(result),
+        then: (resolve: (value: any) => any, reject?: (err: any) => any) =>
+            Promise.resolve(result).then(resolve, reject),
+    };
+    return chain;
+};
+
+describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual view', () => {
+    beforeEach(() => {
+        cleanup();
+        vi.clearAllMocks();
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.setSystemTime(new Date('2026-12-22T08:15:00+05:30'));
+        window.localStorage.clear();
+        clearPreparedMockTestsCache();
+        authState.isAdmin = false;
+        authState.role = 'student';
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('extracts IST calendar dates and builds a 60-day schedule starting 22 Dec 2026', () => {
+        expect(
+            extractTestScheduleIsoDate({
+                name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                release_date: '2026-12-21T18:30:00Z',
+            })
+        ).toBe('2026-12-22');
+
+        expect(
+            extractTestScheduleIsoDate({
+                name: 'BPSC TRE 4 • Daily RC Practice — Day 22 (12 Jan)',
+                release_date: null,
+            })
+        ).toBe('2027-01-12');
+
+        const schedule = buildExpertMockDaySchedule(
+            [
+                {
+                    name: 'BPSC TRE 4 • Math Day 01 (22 Dec)',
+                    release_date: '2026-12-21T18:30:00Z',
+                },
+                {
+                    name: 'BPSC TRE 4 • Daily RC Practice — Day 09 (22 Dec)',
+                    release_date: '2026-12-21T18:30:00Z',
+                },
+                {
+                    name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                    release_date: '2026-12-21T18:30:00Z',
+                },
+                {
+                    name: 'BPSC TRE 4 • Daily RC Practice — Day 22 (12 Jan)',
+                    release_date: '2027-01-11T18:30:00Z',
+                },
+            ],
+            { nowMs: Date.parse('2026-12-22T08:15:00+05:30') }
+        );
+
+        expect(schedule.showDayView).toBe(true);
+        expect(schedule.totalDays).toBe(60);
+        expect(schedule.todayDayNumber).toBe(1);
+        expect(schedule.isTodayInWindow).toBe(true);
+        expect(schedule.days[0].shortDateLabel).toBe('22 Dec');
+        expect(schedule.days[59].fullDateLabel).toContain('19 Feb 2027');
+
+        // Consistent track order inside Day 1 regardless of input order or legacy RC day label
+        expect(schedule.days[0].tests.map((t) => t.name)).toEqual([
+            'BPSC TRE 4 • Daily RC Practice — Day 09 (22 Dec)',
+            'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+            'BPSC TRE 4 • Math Day 01 (22 Dec)',
+        ]);
+        expect(schedule.days[21].isoDate).toBe('2027-01-12');
+        expect(schedule.days[21].totalCount).toBe(1);
+        expect(schedule.days[59].totalCount).toBe(0);
+    });
+
+    it('hides PYQ tab when count is 0, defaults to 60-day Day-Wise view, renders Coming Soon on empty days, and preserves Subject-Wise toggle', async () => {
+        const seriesPayload = {
+            id: TRE4_SERIES_ID,
+            name: 'BPSC TRE 4.0 English',
+            series_type: 'MOCK',
+            course_type: 'mock_series',
+            price_inr: 0,
+            is_premium: false,
+            is_published: true,
+            category_id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+            mock_categories: {
+                id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+                name: 'BPSC TRE ( Teacher Rec. Exam)',
+                is_active: true,
+            },
+        };
+
+        const publishedTests = [
+            {
+                id: 'rc-d1',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Daily RC Practice — Day 01 (22 Dec)',
+                description: 'Reading Comprehension passage',
+                test_type: 'MOCK',
+                attempt_mode: 'both',
+                learning_timer_mode: 'untimed',
+                display_order: 1,
+                duration_minutes: 51,
+                total_marks: 7,
+                passing_marks: 3,
+                negative_marks: 0,
+                question_ids: ['q1', 'q2'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2026-12-21T18:30:00Z',
+            },
+            {
+                id: 'lit-d1',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                description: 'Old English • Beowulf',
+                test_type: 'MOCK',
+                attempt_mode: 'both',
+                learning_timer_mode: 'untimed',
+                display_order: 101,
+                duration_minutes: 10,
+                total_marks: 10,
+                passing_marks: 4,
+                negative_marks: 0,
+                question_ids: ['q3', 'q4'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2026-12-21T18:30:00Z',
+            },
+        ];
+
+        const upcomingTests = [
+            {
+                id: 'math-d2',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Math Day 02 (23 Dec)',
+                description: 'Laws of Indices',
+                test_type: 'MOCK',
+                attempt_mode: 'both',
+                learning_timer_mode: 'untimed',
+                learning_question_time_seconds: null,
+                display_order: 502,
+                duration_minutes: 15,
+                total_marks: 10,
+                passing_marks: 4,
+                negative_marks: 0,
+                question_count: 10,
+                is_free_demo: true,
+                release_date: '2026-12-22T18:30:00Z',
+                expiry_date: null,
+                shift_slot: null,
+                shift_timing: null,
+            },
+        ];
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.SERIES) return createChain({ data: seriesPayload, error: null });
+            if (table === DB_TABLES.MOCK.TESTS) return createChain({ data: publishedTests, error: null });
+            if (table === DB_TABLES.MOCK.ATTEMPTS) return createChain({ data: [], error: null });
+            if (table === DB_TABLES.BILLING.ENTITLEMENTS) return createChain({ data: [], error: null });
+            return createChain({ data: [], error: null });
+        });
+
+        rpcMock.mockImplementation((fn: string) => {
+            if (fn === DB_RPCS.GET_SERIES_UPCOMING_TESTS_PREVIEW) {
+                return Promise.resolve({ data: upcomingTests, error: null });
+            }
+            return Promise.resolve({ data: [], error: null });
+        });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SERIES(TRE4_SERIES_ID)]}>
+                <Routes>
+                    <Route path={ROUTES.TEST_SERIES.SERIES(':seriesId')} element={<TestsListPage />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-mock-day-rail')).toBeTruthy();
+        });
+
+        // Task 1: Empty PYP Papers tab is hidden; Expert Mocks stays active
+        expect(screen.queryByRole('tab', { name: /PYQ Papers/i })).toBeNull();
+        expect(screen.getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')).toBe('true');
+
+        // Task 2: Default view is Day-Wise, Day 1 (22 Dec) is active and shows both Day 1 tests
+        expect(screen.getByTestId('expert-view-toggle-day').getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByTestId('expert-day-pill-1').getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByTestId('expert-day-pill-60')).toBeTruthy();
+        expect(screen.getByTestId('mock-test-card-rc-d1')).toBeTruthy();
+        expect(screen.getByTestId('mock-test-card-lit-d1')).toBeTruthy();
+        expect(screen.queryByTestId('mock-test-card-math-d2')).toBeNull();
+
+        // UI/UX #2: Color-coded subject badge chips render on Day-Wise cards
+        expect(screen.getByTestId('mock-test-track-chip-rc-d1').textContent).toBe('Reading');
+        expect(screen.getByTestId('mock-test-track-chip-lit-d1').textContent).toBe('Literature');
+
+        // UI/UX #4 & #1: W1-W9 week-jump quick pills jump straight to Day 29 (W5) & persist to localStorage
+        expect(screen.getByTestId('expert-mock-week-pills')).toBeTruthy();
+        expect(screen.getByTestId('expert-week-pill-9')).toBeTruthy();
+        fireEvent.click(screen.getByTestId('expert-week-pill-5'));
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-day-pill-29').getAttribute('aria-pressed')).toBe('true');
+            expect(screen.getByTestId('expert-day-coming-soon')).toBeTruthy();
+        });
+        expect(window.localStorage.getItem(`mindflow_expert_view_v1_${TRE4_SERIES_ID}`)).toContain('"day":29');
+
+        // Return to Day 1 for search + Android back verification
+        fireEvent.click(screen.getByRole('button', { name: /Go to Day 1/i }));
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-test-card-lit-d1')).toBeTruthy();
+        });
+
+        // Day-Wise search searches across ALL days (finds Math Day 02 while on Day 1)
+        fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
+        expect(screen.getByTestId('series-tests-search-input')).toBeTruthy();
+
+        // Android hardware back closes open search bar first without navigating away
+        const backEvent = new CustomEvent('mindflow:series-back-request', { cancelable: true });
+        const notPrevented = window.dispatchEvent(backEvent);
+        expect(notPrevented).toBe(false);
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-tests-search-input')).toBeNull();
+        });
+
+        fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
+        fireEvent.change(screen.getByTestId('series-tests-search-input'), {
+            target: { value: 'Indices' },
+        });
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-test-card-math-d2')).toBeTruthy();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Clear test search' }));
+
+        // Tap future empty day (Day 10) -> clean Coming Soon state with Go to Day 1 (Today)
+        fireEvent.click(screen.getByTestId('expert-day-pill-10'));
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-day-coming-soon')).toBeTruthy();
+        });
+        expect(screen.getByText('Coming Soon')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Go to Day 1/i }));
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-test-card-lit-d1')).toBeTruthy();
+        });
+
+        // Switch to Subject-Wise -> exact square-box track rail appears
+        fireEvent.click(screen.getByTestId('expert-view-toggle-subject'));
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-mock-track-rail')).toBeTruthy();
+        });
+        expect(screen.getByTestId('expert-track-count-all').textContent).toBe('3');
+        expect(window.localStorage.getItem(`mindflow_expert_view_v1_${TRE4_SERIES_ID}`)).toContain('"view":"subject"');
+    });
+
+    it('dynamically shows PYP Papers tab when at least 1 PYQ paper exists', async () => {
+        const seriesPayload = {
+            id: TRE4_SERIES_ID,
+            name: 'BPSC TRE 4.0 English',
+            series_type: 'MOCK',
+            course_type: 'mock_series',
+            price_inr: 0,
+            is_premium: false,
+            is_published: true,
+            category_id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+            mock_categories: {
+                id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+                name: 'BPSC TRE ( Teacher Rec. Exam)',
+                is_active: true,
+            },
+        };
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.SERIES) return createChain({ data: seriesPayload, error: null });
+            if (table === DB_TABLES.MOCK.TESTS) {
+                return createChain({
+                    data: [
+                        {
+                            id: 'pyq-2027',
+                            series_id: TRE4_SERIES_ID,
+                            name: 'BPSC TRE 4.0 Official PYQ (2027)',
+                            test_type: 'PYQ',
+                            display_order: 0,
+                            duration_minutes: 150,
+                            total_marks: 150,
+                            question_ids: ['q1'],
+                            is_published: true,
+                        },
+                        {
+                            id: 'lit-d1',
+                            series_id: TRE4_SERIES_ID,
+                            name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                            test_type: 'MOCK',
+                            display_order: 101,
+                            duration_minutes: 10,
+                            total_marks: 10,
+                            question_ids: ['q2'],
+                            is_published: true,
+                            release_date: '2026-12-21T18:30:00Z',
+                        },
+                    ],
+                    error: null,
+                });
+            }
+            return createChain({ data: [], error: null });
+        });
+
+        rpcMock.mockResolvedValue({ data: [], error: null });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SERIES(TRE4_SERIES_ID)]}>
+                <Routes>
+                    <Route path={ROUTES.TEST_SERIES.SERIES(':seriesId')} element={<TestsListPage />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByRole('tab', { name: /PYQ Papers/i })).toBeTruthy();
+            expect(screen.getByRole('tab', { name: /Expert Mocks/i })).toBeTruthy();
+        });
+    });
+
+    it('honors explicit track_key/schedule_day over renamed titles, fixes prose Morning regex false-positive, and uses light summary RPC', async () => {
+        // Explicit DB metadata wins even if title is edited to something generic
+        expect(detectExpertMockTrack({ track_key: 'math', name: 'Renamed Custom Drill #7' })).toBe('math');
+        const explicitSchedule = buildExpertMockDaySchedule([
+            { track_key: 'rc', schedule_day: 5, name: 'Passage Special Set', release_date: null },
+            { track_key: 'lit', schedule_day: 5, name: 'Poetry Set', release_date: null },
+        ]);
+        expect(explicitSchedule.showDayView).toBe(true);
+        expect(explicitSchedule.days[4].totalCount).toBe(2);
+
+        // UI/UX #10: prose word "Morning" inside RC description must NOT emit a shift badge
+        expect(
+            extractShiftBadgeInfo({
+                name: 'BPSC TRE 4 • Daily RC Practice — Day 07 (20 Dec)',
+                description: 'Reflective Essay • Morning Walk Beside a Village Orchard',
+            })
+        ).toBeNull();
+        expect(
+            extractShiftBadgeInfo({ name: 'SSC CGL Tier-1 Morning Shift (10:00 AM - 11:00 AM)' })?.slot
+        ).toBe('morning');
+
+        // Speed #4: light-payload RPC omits question_ids while returning question_count, track_key, schedule_day
+        rpcMock.mockResolvedValueOnce({
+            data: [
+                {
+                    id: 'sum-1',
+                    series_id: TRE4_SERIES_ID,
+                    name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                    test_type: 'MOCK',
+                    attempt_mode: 'both',
+                    learning_timer_mode: 'untimed',
+                    question_count: 10,
+                    track_key: 'lit',
+                    schedule_day: 1,
+                    is_published: true,
+                    release_date: '2026-12-21T18:30:00Z',
+                },
+            ],
+            error: null,
+        });
+        const rows = await fetchSeriesPublishedTestsSummary(TRE4_SERIES_ID);
+        expect(rpcMock).toHaveBeenCalledWith(DB_RPCS.GET_SERIES_PUBLISHED_TESTS_SUMMARY, {
+            p_series_id: TRE4_SERIES_ID,
+        });
+        expect(rows).toHaveLength(1);
+        expect(rows[0].question_count).toBe(10);
+        expect(rows[0].question_ids).toEqual([]);
+        expect(rows[0].track_key).toBe('lit');
+        expect(rows[0].schedule_day).toBe(1);
+    });
+});

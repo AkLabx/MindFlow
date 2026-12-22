@@ -254,6 +254,9 @@ describe('v1.0.386.9.7 BPSC TRE 4.0 Expert Mock track classifier & horizontal sq
             expect(screen.getByTestId('expert-mock-track-rail')).toBeTruthy();
         });
 
+        // Empty PYP Papers tab is hidden when count is 0 (Task 1)
+        expect(screen.queryByRole('tab', { name: /PYQ Papers/i })).toBeNull();
+
         const rail = screen.getByTestId('expert-mock-track-rail');
         // Ensures nested horizontal swipe arbitration with SwipeableTabViewport (DEC-0034)
         expect(rail.getAttribute('data-h-rail')).toBe('true');

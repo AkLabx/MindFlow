@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.1] - 22 December 2026, 08:35 AM IST
+
+### ✨ Features Added
+- **Dual-View (`Day-Wise` Default | `Subject-Wise`) & 60-Day Rail (`DEC-0087`):** Added [`ExpertMockDayRail.tsx`](../src/features/mock-tests/components/ExpertMockDayRail.tsx) (`W1–W9` week-jump pills + 60-day horizontal bar anchored at `Day 1 = 22 Dec 2026` → `Day 60 = 19 Feb 2027`, `Coming Soon` empty state, cross-day search) with color-coded subject badge chips on `Day-Wise` cards (`MockTestListCard.tsx`) and URL (`?view=day|subject&day=N`) + `localStorage` persistence. Existing `Subject-Wise` square-box track rail preserved intact.
+- **Conditional Empty Tab Hiding:** Updated [`TestsListPage.tsx`](../src/features/mock-tests/pages/TestsListPage.tsx) (`visibleSourceTabs`) to hide `PYQ Papers` (or `Expert Mocks`) when count is `0` without removing any PYP logic.
+- **Schema Columns & Light-Payload Summary RPC:** Added migration [`20261222083000_add_mock_test_track_schedule_and_light_rpc.sql`](../supabase/migrations/20261222083000_add_mock_test_track_schedule_and_light_rpc.sql) adding `track_key`/`schedule_day` on `public.mock_tests`, `SECURITY INVOKER` `get_series_published_tests_summary()` RPC (omits `question_ids`/`sections`), and extending `get_series_upcoming_tests_preview()`.
+
+### 🐛 Bug Fixes & Data Cleanup
+- **RC Day-1 Synchronization:** Hard-deleted `8` obsolete `14–21 Dec` RC tests (cascading `16` bug-test attempts), soft-deleted their `53` unreferenced RC questions (`deleted_at = now()`, honoring `block_question_delete` trigger), renamed/re-indexed remaining `22` RC tests (`Day 09..30 → Day 01..22`, `display_order: 1..22`), and backfilled `track_key`/`schedule_day` across all `57` live TRE 4.0 tests.
+- **Regex, `MAT356` & Hardware Back Fixes:** Fixed prose `"Morning"` false-positive shift badge in [`shiftMetadata.ts`](../src/features/mock-tests/utils/shiftMetadata.ts), normalized `MAT356` currency math (`audit_question_format_issues()` → **`0` rows**), and wired `mindflow:series-back-request` in [`useHardwareBackButton.ts`](../src/hooks/useHardwareBackButton.ts) so Android Back closes open search first and preserves `?view=&day=` return state.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors); Vitest `4/4` files (`30/30` tests passed); `vite build` (`5583` modules, `222` PWA entries / `5866.36 KiB`); Live Supabase (`57` tests, `0` audit issues, `POST /rpc/get_series_published_tests_summary [200]`); Chrome DevTools MCP (Desktop `1280x800` & Mobile `390x844`, `0px` overflow, `0` console errors).
+
 ## [v1.0.386.9.7] - 21 December 2026, 05:51 PM IST
 
 ### ✨ Features Added
