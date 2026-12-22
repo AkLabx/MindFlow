@@ -643,24 +643,36 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         expect(screen.queryByTestId('series-detail-student-id')).toBeNull();
         expect(screen.queryByTestId('series-tests-status-filter')).toBeNull();
 
-        const filterTablist = screen.getByRole('tablist', { name: 'Filter series tests by source type' });
+        // Open Settings/Filter bottom sheet to verify PYQ Papers | Expert Mocks tabs (zero All Types)
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        const filterTablist = await screen.findByRole('tablist', { name: 'Filter series tests by source type' });
         expect(within(filterTablist).queryByRole('tab', { name: /All Types/i })).toBeNull();
         expect(
             within(filterTablist).getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')
         ).toBe('true');
+        fireEvent.click(screen.getByTestId('series-settings-close-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
+        });
         expect(
             screen.queryByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
         ).toBeNull();
 
-        // Collapsible header search highlights matches in yellow & reveals cross-tab match counts
+        // Collapsible header search highlights matches in yellow & reveals cross-tab match counts inside Settings sheet
         fireEvent.click(screen.getByTestId('series-search-toggle-btn'));
         const searchInput = await screen.findByTestId('series-tests-search-input');
         fireEvent.change(searchInput, { target: { value: 'Tier 1' } });
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        const searchTablist = await screen.findByRole('tablist', { name: 'Filter series tests by source type' });
         await waitFor(() => {
             expect(screen.getByTestId('series-tab-search-matches-PYQ').textContent).toContain('1 match');
         });
 
-        fireEvent.click(within(filterTablist).getByRole('tab', { name: /PYQ Papers/i }));
+        fireEvent.click(within(searchTablist).getByRole('tab', { name: /PYQ Papers/i }));
+        fireEvent.click(screen.getByTestId('series-settings-close-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
+        });
         expect(
             screen.getByRole('heading', { level: 3, name: 'SSC CGL 2024 Tier 1 Shift 1' })
         ).toBeTruthy();
@@ -671,7 +683,13 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         ).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: 'Clear test search' }));
-        fireEvent.click(within(filterTablist).getByRole('tab', { name: /Expert Mocks/i }));
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        const reopenTablist = await screen.findByRole('tablist', { name: 'Filter series tests by source type' });
+        fireEvent.click(within(reopenTablist).getByRole('tab', { name: /Expert Mocks/i }));
+        fireEvent.click(screen.getByTestId('series-settings-close-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
+        });
         expect(
             screen.getByRole('heading', { level: 3, name: 'SSC CGL Grand Expert Mock #2' })
         ).toBeTruthy();
@@ -1815,15 +1833,15 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
             expect(screen.getByRole('heading', { level: 3, name: 'Series A PYQ Test' })).toBeTruthy();
         });
 
-        fireEvent.click(screen.getByRole('tab', { name: /PYQ Papers/i }));
-        expect(screen.getByRole('tab', { name: /PYQ Papers/i }).getAttribute('aria-selected')).toBe('true');
+        // Single-category non-dual-view series renders cleanly without redundant Settings/filter clutter
+        expect(screen.queryByTestId('series-view-settings-btn')).toBeNull();
 
         fireEvent.click(screen.getByRole('link', { name: 'Go to Series B' }));
 
         await waitFor(() => {
             expect(screen.getByRole('heading', { level: 3, name: 'Series B Expert Mock' })).toBeTruthy();
         });
-        expect(screen.getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')).toBe('true');
         expect(screen.queryByText('No PYQ Papers Found')).toBeNull();
+        expect(screen.queryByTestId('series-view-settings-btn')).toBeNull();
     });
 });

@@ -76,7 +76,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const { isReviewMode } = useQuizContext();
   const { isDarkMode, toggleDarkMode } = useSettingsStore();
   const { isSocialMode, toggleSocialMode } = useSocialStore();
-  const { hideGlobalFooter, hideGlobalHeader, isBottomNavHidden, setIsBottomNavHidden } = useLayoutStore();
+  const {
+    hideGlobalFooter,
+    hideGlobalHeader,
+    isBottomNavHidden: storeBottomNavHidden = false,
+    setIsBottomNavHidden,
+  } = useLayoutStore();
+  const isBottomNavHidden = Boolean(storeBottomNavHidden);
   const location = useLocation();
   const navigate = useNavigate();
   const pendingShare = usePendingShareStore((s) => s.pendingShare);
@@ -192,7 +198,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     const setHidden = (next: boolean) => {
       if (isNavHiddenRef.current === next) return;
       isNavHiddenRef.current = next;
-      setIsBottomNavHidden(next);
+      if (typeof setIsBottomNavHidden === 'function') {
+        setIsBottomNavHidden(next);
+      }
     };
 
     const isNavDisabled =
