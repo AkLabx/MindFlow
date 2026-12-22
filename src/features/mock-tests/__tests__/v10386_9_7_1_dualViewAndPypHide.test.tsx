@@ -256,27 +256,46 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
             expect(screen.getByTestId('expert-mock-day-rail')).toBeTruthy();
         });
 
-        // Task 1: Empty PYP Papers tab is hidden; Expert Mocks stays active
+        // Task 1: Empty PYP Papers tab is hidden; decluttered above-the-fold layout hides top view toggle & week pills
+        expect(screen.queryByTestId('expert-mock-view-toggle')).toBeNull();
+        expect(screen.queryByTestId('expert-mock-week-pills')).toBeNull();
         expect(screen.queryByRole('tab', { name: /PYQ Papers/i })).toBeNull();
-        expect(screen.getByRole('tab', { name: /Expert Mocks/i }).getAttribute('aria-selected')).toBe('true');
 
         // Task 2: Default view is Day-Wise, Day 1 (22 Dec) is active and shows both Day 1 tests
-        expect(screen.getByTestId('expert-view-toggle-day').getAttribute('aria-pressed')).toBe('true');
         expect(screen.getByTestId('expert-day-pill-1').getAttribute('aria-pressed')).toBe('true');
         expect(screen.getByTestId('expert-day-pill-60')).toBeTruthy();
         expect(screen.getByTestId('mock-test-card-rc-d1')).toBeTruthy();
         expect(screen.getByTestId('mock-test-card-lit-d1')).toBeTruthy();
         expect(screen.queryByTestId('mock-test-card-math-d2')).toBeNull();
 
+        // v1.0.386.9.7.3: Mode badge removed & prominent dark-yellow/amber #01 badge rendered with black text
+        expect(screen.queryByTestId('mock-test-mode-badge-rc-d1')).toBeNull();
+        expect(screen.queryByTestId('mock-test-mode-badge-lit-d1')).toBeNull();
+        const indexBadge = screen.getByTestId('mock-test-index-badge-rc-d1');
+        expect(indexBadge.textContent?.trim()).toBe('#01');
+        expect(indexBadge.className).toContain('bg-amber-500');
+        expect(indexBadge.className).toContain('text-black');
+
         // UI/UX #2: Color-coded subject badge chips render on Day-Wise cards
         expect(screen.getByTestId('mock-test-track-chip-rc-d1').textContent).toBe('Reading');
         expect(screen.getByTestId('mock-test-track-chip-lit-d1').textContent).toBe('Literature');
 
-        // UI/UX #4 & #1: W1-W9 week-jump quick pills jump straight to Day 29 (W5) & persist to localStorage
-        expect(screen.getByTestId('expert-mock-week-pills')).toBeTruthy();
-        expect(screen.getByTestId('expert-week-pill-9')).toBeTruthy();
+        // Relocated "Tests in this Series" summary sits inside bottom overview section
+        const bottomSection = screen.getByTestId('series-bottom-info-section');
+        expect(bottomSection.contains(screen.getByTestId('series-tests-heading'))).toBe(true);
+
+        // Open Settings/Filter bottom sheet -> W1-W9 week-jump quick pills jump straight to Day 29 (W5), auto-close, & persist to localStorage
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        await waitFor(() => {
+            expect(screen.getByTestId('series-view-settings-sheet')).toBeTruthy();
+            expect(screen.getByTestId('expert-view-toggle-day').getAttribute('aria-pressed')).toBe('true');
+            expect(screen.getByTestId('expert-mock-week-pills')).toBeTruthy();
+            expect(screen.getByTestId('expert-week-pill-9')).toBeTruthy();
+            expect(screen.queryByRole('tab', { name: /PYQ Papers/i })).toBeNull();
+        });
         fireEvent.click(screen.getByTestId('expert-week-pill-5'));
         await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
             expect(screen.getByTestId('expert-day-pill-29').getAttribute('aria-pressed')).toBe('true');
             expect(screen.getByTestId('expert-day-coming-soon')).toBeTruthy();
         });
@@ -320,11 +339,22 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
             expect(screen.getByTestId('mock-test-card-lit-d1')).toBeTruthy();
         });
 
-        // Switch to Subject-Wise -> exact square-box track rail appears
+        // Switch to Subject-Wise via Settings sheet -> sheet stays open, square-box track rail appears, Settings trigger remains accessible
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-view-toggle-subject')).toBeTruthy();
+        });
         fireEvent.click(screen.getByTestId('expert-view-toggle-subject'));
         await waitFor(() => {
             expect(screen.getByTestId('expert-mock-track-rail')).toBeTruthy();
         });
+        // Keeps sheet open so user can inspect other options, then close via X
+        expect(screen.getByTestId('series-view-settings-sheet')).toBeTruthy();
+        fireEvent.click(screen.getByTestId('series-settings-close-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
+        });
+        expect(screen.getByTestId('series-view-settings-btn')).toBeTruthy();
         expect(screen.getByTestId('expert-track-count-all').textContent).toBe('3');
         expect(window.localStorage.getItem(`mindflow_expert_view_v1_${TRE4_SERIES_ID}`)).toContain('"view":"subject"');
     });
@@ -391,6 +421,10 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
             </MemoryRouter>
         );
 
+        await waitFor(() => {
+            expect(screen.getByTestId('series-view-settings-btn')).toBeTruthy();
+        });
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
         await waitFor(() => {
             expect(screen.getByRole('tab', { name: /PYQ Papers/i })).toBeTruthy();
             expect(screen.getByRole('tab', { name: /Expert Mocks/i })).toBeTruthy();

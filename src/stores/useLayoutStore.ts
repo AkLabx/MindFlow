@@ -5,6 +5,8 @@ export interface LayoutState {
   setHideGlobalFooter: (val: boolean) => void;
   hideGlobalHeader: boolean;
   setHideGlobalHeader: (val: boolean) => void;
+  isBottomNavHidden: boolean;
+  setIsBottomNavHidden: (val: boolean) => void;
 }
 
 export const useLayoutStore = create<LayoutState>((set) => ({
@@ -12,4 +14,6 @@ export const useLayoutStore = create<LayoutState>((set) => ({
   setHideGlobalFooter: (val) => set({ hideGlobalFooter: val }),
   hideGlobalHeader: false,
   setHideGlobalHeader: (val) => set({ hideGlobalHeader: val }),
+  isBottomNavHidden: false,
+  setIsBottomNavHidden: (val) => set({ isBottomNavHidden: val }),
 }));

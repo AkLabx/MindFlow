@@ -285,8 +285,16 @@ describe('Roadmap Lock View RPC, test_type classification, and UI locking', () =
         expect(screen.queryByTestId('series-tests-status-filter')).toBeNull();
         expect(screen.queryByRole('tab', { name: /All Types/i })).toBeNull();
 
-        // Expert Mocks tab MUST include BOTH live and upcoming MOCK tests despite parent PYQ series!
+        // Open Settings/Filter bottom sheet -> Expert Mocks tab MUST include BOTH live and upcoming MOCK tests despite parent PYQ series!
+        fireEvent.click(screen.getByTestId('series-view-settings-btn'));
+        await waitFor(() => {
+            expect(screen.getByRole('tab', { name: /Expert Mocks/i })).toBeTruthy();
+        });
         fireEvent.click(screen.getByRole('tab', { name: /Expert Mocks/i }));
+        fireEvent.click(screen.getByTestId('series-settings-close-btn'));
+        await waitFor(() => {
+            expect(screen.queryByTestId('series-view-settings-sheet')).toBeNull();
+        });
         expect(screen.getByTestId('mock-test-card-mock-live-day-00')).toBeTruthy();
         expect(screen.getByTestId('mock-test-card-mock-upcoming-day-01')).toBeTruthy();
         expect(screen.queryByTestId('mock-test-card-pyq-tre-1')).toBeNull();
