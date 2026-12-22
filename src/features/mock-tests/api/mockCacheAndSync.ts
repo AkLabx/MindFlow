@@ -101,6 +101,8 @@ export interface PreparedMockTestItem {
     created_at?: string | null;
     shift_slot: ShiftSlot | null;
     shift_timing: string | null;
+    track_key?: string | null;
+    schedule_day?: number | null;
     latest_completed_attempt_id?: string | null;
     active_in_progress_attempt_id?: string | null;
     active_in_progress_mode?: StudentAttemptMode | null;
@@ -816,6 +818,16 @@ export const normalizeTestRecord = <T extends Record<string, any> | null | undef
                 : null,
         shift_slot: explicitShiftSlot ?? inferredShift?.slot ?? null,
         shift_timing: explicitShiftTiming ?? inferredShift?.timing ?? null,
+        track_key:
+            typeof test.track_key === 'string' && test.track_key.trim()
+                ? test.track_key.trim().toLowerCase()
+                : null,
+        schedule_day:
+            test.schedule_day !== null &&
+            test.schedule_day !== undefined &&
+            Number.isFinite(Number(test.schedule_day))
+                ? Number(test.schedule_day)
+                : null,
         latest_completed_attempt_id: test.latest_completed_attempt_id
             ? String(test.latest_completed_attempt_id)
             : null,

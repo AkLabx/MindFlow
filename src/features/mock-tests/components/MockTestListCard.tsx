@@ -33,6 +33,7 @@ export interface MockTestListCardProps {
     index?: number;
     access: MockTestAccessResolution;
     seriesName?: string;
+    trackChip?: { label: string; className: string } | null;
     hideTypeBadge?: boolean;
     isSeriesPyq?: boolean;
     isInProgress?: boolean;
@@ -88,6 +89,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     index,
     access,
     seriesName,
+    trackChip,
     hideTypeBadge = false,
     isSeriesPyq = false,
     isInProgress = false,
@@ -240,6 +242,18 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                     {typeof index === 'number' && index >= 0 && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-black bg-slate-100 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
                             #{String(index + 1).padStart(2, '0')}
+                        </span>
+                    )}
+
+                    {trackChip && (
+                        <span
+                            data-testid={`mock-test-track-chip-${testId}`}
+                            className={cn(
+                                'inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider',
+                                trackChip.className
+                            )}
+                        >
+                            {trackChip.label}
                         </span>
                     )}
 

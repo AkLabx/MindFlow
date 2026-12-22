@@ -337,6 +337,13 @@ export const useHardwareBackButton = () => {
                     }
                 }
 
+                if (currentPath.startsWith('/mcqs/test-series/series/')) {
+                    const seriesBackEvent = new CustomEvent('mindflow:series-back-request', { cancelable: true });
+                    if (!window.dispatchEvent(seriesBackEvent)) {
+                        return; // TestsListPage closed its open search bar before navigating back
+                    }
+                }
+
                 // --- 4. CRITICAL WORKFLOW PROTECTION (Quiz, etc) ---
                 // Never block back/pause navigation on background cloud sync (`syncStatus === 'syncing'`)
                 const quizStore = useQuizSessionStore.getState();

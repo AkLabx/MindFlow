@@ -102,9 +102,10 @@ export const extractShiftBadgeInfo = (
     slot = inferSlotFromTiming(timing);
   }
   if (!slot && haystack) {
-    if (/\bmorning\b/i.test(haystack)) slot = 'morning';
-    else if (/\bafternoon\b/i.test(haystack)) slot = 'afternoon';
-    else if (/\bevening\b/i.test(haystack)) slot = 'evening';
+    // Require explicit shift context (avoid false positives on prose words like "Morning Walk" in RC descriptions)
+    if (/\bmorning\s+shift\b/i.test(haystack)) slot = 'morning';
+    else if (/\bafternoon\s+shift\b/i.test(haystack)) slot = 'afternoon';
+    else if (/\bevening\s+shift\b/i.test(haystack)) slot = 'evening';
   }
 
   if (!slot) return null;

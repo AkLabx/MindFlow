@@ -1,14 +1,6 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import {
-    CheckCircle2,
-    FileText,
-    Lock,
-    PlayCircle,
-    Search,
-    WifiOff,
-    X,
-} from 'lucide-react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { CalendarClock, CheckCircle2, FileText, Lock, PlayCircle, Search, WifiOff, X } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
 import { triggerHaptic } from '@/lib/haptics';
@@ -23,8 +15,8 @@ import {
     UserCourseEntitlementItem,
     UserTestAttemptItem,
     computeSeriesProgressStats,
-    fetchPublishedTests,
     fetchSeriesDetails,
+    fetchSeriesPublishedTestsSummary,
     fetchSeriesUpcomingTestsPreview,
     fetchUserCourseEntitlements,
     fetchUserSeriesAttempts,
@@ -49,12 +41,21 @@ import {
     type CourseCheckoutSeriesInfo,
 } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
+import {
+    ExpertMockDayRail,
+    ExpertMockViewToggle,
+} from '../components/ExpertMockDayRail';
 import { ExpertMockTrackRail } from '../components/ExpertMockTrackRail';
 import { MockTestListCard } from '../components/MockTestListCard';
 import { ListSkeleton } from '../components/Skeletons';
 import {
+    EXPERT_MOCK_TRACK_CATALOG,
+    EXPERT_MOCK_TRACK_CHIP_CLASSES,
+    buildExpertMockDaySchedule,
     buildExpertMockTrackBuckets,
+    detectExpertMockTrack,
     type ExpertMockTrackId,
+    type ExpertMockViewMode,
 } from '../utils/expertMockTracks';
 
 const SERIES_SOURCE_TYPE_OPTIONS: Array<{ id: MockTestType; label: string }> = [
@@ -120,13 +121,76 @@ const formatSeriesTimeSpent = (seconds: number): string => {
     return `${secs}s`;
 };
 
+const EXPERT_VIEW_STORAGE_PREFIX = 'mindflow_expert_view_v1_';
+
+const readSavedExpertViewPref = (
+    seriesId: string | undefined,
+    searchParams: URLSearchParams
+): { view: ExpertMockViewMode; day: number | null } => {
+    const paramView = searchParams.get('view');
+    const paramDayRaw = Number(searchParams.get('day'));
+    const validParamView: ExpertMockViewMode | null =
+        paramView === 'day' || paramView === 'subject' ? paramView : null;
+    const validParamDay =
+        Number.isInteger(paramDayRaw) && paramDayRaw >= 1 && paramDayRaw <= 365 ? paramDayRaw : null;
+
+    let storedView: ExpertMockViewMode | null = null;
+    let storedDay: number | null = null;
+    if (seriesId && typeof window !== 'undefined') {
+        try {
+            const raw = window.localStorage.getItem(`${EXPERT_VIEW_STORAGE_PREFIX}${seriesId}`);
+            if (raw) {
+                const parsed = JSON.parse(raw) as { view?: unknown; day?: unknown };
+                if (parsed?.view === 'day' || parsed?.view === 'subject') {
+                    storedView = parsed.view;
+                }
+                const d = Number(parsed?.day);
+                if (Number.isInteger(d) && d >= 1 && d <= 365) {
+                    storedDay = d;
+                }
+            }
+        } catch {
+            // Ignore localStorage unavailability
+        }
+    }
+
+    return {
+        view: validParamView ?? storedView ?? 'day',
+        day: validParamDay ?? storedDay ?? null,
+    };
+};
+
+const writeSavedExpertViewPref = (
+    seriesId: string | undefined,
+    view: ExpertMockViewMode,
+    day: number | null
+): void => {
+    if (!seriesId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(
+            `${EXPERT_VIEW_STORAGE_PREFIX}${seriesId}`,
+            JSON.stringify({ view, ...(day !== null ? { day } : {}) })
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+};
+
 export const TestsListPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { seriesId } = useParams<{ seriesId: string }>();
     const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? null;
     const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const currentReturnTo = `${location.pathname}${location.search}`;
+
+    const initialViewPref = useMemo(
+        () => readSavedExpertViewPref(seriesId, searchParams),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [seriesId]
+    );
 
     const initialBundle = seriesId
         ? getCachedSeriesBundleSnapshot(seriesId, Date.now(), { includeScheduled: isAdminUser })
@@ -143,6 +207,8 @@ export const TestsListPage: React.FC = () => {
     const [sourceFilter, setSourceFilter] = useState<MockTestType>(() =>
         resolveDefaultSourceTab(initialBundle?.series, initialBundle?.tests ?? [], [])
     );
+    const [expertViewMode, setExpertViewMode] = useState<ExpertMockViewMode>(initialViewPref.view);
+    const [selectedDayNumber, setSelectedDayNumber] = useState<number | null>(initialViewPref.day);
     const [selectedTrackId, setSelectedTrackId] = useState<ExpertMockTrackId>('all');
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
@@ -252,7 +318,7 @@ export const TestsListPage: React.FC = () => {
 
             const [seriesRes, testsRes, entRes, upcomingRes] = await Promise.allSettled([
                 fetchSeriesDetails(seriesId),
-                fetchPublishedTests(seriesId, Date.now(), { includeScheduled: isAdminUser }),
+                fetchSeriesPublishedTestsSummary(seriesId, Date.now(), { includeScheduled: isAdminUser }),
                 userId
                     ? fetchUserCourseEntitlements(userId, { forceRefresh: isManualRetry })
                     : Promise.resolve([] as UserCourseEntitlementItem[]),
@@ -354,12 +420,58 @@ export const TestsListPage: React.FC = () => {
 
     useEffect(() => {
         hasUserSelectedSourceTabRef.current = false;
+        const pref = readSavedExpertViewPref(seriesId, searchParams);
+        setExpertViewMode(pref.view);
+        setSelectedDayNumber(pref.day);
         setSelectedTrackId('all');
         setProgressModeFilter('all');
         setIsSearchOpen(false);
         setSearchQuery('');
         setUpcomingTests([]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [seriesId]);
+
+    const handleSelectExpertViewMode = useCallback(
+        (nextMode: ExpertMockViewMode) => {
+            setExpertViewMode(nextMode);
+            writeSavedExpertViewPref(seriesId, nextMode, selectedDayNumber);
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.set('view', nextMode);
+            if (nextMode === 'day' && selectedDayNumber !== null) {
+                nextParams.set('day', String(selectedDayNumber));
+            } else if (nextMode === 'subject') {
+                nextParams.delete('day');
+            }
+            setSearchParams(nextParams, { replace: true });
+        },
+        [searchParams, selectedDayNumber, seriesId, setSearchParams]
+    );
+
+    const handleSelectExpertDay = useCallback(
+        (nextDay: number) => {
+            setSelectedDayNumber(nextDay);
+            writeSavedExpertViewPref(seriesId, 'day', nextDay);
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.set('view', 'day');
+            nextParams.set('day', String(nextDay));
+            setSearchParams(nextParams, { replace: true });
+        },
+        [searchParams, seriesId, setSearchParams]
+    );
+
+    // Android hardware Back LIFO: close open search bar before exiting series page
+    useEffect(() => {
+        if (!isSearchOpen) return;
+        const handleSeriesBack = (e: Event) => {
+            e.preventDefault();
+            setSearchQuery('');
+            setIsSearchOpen(false);
+        };
+        window.addEventListener('mindflow:series-back-request', handleSeriesBack);
+        return () => {
+            window.removeEventListener('mindflow:series-back-request', handleSeriesBack);
+        };
+    }, [isSearchOpen]);
 
     useEffect(() => {
         const nextBundle = seriesId ? getCachedSeriesBundleSnapshot(seriesId) : null;
@@ -571,6 +683,50 @@ export const TestsListPage: React.FC = () => {
         [isAdminUser, testsByTab.MOCK]
     );
 
+    const expertDaySchedule = useMemo(
+        () =>
+            buildExpertMockDaySchedule(testsByTab.MOCK, {
+                bypassScheduleLock: isAdminUser,
+            }),
+        [isAdminUser, testsByTab.MOCK]
+    );
+
+    const effectiveDayNumber =
+        selectedDayNumber !== null &&
+        selectedDayNumber >= 1 &&
+        selectedDayNumber <= expertDaySchedule.totalDays
+            ? selectedDayNumber
+            : expertDaySchedule.todayDayNumber;
+
+    const completedCountByDay = useMemo(() => {
+        if (!expertDaySchedule.showDayView) return undefined;
+        const completedSet = new Set(Object.keys(progressStats.bestAttemptByTestId));
+        const counts = new Map<number, number>();
+        for (const day of expertDaySchedule.days) {
+            if (day.totalCount === 0) continue;
+            let done = 0;
+            for (const test of day.tests) {
+                if (completedSet.has(String(test?.id ?? ''))) {
+                    done += 1;
+                }
+            }
+            if (done > 0) counts.set(day.dayNumber, done);
+        }
+        return counts;
+    }, [expertDaySchedule, progressStats.bestAttemptByTestId]);
+
+    // Task 1: Conditionally hide empty PYP Papers (or Expert Mocks) tab when count is 0
+    const visibleSourceTabs = useMemo(() => {
+        const nonEmpty = SERIES_SOURCE_TYPE_OPTIONS.filter((opt) => testsByTab[opt.id].length > 0);
+        return nonEmpty.length > 0 ? nonEmpty : SERIES_SOURCE_TYPE_OPTIONS;
+    }, [testsByTab]);
+
+    const effectiveSourceFilter: MockTestType = visibleSourceTabs.some(
+        (opt) => opt.id === sourceFilter
+    )
+        ? sourceFilter
+        : visibleSourceTabs[0].id;
+
     const effectiveTrackId: ExpertMockTrackId =
         expertTrackData.showRail && expertTrackData.buckets.some((b) => b.id === selectedTrackId)
             ? selectedTrackId
@@ -629,7 +785,7 @@ export const TestsListPage: React.FC = () => {
         });
         navigate(ROUTES.TEST_SERIES.EXAM_RUNNER(active.testId), {
             state: {
-                returnTo: location.pathname,
+                returnTo: currentReturnTo,
                 resumeAttemptId: active.attemptId,
             },
         });
@@ -826,8 +982,8 @@ export const TestsListPage: React.FC = () => {
                                     data-testid="series-tests-source-filter"
                                     className="flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain"
                                 >
-                                    {SERIES_SOURCE_TYPE_OPTIONS.map((opt) => {
-                                        const isSelected = sourceFilter === opt.id;
+                                    {visibleSourceTabs.map((opt) => {
+                                        const isSelected = effectiveSourceFilter === opt.id;
                                         const tabTotal = testsByTab[opt.id].length;
                                         const tabSearchMatches = filteredTestsByTab[opt.id].length;
                                         const showOtherTabSearchBadge =
@@ -878,8 +1034,8 @@ export const TestsListPage: React.FC = () => {
                             </div>
 
                             <SwipeableTabViewport
-                                tabs={SERIES_SOURCE_TYPE_OPTIONS}
-                                activeTabId={sourceFilter}
+                                tabs={visibleSourceTabs}
+                                activeTabId={effectiveSourceFilter}
                                 onTabChange={(tabId) => {
                                     hasUserSelectedSourceTabRef.current = true;
                                     setSourceFilter(tabId as MockTestType);
@@ -890,16 +1046,33 @@ export const TestsListPage: React.FC = () => {
                                 renderPanel={(tabId) => {
                                     const tabFilter = tabId as MockTestType;
                                     const tabTests = filteredTestsByTab[tabFilter];
+                                    const showDualView =
+                                        tabFilter === 'MOCK' && expertDaySchedule.showDayView;
+                                    const activeExpertView: ExpertMockViewMode = showDualView
+                                        ? expertViewMode
+                                        : 'subject';
+                                    const showExpertDayRail =
+                                        showDualView && activeExpertView === 'day';
                                     const showExpertTrackRail =
-                                        tabFilter === 'MOCK' && expertTrackData.showRail;
-                                    const displayTests =
-                                        showExpertTrackRail && effectiveTrackId !== 'all'
-                                            ? tabTests.filter(
-                                                  (t) =>
-                                                      expertTrackData.trackByTest.get(t) ===
-                                                      effectiveTrackId
-                                              )
-                                            : tabTests;
+                                        tabFilter === 'MOCK' &&
+                                        expertTrackData.showRail &&
+                                        activeExpertView === 'subject';
+                                    const selectedDaySlot = showExpertDayRail
+                                        ? expertDaySchedule.days.find(
+                                              (d) => d.dayNumber === effectiveDayNumber
+                                          ) ?? expertDaySchedule.days[0]
+                                        : null;
+                                    const displayTests = showExpertDayRail
+                                        ? activeSearchLower
+                                            ? tabTests
+                                            : (selectedDaySlot?.tests ?? [])
+                                        : showExpertTrackRail && effectiveTrackId !== 'all'
+                                          ? tabTests.filter(
+                                                (t) =>
+                                                    expertTrackData.trackByTest.get(t) ===
+                                                    effectiveTrackId
+                                            )
+                                          : tabTests;
                                     const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
                                     const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
                                     const otherTabTotal = testsByTab[otherTabId].length;
@@ -926,6 +1099,27 @@ export const TestsListPage: React.FC = () => {
                                         );
                                     }
 
+                                    const dualViewControls = showDualView ? (
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <ExpertMockViewToggle
+                                                viewMode={activeExpertView}
+                                                onChange={handleSelectExpertViewMode}
+                                            />
+                                        </div>
+                                    ) : null;
+
+                                    const dayRailNode = showExpertDayRail ? (
+                                        <ExpertMockDayRail
+                                            days={expertDaySchedule.days}
+                                            selectedDayNumber={effectiveDayNumber}
+                                            todayDayNumber={expertDaySchedule.todayDayNumber}
+                                            isTodayInWindow={expertDaySchedule.isTodayInWindow}
+                                            onSelectDay={handleSelectExpertDay}
+                                            completedCountByDay={completedCountByDay}
+                                            activeSearchTerm={activeSearchTerm}
+                                        />
+                                    ) : null;
+
                                     const trackRailNode = showExpertTrackRail ? (
                                         <ExpertMockTrackRail
                                             buckets={expertTrackData.buckets}
@@ -937,6 +1131,47 @@ export const TestsListPage: React.FC = () => {
                                     ) : null;
 
                                     if (displayTests.length === 0) {
+                                        if (showExpertDayRail && !activeSearchTerm && selectedDaySlot) {
+                                            return (
+                                                <div className="space-y-3">
+                                                    {dualViewControls}
+                                                    {dayRailNode}
+                                                    <div data-testid="expert-day-coming-soon">
+                                                        <EmptyState
+                                                            icon={
+                                                                <CalendarClock className="w-8 h-8 text-indigo-500" />
+                                                            }
+                                                            title="Coming Soon"
+                                                            description={`Tests for Day ${selectedDaySlot.dayNumber} (${selectedDaySlot.fullDateLabel}) are not published yet. Check back soon or explore available days.`}
+                                                            actionLabel={
+                                                                selectedDaySlot.dayNumber !==
+                                                                expertDaySchedule.todayDayNumber
+                                                                    ? `Go to Day ${expertDaySchedule.todayDayNumber}${
+                                                                          expertDaySchedule.isTodayInWindow
+                                                                              ? ' (Today)'
+                                                                              : ''
+                                                                      }`
+                                                                    : undefined
+                                                            }
+                                                            onAction={
+                                                                selectedDaySlot.dayNumber !==
+                                                                expertDaySchedule.todayDayNumber
+                                                                    ? () =>
+                                                                          handleSelectExpertDay(
+                                                                              expertDaySchedule.todayDayNumber
+                                                                          )
+                                                                    : undefined
+                                                            }
+                                                            secondaryActionLabel="Browse Subject-Wise"
+                                                            onSecondaryAction={() =>
+                                                                handleSelectExpertViewMode('subject')
+                                                            }
+                                                        />
+                                                    </div>
+                                                </div>
+                                            );
+                                        }
+
                                         const hasActiveSearch = Boolean(activeSearchTerm);
                                         const isFilteredByTrack =
                                             showExpertTrackRail && effectiveTrackId !== 'all';
@@ -946,6 +1181,8 @@ export const TestsListPage: React.FC = () => {
                                             hasActiveSearch && otherTabSearchMatches > 0;
                                         return (
                                             <div className="space-y-3">
+                                                {dualViewControls}
+                                                {dayRailNode}
                                                 {trackRailNode}
                                                 <EmptyState
                                                     title={
@@ -993,6 +1230,8 @@ export const TestsListPage: React.FC = () => {
 
                                     return (
                                         <div className="space-y-3">
+                                            {dualViewControls}
+                                            {dayRailNode}
                                             {trackRailNode}
                                             <div className="flex flex-col gap-3">
                                                 {displayTests.map((t, index) => {
@@ -1012,13 +1251,27 @@ export const TestsListPage: React.FC = () => {
                                                         orderedSeriesTests: tests,
                                                     });
 
+                                                    const detectedTrack =
+                                                        showExpertDayRail ? detectExpertMockTrack(t) : null;
+                                                    const trackChip = detectedTrack
+                                                        ? {
+                                                              label: EXPERT_MOCK_TRACK_CATALOG[detectedTrack].label,
+                                                              className:
+                                                                  EXPERT_MOCK_TRACK_CHIP_CLASSES[detectedTrack],
+                                                          }
+                                                        : null;
+
                                                     return (
                                                         <MockTestListCard
                                                             key={t.id}
                                                             test={t}
                                                             index={index}
                                                             access={access}
-                                                            hideTypeBadge={isTestPyq === isSeriesPyq}
+                                                            trackChip={trackChip}
+                                                            hideTypeBadge={
+                                                                Boolean(trackChip) ||
+                                                                isTestPyq === isSeriesPyq
+                                                            }
                                                             isSeriesPyq={isSeriesPyq}
                                                             isInProgress={isInProgress}
                                                             inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
@@ -1028,7 +1281,7 @@ export const TestsListPage: React.FC = () => {
                                                             mockCompletedAttemptId={attemptIds?.mockCompletedAttemptId ?? null}
                                                             instantCompletedAttemptId={attemptIds?.instantCompletedAttemptId ?? null}
                                                             bestScore={bestAttempt?.score ?? null}
-                                                            returnTo={location.pathname}
+                                                            returnTo={currentReturnTo}
                                                             offscreenOptimize={index >= 6}
                                                             bypassScheduleLock={isAdminUser}
                                                             highlightQuery={activeSearchTerm}

@@ -72,6 +72,7 @@ export const DB_RPCS = {
   GET_MOCK_TEST_LEADERBOARD: 'get_mock_test_leaderboard',
   GET_MOCK_TEST_QUESTION_STATS: 'get_mock_test_question_stats',
   APPLY_SERIES_ATTEMPT_MODE_TO_TESTS: 'apply_series_attempt_mode_to_tests',
+  GET_SERIES_PUBLISHED_TESTS_SUMMARY: 'get_series_published_tests_summary',
   GET_SERIES_UPCOMING_TESTS_PREVIEW: 'get_series_upcoming_tests_preview',
   SUBMIT_QUESTION_REPORT: 'submit_question_report',
   CREATE_QUIZ_SESSION: 'create_quiz_session',
