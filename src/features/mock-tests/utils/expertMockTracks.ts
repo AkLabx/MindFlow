@@ -265,7 +265,10 @@ export function buildExpertMockTrackBuckets(
 export type ExpertMockViewMode = 'day' | 'subject';
 
 export interface ExpertMockDaySlot<T = any> {
+    slotKey: string; // e.g. "1".."60"
+    isWeekendOff: false;
     dayNumber: number;
+    weekNumber: number;
     isoDate: string; // YYYY-MM-DD in Asia/Kolkata
     shortDateLabel: string; // e.g. "22 Dec"
     fullDateLabel: string; // e.g. "22 Dec 2026"
@@ -278,14 +281,40 @@ export interface ExpertMockDaySlot<T = any> {
     unlockedCount: number;
 }
 
+export interface ExpertMockOffDaySlot {
+    slotKey: string; // YYYY-MM-DD in Asia/Kolkata
+    isWeekendOff: true;
+    dayNumber: null;
+    offDayKind: 'saturday' | 'sunday';
+    weekNumber: number;
+    isoDate: string; // YYYY-MM-DD in Asia/Kolkata
+    shortDateLabel: string; // e.g. "26 Dec"
+    fullDateLabel: string; // e.g. "26 Dec 2026"
+    weekdayLabel: string; // e.g. "Sat" | "Sun"
+    isToday: boolean;
+    isPast: boolean;
+    isFuture: boolean;
+    coveredStudyDays: number[]; // Study day numbers in this week (e.g. [1,2,3,4] or [5,6,7,8,9])
+    nextStudyDayNumber: number | null; // First weekday study day after this weekend
+    nextStudyDateLabel: string | null; // e.g. "28 Dec"
+}
+
+export type ExpertMockTimelineSlot<T = any> = ExpertMockDaySlot<T> | ExpertMockOffDaySlot;
+
 export interface ExpertMockDaySchedule<T = any> {
     showDayView: boolean;
     anchorIsoDate: string;
     totalDays: number;
-    todayDayNumber: number; // clamped 1..totalDays
+    skipWeekends: boolean;
+    todayDayNumber: number; // clamped 1..totalDays (next upcoming study day if today is weekend)
+    todayOffDayIsoDate: string | null; // non-null when today falls on Sat/Sun inside the window
+    defaultSlotKey: string; // todayOffDayIsoDate when today is weekend, else String(todayDayNumber)
     isTodayInWindow: boolean;
-    days: Array<ExpertMockDaySlot<T>>;
+    days: Array<ExpertMockDaySlot<T>>; // Strictly study days 1..totalDays
+    offDays: ExpertMockOffDaySlot[]; // All Saturday & Sunday off days inside the window
+    timelineSlots: Array<ExpertMockTimelineSlot<T>>; // Chronological study + Sat/Sun off days
     dayByIsoDate: Map<string, number>;
+    slotByTest: WeakMap<object, ExpertMockDaySlot<T>>;
     scheduledTestCount: number;
 }
 
@@ -356,6 +385,85 @@ const diffDaysIso = (startIso: string, endIso: string): number => {
 };
 
 /**
+ * Timezone-immune day of week for an IST `YYYY-MM-DD` date (`0` = Sun, `6` = Sat).
+ * Uses `T12:00:00+05:30` (= `06:30 UTC` on the identical calendar date).
+ */
+export function getIsoDayOfWeekIst(isoDate: string): number {
+    const ms = Date.parse(`${isoDate}T12:00:00+05:30`);
+    if (!Number.isFinite(ms)) return 1;
+    return new Date(ms).getUTCDay();
+}
+
+export function isIsoWeekendIst(isoDate: string): boolean {
+    const dow = getIsoDayOfWeekIst(isoDate);
+    return dow === 0 || dow === 6;
+}
+
+/**
+ * Replaces a trailing `(DD Mon [YYYY])` date suffix in a test title with the
+ * weekend-shifted study date label while preserving the rest of the title intact.
+ */
+export function applyShiftedScheduleDateToTitle(
+    name: string,
+    effectiveShortDateLabel: string
+): string {
+    if (!name || !effectiveShortDateLabel) return name;
+    if (!NAME_DATE_REGEX.test(name)) return name;
+    return name.replace(NAME_DATE_REGEX, `(${effectiveShortDateLabel})`);
+}
+
+/**
+ * Returns a display-only shallow copy of `test` aligned with its consecutive weekday
+ * schedule slot when shifted past Saturday/Sunday off days. Original test objects and
+ * IDs remain untouched.
+ */
+export function getDisplayTestForScheduleSlot<
+    T extends {
+        name?: string | null;
+        release_date?: string | null;
+        is_upcoming_locked?: boolean;
+    },
+>(
+    test: T,
+    slot: ExpertMockDaySlot<T> | undefined,
+    nowMs: number = Date.now(),
+    bypassScheduleLock = false
+): T {
+    if (!slot) return test;
+    const originalIso = extractTestScheduleIsoDate(test);
+    if (!originalIso || originalIso === slot.isoDate) {
+        return test;
+    }
+
+    const originalName = typeof test.name === 'string' ? test.name : '';
+    const nextName = applyShiftedScheduleDateToTitle(originalName, slot.shortDateLabel);
+
+    const originalReleaseMs = test.release_date ? Date.parse(String(test.release_date)) : NaN;
+    const shiftedReleaseIso = `${slot.isoDate}T00:00:00+05:30`;
+    const shiftedReleaseMs = Date.parse(shiftedReleaseIso);
+    const shouldShiftRelease =
+        Number.isFinite(shiftedReleaseMs) &&
+        (!Number.isFinite(originalReleaseMs) || shiftedReleaseMs > originalReleaseMs);
+
+    if (!shouldShiftRelease && nextName === originalName) {
+        return test;
+    }
+
+    const nextReleaseDate = shouldShiftRelease ? shiftedReleaseIso : test.release_date;
+    const nextLocked =
+        shouldShiftRelease && !bypassScheduleLock
+            ? shiftedReleaseMs > nowMs
+            : test.is_upcoming_locked;
+
+    return {
+        ...test,
+        name: nextName,
+        release_date: nextReleaseDate,
+        is_upcoming_locked: nextLocked,
+    };
+}
+
+/**
  * Extracts a test's canonical `YYYY-MM-DD` schedule date in `Asia/Kolkata`,
  * preferring `release_date` and falling back to `(DD Mon [YYYY])` inside `name`.
  */
@@ -388,9 +496,12 @@ export function extractTestScheduleIsoDate(
 }
 
 /**
- * Builds a sequential 60-day horizontal schedule anchored at Day 1 (`2026-12-22` IST
- * by default for BPSC TRE 4.0 dual-track schedules) and groups all dated Expert Mocks
- * into their exact calendar day regardless of legacy track-specific day numbering.
+ * Builds a sequential 60-study-day horizontal schedule anchored at Day 1 (`2026-12-22` IST
+ * by default for BPSC TRE 4.0 dual-track schedules).
+ *
+ * When `skipWeekends` is enabled (default `true`), every Saturday and Sunday becomes an
+ * inline Revision & Backlog Clearance off-day slot, and planned study days (`Day 1..Day 60`)
+ * shift forward consecutively across Monday–Friday slots without skipping any test day.
  */
 export function buildExpertMockDaySchedule<
     T extends {
@@ -408,12 +519,14 @@ export function buildExpertMockDaySchedule<
         totalDays?: number;
         nowMs?: number;
         bypassScheduleLock?: boolean;
+        skipWeekends?: boolean;
     }
 ): ExpertMockDaySchedule<T> {
     const totalDays = options?.totalDays ?? DEFAULT_SCHEDULE_DAYS;
     const anchorIsoDate = options?.anchorIsoDate ?? DAY_ONE_IST_FALLBACK;
     const nowMs = options?.nowMs ?? Date.now();
     const bypass = Boolean(options?.bypassScheduleLock);
+    const skipWeekends = options?.skipWeekends ?? true;
     const todayIso = toIstIsoDate(nowMs);
 
     const hasTrackVariety = buildExpertMockTrackBuckets(tests, {
@@ -448,25 +561,100 @@ export function buildExpertMockDaySchedule<
             showDayView: false,
             anchorIsoDate,
             totalDays,
+            skipWeekends,
             todayDayNumber: 1,
+            todayOffDayIsoDate: null,
+            defaultSlotKey: '1',
             isTodayInWindow: false,
             days: [],
+            offDays: [],
+            timelineSlots: [],
             dayByIsoDate: new Map(),
+            slotByTest: new WeakMap(),
             scheduledTestCount: 0,
         };
     }
 
-    const rawTodayOffset = diffDaysIso(anchorIsoDate, todayIso) + 1;
-    const isTodayInWindow = rawTodayOffset >= 1 && rawTodayOffset <= totalDays;
-    const todayDayNumber = Math.max(1, Math.min(totalDays, rawTodayOffset));
-
     const dayByIsoDate = new Map<string, number>();
+    const slotByTest = new WeakMap<object, ExpertMockDaySlot<T>>();
     const days: Array<ExpertMockDaySlot<T>> = [];
+    const offDays: ExpertMockOffDaySlot[] = [];
+    const timelineSlots: Array<ExpertMockTimelineSlot<T>> = [];
 
-    for (let dayNum = 1; dayNum <= totalDays; dayNum += 1) {
-        const isoDate = addDaysToIsoDate(anchorIsoDate, dayNum - 1);
+    let studyDayCount = 0;
+    let weekNumber = 1;
+    let currentWeekStudyDays: number[] = [];
+    let pendingWeekendSlots: ExpertMockOffDaySlot[] = [];
+    let cursorOffset = 0;
+    let todayOffDayIsoDate: string | null = null;
+    let matchedTodayStudyDay: number | null = null;
+    let firstStudyDayAfterToday: number | null = null;
+    const maxCalendarGuard = totalDays * 3 + 14;
+
+    while (studyDayCount < totalDays && cursorOffset < maxCalendarGuard) {
+        const isoDate = addDaysToIsoDate(anchorIsoDate, cursorOffset);
+        cursorOffset += 1;
+
         const dayMiddayMs = Date.parse(`${isoDate}T12:00:00+05:30`);
-        const rawTests = bucketsByDay.get(dayNum) ?? [];
+        const dow = getIsoDayOfWeekIst(isoDate);
+        const isWeekend = skipWeekends && (dow === 6 || dow === 0);
+
+        if (isWeekend) {
+            const offDaySlot: ExpertMockOffDaySlot = {
+                slotKey: isoDate,
+                isWeekendOff: true,
+                dayNumber: null,
+                offDayKind: dow === 6 ? 'saturday' : 'sunday',
+                weekNumber,
+                isoDate,
+                shortDateLabel: IST_SHORT_DATE_FORMATTER.format(new Date(dayMiddayMs)),
+                fullDateLabel: IST_FULL_DATE_FORMATTER.format(new Date(dayMiddayMs)),
+                weekdayLabel: IST_WEEKDAY_FORMATTER.format(new Date(dayMiddayMs)),
+                isToday: isoDate === todayIso,
+                isPast: isoDate < todayIso,
+                isFuture: isoDate > todayIso,
+                coveredStudyDays: [...currentWeekStudyDays],
+                nextStudyDayNumber: studyDayCount + 1 <= totalDays ? studyDayCount + 1 : null,
+                nextStudyDateLabel: null,
+            };
+
+            if (isoDate === todayIso) {
+                todayOffDayIsoDate = isoDate;
+            }
+
+            offDays.push(offDaySlot);
+            timelineSlots.push(offDaySlot);
+            pendingWeekendSlots.push(offDaySlot);
+
+            if (dow === 0) {
+                // Start fresh study week after Sunday
+                if (currentWeekStudyDays.length > 0) {
+                    weekNumber += 1;
+                    currentWeekStudyDays = [];
+                }
+            }
+            continue;
+        }
+
+        studyDayCount += 1;
+        currentWeekStudyDays.push(studyDayCount);
+        const shortDateLabel = IST_SHORT_DATE_FORMATTER.format(new Date(dayMiddayMs));
+
+        if (pendingWeekendSlots.length > 0) {
+            for (const wSlot of pendingWeekendSlots) {
+                wSlot.nextStudyDayNumber = studyDayCount;
+                wSlot.nextStudyDateLabel = shortDateLabel;
+            }
+            pendingWeekendSlots = [];
+        }
+
+        if (isoDate === todayIso) {
+            matchedTodayStudyDay = studyDayCount;
+        } else if (isoDate > todayIso && firstStudyDayAfterToday === null) {
+            firstStudyDayAfterToday = studyDayCount;
+        }
+
+        const rawTests = bucketsByDay.get(studyDayCount) ?? [];
         // Keep a consistent sectional reading order inside each unified day view
         const orderedTests = [...rawTests].sort((a, b) => {
             const ta = detectExpertMockTrack(a);
@@ -476,20 +664,35 @@ export function buildExpertMockDaySchedule<
             return oa - ob;
         });
 
+        const shiftedReleaseMs = Date.parse(`${isoDate}T00:00:00+05:30`);
         let unlockedCount = 0;
         for (const t of orderedTests) {
-            const releaseMs = t.release_date ? Date.parse(String(t.release_date)) : NaN;
+            const originalIso = extractTestScheduleIsoDate(t);
+            const releaseMs =
+                originalIso && originalIso !== isoDate && Number.isFinite(shiftedReleaseMs)
+                    ? Math.max(
+                          shiftedReleaseMs,
+                          t.release_date ? Date.parse(String(t.release_date)) : shiftedReleaseMs
+                      )
+                    : t.release_date
+                      ? Date.parse(String(t.release_date))
+                      : NaN;
             const isLocked =
                 !bypass &&
-                (Boolean(t.is_upcoming_locked) || (Number.isFinite(releaseMs) && releaseMs > nowMs));
+                (originalIso && originalIso !== isoDate && Number.isFinite(releaseMs)
+                    ? releaseMs > nowMs
+                    : Boolean(t.is_upcoming_locked) ||
+                      (Number.isFinite(releaseMs) && releaseMs > nowMs));
             if (!isLocked) unlockedCount += 1;
         }
 
-        dayByIsoDate.set(isoDate, dayNum);
-        days.push({
-            dayNumber: dayNum,
+        const daySlot: ExpertMockDaySlot<T> = {
+            slotKey: String(studyDayCount),
+            isWeekendOff: false,
+            dayNumber: studyDayCount,
+            weekNumber,
             isoDate,
-            shortDateLabel: IST_SHORT_DATE_FORMATTER.format(new Date(dayMiddayMs)),
+            shortDateLabel,
             fullDateLabel: IST_FULL_DATE_FORMATTER.format(new Date(dayMiddayMs)),
             weekdayLabel: IST_WEEKDAY_FORMATTER.format(new Date(dayMiddayMs)),
             isToday: isoDate === todayIso,
@@ -498,17 +701,43 @@ export function buildExpertMockDaySchedule<
             tests: orderedTests,
             totalCount: orderedTests.length,
             unlockedCount,
-        });
+        };
+
+        for (const t of orderedTests) {
+            if (t && typeof t === 'object') {
+                slotByTest.set(t, daySlot);
+            }
+        }
+
+        dayByIsoDate.set(isoDate, studyDayCount);
+        days.push(daySlot);
+        timelineSlots.push(daySlot);
     }
+
+    const lastIsoDate =
+        timelineSlots.length > 0 ? timelineSlots[timelineSlots.length - 1].isoDate : anchorIsoDate;
+    const isTodayInWindow = todayIso >= anchorIsoDate && todayIso <= lastIsoDate;
+    const todayDayNumber =
+        matchedTodayStudyDay ??
+        firstStudyDayAfterToday ??
+        (todayIso < anchorIsoDate ? 1 : totalDays);
+    const defaultSlotKey = todayOffDayIsoDate ?? String(todayDayNumber);
 
     return {
         showDayView: true,
         anchorIsoDate,
         totalDays,
+        skipWeekends,
         todayDayNumber,
+        todayOffDayIsoDate,
+        defaultSlotKey,
         isTodayInWindow,
         days,
+        offDays,
+        timelineSlots,
         dayByIsoDate,
+        slotByTest,
         scheduledTestCount,
     };
 }
+

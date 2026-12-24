@@ -77,8 +77,13 @@ const DEFAULT_COMPONENTS: Components = {
         />
     ),
     table: ({ node, ...props }) => (
-        <div className="my-3 overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-white/60 dark:bg-gray-900/40 shadow-sm">
-            <table className="w-full text-left text-sm border-collapse min-w-[300px]" {...props} />
+        <div
+            data-h-rail="true"
+            role="region"
+            aria-label="Match or comparison table"
+            className="mf-table-scroll mf-touch-pan-both my-3 overflow-x-auto overscroll-x-contain rounded-xl border border-gray-200 dark:border-gray-700 bg-white/60 dark:bg-gray-900/40 shadow-sm"
+        >
+            <table className="mf-touch-pan-both w-full text-left text-sm border-collapse min-w-0 sm:min-w-[300px]" {...props} />
         </div>
     ),
     thead: ({ node, ...props }) => (

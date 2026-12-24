@@ -8,9 +8,11 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import {
+    applyShiftedScheduleDateToTitle,
     buildExpertMockDaySchedule,
     detectExpertMockTrack,
     extractTestScheduleIsoDate,
+    getDisplayTestForScheduleSlot,
 } from '../utils/expertMockTracks';
 import { extractShiftBadgeInfo } from '../utils/shiftMetadata';
 import {
@@ -133,10 +135,22 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
 
         expect(schedule.showDayView).toBe(true);
         expect(schedule.totalDays).toBe(60);
+        expect(schedule.skipWeekends).toBe(true);
         expect(schedule.todayDayNumber).toBe(1);
+        expect(schedule.todayOffDayIsoDate).toBeNull();
         expect(schedule.isTodayInWindow).toBe(true);
         expect(schedule.days[0].shortDateLabel).toBe('22 Dec');
-        expect(schedule.days[59].fullDateLabel).toContain('19 Feb 2027');
+        expect(schedule.days[3].isoDate).toBe('2026-12-25'); // Fri
+        expect(schedule.days[4].isoDate).toBe('2026-12-28'); // Mon (Sat/Sun skipped)
+        expect(schedule.days[59].fullDateLabel).toContain('15 Mar 2027');
+        expect(schedule.offDays.length).toBe(24);
+        expect(schedule.offDays[0].isoDate).toBe('2026-12-26');
+        expect(schedule.offDays[0].offDayKind).toBe('saturday');
+        expect(schedule.offDays[0].coveredStudyDays).toEqual([1, 2, 3, 4]);
+        expect(schedule.offDays[0].nextStudyDayNumber).toBe(5);
+        expect(schedule.offDays[0].nextStudyDateLabel).toBe('28 Dec');
+        expect(schedule.offDays[1].isoDate).toBe('2026-12-27');
+        expect(schedule.offDays[1].offDayKind).toBe('sunday');
 
         // Consistent track order inside Day 1 regardless of input order or legacy RC day label
         expect(schedule.days[0].tests.map((t) => t.name)).toEqual([
@@ -144,9 +158,29 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
             'BPSC TRE 4 • Lit Day 01 (22 Dec)',
             'BPSC TRE 4 • Math Day 01 (22 Dec)',
         ]);
-        expect(schedule.days[21].isoDate).toBe('2027-01-12');
+        expect(schedule.days[21].isoDate).toBe('2027-01-20');
         expect(schedule.days[21].totalCount).toBe(1);
         expect(schedule.days[59].totalCount).toBe(0);
+
+        // Display copy alignment when shifted across weekend
+        expect(
+            applyShiftedScheduleDateToTitle('BPSC TRE 4 • Lit Day 05 (26 Dec)', '28 Dec')
+        ).toBe('BPSC TRE 4 • Lit Day 05 (28 Dec)');
+        const shiftedDisplay = getDisplayTestForScheduleSlot<{
+            name: string;
+            release_date: string;
+            is_upcoming_locked?: boolean;
+        }>(
+            {
+                name: 'BPSC TRE 4 • Lit Day 05 (26 Dec)',
+                release_date: '2026-12-25T18:30:00Z',
+                is_upcoming_locked: false,
+            },
+            schedule.days[4],
+            Date.parse('2026-12-26T10:00:00+05:30')
+        );
+        expect(shiftedDisplay.name).toBe('BPSC TRE 4 • Lit Day 05 (28 Dec)');
+        expect(shiftedDisplay.is_upcoming_locked).toBe(true);
     });
 
     it('hides PYQ tab when count is 0, defaults to 60-day Day-Wise view, renders Coming Soon on empty days, and preserves Subject-Wise toggle', async () => {
@@ -480,5 +514,132 @@ describe('v1.0.386.9.7.1 conditional PYP hiding & Day-Wise / Subject-Wise dual v
         expect(rows[0].question_ids).toEqual([]);
         expect(rows[0].track_key).toBe('lit');
         expect(rows[0].schedule_day).toBe(1);
+    });
+
+    it('auto-selects Saturday Off Revision & Backlog card on weekends, supports interactive SVG steps/pause, backlog jump, and removes touch-pan-x from day rail', async () => {
+        vi.setSystemTime(new Date('2026-12-26T09:00:00+05:30')); // Saturday
+
+        const seriesPayload = {
+            id: TRE4_SERIES_ID,
+            name: 'BPSC TRE 4.0 English',
+            series_type: 'MOCK',
+            course_type: 'mock_series',
+            price_inr: 0,
+            is_premium: false,
+            is_published: true,
+            category_id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+            mock_categories: {
+                id: 'fb7e177d-c49a-4e57-8d62-bec85bc69196',
+                name: 'BPSC TRE ( Teacher Rec. Exam)',
+                is_active: true,
+            },
+        };
+
+        const tests = [
+            {
+                id: 'rc-d1',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Daily RC Practice — Day 01 (22 Dec)',
+                test_type: 'MOCK',
+                schedule_day: 1,
+                track_key: 'rc',
+                display_order: 1,
+                duration_minutes: 30,
+                total_marks: 10,
+                question_ids: ['q1'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2026-12-21T18:30:00Z',
+            },
+            {
+                id: 'lit-d1',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Lit Day 01 (22 Dec)',
+                test_type: 'MOCK',
+                schedule_day: 1,
+                track_key: 'lit',
+                display_order: 2,
+                duration_minutes: 10,
+                total_marks: 10,
+                question_ids: ['q2'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2026-12-21T18:30:00Z',
+            },
+            {
+                id: 'lit-d5',
+                series_id: TRE4_SERIES_ID,
+                name: 'BPSC TRE 4 • Lit Day 05 (26 Dec)',
+                test_type: 'MOCK',
+                schedule_day: 5,
+                track_key: 'lit',
+                display_order: 5,
+                duration_minutes: 10,
+                total_marks: 10,
+                question_ids: ['q3'],
+                is_published: true,
+                is_free_demo: true,
+                release_date: '2026-12-25T18:30:00Z',
+            },
+        ];
+
+        fromMock.mockImplementation((table: string) => {
+            if (table === DB_TABLES.MOCK.SERIES) return createChain({ data: seriesPayload, error: null });
+            if (table === DB_TABLES.MOCK.TESTS) return createChain({ data: tests, error: null });
+            if (table === DB_TABLES.MOCK.ATTEMPTS) return createChain({ data: [], error: null });
+            if (table === DB_TABLES.BILLING.ENTITLEMENTS) return createChain({ data: [], error: null });
+            return createChain({ data: [], error: null });
+        });
+        rpcMock.mockResolvedValue({ data: [], error: null });
+
+        render(
+            <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SERIES(TRE4_SERIES_ID)]}>
+                <Routes>
+                    <Route path={ROUTES.TEST_SERIES.SERIES(':seriesId')} element={<TestsListPage />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        // Auto-lands directly on Saturday Off Revision card
+        await waitFor(() => {
+            expect(screen.getByTestId('weekend-revision-card')).toBeTruthy();
+        });
+        expect(screen.getByTestId('expert-offday-pill-2026-12-26').getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getByTestId('expert-offday-pill-2026-12-27')).toBeTruthy();
+
+        // Day rail must allow both pan-x and pan-y (no overriding touch-pan-x)
+        expect(screen.getByTestId('expert-mock-day-rail').className).not.toContain('touch-pan-x');
+
+        // Interactive SVG step buttons update focus cue (Day 5 belongs to Week 2, so Week 1 has 2 pending sets)
+        fireEvent.click(screen.getByTestId('weekend-step-backlog'));
+        expect(screen.getByTestId('weekend-step-cue').textContent).toContain('2 sets pending');
+        fireEvent.click(screen.getByTestId('weekend-step-ready'));
+        expect(screen.getByTestId('weekend-step-cue').textContent).toContain('28 Dec');
+
+        // Pause / Play animation button (WCAG 2.2.2)
+        const svgEl = screen.getByTestId('weekend-revision-card').querySelector('svg.mf-weekend-svg');
+        expect(svgEl?.getAttribute('data-paused')).toBe('false');
+        const toggleBtn = screen.getByTestId('weekend-svg-toggle-motion');
+        fireEvent.click(toggleBtn);
+        expect(svgEl?.getAttribute('data-paused')).toBe('true');
+        expect(toggleBtn.getAttribute('aria-label')).toBe('Play animation');
+
+        // Clicking Day 5 button shows shifted date title (28 Dec) & locked state on Saturday
+        fireEvent.click(screen.getByTestId('weekend-next-day-cta'));
+        await waitFor(() => {
+            expect(screen.getByTestId('expert-day-pill-5').getAttribute('aria-pressed')).toBe('true');
+            expect(screen.getByTestId('mock-test-card-lit-d5').textContent).toContain('(28 Dec)');
+            expect(screen.getByTestId('mock-test-unlock-badge-lit-d5').textContent).toContain('Unlocks 28 Dec');
+        });
+
+        // Return to Sat Off via pill & jump to Day 1 backlog
+        fireEvent.click(screen.getByTestId('expert-offday-pill-2026-12-26'));
+        await waitFor(() => {
+            expect(screen.getByTestId('weekend-backlog-day-1')).toBeTruthy();
+        });
+        fireEvent.click(screen.getByTestId('weekend-backlog-day-1'));
+        await waitFor(() => {
+            expect(screen.getByTestId('mock-test-card-rc-d1')).toBeTruthy();
+        });
     });
 });

@@ -5,17 +5,17 @@
 ---
 
 ## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.7.7` (`24 December 2026`, `feat/v1.0.386.9.7.7-lang-export-onboarding` → `main`)
-- **Prior Release Merged:** `v1.0.386.9.7.6` (`feat/v1.0.386.9.7.6-exam-security-batch-c`)
+- **Latest Version:** `v1.0.386.9.7.8` (`25 December 2026`, `feat/v1.0.386.9.7.8-match-scroll-weekend-off` → `main`)
+- **Prior Release Merged:** `v1.0.386.9.7.7` (`feat/v1.0.386.9.7.7-lang-export-onboarding`)
 - **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only.
 - **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
-- **Supabase Live DB (`sjcfagpjstbfxuiwhlps`):** Zero DDL changes in `v1.0.386.9.7.7` (live DB remains at `20261224080000_v1_0_386_9_7_6_exam_security_and_scoring.sql`, `0` Security/Performance Advisor ERRORs).
+- **Supabase Live DB (`sjcfagpjstbfxuiwhlps`):** Zero DDL/data changes in `v1.0.386.9.7.8` (live DB remains at `20261224080000_v1_0_386_9_7_6_exam_security_and_scoring.sql`, `0` Security/Performance Advisor ERRORs).
 - **Baseline Health (Verified Post-Final-Edit):**
-  - Typecheck (`npx.cmd tsc --noEmit`): `0` errors
-  - Build (`npx.cmd vite build`): `5590` modules transformed, `225` PWA precache entries (`5952.92 KiB`), built cleanly
-  - Vitest (7 suites locally post-edit; full suite runs in PR CI): `v10386_9_7_7_languageExportOnboarding` (`11/11`), `v10384BundlesOnboardingSwipe` (`5/5`), `preparedMockExamRunner` (`6/6`), `preparedMockScoringReview` (`8/8`), `testDetailPage` (`6/6`), `passageReaderAndParser` (`6/6`), `questionStandardsAndExplanation` (`14/14`) — **`56/56` passed**
-  - Live Browser (Chrome DevTools MCP `390x844x2,mobile,touch` & `1280x800` on `BPSC TRE 4 • Grammar Day 01`): `0` console errors, `0px` horizontal overflow, `>=44x44px` controls, Onboarding unchecked-start auto-scroll/alert/toast verified, CBT & Solution English-only stems with Hindi explanations verified, `ResultAiExportDialog` verified on both Result Hub & Full Solution Viewer, and Quick-Jump Palette pace-filter fix verified (`10/10` buttons rendered).
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.7.md`](../versions/v1.0.386.9.7.7.md)
+  - Typecheck (`npm run typecheck`): `0` errors
+  - Build (`npx vite build`): built cleanly in `44.84s`, `225` PWA precache entries (`5976.89 KiB`)
+  - Vitest (11 targeted suites): **`86/86` passed** (`touchScrollGuard` 3/3, `v10386_9_7_1_dualViewAndPypHide` 5/5, `v10386_9_7_tre4ExpertTracks` 3/3, `v10384BundlesOnboardingSwipe`, `preparedMockExamRunner` 6/6, `preparedMockScoringReview`, `v10386_9_7_7_languageExportOnboarding` 11/11, `paidCoursesAndCbtUX` 18/18, `questionStandardsAndExplanation` 14/14, `roadmapLockView` 5/5, `SwipeableTabViewport` 8/8)
+  - Compiled CSS verified: `.mf-touch-pan-both`, `.mf-table-scroll`, `.katex-display` emit `touch-action: pan-x pan-y`; `mf-weekend-*` keyframes compiled inside `@media (prefers-reduced-motion: no-preference)`.
+- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.8.md`](../versions/v1.0.386.9.7.8.md)
 
 ---
 
@@ -43,6 +43,7 @@
 - `DEC-0090` / `DEC-0091`: Mutually exclusive CBT Submit counts; `QuizNavigationPanel` `Finish Session`; wall-clock `useLearningTimer`; IDB-only LRU question banks (`MAX_CACHED_QUESTION_BANKS = 10`); external `<ExamCountdownClock />`; dynamic `html2canvas`; `data-pace-status="neutral"`.
 - `DEC-0092`: Never expose `correct`/`explanation*`/`ask_ai_explanation`/`ai_metadata` inside `get_exam_questions_for_attempt`; never fall back to `public.questions` on hard security/lock RPC errors; keep `enforce_mock_attempt_write_guard()` strictly **`SECURITY INVOKER`**; keep `submit_mock_test_attempt` idempotent for offline `syncService.ts` replay; keep `mock_tests` RLS enforcing `is_free_demo = true OR has_mock_series_access(series_id)`; keep `integrity_flagged = false` on leaderboard & peer stats.
 - `DEC-0093`: Route all question/passage/option/TTS/Copy language display through `questionLanguagePolicy.ts` (`subject='English'` stems/passages/options strictly English while Explanations stay switchable, missing Hindi falls back to English); keep `resultAiExport.ts` strictly zero-PII with Capacitor Share + Copy fallback; keep `MockOnboardingOverlay` `Start Test` tappable when only declaration is unchecked (`aria-disabled` + smooth scroll/shake/alert/toast).
+- `DEC-0094`: Route all table/math/code horizontal-overflow checks and dual-axis `touch-action: pan-x pan-y` tagging through `src/lib/touchScrollGuard.ts` (never apply `touch-pan-x` to tables/rails); keep `buildExpertMockDaySchedule` defaulting to `skipWeekends: true` with IST-immune `getIsoDayOfWeekIst()`, `?off=YYYY-MM-DD`, weekend auto-landing, WCAG 2.2.2 Pause/Play SVG toggle, and real backlog counts in `WeekendRevisionCard.tsx`.
 - Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
 
 ---
@@ -65,5 +66,5 @@
 ```text
 Execute MindFlow Blueprint Step 7: v1.0.387 (Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification).
 
-First follow GEMINI.md cold-start order cleanly (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v2.0_blueprint.md), verify workspace slot & clean origin/main sync (confirm v1.0.386.9.7.7 PR is merged). Check CB#1 (>10 files), CB#3 (DB/RLS migrations if any), and CB#5 (payment/entitlement flows) upfront before modifying code or remote Supabase DDL. Deliver: (1) Admin Course/Pricing & MIND-* Student-ID enrollment diagnostics (bulk demo/paid toggles, LOOKUP_STUDENT_FOR_ENROLLMENT, extend/revoke diagnostics, invalidateAdminCmsCatalogCaches propagation), (2) end-to-end hardened RLS verification under expired/revoked paid entitlements across mock_tests, questions, user_course_entitlements, payments, and mock_test_attempts (rollback-wrapped SQL), and (3) idempotent mobile UPI / Razorpay verification retry & receipt recovery UX on CourseCheckoutDialog, PurchasedCoursesPage, and entitlementsAndPayments.ts. Strictly preserve all active invariants (DEC-0031, DEC-0034, DEC-0060, DEC-0063, DEC-0081, DEC-0083, DEC-0089, DEC-0090, DEC-0091, DEC-0092, DEC-0093) and keep docs/prompts/mock_series_cover_template.md untouched. Verify with tsc + vitest + vite build + Supabase Advisors (0 ERRORs) + Chrome DevTools MCP (390x844 & 1280x800), then execute the full 7-step closeout ritual advancing to Blueprint Step 8 (v1.0.388).
+First follow GEMINI.md cold-start order cleanly (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v2.0_blueprint.md), verify workspace slot & clean origin/main sync (confirm v1.0.386.9.7.8 PR is merged). Check CB#1 (>10 files), CB#3 (DB/RLS migrations if any), and CB#5 (payment/entitlement flows) upfront before modifying code or remote Supabase DDL. Deliver: (1) Admin Course/Pricing & MIND-* Student-ID enrollment diagnostics (bulk demo/paid toggles, LOOKUP_STUDENT_FOR_ENROLLMENT, extend/revoke diagnostics, invalidateAdminCmsCatalogCaches propagation), (2) end-to-end hardened RLS verification under expired/revoked paid entitlements across mock_tests, questions, user_course_entitlements, payments, and mock_test_attempts (rollback-wrapped SQL), and (3) idempotent mobile UPI / Razorpay verification retry & receipt recovery UX on CourseCheckoutDialog, PurchasedCoursesPage, and entitlementsAndPayments.ts. Strictly preserve all active invariants (DEC-0031, DEC-0034, DEC-0060, DEC-0063, DEC-0081, DEC-0083, DEC-0089, DEC-0090, DEC-0091, DEC-0092, DEC-0093, DEC-0094) and keep docs/prompts/mock_series_cover_template.md untouched. Verify with tsc + vitest + vite build + Supabase Advisors (0 ERRORs) + Chrome DevTools MCP (390x844 & 1280x800), then execute the full 7-step closeout ritual advancing to Blueprint Step 8 (v1.0.388).
 ```

@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8] - 25 December 2026, 02:46 AM IST
+
+Fixed Match-the-Column vertical scroll freezing across all quiz, CBT mock test, and solution modes via a centralized dual-axis `touchScrollGuard` utility, and added weekly Saturday & Sunday off days for Revision & Backlog Clearance to the BPSC TRE 4.0 Day-Wise schedule with an interactive SVG card.
+
+### ✨ Features Added
+- **Weekly Saturday & Sunday Off Days (`expertMockTracks.ts`, `ExpertMockDayRail.tsx`, `TestsListPage.tsx`, `DEC-0094`):** Updated `buildExpertMockDaySchedule` to skip every Saturday and Sunday (`skipWeekends: true` default, timezone-immune IST weekday check), shifting planned study days (`Day 1..60`) consecutively across Monday–Friday slots (`Day 4 = 25 Dec Fri`, `Sat 26 Dec & Sun 27 Dec = OFF`, `Day 5 = 28 Dec Mon`, `Day 60 = 15 Mar 2027 Mon`). Added chronological amber `Sat`/`Sun · Off` pills, `?off=YYYY-MM-DD` URL/`localStorage` persistence, weekend auto-landing when today is Saturday/Sunday, and display-only shifted date/unlock alignment (`getDisplayTestForScheduleSlot`).
+- **Interactive Animated SVG Revision & Backlog Card (`WeekendRevisionCard.tsx`):** Added a clean, direct weekend off-day card with a live weekly progress ring (`done/total`), 3 interactive phase nodes/tabs (`Revise`, `Backlog`, `Reset`), compositor-safe CSS SVG animations gated on `@media (prefers-reduced-motion: no-preference)`, WCAG 2.2.2 Pause/Play motion toggle, real pending-day backlog chips, and 1-tap `Clear Day X Backlog` / `Day N` jump buttons.
+
+### 🐛 Bug Fixes
+- **Match-the-Column Vertical Scroll Lock (`touchScrollGuard.ts`, `MarkdownRenderer.tsx`, `useActiveQuestionSwipe.ts`, `UnifiedSolutionViewerView.tsx`, `MindFlowQuizExamShell.tsx`, `index.css`):** Eliminated unconditional `touch-pan-x` classes added to `<table>`/`.katex-display` nodes (and rail strips) that intersected with `touch-pan-y` ancestors to produce `touch-action: none` (freezing vertical scroll on mobile Brave/Android WebView). Wrapped GFM tables in `.mf-table-scroll` (`data-h-rail="true"`, `overscroll-x-contain`, `touch-action: pan-x pan-y`), dynamically checked overflow on the actual scrolling container inside `isHorizontalScrollTarget()`, and actively stripped stray `touch-pan-x` classes.
+
+### 🧪 Impacted Scope
+- `src/lib/touchScrollGuard.ts`, `src/index.css`, `src/components/ui/MarkdownRenderer.tsx`, `src/features/quiz/hooks/useActiveQuestionSwipe.ts`, `src/features/mock-tests/components/{UnifiedSolutionViewerView,ExpertMockDayRail,WeekendRevisionCard}.tsx`, `src/features/mock-tests/components/cbt/MindFlowQuizExamShell.tsx`, `src/features/mock-tests/utils/expertMockTracks.ts`, `src/features/mock-tests/pages/TestsListPage.tsx`.
+
+---
+
 ## [v1.0.386.9.7.7] - 24 December 2026, 10:05 AM IST
 
 Centralized English-subject question language locking across every exam and solution view, launched zero-PII AI-ready `.txt` test export for external AI chatbots, upgraded Mock Test Onboarding declaration validation with guided auto-scroll & alerts, and resolved 3 audit bugs.

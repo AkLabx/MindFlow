@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type React from 'react';
 import { triggerHaptic } from '@/lib/haptics';
+import { isHorizontalScrollTarget, tagHorizontalScrollRegions } from '@/lib/touchScrollGuard';
 
 export interface UseActiveQuestionSwipeOptions {
   /** Unique identifier of the active question so track transform resets on question switch. */
@@ -95,14 +96,9 @@ export function useActiveQuestionSwipe({
     }
   }, [activeKey]);
 
-  // Mark overflowing KaTeX blocks and tables so native horizontal pan takes precedence over slide swipe
+  // Mark KaTeX display blocks, pre blocks, and tables for dual-axis scroll (pan-x pan-y) & swipe arbitration
   useEffect(() => {
-    if (!activePanelRef.current) return;
-    const nodes = activePanelRef.current.querySelectorAll('.katex-display, table');
-    nodes.forEach((node) => {
-      node.setAttribute('data-h-rail', 'true');
-      node.classList.add('touch-pan-x');
-    });
+    tagHorizontalScrollRegions(activePanelRef.current);
   }, [activeKey, contentVersion]);
 
   const applyTrackOffset = useCallback((offsetPx: number) => {
@@ -182,12 +178,7 @@ export function useActiveQuestionSwipe({
     (e: React.TouchEvent<HTMLElement>) => {
       if (disabled || e.touches.length !== 1 || isAnimatingRef.current) return;
       const target = e.target as HTMLElement | null;
-      const hContainer = target?.closest(
-        '[data-h-rail="true"], .katex-display, pre, table'
-      ) as HTMLElement | null;
-      const hasHorizontalOverflow = Boolean(
-        hContainer && hContainer.scrollWidth > hContainer.clientWidth + 2
-      );
+      const hasHorizontalOverflow = isHorizontalScrollTarget(e.target);
       const isFormField = Boolean(
         target?.closest('input, textarea, select, [contenteditable="true"]')
       );

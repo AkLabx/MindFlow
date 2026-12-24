@@ -89,6 +89,9 @@ input, textarea, [contenteditable] {
 /* Custom Math Styling for AI Chat ("Code-box" style) */
 .katex-display {
   @apply bg-white dark:bg-gray-800 rounded-lg p-4 my-4 shadow-sm border border-gray-200 dark:border-gray-700 overflow-x-auto text-center w-full !important;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .katex-display .katex {
@@ -712,3 +715,77 @@ input, textarea, [contenteditable] {
     --mf-fade-end: var(--mf-fade-size);
   }
 }
+
+/* Centralized dual-axis touch scrolling for tables, Match-the-Column boxes, and wide content */
+.mf-touch-pan-both,
+.mf-table-scroll,
+.mf-table-scroll table {
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Weekend Revision & Backlog SVG animations (compositor-safe & reduced-motion gated) */
+@keyframes mf-orbit-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mf-node-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes mf-pulse-ring {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes mf-dash-flow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.mf-weekend-svg .mf-weekend-orbit,
+.mf-weekend-svg .mf-weekend-float,
+.mf-weekend-svg .mf-weekend-pulse,
+.mf-weekend-svg .mf-weekend-flow {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mf-weekend-svg[data-paused="false"] .mf-weekend-orbit {
+    animation: mf-orbit-slow 24s linear infinite;
+  }
+  .mf-weekend-svg[data-paused="false"] .mf-weekend-float {
+    animation: mf-node-float 3.6s ease-in-out infinite;
+  }
+  .mf-weekend-svg[data-paused="false"] .mf-weekend-float-delay {
+    animation: mf-node-float 3.6s ease-in-out 0.9s infinite;
+  }
+  .mf-weekend-svg[data-paused="false"] .mf-weekend-pulse {
+    animation: mf-pulse-ring 2.8s ease-in-out infinite;
+  }
+  .mf-weekend-svg[data-paused="false"] .mf-weekend-flow {
+    animation: mf-dash-flow 2.2s linear infinite;
+  }
+}
+
