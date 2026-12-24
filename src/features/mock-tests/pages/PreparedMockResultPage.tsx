@@ -3,6 +3,8 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
 import { triggerHaptic } from '@/lib/haptics';
+import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
+import { DB_TABLES } from '@/config/dbTables';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
 import { EmptyState } from '../components/EmptyState';
 import {
@@ -23,6 +25,7 @@ import {
     getCachedPreparedTestQuestionsSnapshot,
     getCachedTestDetailsSnapshot,
     getCachedUserTestAttemptsSnapshot,
+    isMockSeriesPaid,
     normalizeMockTestAttemptMode,
     normalizeStudentAttemptMode,
     readLocalActiveAttemptsForTest,
@@ -46,6 +49,18 @@ export const PreparedMockResultPage: React.FC = () => {
     const [test, setTest] = useState<any>(() =>
         testId ? getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser }) : null
     );
+    const activeSeries =
+        test?.[DB_TABLES.MOCK.SERIES] ?? test?.mock_series ?? test?.test_series ?? null;
+    const isPaidResultProtected = Boolean(
+        test &&
+            !test?.is_free_demo &&
+            (activeSeries
+                ? isMockSeriesPaid(activeSeries)
+                : test?.series_is_premium !== undefined || test?.series_price_inr !== undefined
+                  ? Boolean(test?.series_is_premium) || Number(test?.series_price_inr ?? 0) > 0
+                  : test?.is_free === false)
+    );
+    usePaidScreenSecurity(isPaidResultProtected);
     const [attempt, setAttempt] = useState<PreparedMockCompletedAttemptDetail | null>(() =>
         attemptId ? getCachedPreparedMockAttemptByIdSnapshot(attemptId) : null
     );
@@ -91,67 +106,84 @@ export const PreparedMockResultPage: React.FC = () => {
         const seq = ++seqRef.current;
         setLoadError(null);
 
-        let resolvedAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
-        if (resolvedAttempt) setAttempt(resolvedAttempt);
-        else {
-            resolvedAttempt = await readPreparedMockAttemptByIdIndexedDBCache(attemptId);
-            if (resolvedAttempt && isMountedRef.current && seqRef.current === seq) {
-                setAttempt(resolvedAttempt);
-            }
-        }
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-        try {
-            if (!resolvedAttempt || (typeof navigator !== 'undefined' && navigator.onLine !== false)) {
-                const liveAttempt = await fetchPreparedMockAttemptById(testId, attemptId, userId);
-                if (isMountedRef.current && seqRef.current === seq) {
-                    resolvedAttempt = liveAttempt;
-                    setAttempt(liveAttempt);
+        // Kick off peer stats in parallel as soon as testId is known (PERF-06)
+        fetchMockTestQuestionStats(testId)
+            .then((stats) => {
+                if (isMountedRef.current && seqRef.current === seq && Object.keys(stats).length > 0) {
+                    setPeerStatsByQId(stats);
+                }
+            })
+            .catch(() => {});
+
+        // Parallelize attempt + test hydration & live fetches (eliminates sequential waterfall)
+        const hydrateAttempt = async () => {
+            let localAttempt = getCachedPreparedMockAttemptByIdSnapshot(attemptId);
+            if (localAttempt) setAttempt(localAttempt);
+            else {
+                localAttempt = await readPreparedMockAttemptByIdIndexedDBCache(attemptId);
+                if (localAttempt && isMountedRef.current && seqRef.current === seq) {
+                    setAttempt(localAttempt);
                 }
             }
-        } catch (err: any) {
-            if (!resolvedAttempt && isMountedRef.current && seqRef.current === seq) {
-                setLoadError(err?.message || 'Could not load your attempt details.');
-                setLoading(false);
-                return;
+            if (!localAttempt || isOnline) {
+                try {
+                    const liveAttempt = await fetchPreparedMockAttemptById(testId, attemptId, userId);
+                    if (isMountedRef.current && seqRef.current === seq) {
+                        setAttempt(liveAttempt);
+                    }
+                    return { data: liveAttempt, error: null as any };
+                } catch (err: any) {
+                    return { data: localAttempt, error: localAttempt ? null : err };
+                }
             }
-        }
+            return { data: localAttempt, error: null as any };
+        };
 
-        let resolvedTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
-            includeScheduled: isAdminUser,
-        });
-        if (resolvedTest) setTest(resolvedTest);
-        else {
-            resolvedTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
+        const hydrateTest = async () => {
+            let localTest = getCachedTestDetailsSnapshot(testId, Date.now(), {
                 includeScheduled: isAdminUser,
             });
-            if (resolvedTest && isMountedRef.current && seqRef.current === seq) {
-                setTest(resolvedTest);
-            }
-        }
-
-        try {
-            if (!resolvedTest || (typeof navigator !== 'undefined' && navigator.onLine !== false)) {
-                const liveTest = await fetchTestDetails(testId, Date.now(), {
+            if (localTest) setTest(localTest);
+            else {
+                localTest = await readTestDetailsIndexedDBCache(testId, Date.now(), {
                     includeScheduled: isAdminUser,
                 });
-                if (isMountedRef.current && seqRef.current === seq) {
-                    resolvedTest = liveTest;
-                    setTest(liveTest);
+                if (localTest && isMountedRef.current && seqRef.current === seq) {
+                    setTest(localTest);
                 }
             }
-        } catch (err: any) {
-            if (!resolvedTest && isMountedRef.current && seqRef.current === seq) {
-                setLoadError(err?.message || 'Could not load mock test details.');
-                setLoading(false);
-                return;
+            if (!localTest || isOnline) {
+                try {
+                    const liveTest = await fetchTestDetails(testId, Date.now(), {
+                        includeScheduled: isAdminUser,
+                    });
+                    if (isMountedRef.current && seqRef.current === seq) {
+                        setTest(liveTest);
+                    }
+                    return { data: liveTest, error: null as any };
+                } catch (err: any) {
+                    return { data: localTest, error: localTest ? null : err };
+                }
             }
-        }
+            return { data: localTest, error: null as any };
+        };
+
+        const [attemptRes, testRes] = await Promise.all([hydrateAttempt(), hydrateTest()]);
+        if (!isMountedRef.current || seqRef.current !== seq) return;
+
+        const resolvedAttempt = attemptRes.data;
+        const resolvedTest = testRes.data;
 
         if (!resolvedAttempt) {
-            if (isMountedRef.current && seqRef.current === seq) {
-                setLoadError('Could not load your attempt details.');
-                setLoading(false);
-            }
+            setLoadError(attemptRes.error?.message || 'Could not load your attempt details.');
+            setLoading(false);
+            return;
+        }
+        if (!resolvedTest && testRes.error) {
+            setLoadError(testRes.error?.message || 'Could not load mock test details.');
+            setLoading(false);
             return;
         }
 
@@ -181,15 +213,7 @@ export const PreparedMockResultPage: React.FC = () => {
         if (isMountedRef.current && seqRef.current === seq) {
             setLoading(false);
         }
-
-        fetchMockTestQuestionStats(testId)
-            .then((stats) => {
-                if (isMountedRef.current && seqRef.current === seq && Object.keys(stats).length > 0) {
-                    setPeerStatsByQId(stats);
-                }
-            })
-            .catch(() => {});
-    }, [attemptId, testId, userId]);
+    }, [attemptId, isAdminUser, testId, userId]);
 
     useEffect(() => {
         loadResultData();
@@ -350,11 +374,18 @@ export const PreparedMockResultPage: React.FC = () => {
 
     if (loading && (!attempt || !test || questions.length === 0)) {
         return (
-            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-950">
+            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 gap-4">
                 <SynapticLoader size="lg" />
-                <p className="mt-4 text-sm font-semibold text-slate-600 dark:text-slate-300 animate-pulse">
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 animate-pulse">
                     Calculating score &amp; preparing solution review...
                 </p>
+                <button
+                    type="button"
+                    onClick={handleBack}
+                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 touch-manipulation cursor-pointer"
+                >
+                    Back
+                </button>
             </div>
         );
     }

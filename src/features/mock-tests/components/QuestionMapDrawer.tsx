@@ -200,10 +200,30 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             className="w-[86vw] max-w-[360px]"
             panelClassName="h-full w-full bg-white dark:bg-slate-900 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
         >
-            {/* Visually accessible title + close control for single/multi-section context */}
-            <h2 className="sr-only" id="question-map-drawer-title">
-                Question Map Navigation
-            </h2>
+            {/* Persistent Top Drawer Header — Close button stays reachable on multi-section papers */}
+            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                    <h2
+                        id="question-map-drawer-title"
+                        className="text-sm font-black text-slate-900 dark:text-white truncate"
+                    >
+                        Question Map Navigation
+                    </h2>
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                        {questions.length} {questions.length === 1 ? 'question' : 'questions'}
+                        {sections.length > 1 ? ` • ${sections.length} sections` : ''}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close question map"
+                    data-testid="drawer-close-btn"
+                    className="min-h-[44px] min-w-[44px] -mr-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+            </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
                 {sections.length === 0 ? (
@@ -249,18 +269,6 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                 />
                                             )}
                                         </button>
-
-                                        {idx === 0 && (
-                                            <button
-                                                type="button"
-                                                onClick={onClose}
-                                                aria-label="Close question map"
-                                                data-testid="drawer-close-btn"
-                                                className="min-h-[44px] min-w-[44px] -mr-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer shrink-0"
-                                            >
-                                                <X className="w-4 h-4" aria-hidden="true" />
-                                            </button>
-                                        )}
                                     </div>
 
                                     {/* Attempt Progress Bar */}
@@ -350,10 +358,20 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                         {gNum}
                                                     </span>
                                                     <div className="min-w-0 flex-1 space-y-0.5">
-                                                        {pLabel && (
-                                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
-                                                                {pLabel}
-                                                            </span>
+                                                        {((pLabel && pLabel !== `Q.${gNum}`) || isQuestionSaved(q)) && (
+                                                            <div className="flex items-center gap-1.5">
+                                                                {pLabel && pLabel !== `Q.${gNum}` && (
+                                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                                                        {pLabel}
+                                                                    </span>
+                                                                )}
+                                                                {isQuestionSaved(q) && (
+                                                                    <Bookmark
+                                                                        aria-label="Saved"
+                                                                        className="w-3.5 h-3.5 fill-amber-500 text-amber-500 shrink-0"
+                                                                    />
+                                                                )}
+                                                            </div>
                                                         )}
                                                         <span className="block text-[13px] leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-3">
                                                             {preview || `Question ${gNum}`}

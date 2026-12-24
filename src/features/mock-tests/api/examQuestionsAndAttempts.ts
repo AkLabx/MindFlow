@@ -350,12 +350,20 @@ export const resolveQuestionPaletteStatus = (
     state: Pick<
         PreparedMockActiveAttemptState,
         'answers' | 'markedForReview' | 'visitedQuestionIds'
-    >
+    >,
+    lookupSets?: {
+        markedSet?: ReadonlySet<string>;
+        visitedSet?: ReadonlySet<string>;
+    }
 ): PreparedMockPaletteStatus => {
     const selected = state.answers[questionId];
     const hasAnswer = selected !== undefined && selected !== null && String(selected).trim() !== '';
-    const isMarked = state.markedForReview.includes(questionId);
-    const isVisited = state.visitedQuestionIds.includes(questionId);
+    const isMarked = lookupSets?.markedSet
+        ? lookupSets.markedSet.has(questionId)
+        : state.markedForReview.includes(questionId);
+    const isVisited = lookupSets?.visitedSet
+        ? lookupSets.visitedSet.has(questionId)
+        : state.visitedQuestionIds.includes(questionId);
 
     if (hasAnswer && isMarked) return 'answered_and_marked';
     if (hasAnswer) return 'answered';

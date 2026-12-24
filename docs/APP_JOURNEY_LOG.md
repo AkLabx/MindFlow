@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.4] - 22 December 2026, 02:15 PM IST
+
+### ✨ Features Added
+- **Batch A Exam, Results, Solutions & Onboarding UX Polish (`DEC-0090`):** Moved `EXPERT MOCK`/`PYQ PAPER` pill off the `390px` header row (`TestsListPage.tsx`), collapsed `Share`/`Refresh` into a mobile `⋮` menu with calm `"None"` negative-marking styling & `Mock & Learning` hint (`TestDetailPage.tsx`), tightened `MockOnboardingOverlay.tsx` (`Exam Setup`/`Learning Setup`, `grid-cols-2` `"Not Answered"` legend, 3-bullet Learning summary, declaration hint), converted `SolutionAskAiCard.tsx` chips to option letters (`Why is A correct?`), normalized `QuizExplanation.tsx` `ANSWER` body weight, labeled `UnifiedSolutionViewerView.tsx` language toggle (`EN+हिं`/`EN`/`हिं`) with top `Hide` button & local-reattempt note, and pinned `QuestionMapDrawer.tsx`'s header + `X` close button with saved bookmark indicators.
+
+### 🐛 Bug Fixes
+- **Unblocked Learning Mode Finish Trap (`UX-14`):** Wired `"Finish Session (X/N)"` inside `QuizNavigationPanel.tsx` footer and enabled `Finish` on the last question in `LearningSession.tsx` once `>= 1` question is answered.
+- **Fixed CBT Submit Double-Count, Header Duplication & `44px` Overlap (`UX-08/09/10/11`):** Eliminated duplicate `Q X / Y` subtitles across `BpscDefaultExamShell`, `TcsIonExamShell`, and `EduquityExamShell`, removed negative margins causing `2×44px` toolbar overlaps at `390px`, added emerald corner dots on `answered_and_marked` tiles/legend, and split Submit dialogs into mutually exclusive counts summing strictly to `totalQuestions`.
+- **Fixed Pluralization, Duplicate `<h1>`, Nested `<main>` & Score Parity (`UX-01/19/24`):** Fixed `"1 test available"` in `ExpertMockDayRail.tsx`, demoted hidden `"App Experience Paused"` heading in `index.html` to `<h2>`, replaced nested `<main>` inside `UnifiedResultHubView.tsx`, and passed `test` + `selectedLanguageTrack` to `computePreparedMockScore` in `UnifiedSolutionViewerView.tsx`.
+- **Cleaned Temporary Audit Drafts:** Deleted the two `in_progress` test drafts created during the read-only audit on `#01 Daily RC Practice`.
+
+### ⚡ Performance & Refactoring
+- **Set Lookups, Wall-Clock Timer & Parallel Result/Solution Loading (`PERF-04/05/06`):** Added optional `lookupSets` to `resolveQuestionPaletteStatus`, hoisted `questionById` out of `sections.map(...)`, added `contentVisibility: 'auto'` on the 150-pill strip, anchored `useLearningTimer.ts` to `deadlineMsRef` + `visibilitychange`, and parallelized `attempt` + `test` + peer-stats loading with `Back` escape buttons on loaders.
+
+### 🔒 Security & Architecture
+- **Reactive Paid Screen Security (`SEC-03` Frontend):** Updated `PreparedMockExamPage.tsx` (`test ?? initialCachedTest`) and added matching `usePaidScreenSecurity` via `isMockSeriesPaid` on `PreparedMockResultPage.tsx`. Preserved `DEC-0081` zero mobile inner-scroll on `PassageReaderPanel.tsx`.
+
+### ✅ Verification
+- `tsc --noEmit` (`0` errors); Vitest `30/30` exam/quiz files (`212` tests passed after targeted fixes); `vite build` (`5587` modules, `223` PWA entries / `5903.08 KiB`).
+
 ## [v1.0.386.9.7.3] - 22 December 2026, 11:03 AM IST
 
 ### ✨ Features Added

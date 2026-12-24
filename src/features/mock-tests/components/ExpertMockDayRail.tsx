@@ -250,7 +250,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                             aria-pressed={isSelected}
                             aria-label={`Day ${day.dayNumber}, ${day.fullDateLabel}${
                                 hasTests
-                                    ? `, ${day.totalCount} tests available${
+                                    ? `, ${day.totalCount} ${day.totalCount === 1 ? 'test' : 'tests'} available${
                                           isAllDone ? ', completed' : ''
                                       }`
                                     : ', coming soon'

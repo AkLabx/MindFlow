@@ -202,26 +202,26 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
               <ArrowLeft className="w-5 h-5" aria-hidden="true" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                  {isLearningMode ? 'Learning Pre-Flight' : 'Exam Ready'}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 whitespace-nowrap shrink-0">
+                  {isLearningMode ? 'Learning Setup' : 'Exam Setup'}
                 </span>
                 {series?.name && (
-                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 truncate">
+                  <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 truncate min-w-0">
                     • {series.name}
                   </span>
                 )}
               </div>
               <h1
                 id="mock-onboarding-title"
-                className="text-sm sm:text-base font-black text-slate-900 dark:text-white truncate"
+                className="text-sm sm:text-base font-black text-slate-900 dark:text-white leading-snug line-clamp-2"
               >
                 {test?.name || 'Mock Test'}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             {studentId && (
               <span className="hidden sm:inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
                 {studentId}
@@ -395,14 +395,30 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
           {isLearningMode ? (
             <div
               data-testid="student-instant-only-banner"
-              className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 p-3.5 flex items-center gap-3"
+              className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/90 dark:bg-emerald-950/35 p-4 space-y-3"
             >
-              <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-              <p className="text-xs sm:text-sm font-semibold text-emerald-950 dark:text-emerald-100">
-                {learningTimerPolicy.mode === 'per_question'
-                  ? `Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — ${formatLearningTimerLongLabel(learningTimerPolicy)}.`
-                  : 'Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — untimed practice (no per-question or overall timer).'}
-              </p>
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                <p className="text-xs sm:text-sm font-semibold text-emerald-950 dark:text-emerald-100">
+                  {learningTimerPolicy.mode === 'per_question'
+                    ? `Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — ${formatLearningTimerLongLabel(learningTimerPolicy)}.`
+                    : 'Instant right/wrong feedback, explanations, 50:50 lifeline & AI tutor — untimed practice (no per-question or overall timer).'}
+                </p>
+              </div>
+              <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>Instant explanations</span>
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>50:50 option lifeline</span>
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>Ask MindFlow AI tutor</span>
+                </li>
+              </ul>
             </div>
           ) : (
             <section
@@ -423,15 +439,17 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
 
               {/* Compact 5-Symbol Legend Strip */}
               <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                   {onboardingConfig.symbolLegend.map((item) => (
                     <span
                       key={item.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 text-[11px] font-bold text-slate-700 dark:text-slate-200"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 ${
+                        item.id === 'answered_and_marked' ? 'col-span-2 sm:col-span-1 justify-center sm:justify-start' : ''
+                      }`}
                     >
                       <span
                         aria-hidden="true"
-                        className={`w-5 h-5 border text-[10px] font-black inline-flex items-center justify-center shrink-0 ${item.colorClass} ${item.shapeClass}`}
+                        className={`relative w-5 h-5 border text-[10px] font-black inline-flex items-center justify-center shrink-0 ${item.colorClass} ${item.shapeClass}`}
                       >
                         1
                         {item.badgeIcon === 'dot' && (
@@ -447,7 +465,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
                         {item.id === 'answered_and_marked'
                           ? 'Ans & Review'
                           : item.id === 'not_answered'
-                            ? 'Skipped'
+                            ? 'Not Answered'
                             : item.label}
                       </span>
                     </span>
@@ -579,17 +597,23 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
 
       {/* Bottom Sticky Launch Bar */}
       <footer className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-3xl mx-auto flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic('light');
-              onCancel();
-            }}
-            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
-          >
-            Cancel
-          </button>
+        <div className="max-w-3xl mx-auto space-y-1.5">
+          {!isLearningMode && !declarationAccepted && isQuestionsReady && !isStarting && (
+            <p className="text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              Tick the declaration box above to unlock Start Test
+            </p>
+          )}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                onCancel();
+              }}
+              className="hidden sm:inline-flex items-center justify-center min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+            >
+              Cancel
+            </button>
           <button
             type="button"
             disabled={!canStart}
@@ -613,6 +637,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
               </>
             )}
           </button>
+          </div>
         </div>
       </footer>
     </NativeDialog>

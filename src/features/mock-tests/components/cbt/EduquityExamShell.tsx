@@ -678,16 +678,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     Eduquity Pattern
                                 </span>
                             </div>
-                            <p
-                                data-privacy-exclude="true"
-                                className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate inline-flex items-center gap-1.5 -mt-1.5"
-                            >
-                                <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
-                                <span>
-                                    Verified Session • {studentName}
-                                    {studentId ? ` (${studentId})` : ''}
-                                </span>
-                            </p>
                         </div>
                     </div>
 
@@ -976,16 +966,45 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 </div>
                 <dl className="grid grid-cols-2 gap-2.5 text-center">
                     <div className="rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 p-3">
-                        <dd className="text-lg font-black text-teal-700 dark:text-teal-300">{totalAnsweredCount}</dd>
-                        <dt className="text-[11px] font-bold uppercase text-teal-700/80">Answered</dt>
+                        <dd className="text-lg font-black text-teal-700 dark:text-teal-300">
+                            {paletteCounts.answered}
+                        </dd>
+                        <dt className="text-[11px] font-bold uppercase text-teal-700/80">
+                            Answered
+                        </dt>
                     </div>
                     <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3">
                         <dd className="text-lg font-black text-amber-700 dark:text-amber-300">
-                            {paletteCounts.markedForReview + paletteCounts.answeredAndMarked}
+                            {paletteCounts.markedForReview}
                         </dd>
-                        <dt className="text-[11px] font-bold uppercase text-amber-700/80">Flagged</dt>
+                        <dt className="text-[11px] font-bold uppercase text-amber-700/80">
+                            Flagged Only
+                        </dt>
+                    </div>
+                    <div className="rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 p-3">
+                        <dd className="text-lg font-black text-indigo-700 dark:text-indigo-300">
+                            {paletteCounts.answeredAndMarked}
+                        </dd>
+                        <dt className="text-[11px] font-bold uppercase text-indigo-700/80">
+                            Ans &amp; Flagged
+                        </dt>
+                    </div>
+                    <div className="rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-3">
+                        <dd className="text-lg font-black text-slate-700 dark:text-slate-200">
+                            {paletteCounts.notAnswered + paletteCounts.notVisited}
+                        </dd>
+                        <dt className="text-[11px] font-bold uppercase text-slate-500">
+                            Unanswered
+                        </dt>
                     </div>
                 </dl>
+                {paletteCounts.answeredAndMarked > 0 && (
+                    <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/50 rounded-xl px-3 py-2">
+                        {paletteCounts.answeredAndMarked} Answered &amp; Flagged{' '}
+                        {paletteCounts.answeredAndMarked === 1 ? 'question counts' : 'questions count'}{' '}
+                        toward your final score ({totalAnsweredCount}/{questions.length} total answered).
+                    </p>
+                )}
                 <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
                     <button
                         type="button"

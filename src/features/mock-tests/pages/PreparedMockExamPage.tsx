@@ -179,7 +179,6 @@ export const PreparedMockExamPage: React.FC = () => {
         initialCachedTest?.mock_series ??
         initialCachedTest?.test_series ??
         null;
-    usePaidScreenSecurity(Boolean(initialCachedTest && isTestFromPaidCourse(initialCachedTest, initialCachedSeries) && !initialCachedTest?.is_free_demo));
     const initialSyncAccessUnlocked = initialCachedTest
         ? resolveMockTestAccess({
               test: initialCachedTest,
@@ -215,6 +214,19 @@ export const PreparedMockExamPage: React.FC = () => {
     );
 
     const [test, setTest] = useState<any>(initialCachedTest);
+    const activeSecurityTest = test ?? initialCachedTest;
+    const activeSecuritySeries =
+        activeSecurityTest?.[DB_TABLES.MOCK.SERIES] ??
+        activeSecurityTest?.mock_series ??
+        activeSecurityTest?.test_series ??
+        null;
+    usePaidScreenSecurity(
+        Boolean(
+            activeSecurityTest &&
+                isTestFromPaidCourse(activeSecurityTest, activeSecuritySeries) &&
+                !activeSecurityTest?.is_free_demo
+        )
+    );
     const allHydratedQuestionsRef = useRef<Question[]>(initialCachedQuestions);
     const initialPaperSlice = resolveActiveTestPaperSlice(
         initialCachedTest,
@@ -1349,9 +1361,13 @@ export const PreparedMockExamPage: React.FC = () => {
             notVisited: 0,
         };
         if (!attemptState) return counts;
+        const lookupSets = {
+            markedSet: new Set(attemptState.markedForReview),
+            visitedSet: new Set(attemptState.visitedQuestionIds),
+        };
 
         for (const q of questions) {
-            const status = resolveQuestionPaletteStatus(q.id, attemptState);
+            const status = resolveQuestionPaletteStatus(q.id, attemptState, lookupSets);
             if (status === 'answered') counts.answered += 1;
             else if (status === 'not_answered') counts.notAnswered += 1;
             else if (status === 'marked_for_review') counts.markedForReview += 1;
@@ -1363,11 +1379,15 @@ export const PreparedMockExamPage: React.FC = () => {
 
     const filteredPaletteItems = useMemo(() => {
         if (!attemptState) return [];
+        const lookupSets = {
+            markedSet: new Set(attemptState.markedForReview),
+            visitedSet: new Set(attemptState.visitedQuestionIds),
+        };
         return questions
             .map((q, index) => ({
                 question: q,
                 index,
-                status: resolveQuestionPaletteStatus(q.id, attemptState),
+                status: resolveQuestionPaletteStatus(q.id, attemptState, lookupSets),
             }))
             .filter((item) => {
                 if (paletteFilter === 'unanswered') {

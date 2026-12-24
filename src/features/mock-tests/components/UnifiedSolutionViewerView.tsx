@@ -86,6 +86,7 @@ export interface UnifiedSolutionViewerViewProps {
     sections?: ResolvedExamSection[];
     paperLabelByQId?: Record<string, string>;
     selectedLanguageTrack?: string | null;
+    test?: any;
     peerStatsByQId?: Record<string, UnifiedPeerStatItem>;
     showPeerStats?: boolean;
     testId?: string | null;
@@ -152,6 +153,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     passingMarks = 0,
     sections,
     paperLabelByQId,
+    selectedLanguageTrack = null,
+    test = null,
     peerStatsByQId = {},
     showPeerStats = true,
     testId = null,
@@ -358,8 +361,10 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 totalMarks,
                 negativeMarks,
                 passingMarks,
+                test,
+                selectedLanguageTrack,
             }),
-        [negativeMarks, passingMarks, questions, totalMarks, userAnswers]
+        [negativeMarks, passingMarks, questions, selectedLanguageTrack, test, totalMarks, userAnswers]
     );
 
     const globalIndexById = useMemo(() => {
@@ -1262,9 +1267,28 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 className="bg-white dark:bg-slate-950"
                             >
                                 <div className={activePassage ? 'pt-4 pb-5 space-y-4' : 'px-4 pt-4 pb-5 space-y-4'}>
-                                    <h2 className="text-xs font-extrabold tracking-wider uppercase text-slate-600 dark:text-slate-400">
-                                        SOLUTION
-                                    </h2>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h2 className="text-xs font-extrabold tracking-wider uppercase text-slate-600 dark:text-slate-400">
+                                            SOLUTION
+                                        </h2>
+                                        <button
+                                            type="button"
+                                            tabIndex={isActiveSlide ? 0 : -1}
+                                            data-testid={
+                                                isActiveSlide ? 'solution-header-collapse-btn' : undefined
+                                            }
+                                            onClick={() => {
+                                                triggerHaptic('light');
+                                                setSolutionCollapsedByQ((prev) => ({
+                                                    ...prev,
+                                                    [q.id]: !prev[q.id],
+                                                }));
+                                            }}
+                                            className="min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 text-xs font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/30 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                                        >
+                                            Hide
+                                        </button>
+                                    </div>
 
                                     {q.explanation && (
                                         <QuizExplanation
@@ -1406,7 +1430,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 {gNum}
                             </span>
 
-                            {paperLabel && (
+                            {paperLabel && paperLabel !== `Q.${gNum}` && (
                                 <span
                                     data-testid={isActiveSlide ? 'solution-paper-label' : undefined}
                                     className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800/70 text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 shrink-0"
@@ -1590,14 +1614,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             aria-label={`Switch solution language (current: ${languageMode})`}
                             title={`Language: ${languageMode}`}
                             data-testid="solution-language-toggle"
-                            className="min-h-[44px] min-w-[44px] rounded-xl text-white hover:bg-white/10 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
+                            className="min-h-[44px] min-w-[44px] px-2 rounded-xl text-white hover:bg-white/10 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
                         >
                             <span
                                 aria-hidden="true"
-                                className="inline-flex items-center border border-white/80 rounded px-1 py-0.5 text-[10px] font-extrabold leading-none tracking-tight gap-0.5"
+                                className="inline-flex items-center border border-white/80 rounded px-1.5 py-0.5 text-[10px] font-extrabold leading-none tracking-tight whitespace-nowrap"
                             >
-                                <span>E</span>
-                                <span className="border-l border-white/60 pl-0.5">अ</span>
+                                {languageMode === 'bilingual'
+                                    ? 'EN+हिं'
+                                    : languageMode === 'english'
+                                      ? 'EN'
+                                      : 'हिं'}
                             </span>
                         </button>
 
@@ -1641,6 +1668,10 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 aria-label={`Question ${gNum}`}
                                 onClick={() => handleSelectQuestion(q.id)}
                                 className="relative min-w-[44px] min-h-[46px] pb-1.5 flex items-center justify-center shrink-0 touch-manipulation cursor-pointer"
+                                style={{
+                                    contentVisibility: 'auto',
+                                    containIntrinsicSize: '44px 46px',
+                                }}
                             >
                                 <span
                                     className={`w-[30px] h-[30px] rounded-full text-xs font-bold inline-flex items-center justify-center tabular-nums transition-transform active:scale-90 ${getAttemptCircleClasses(
@@ -1764,26 +1795,33 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 className="z-30 shadow-none bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-4 py-2"
             >
                 <div className="w-full flex items-center justify-between gap-3">
-                    <button
-                        type="button"
-                        role="switch"
-                        aria-checked={isReattemptMode}
-                        data-testid="reattempt-mode-switch"
-                        onClick={handleToggleReattemptMode}
-                        className="min-h-[44px] py-1 inline-flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100 active:opacity-80 touch-manipulation cursor-pointer"
-                    >
-                        <span className="whitespace-nowrap">Reattempt Mode</span>
-                        <span
-                            aria-hidden="true"
-                            className={`w-11 h-6 rounded-full p-0.5 inline-flex items-center transition-colors ${
-                                isReattemptMode
-                                    ? 'bg-indigo-600 justify-end'
-                                    : 'bg-slate-300 dark:bg-slate-600 justify-start'
-                            }`}
+                    <div className="min-w-0 flex flex-col">
+                        <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isReattemptMode}
+                            data-testid="reattempt-mode-switch"
+                            onClick={handleToggleReattemptMode}
+                            className="min-h-[44px] py-1 inline-flex items-center gap-3 text-sm font-medium text-slate-800 dark:text-slate-100 active:opacity-80 touch-manipulation cursor-pointer"
                         >
-                            <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
-                        </span>
-                    </button>
+                            <span className="whitespace-nowrap">Reattempt Mode</span>
+                            <span
+                                aria-hidden="true"
+                                className={`w-11 h-6 rounded-full p-0.5 inline-flex items-center transition-colors ${
+                                    isReattemptMode
+                                        ? 'bg-indigo-600 justify-end'
+                                        : 'bg-slate-300 dark:bg-slate-600 justify-start'
+                                }`}
+                            >
+                                <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                            </span>
+                        </button>
+                        {isReattemptMode && (
+                            <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 -mt-1.5 pb-1">
+                                Practice locally — original result unchanged
+                            </span>
+                        )}
+                    </div>
 
                     <div className="flex items-center gap-3 shrink-0">
                         <button

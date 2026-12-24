@@ -1103,17 +1103,23 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     50:50
                 </button>
 
-                {/* Next */}
+                {/* Next / Finish (allow finishing on last Q once at least 1 answer is recorded) */}
                 <button
                     type="button"
                     onClick={handleNextClick}
-                    disabled={!isAnswered && currentIndex >= questions.length - 1}
+                    disabled={
+                        !isAnswered &&
+                        currentIndex >= questions.length - 1 &&
+                        Object.keys(answers).length === 0
+                    }
                     title={currentIndex === questions.length - 1 ? 'Finish Session (N / →)' : 'Next Question (N / →)'}
                     className={cn(
                         'flex-[2] min-w-[6rem] sm:min-w-[7.5rem] min-h-[44px] px-3 sm:px-4 rounded-xl transition-all font-bold flex items-center justify-center text-sm sm:text-base whitespace-nowrap touch-manipulation cursor-pointer',
-                        !isAnswered && currentIndex >= questions.length - 1
+                        !isAnswered &&
+                            currentIndex >= questions.length - 1 &&
+                            Object.keys(answers).length === 0
                             ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border border-gray-200 dark:border-gray-700 cursor-not-allowed opacity-70'
-                            : isAnswered
+                            : isAnswered || currentIndex >= questions.length - 1
                               ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-[0_4px_14px_rgba(79,70,229,0.3)] dark:shadow-[0_4px_14px_rgba(79,70,229,0.2)] active:scale-95'
                               : 'bg-white dark:bg-gray-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 active:scale-95'
                     )}

@@ -722,13 +722,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     TCS iON Pattern
                                 </span>
                             </div>
-                            <p
-                                data-privacy-exclude="true"
-                                className="text-[11px] font-bold text-sky-100/80 truncate -mt-1.5"
-                            >
-                                {studentName}
-                                {studentId ? ` • ID ${studentId}` : ''}
-                            </p>
                         </div>
                     </div>
 
@@ -1134,14 +1127,25 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     <td className="px-2 py-2 text-center font-black text-rose-700 dark:text-rose-400">
                                         {sec.notAnsweredCount + sec.notVisitedCount}
                                     </td>
-                                    <td className="px-2 py-2 text-center font-bold text-purple-700 dark:text-purple-400">
-                                        {sec.markedCount + sec.answeredAndMarkedCount}
+                                    <td
+                                        className="px-2 py-2 text-center font-bold text-purple-700 dark:text-purple-400"
+                                        title="Marked only (unanswered)"
+                                    >
+                                        {sec.markedCount}
                                     </td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
+
+                {paletteCounts.answeredAndMarked > 0 && (
+                    <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-800/50 rounded-xl px-3 py-2">
+                        {paletteCounts.answeredAndMarked} Answered &amp; Marked{' '}
+                        {paletteCounts.answeredAndMarked === 1 ? 'question is' : 'questions are'}{' '}
+                        included under Ans and evaluated. Marked column shows unanswered marked items only.
+                    </p>
+                )}
 
                 <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
                     <button

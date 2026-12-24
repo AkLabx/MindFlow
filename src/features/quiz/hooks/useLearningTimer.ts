@@ -34,37 +34,79 @@ export function useLearningTimer({
 }: UseLearningTimerProps) {
   const [timeLeft, setTimeLeft] = useState(initialTime);
   const timeLeftRef = useRef(initialTime);
+  const deadlineMsRef = useRef<number | null>(null);
+  const prevQuestionIdRef = useRef(questionId);
+  const prevInitialTimeRef = useRef(initialTime);
+  const firedRef = useRef(false);
   const onTimeUpRef = useRef(onTimeUp);
   const onTickRef = useRef(onTick);
   onTimeUpRef.current = onTimeUp;
   onTickRef.current = onTick;
 
-  // Reset timer when switching to a new question or if initialTime updates
+  // Reset timer when switching to a new question or when initialTime genuinely changes
   useEffect(() => {
-    setTimeLeft(initialTime);
-    timeLeftRef.current = initialTime;
-  }, [initialTime, questionId]);
+    if (
+      prevQuestionIdRef.current !== questionId ||
+      prevInitialTimeRef.current !== initialTime
+    ) {
+      prevQuestionIdRef.current = questionId;
+      prevInitialTimeRef.current = initialTime;
+      firedRef.current = false;
+      timeLeftRef.current = initialTime;
+      deadlineMsRef.current = isPaused ? null : Date.now() + initialTime * 1000;
+      setTimeLeft(initialTime);
+    }
+  }, [initialTime, questionId, isPaused]);
 
-  // Timer interval logic (refs prevent parent re-renders from starving/resetting the 1s tick)
+  // Wall-clock anchored timer (handles Android WebView throttling & backgrounding without drift)
   useEffect(() => {
     if (isPaused) {
+      deadlineMsRef.current = null;
       return;
     }
 
-    const intervalId = setInterval(() => {
-      const current = timeLeftRef.current;
-      if (current <= 0) {
-        clearInterval(intervalId);
+    if (timeLeftRef.current <= 0) {
+      if (!firedRef.current) {
+        firedRef.current = true;
         onTimeUpRef.current();
-        return;
       }
-      const newTime = current - 1;
-      timeLeftRef.current = newTime;
-      setTimeLeft(newTime);
-      onTickRef.current?.(newTime);
-    }, 1000);
+      return;
+    }
 
-    return () => clearInterval(intervalId);
+    deadlineMsRef.current = Date.now() + timeLeftRef.current * 1000;
+
+    const syncFromClock = () => {
+      const deadline = deadlineMsRef.current;
+      if (deadline === null) return;
+      const next = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (next !== timeLeftRef.current) {
+        timeLeftRef.current = next;
+        setTimeLeft(next);
+        onTickRef.current?.(next);
+      }
+      if (next <= 0 && !firedRef.current) {
+        firedRef.current = true;
+        deadlineMsRef.current = null;
+        onTimeUpRef.current();
+      }
+    };
+
+    const intervalId = setInterval(syncFromClock, 500);
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        syncFromClock();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
+    return () => {
+      clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
   }, [isPaused, questionId]);
 
   /**
