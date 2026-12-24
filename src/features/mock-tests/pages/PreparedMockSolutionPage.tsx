@@ -201,7 +201,13 @@ export const PreparedMockSolutionPage: React.FC = () => {
             try {
                 const qList = await fetchPreparedMockTestQuestions(
                     testId,
-                    resolvedTest.question_ids
+                    resolvedTest.question_ids,
+                    {
+                        attemptId: resolvedAttempt.id,
+                        attemptMode: resolvedAttempt.attempt_mode,
+                        requireSolutions: true,
+                        isAdmin: isAdminUser,
+                    }
                 );
                 if (isMountedRef.current && seqRef.current === seq) {
                     setQuestions(qList);

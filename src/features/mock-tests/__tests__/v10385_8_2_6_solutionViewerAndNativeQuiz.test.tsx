@@ -1026,18 +1026,29 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             };
         });
 
-        rpcMock.mockResolvedValue({
-            data: [
-                {
-                    question_id: Q1_UUID,
-                    total_participants: 1,
-                    answered_count: 1,
-                    correct_count: 1,
-                    correct_percentage: 100,
-                    avg_time_seconds: null,
-                },
-            ],
-            error: null,
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (fnName === DB_RPCS.GET_MOCK_TEST_QUESTION_STATS) {
+                return {
+                    data: [
+                        {
+                            question_id: Q1_UUID,
+                            total_participants: 1,
+                            answered_count: 1,
+                            correct_count: 1,
+                            correct_percentage: 100,
+                            avg_time_seconds: null,
+                        },
+                    ],
+                    error: null,
+                };
+            }
+            if (
+                fnName === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT ||
+                fnName === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+            ) {
+                return { data: qs, error: null };
+            }
+            return { data: [], error: null };
         });
 
         render(
@@ -1211,7 +1222,17 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
     });
 
     it('v1.0.385.8.3 audit: syncService strips __cbt_meta/invalid question_times on replay, submit fallback upserts, and AdminReportsQueue shows Retry on error', async () => {
-        // 1. syncService defensive replay sanitization
+        // 1. syncService defensive replay sanitization (now routed via SUBMIT_MOCK_TEST_ATTEMPT RPC)
+        const rpcSubmitMock = vi.fn().mockResolvedValue({
+            data: { id: ATTEMPT_UUID, test_id: TEST_UUID, status: 'completed', score: 1, accuracy: 100 },
+            error: null,
+        });
+        rpcMock.mockImplementation((fnName: string, args: any) => {
+            if (fnName === DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT) {
+                return rpcSubmitMock(args);
+            }
+            return Promise.resolve({ data: [], error: null });
+        });
         const syncUpsertMock = vi.fn().mockResolvedValue({ error: null });
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
@@ -1235,16 +1256,17 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         });
 
         await syncService.processEventQueue(mockUser.id);
-        expect(syncUpsertMock).toHaveBeenCalledWith(
+        expect(rpcSubmitMock).toHaveBeenCalledWith(
             expect.objectContaining({
-                answers: { [Q1_UUID]: 'Control Unit & ALU' },
-                question_times: { [Q1_UUID]: 14 },
-            }),
-            { onConflict: 'id' }
+                p_attempt_id: ATTEMPT_UUID,
+                p_answers: { [Q1_UUID]: 'Control Unit & ALU' },
+                p_question_times: { [Q1_UUID]: 14 },
+            })
         );
-        expect(syncUpsertMock.mock.calls[0][0].answers).not.toHaveProperty('__cbt_meta');
+        expect(rpcSubmitMock.mock.calls[0][0].p_answers).not.toHaveProperty('__cbt_meta');
 
-        // 2. submitPreparedMockAttempt falls back to upsert when update returns 0 rows
+        // 2. submitPreparedMockAttempt calls idempotent server RPC directly
+        rpcSubmitMock.mockClear();
         const fallbackUpsertMock = vi.fn().mockResolvedValue({ error: null });
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
@@ -1286,7 +1308,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             questions: buildQuestions(),
         });
         expect(submitRes.remoteSynced).toBe(true);
-        expect(fallbackUpsertMock).toHaveBeenCalledTimes(1);
+        expect(rpcSubmitMock).toHaveBeenCalledTimes(1);
 
         // 3. AdminReportsQueue error + Retry recovery
         let shouldFail = true;
@@ -1459,7 +1481,15 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             };
         });
 
-        rpcMock.mockResolvedValue({ data: [], error: null });
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (
+                fnName === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT ||
+                fnName === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+            ) {
+                return { data: mathQs, error: null };
+            }
+            return { data: [], error: null };
+        });
 
         render(
             <MemoryRouter initialEntries={[ROUTES.TEST_SERIES.SOLUTION(TEST_UUID, ATTEMPT_UUID)]}>

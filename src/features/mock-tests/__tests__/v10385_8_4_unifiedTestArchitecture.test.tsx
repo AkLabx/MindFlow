@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import type { Question } from '@/types/models';
 import {
@@ -421,6 +421,23 @@ describe('v1.0.385.8.4 (Step 5R) Unified 4-Interface Test Architecture, AI Chat 
                 [DB_TABLES.MOCK.CATEGORIES]: { id: 'cat-1', name: 'BPSC', is_active: true },
             },
         };
+
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (
+                fnName === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT ||
+                fnName === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+            ) {
+                return {
+                    data: SAMPLE_QUESTIONS.map((q) => ({
+                        ...q,
+                        examName: 'SSC CGL',
+                        examYear: 2025,
+                    })),
+                    error: null,
+                };
+            }
+            return { data: [], error: null };
+        });
 
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.TESTS) return createQueryChain([testRow]);

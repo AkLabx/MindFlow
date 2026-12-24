@@ -681,6 +681,28 @@ describe('v1.0.386.8.2 — Admin-Controlled Learning Mode Timer Policy (Untimed 
         let savedRemoteAnswers: any = null;
         let submittedCleanAnswers: any = null;
 
+        rpcMock.mockImplementation((fn: string, params?: any) => {
+            if (fn === DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT) {
+                submittedCleanAnswers = params?.p_answers ?? null;
+                return Promise.resolve({
+                    data: {
+                        id: params?.p_attempt_id ?? 'att-resume-38682',
+                        test_id: params?.p_test_id ?? TEST_UUID,
+                        status: 'completed',
+                        attempt_mode: params?.p_attempt_mode ?? 'instant',
+                        score: 1,
+                        accuracy: 100,
+                        is_qualified: true,
+                        time_taken_seconds: params?.p_client_elapsed_seconds ?? 0,
+                        tab_switch_count: params?.p_tab_switch_count ?? 0,
+                        integrity_flagged: false,
+                    },
+                    error: null,
+                });
+            }
+            return Promise.resolve({ data: null, error: null });
+        });
+
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
                 return {

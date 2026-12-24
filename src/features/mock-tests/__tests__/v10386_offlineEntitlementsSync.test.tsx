@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor, cleanup, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
 import { queryClient } from '@/lib/queryClient';
 import { useSyncStore } from '@/features/quiz/stores/useSyncStore';
@@ -217,7 +217,48 @@ const setupBackend = (backend: MockBackend) => {
         backend.callCounts[key] = (backend.callCounts[key] || 0) + 1;
     };
 
-    rpcMock.mockResolvedValue({ data: [], error: null });
+    rpcMock.mockImplementation(async (fnName: string, args?: any) => {
+        if (fnName === DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT) {
+            bump(`rpc:${fnName}`);
+            backend.attemptUpserts.push({
+                payload: {
+                    id: args?.p_attempt_id,
+                    test_id: args?.p_test_id,
+                    answers: args?.p_answers ?? {},
+                    question_times: args?.p_question_times ?? {},
+                },
+                options: { rpc: fnName },
+            });
+            if (backend.upsertDeferred) {
+                const res = await backend.upsertDeferred.promise;
+                return {
+                    data: res?.error
+                        ? null
+                        : {
+                              id: args?.p_attempt_id,
+                              test_id: args?.p_test_id,
+                              status: 'completed',
+                              score: 42,
+                              accuracy: 100,
+                              is_qualified: true,
+                          },
+                    error: res?.error ?? null,
+                };
+            }
+            return {
+                data: {
+                    id: args?.p_attempt_id,
+                    test_id: args?.p_test_id,
+                    status: 'completed',
+                    score: 42,
+                    accuracy: 100,
+                    is_qualified: true,
+                },
+                error: null,
+            };
+        }
+        return { data: [], error: null };
+    });
 
     fromMock.mockImplementation((table: string) => {
         if (table === DB_TABLES.BILLING.ENTITLEMENTS) {
@@ -859,7 +900,8 @@ describe('v1.0.386 Step 6 — Offline Mock Caching, 3-Tier Entitlement SWR, Lock
         await syncService.processEventQueue(mockUser.id);
 
         expect(backend.attemptUpserts).toHaveLength(1);
-        expect(backend.attemptUpserts[0].payload.score).toBe(42);
+        expect(backend.attemptUpserts[0].payload.id).toBe(attemptId);
+        expect(backend.attemptUpserts[0].options).toEqual({ rpc: DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT });
         expect(backend.bookmarkUpserts).toHaveLength(1);
         expect(backend.bookmarkDeletes).toBe(0);
         expect(useSyncStore.getState().queue).toHaveLength(0);

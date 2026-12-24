@@ -412,8 +412,36 @@ export const fetchTestDetails = async (
         .eq(`${DB_TABLES.MOCK.SERIES}.${DB_TABLES.MOCK.CATEGORIES}.is_active`, true)
         .maybeSingle();
     if (error) throw error;
+    if (!data) {
+        // SEC-03: Locked paid mock_tests rows are filtered out by RLS for unentitled students.
+        // Return summary metadata from cached series bundle (no question_ids/sections) so the Unlock UI renders cleanly.
+        if (!options?.includeScheduled) {
+            for (const bundle of Array.from(memorySeriesBundleCache.values())) {
+                const matched = Array.isArray(bundle?.tests)
+                    ? bundle.tests.find((t: any) => String(t?.id ?? '') === trimmedId)
+                    : null;
+                if (matched && isTestWithinScheduleWindow(matched, nowMs)) {
+                    return normalizeTestRecord({
+                        ...matched,
+                        ...(bundle?.series
+                            ? {
+                                  [DB_TABLES.MOCK.SERIES]: bundle.series,
+                                  series_is_premium: bundle.series.is_premium,
+                                  series_price_inr: bundle.series.price_inr,
+                              }
+                            : {}),
+                        question_ids: [],
+                        sections: [],
+                    });
+                }
+            }
+        }
+        memoryTestDetailCache.delete(trimmedId);
+        safeRemoveLocalStorage(`${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedId}`);
+        db.deleteCacheEntriesByPrefix?.([`${MOCK_TEST_DETAIL_IDB_PREFIX}${trimmedId}`])?.catch(() => {});
+        throw new Error('This mock test is not currently available outside its scheduled window.');
+    }
     if (
-        !data ||
         (!options?.includeScheduled && !isTestWithinScheduleWindow(data, nowMs)) ||
         !isCachedTestDetailVisible(data, nowMs, options)
     ) {

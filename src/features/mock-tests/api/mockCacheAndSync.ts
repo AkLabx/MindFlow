@@ -234,6 +234,7 @@ export interface PreparedMockActiveAttemptState {
     learningRemainingTimes?: Record<string, number>;
     timedOutQuestionIds?: Record<string, boolean>;
     selectedLanguageTrack?: string | null;
+    tabSwitchCount?: number;
     remotePersisted: boolean;
 }
 
@@ -299,6 +300,9 @@ export interface PreparedMockCompletedAttemptDetail {
     section_results?: SectionScoreResult[] | null;
     answers: Record<string, string>;
     time_spent_by_question?: Record<string, number> | null;
+    pending_server_score?: boolean;
+    integrity_flagged?: boolean;
+    tab_switch_count?: number;
     created_at?: string | null;
 }
 
@@ -509,6 +513,7 @@ export const MOCK_SAVED_TESTS_STORAGE_PREFIX = 'mindflow_saved_mock_tests_v1_';
 export const MOCK_SAVED_TESTS_IDB_PREFIX = 'saved_mock_tests_v1_';
 export const MOCK_TEST_QUESTIONS_STORAGE_PREFIX = 'mindflow_mock_test_questions_v1_';
 export const MOCK_TEST_QUESTIONS_IDB_PREFIX = 'mock_test_questions_v1_';
+export const MOCK_ACTIVE_QUESTIONS_IDB_PREFIX = 'mock_active_questions_v1_';
 export const MOCK_TEST_QUESTIONS_LRU_IDB_KEY = 'mock_test_questions_lru_v1';
 export const MAX_CACHED_QUESTION_BANKS = 10;
 export const MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX = 'mindflow_mock_active_attempt_v1_';
@@ -563,6 +568,10 @@ export const memoryTestDetailCache = new Map<string, { test: any; fetchedAt: num
 export const memoryTestAttemptsCache = new Map<string, { attempts: UserTestAttemptItem[]; fetchedAt: number }>();
 export const memorySavedTestsCache = new Map<string, string[]>();
 export const memoryTestQuestionsCache = new Map<
+    string,
+    { questions: Question[]; questionIdsKey: string; fetchedAt: number; hasSolutions?: boolean }
+>();
+export const memoryActiveMockQuestionsCache = new Map<
     string,
     { questions: Question[]; questionIdsKey: string; fetchedAt: number }
 >();
@@ -1519,10 +1528,14 @@ export const touchMockQuestionsCacheLru = async (testId: string): Promise<void> 
     if (evicted.length > 0) {
         for (const evictedId of evicted) {
             memoryTestQuestionsCache.delete(evictedId);
+            memoryActiveMockQuestionsCache.delete(evictedId);
         }
         await db
             .deleteCacheEntriesByPrefix?.(
-                evicted.map((id) => `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${id}`)
+                evicted.flatMap((id) => [
+                    `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${id}`,
+                    `${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${id}`,
+                ])
             )
             ?.catch(() => {});
     }
@@ -1541,11 +1554,13 @@ export const purgeLockedTestQuestionPayload = (testId?: string | null): void => 
     if (!trimmedTestId) return;
 
     memoryTestQuestionsCache.delete(trimmedTestId);
+    memoryActiveMockQuestionsCache.delete(trimmedTestId);
     memoryQuestionsLruOrder = memoryQuestionsLruOrder.filter((id) => id !== trimmedTestId);
     safeRemoveLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`);
-    db.deleteCacheEntriesByPrefix?.([`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`])?.catch(
-        () => {}
-    );
+    db.deleteCacheEntriesByPrefix?.([
+        `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`,
+        `${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`,
+    ])?.catch(() => {});
 };
 
 export const writeCatalogToCache = (payload: MockCatalogCachePayload): void => {
@@ -2434,11 +2449,13 @@ const purgeCatalogAndQuestionCachesInternal = (options: {
     if (trimmedTestId) {
         memoryTestDetailCache.delete(trimmedTestId);
         memoryTestQuestionsCache.delete(trimmedTestId);
+        memoryActiveMockQuestionsCache.delete(trimmedTestId);
         safeRemoveLocalStorage(`${MOCK_TEST_DETAIL_STORAGE_PREFIX}${trimmedTestId}`);
         safeRemoveLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`);
         idbPrefixes.push(
             `${MOCK_TEST_DETAIL_IDB_PREFIX}${trimmedTestId}`,
-            `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`
+            `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`,
+            `${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`
         );
         if (options.includeLeaderboards) {
             memoryLeaderboardCache.delete(trimmedTestId);
@@ -2451,6 +2468,7 @@ const purgeCatalogAndQuestionCachesInternal = (options: {
     } else {
         memoryTestDetailCache.clear();
         memoryTestQuestionsCache.clear();
+        memoryActiveMockQuestionsCache.clear();
         memoryQuestionStatsCache.clear();
         lsPrefixes.push(
             MOCK_TEST_DETAIL_STORAGE_PREFIX,
@@ -2460,6 +2478,7 @@ const purgeCatalogAndQuestionCachesInternal = (options: {
         idbPrefixes.push(
             MOCK_TEST_DETAIL_IDB_PREFIX,
             MOCK_TEST_QUESTIONS_IDB_PREFIX,
+            MOCK_ACTIVE_QUESTIONS_IDB_PREFIX,
             MOCK_QUESTION_STATS_IDB_PREFIX
         );
         if (options.includeLeaderboards) {
@@ -2676,6 +2695,7 @@ export const clearPreparedMockTestsCache = (userId?: string | null): void => {
             MOCK_LIVE_TESTS_IDB_KEY,
             MOCK_TEST_DETAIL_IDB_PREFIX,
             MOCK_TEST_QUESTIONS_IDB_PREFIX,
+            MOCK_ACTIVE_QUESTIONS_IDB_PREFIX,
             MOCK_SERIES_BUNDLE_IDB_PREFIX,
             MOCK_QUESTION_STATS_IDB_PREFIX,
             `${MOCK_ATTEMPTS_IDB_PREFIX}${trimmedUserId}`,

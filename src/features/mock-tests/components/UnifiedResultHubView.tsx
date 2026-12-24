@@ -98,6 +98,9 @@ export interface UnifiedResultHubViewProps {
     test?: any;
     attemptId?: string | null;
     attemptMode?: 'mock' | 'instant' | null;
+    serverScore?: number | null;
+    serverAccuracy?: number | null;
+    serverIsQualified?: boolean | null;
     sections?: ResolvedExamSection[];
     paperLabelByQId?: Record<string, string>;
     selectedLanguageTrack?: string | null;
@@ -177,6 +180,9 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     test,
     attemptId,
     attemptMode,
+    serverScore = null,
+    serverAccuracy = null,
+    serverIsQualified = null,
     sections,
     paperLabelByQId,
     selectedLanguageTrack,
@@ -524,7 +530,23 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
 
     const marksPerQ = scoreSummary.marksPerQuestion;
     const negMarks = scoreSummary.negativeMarks;
-    const passed = scoreSummary.passed;
+    const hasAuthoritativeServerScore =
+        serverScore !== null && serverScore !== undefined && Number.isFinite(Number(serverScore));
+    const displayScore = hasAuthoritativeServerScore ? Number(serverScore) : scoreSummary.score;
+    const displayAccuracy =
+        serverAccuracy !== null &&
+        serverAccuracy !== undefined &&
+        Number.isFinite(Number(serverAccuracy))
+            ? Number(serverAccuracy)
+            : scoreSummary.accuracy;
+    const displayIsQualified =
+        typeof serverIsQualified === 'boolean' ? serverIsQualified : scoreSummary.isQualified;
+    const passed =
+        passingMarks > 0 && hasAuthoritativeServerScore
+            ? displayScore >= passingMarks
+            : scoreSummary.passed;
+    const scoreReconciledNote =
+        hasAuthoritativeServerScore && Math.abs(displayScore - scoreSummary.score) > 0.01;
     const isQualifyingPlusMerit = scoreSummary.scoringMode === 'qualifying_plus_merit';
     const primaryQualifyingSection = scoreSummary.qualifyingSections?.[0] ?? null;
     const normalizedAttemptMode: 'mock' | 'instant' | null =
@@ -578,17 +600,17 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                     <span
                                         data-testid="result-qualifying-badge"
                                         className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider border ${
-                                            scoreSummary.isQualified
+                                            displayIsQualified
                                                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
                                                 : 'bg-rose-500/25 text-rose-200 border-rose-400/40'
                                         }`}
                                     >
-                                        {scoreSummary.isQualified ? (
+                                        {displayIsQualified ? (
                                             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                                         ) : (
                                             <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                                         )}
-                                        {scoreSummary.isQualified
+                                        {displayIsQualified
                                             ? `Part-I Qualified (${primaryQualifyingSection.score}/${primaryQualifyingSection.maxMarks})`
                                             : `Part-I Not Qualified (${primaryQualifyingSection.score}/${primaryQualifyingSection.maxMarks})`}
                                     </span>
@@ -632,11 +654,19 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                         ) : null}
                         <div className="flex items-baseline gap-2 flex-wrap">
                             <span className="text-4xl sm:text-5xl font-black tracking-tight text-white">
-                                {scoreSummary.score}
+                                {displayScore}
                             </span>
                             <span className="text-lg sm:text-xl font-bold text-slate-400">
                                 / {scoreSummary.totalMarks} Marks
                             </span>
+                            {scoreReconciledNote && (
+                                <span
+                                    data-testid="server-scored-note"
+                                    className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/25 text-indigo-100 border border-indigo-400/30"
+                                >
+                                    Official submission score
+                                </span>
+                            )}
                             {isQualifyingPlusMerit &&
                                 typeof scoreSummary.rawTotalScore === 'number' &&
                                 typeof scoreSummary.rawTotalMarks === 'number' && (
@@ -651,7 +681,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             )}
                         </div>
 
-                        {isQualifyingPlusMerit && !scoreSummary.isQualified && !isLearningResult && (
+                        {isQualifyingPlusMerit && !displayIsQualified && !isLearningResult && (
                             <p
                                 data-testid="tre-not-qualified-banner"
                                 className="mt-2.5 text-xs text-rose-200 bg-rose-950/60 border border-rose-500/30 rounded-xl px-3 py-2 leading-relaxed"
@@ -678,7 +708,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                 Accuracy
                             </div>
                             <div className="mt-1 text-2xl font-black text-indigo-300">
-                                {scoreSummary.accuracy}%
+                                {displayAccuracy}%
                             </div>
                         </div>
                         <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/10">

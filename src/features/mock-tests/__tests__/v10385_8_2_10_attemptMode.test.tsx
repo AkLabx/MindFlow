@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import type { Question } from '@/types/models';
 import {
     cachePreparedMockAttemptDetail,
@@ -449,25 +449,35 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
             },
         };
 
+        const mapRawQuestions = (includeSolutions: boolean) =>
+            SAMPLE_QUESTIONS.map((q) => ({
+                id: q.id,
+                question: q.question,
+                question_hi: q.question_hi,
+                options: q.options,
+                options_hi: q.options_hi,
+                ...(includeSolutions ? { correct: q.correct, explanation: q.explanation } : {}),
+                subject: q.subject,
+                exam_name: 'BPSC Prelims',
+                exam_year: 2024,
+            }));
+
+        rpcMock.mockImplementation((fn: string) => {
+            if (fn === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT) {
+                return Promise.resolve({ data: mapRawQuestions(false), error: null });
+            }
+            if (fn === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT) {
+                return Promise.resolve({ data: mapRawQuestions(true), error: null });
+            }
+            return Promise.resolve({ data: [], error: null });
+        });
+
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.TESTS) {
                 return createQueryChain([testRow]);
             }
             if (table === DB_TABLES.BANK.QUESTIONS) {
-                return createQueryChain(
-                    SAMPLE_QUESTIONS.map((q) => ({
-                        id: q.id,
-                        question: q.question,
-                        question_hi: q.question_hi,
-                        options: q.options,
-                        options_hi: q.options_hi,
-                        correct: q.correct,
-                        explanation: q.explanation,
-                        subject: q.subject,
-                        exam_name: 'BPSC Prelims',
-                        exam_year: 2024,
-                    }))
-                );
+                return createQueryChain(mapRawQuestions(true));
             }
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
                 return {
@@ -556,6 +566,44 @@ describe('Gen 2 Step 5O — Admin & Student Mock Test Attempt Mode (v1.0.385.8.2
 
     it('5. Persists attempt_mode=instant on submit and surfaces leaderboard exclusion notice on PreparedMockResultPage', async () => {
         const updatePayloads: any[] = [];
+        rpcMock.mockImplementation((fn: string, params?: any) => {
+            if (fn === DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT) {
+                updatePayloads.push(params);
+                return Promise.resolve({
+                    data: {
+                        id: params?.p_attempt_id || ATTEMPT_UUID,
+                        test_id: params?.p_test_id || TEST_UUID,
+                        status: 'completed',
+                        attempt_mode: params?.p_attempt_mode || 'instant',
+                        score: 10,
+                        accuracy: 100,
+                        is_qualified: true,
+                        time_taken_seconds: params?.p_client_elapsed_seconds ?? 95,
+                        tab_switch_count: params?.p_tab_switch_count ?? 0,
+                        integrity_flagged: false,
+                    },
+                    error: null,
+                });
+            }
+            if (fn === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT) {
+                return Promise.resolve({
+                    data: SAMPLE_QUESTIONS.map((q) => ({
+                        id: q.id,
+                        question: q.question,
+                        question_hi: q.question_hi,
+                        options: q.options,
+                        options_hi: q.options_hi,
+                        correct: q.correct,
+                        explanation: q.explanation,
+                        subject: q.subject,
+                        exam_name: 'BPSC Prelims',
+                        exam_year: 2024,
+                    })),
+                    error: null,
+                });
+            }
+            return Promise.resolve({ data: [], error: null });
+        });
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.ATTEMPTS) {
                 return {

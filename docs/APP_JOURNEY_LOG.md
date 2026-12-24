@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.6] - 24 December 2026, 08:42 AM IST
+
+### 🔒 Security & Architecture
+- **Split Active vs Solution Question Delivery & Hardened `public.questions` RLS (`SEC-01`, `DEC-0092`):** Added `get_exam_questions_for_attempt` (omits `correct`, `explanation*`, `ask_ai_explanation`, `ai_metadata`), `get_exam_solutions_for_attempt` (admins, owned `completed`, owned `in_progress` `instant`, or `instant_only`), `has_mock_series_access`, and Option A1 `get_restricted_question_ids_for_caller()` preserving all `14,346` Custom Quiz Studio questions while blocking unpaid paid tests, upcoming scheduled tests, and active mock answer keys. Revoked table privileges from `PUBLIC`/`anon` and `TRUNCATE/REFERENCES/TRIGGER` from `authenticated`, and isolated active question caches (`MOCK_ACTIVE_QUESTIONS_IDB_PREFIX`).
+- **Idempotent Server-Side Mock Scoring & Offline Sync Parity (`SEC-02`):** Added `mock_test_attempts.integrity_flagged` and `tab_switch_count` (`0..10000`), `submit_mock_test_attempt(...)` (`FOR UPDATE` lock, idempotent replay, `__cbt_meta` strip, server-bounded timer, `standard` + `qualifying_plus_merit` blueprint scoring, speed-bot flagging), and a **`SECURITY INVOKER`** `enforce_mock_attempt_write_guard()` trigger freezing direct client scoring writes. Upgraded `syncService.ts` offline replay to invoke `submit_mock_test_attempt` idempotently while keeping `useSyncStore` coalescing and `DEC-0063` intact.
+- **Entitlement RLS, Report/Stats Hardening & Silent Tab-Switch Telemetry (`SEC-03`):** Enforced `is_free_demo = true OR has_mock_series_access(series_id)` on `mock_tests` `SELECT` RLS alongside `SECURITY DEFINER` `get_series_published_tests_summary` (with locked-test Unlock UI fallback in `catalogAndBundles.ts`); added `AND q.deleted_at IS NULL` in `submit_question_report`; fixed `get_mock_test_question_stats` denominator (`NULLIF(answered_count, 0)`) and filtered `integrity_flagged = false` across peer stats and `get_test_leaderboard`; added `telemetryOnly` mode to `useAntiCheat.ts` (zero `window.alert` per `DEC-0060`) wired to `PreparedMockExamPage.tsx` and migrated `GodModeSession.tsx` to `useNotification()` toasts.
+
+### 🐛 Bug Fixes
+- **Result↔Leaderboard Parity & Offline Pending UX:** Reconciled attempt `ff1a73ce-eb10-499a-a1e8-d2af53e5ab0b` strictly against live answer keys (`-0.66 / 0.00%`, matching Result Hub, Solutions, and Leaderboard live), added `"Submitted Offline — Pending Sync"` + `Retry Sync` recovery in `PreparedMockResultPage.tsx` (fixing hook placement above early returns), and displayed authoritative server scores inside `UnifiedResultHubView.tsx`.
+
+---
+
 ## [v1.0.386.9.7.5] - 24 December 2026, 07:26 AM IST
 
 ### ⚡ Performance & Refactoring
