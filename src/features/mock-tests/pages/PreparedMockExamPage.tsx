@@ -24,7 +24,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { useAntiCheat } from '@/features/quiz/hooks/useAntiCheat';
-import { hasDevanagariInExplanation } from '@/features/quiz/utils/passageParser';
+import { hasAnySwitchableHindiContent } from '@/features/quiz/utils/questionLanguagePolicy';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 import { normalizeLearningTimerPolicy } from '../utils/learningTimerPolicy';
 import {
@@ -1907,11 +1907,9 @@ export const PreparedMockExamPage: React.FC = () => {
             ? Number((totalMarks / questions.length).toFixed(2))
             : 1;
     const isLastQuestion = currentIndex === questions.length - 1;
-    const hasHindiContent = Boolean(
-        activeQuestion.question_hi ||
-            (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean)) ||
-            hasDevanagariInExplanation(activeQuestion.explanation)
-    );
+    const hasHindiContent = hasAnySwitchableHindiContent(questions, {
+        includeExplanations: isInstantAnswerMode,
+    });
 
     const requestedSkin =
         selectedCbtSkinOverride ?? (location.state as { cbtSkin?: unknown } | null)?.cbtSkin;

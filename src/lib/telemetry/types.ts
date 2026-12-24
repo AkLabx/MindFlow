@@ -27,6 +27,7 @@ export interface TelemetryPayloads {
   question_reported: { questionNumber: number; reason: string; deduplicated: boolean };
   solution_reattempt_toggled: { enabled: boolean; testId: string | null };
   solution_filters_applied: { statuses: string[]; onlyOvertime: boolean; testId: string | null };
+  result_ai_export_triggered: { action: 'download' | 'copy'; scope: 'all' | 'mistakes_and_skipped'; questionCount: number; includeExplanations: boolean };
   session_recovery: { success: boolean; duration_ms: number; reason: string; error?: string; error_code?: string; error_class?: string };
 }
 

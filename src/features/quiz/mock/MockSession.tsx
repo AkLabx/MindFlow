@@ -26,6 +26,7 @@ import {
 } from '../utils/questionSortUtils';
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import { fetchQuestionsByIds } from '../services/questionService';
+import { hasAnySwitchableHindiContent } from '../utils/questionLanguagePolicy';
 
 interface MockSessionProps {
     questions: Question[];
@@ -452,10 +453,9 @@ export const MockSession: React.FC<MockSessionProps> = ({
     const selectedAnswer = answers[activeQuestion.id];
     const isCurrentMarked = markedForReview.includes(activeQuestion.id);
     const activePaletteStatus = resolveQuestionPaletteStatus(activeQuestion.id, attemptState);
-    const hasHindiContent = Boolean(
-        activeQuestion.question_hi ||
-            (Array.isArray(activeQuestion.options_hi) && activeQuestion.options_hi.some(Boolean))
-    );
+    const hasHindiContent = hasAnySwitchableHindiContent(displayQuestions, {
+        includeExplanations: false,
+    });
     const studentName = getUserDisplayName(profile, user, 'Student');
     const studentId = profile?.student_id ?? null;
 

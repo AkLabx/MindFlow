@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatQuestionText } from '../utils/questionFormatter';
-import { parsePassageQuestion } from '../utils/passageParser';
+import { resolveQuestionLanguagePresentation } from '../utils/questionLanguagePolicy';
 import {
     PASSAGE_STEM_MARKDOWN_CLASS,
     PassageReaderPanel,
@@ -36,10 +36,6 @@ import { QuestionReportDialog } from '@/features/mock-tests/components/QuestionR
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { triggerHaptic } from '@/lib/haptics';
-import {
-    isLanguageTrackSubject,
-    stripLanguageTrackStemPrefix,
-} from '@/features/mock-tests/utils/testBlueprint';
 
 /**
  * The core component for displaying a single quiz question.
@@ -265,11 +261,17 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
         return html.replace(/<[^>]*>?/gm, '');
     }, []);
 
+    const langView = useMemo(
+        () => resolveQuestionLanguagePresentation(question, languageMode),
+        [question, languageMode]
+    );
+
     // Privacy-safe copy: contains only question & options (never student email/ID)
     const formatCopyText = React.useCallback(
         (questionToCopy: Question) => {
+            const copyLang = resolveQuestionLanguagePresentation(questionToCopy, 'bilingual');
             let text = `${stripHtmlRegex(questionToCopy.question)}\n`;
-            if (questionToCopy.question_hi) {
+            if (!copyLang.isEnglishLocked && questionToCopy.question_hi) {
                 text += `${stripHtmlRegex(questionToCopy.question_hi)}\n`;
             }
 
@@ -277,8 +279,13 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
 
             questionToCopy.options.forEach((opt, idx) => {
                 text += `${idx + 1}. ${stripHtmlRegex(opt)}\n`;
-                if (questionToCopy.options_hi && questionToCopy.options_hi[idx]) {
-                    text += `   ${stripHtmlRegex(questionToCopy.options_hi[idx])}\n`;
+                const optHi = questionToCopy.options_hi?.[idx];
+                if (
+                    !copyLang.isEnglishLocked &&
+                    optHi &&
+                    optHi.trim().toLowerCase() !== String(opt ?? '').trim().toLowerCase()
+                ) {
+                    text += `   ${stripHtmlRegex(optHi)}\n`;
                 }
             });
 
@@ -375,14 +382,9 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
             stop();
             return;
         }
-        // Choose clean question stem & language matching the user's active view mode
-        const useHindi =
-            Boolean(question.question_hi) &&
-            (languageMode === 'hi' || languageMode === 'bilingual');
-        const rawSource = useHindi ? question.question_hi || '' : question.question || '';
-        const targetLang = useHindi ? 'hi-IN' : 'en-IN';
-        void speak(rawSource, { lang: targetLang });
-    }, [isPlaying, languageMode, question.question, question.question_hi, speak, stop]);
+        // Always matches SSOT language policy (English-subject questions read aloud in English)
+        void speak(langView.ttsText, { lang: langView.ttsLang });
+    }, [isPlaying, langView.ttsLang, langView.ttsText, speak, stop]);
 
     // Stop any playing audio when the question changes to prevent bleed-over
     useEffect(() => {
@@ -396,44 +398,28 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
         }
     }, [error, showToast]);
 
-    const isLangTrackWithHindi =
-        isLanguageTrackSubject(question.subject) && Boolean(question.question_hi?.trim());
-    const showEnglishBlock = !isLangTrackWithHindi && (languageMode !== 'hi' || !question.question_hi);
-    const showHindiBlock =
-        isLangTrackWithHindi || (languageMode !== 'en' && Boolean(question.question_hi));
-    const parsedEnglishPassage = useMemo(
-        () => parsePassageQuestion(question.question),
-        [question.question]
-    );
-    const parsedHindiPassage = useMemo(
-        () => parsePassageQuestion(question.question_hi),
-        [question.question_hi]
-    );
-    const activePassage = isLangTrackWithHindi
-        ? parsedHindiPassage ?? parsedEnglishPassage
-        : showEnglishBlock && parsedEnglishPassage
-          ? parsedEnglishPassage
-          : showHindiBlock && parsedHindiPassage
-            ? parsedHindiPassage
-            : null;
+    const {
+        showEnglishStem: showEnglishBlock,
+        showHindiStem: showHindiBlock,
+        activePassage,
+        englishStemText,
+        hindiStemText,
+        isEnglishLocked,
+        isHindiTrackLocked,
+        englishExplanationCueLabel,
+        englishMockBadgeLabel,
+    } = langView;
     const isPassageCollapsed = activePassage
         ? Boolean(effectiveCollapsedPassageKeys[activePassage.passageKey])
         : false;
-    const englishStemText =
-        parsedEnglishPassage && activePassage
-            ? parsedEnglishPassage.questionStem
-            : stripLanguageTrackStemPrefix(question.question || '');
-    const hindiStemText =
-        parsedHindiPassage && activePassage
-            ? parsedHindiPassage.questionStem
-            : stripLanguageTrackStemPrefix(question.question_hi || '');
     const examName = question.examName || question.sourceInfo?.examName || '';
     const examYear = question.examYear || question.sourceInfo?.examYear || '';
     const examDateShift = question.examDateShift || question.sourceInfo?.examDateShift || '';
     const hasExamMeta = Boolean(examName || examYear || examDateShift);
-    const speakerAriaLabel = showHindiBlock
-        ? 'Read question aloud in Hindi'
-        : 'Read question aloud in English';
+    const speakerAriaLabel =
+        langView.ttsLang === 'hi-IN'
+            ? 'Read question aloud in Hindi'
+            : 'Read question aloud in English';
 
     const renderSpeakerButton = (ariaLabel: string) => (
         <button
@@ -589,6 +575,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                     isHidden={hiddenOptions.includes(option)}
                     isMockMode={isMockMode}
                     languageMode={languageMode}
+                    forceEnglishOnly={isEnglishLocked}
+                    forceHindiOnly={isHindiTrackLocked}
                     allowStrikeThrough={allowStrikeThrough}
                     isStruckThrough={currentStruckOptions.includes(option)}
                     onToggleStrikeThrough={() => handleToggleStrike(option)}
@@ -619,6 +607,27 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                             {sectionTitle}
                         </span>
                     )}
+                    {isMockMode
+                        ? englishMockBadgeLabel && (
+                              <span
+                                  data-testid={
+                                      isActiveSlide ? 'english-only-section-badge' : undefined
+                                  }
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60 whitespace-nowrap shrink-0"
+                              >
+                                  {englishMockBadgeLabel}
+                              </span>
+                          )
+                        : englishExplanationCueLabel && (
+                              <span
+                                  data-testid={
+                                      isActiveSlide ? 'english-explanation-cue-badge' : undefined
+                                  }
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200/80 dark:border-sky-800/60 whitespace-nowrap shrink-0"
+                              >
+                                  {englishExplanationCueLabel}
+                              </span>
+                          )}
 
                     {/* Internal Question ID strictly restricted to Admins (hidden on narrow mobile to keep single-row clearance) */}
                     {isAdmin && (

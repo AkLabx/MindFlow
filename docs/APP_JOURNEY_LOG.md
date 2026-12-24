@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.7] - 24 December 2026, 10:05 AM IST
+
+Centralized English-subject question language locking across every exam and solution view, launched zero-PII AI-ready `.txt` test export for external AI chatbots, upgraded Mock Test Onboarding declaration validation with guided auto-scroll & alerts, and resolved 3 audit bugs.
+
+### ✨ Features Added
+- **SSOT English-Subject Language Policy (`questionLanguagePolicy.ts`, `DEC-0093`):** Locked `subject = 'English'` stems, passages, options, TTS, and Copy text strictly to English across `BpscDefaultExamShell`, `EduquityExamShell`, `TcsIonExamShell`, `MindFlowQuizExamShell`, `LearningSession`, `MockSession`, `QuizQuestionDisplay`, `QuizOption`, `UnifiedResultHubView`, and `UnifiedSolutionViewerView` — while keeping Explanations 100% switchable (`EN` / `HI` / `Bilingual`) and gracefully falling back any missing Hindi text to English. Added subtle contextual cues (`English Only` + non-blocking toast in Mock CBT; `English Q · Explanation: हिं / EN+हिं` in Learning & Solution views).
+- **AI-Ready Post-Test Export (`resultAiExport.ts`, `ResultAiExportDialog.tsx`):** Added `Export for AI (.txt)` across Result Hub (`Analysis` & `Solutions` tabs) and Full Solution Viewer header for both Prepared Mock Tests and Custom Quizzes. Generates a zero-PII, prompt-ready `.txt` file (AI Mentor analysis prompt + score summary + subject breakdown + English questions with deduplicated RC passages, options, user attempt, correct answer, status, time, and optional explanations) with `All Questions` vs `Wrong & Skipped Only` scope, Web Blob download, Android Capacitor native `Filesystem` + `Share` file sheet, and 1-tap `Copy for AI`.
+- **Guided Mock Onboarding Declaration UX (`MockOnboardingOverlay.tsx`):** Kept `Start Test` tappable once questions are ready so tapping before ticking the integrity declaration smoothly scrolls to the checkbox, highlights & shakes it with an inline `role="alert"` message, fires a warning haptic + Popover toast, and focuses the checkbox (plus a tappable `>=44px` scroll hint chip when instructions overflow).
+
+### 🐛 Bug Fixes
+- **Blank Quick-Jump Palette on Pace Filters (`UnifiedResultHubView.tsx`):** Removed erroneous `.filter()` boolean returns inside Quick-Jump Palette `.map()` loops that caused a blank palette grid whenever Speed-vs-Accuracy quadrant filters (`fast_correct` / `slow_correct` / `fast_wrong` / `slow_wrong`) were active.
+- **Onboarding Stale State & Multi-Track Count (`MockOnboardingOverlay.tsx`):** Synced `selectedLanguage`, `selectedCbtSkin`, and `declarationAlert` on reopen and derived active slice `questionCount` from `normalizeMockTestSections(test?.sections)` for multi-track exams (e.g., BPSC TRE).
+- **`MindFlowQuizExamShell` Passage Parity:** Wired `parsePassageQuestion` and `stripLanguageTrackStemPrefix` through the shared SSOT language resolver.
+
+---
+
 ## [v1.0.386.9.7.6] - 24 December 2026, 08:42 AM IST
 
 ### 🔒 Security & Architecture

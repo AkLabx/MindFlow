@@ -25,6 +25,13 @@ import {
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
+import { resolveQuestionLanguagePresentation } from '@/features/quiz/utils/questionLanguagePolicy';
+import {
+    PASSAGE_STEM_MARKDOWN_CLASS,
+    PassageReaderPanel,
+    PassageStemDivider,
+} from '@/features/quiz/components/PassageReaderPanel';
+import { useNotification } from '@/hooks/useNotification';
 import { triggerHaptic } from '@/lib/haptics';
 import { useAuth } from '@/features/auth';
 import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
@@ -106,8 +113,14 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     onEditModalOpenChange,
 }) => {
     const { isAdmin } = useAuth();
+    const { showToast } = useNotification();
     const canEditQuestion = Boolean(isAdmin && (isAdminControlsEnabled ?? true));
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
+    const activeLangView = resolveQuestionLanguagePresentation(activeQuestion, languageMode);
+    const isActivePassageCollapsed = activeLangView.activePassage
+        ? Boolean(collapsedPassageKeys[activeLangView.activePassage.passageKey])
+        : false;
     const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
     const totalMarks = Number(test.total_marks ?? questions.length);
@@ -357,7 +370,22 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                         {hasHindiContent && (
                             <button
                                 type="button"
-                                onClick={onCycleLanguage}
+                                onClick={() => {
+                                    if (
+                                        activeLangView.isEnglishLocked &&
+                                        languageMode === 'en' &&
+                                        !isInstantAnswerMode
+                                    ) {
+                                        showToast({
+                                            variant: 'info',
+                                            title: 'English Section',
+                                            message:
+                                                'English questions stay in English; other sections will show in Hindi.',
+                                            duration: 2400,
+                                        });
+                                    }
+                                    onCycleLanguage();
+                                }}
                                 aria-label={`Switch display language (current: ${languageMode})`}
                                 className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-95 touch-manipulation cursor-pointer"
                             >
@@ -490,6 +518,23 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                                     {activeQuestion.subject}
                                 </span>
                             )}
+                            {isInstantAnswerMode
+                                ? activeLangView.englishExplanationCueLabel && (
+                                      <span
+                                          data-testid="english-explanation-cue-badge"
+                                          className="inline-flex items-center px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 text-[10px] sm:text-[11px] font-bold whitespace-nowrap"
+                                      >
+                                          {activeLangView.englishExplanationCueLabel}
+                                      </span>
+                                  )
+                                : activeLangView.englishMockBadgeLabel && (
+                                      <span
+                                          data-testid="english-only-section-badge"
+                                          className="inline-flex items-center px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 text-[10px] sm:text-[11px] font-bold whitespace-nowrap"
+                                      >
+                                          {activeLangView.englishMockBadgeLabel}
+                                      </span>
+                                  )}
                             {(activeQuestion.examName || activeQuestion.sourceInfo?.examName) && (
                                 <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-semibold">
                                     <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -551,23 +596,60 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </div>
                     </div>
 
-                    {/* Question Stem */}
+                    {/* Question Stem & Optional RC Passage */}
+                    {activeLangView.activePassage && (
+                        <>
+                            <PassageReaderPanel
+                                parsed={activeLangView.activePassage}
+                                isCollapsed={isActivePassageCollapsed}
+                                onToggleCollapse={() => {
+                                    triggerHaptic('selection');
+                                    const key = activeLangView.activePassage!.passageKey;
+                                    setCollapsedPassageKeys((prev) => ({
+                                        ...prev,
+                                        [key]: !prev[key],
+                                    }));
+                                }}
+                                layoutVariant="inline-sticky"
+                                desktopStickyTopClass="lg:top-20"
+                                collapsedStickyTopClass="top-16"
+                                isActiveSlide={true}
+                                themeTone="indigo"
+                            />
+                            <PassageStemDivider isActiveSlide={true} />
+                        </>
+                    )}
                     <div className="space-y-4">
-                        {(languageMode !== 'hi' || !activeQuestion.question_hi) && (
-                            <div className="text-slate-900 dark:text-white leading-relaxed font-poppins font-medium selectable-text">
+                        {activeLangView.showEnglishStem && (
+                            <div
+                                data-testid={
+                                    activeLangView.activePassage ? 'passage-question-stem' : undefined
+                                }
+                                className="text-slate-900 dark:text-white leading-relaxed font-poppins font-medium selectable-text"
+                            >
                                 <MarkdownRenderer
-                                    content={formatQuestionText(activeQuestion.question)}
+                                    content={formatQuestionText(activeLangView.englishStemText)}
+                                    className={
+                                        activeLangView.activePassage
+                                            ? PASSAGE_STEM_MARKDOWN_CLASS
+                                            : undefined
+                                    }
                                 />
                             </div>
                         )}
 
-                        {languageMode !== 'en' && activeQuestion.question_hi && (
+                        {activeLangView.showHindiStem && activeQuestion.question_hi && (
                             <div
                                 lang="hi"
                                 className="text-slate-800 dark:text-slate-100 leading-relaxed font-hindi border-l-4 border-indigo-200 dark:border-indigo-800 pl-4 selectable-text"
                             >
                                 <MarkdownRenderer
-                                    content={formatQuestionText(activeQuestion.question_hi)}
+                                    content={formatQuestionText(activeLangView.hindiStemText)}
+                                    className={
+                                        activeLangView.activePassage
+                                            ? PASSAGE_STEM_MARKDOWN_CLASS
+                                            : undefined
+                                    }
                                 />
                             </div>
                         )}
@@ -599,11 +681,8 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                             });
                             const isSelected = visual.isSelected;
                             const optionHi = activeQuestion.options_hi?.[idx];
-                            const showEnglishOption = languageMode !== 'hi' || !optionHi;
-                            const showHindiOption =
-                                languageMode !== 'en' &&
-                                Boolean(optionHi) &&
-                                optionHi!.trim().toLowerCase() !== option.trim().toLowerCase();
+                            const { showEnglishOption, showHindiOption } =
+                                activeLangView.getOptionDisplay(option, optionHi);
 
                             const cardToneClass = visual.isChecked
                                 ? visual.isCorrectOption

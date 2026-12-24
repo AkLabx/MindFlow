@@ -59,10 +59,8 @@ import {
     type AdminQuestionSortConfig,
 } from '../utils/questionSortUtils';
 import { fetchQuestionsByIds } from '../services/questionService';
-import {
-    hasDevanagariInExplanation,
-    parsePassageQuestion,
-} from '../utils/passageParser';
+import { parsePassageQuestion } from '../utils/passageParser';
+import { hasAnySwitchableHindiContent } from '../utils/questionLanguagePolicy';
 
 interface LearningSessionProps {
     questions: Question[];
@@ -501,11 +499,9 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const resolvedExplanationLanguage: 'bilingual' | 'english' | 'hindi' =
         languageMode === 'en' ? 'english' : languageMode === 'hi' ? 'hindi' : 'bilingual';
-    const hasHindiContent = Boolean(
-        currentQuestion.question_hi ||
-            (Array.isArray(currentQuestion.options_hi) && currentQuestion.options_hi.some(Boolean)) ||
-            hasDevanagariInExplanation(currentQuestion.explanation)
-    );
+    const hasHindiContent = hasAnySwitchableHindiContent(questions, {
+        includeExplanations: true,
+    });
     const hasActivePassage = Boolean(
         parsePassageQuestion(currentQuestion.question) ||
             parsePassageQuestion(currentQuestion.question_hi)

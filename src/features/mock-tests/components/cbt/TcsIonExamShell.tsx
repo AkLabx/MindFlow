@@ -24,22 +24,19 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
-import { parsePassageQuestion } from '@/features/quiz/utils/passageParser';
+import { resolveQuestionLanguagePresentation } from '@/features/quiz/utils/questionLanguagePolicy';
 import {
     PASSAGE_STEM_MARKDOWN_CLASS,
     PassageReaderPanel,
     PassageStemDivider,
 } from '@/features/quiz/components/PassageReaderPanel';
-import {
-    isLanguageTrackSubject,
-    stripLanguageTrackStemPrefix,
-} from '../../utils/testBlueprint';
 import { TestTitlePopover } from '@/features/quiz/components/TestTitlePopover';
 import { ActiveQuestionSwipeStage } from '@/features/quiz/components/ActiveQuestionSwipeStage';
 import { useActiveQuestionSwipe } from '@/features/quiz/hooks/useActiveQuestionSwipe';
 import { useExamKeyboardShortcuts } from '@/features/quiz/hooks/useExamKeyboardShortcuts';
 import { usePreloadQuestionDiagrams } from '@/features/quiz/hooks/usePreloadQuestionDiagrams';
 import { QuestionReportDialog } from '../QuestionReportDialog';
+import { useNotification } from '@/hooks/useNotification';
 import { triggerHaptic } from '@/lib/haptics';
 import { useAuth } from '@/features/auth';
 import { LazyAdminEditQuestionModal } from '@/features/admin/components/LazyAdminEditQuestionModal';
@@ -121,6 +118,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     onEditModalOpenChange,
 }) => {
     const { isAdmin } = useAuth();
+    const { showToast } = useNotification();
     const canEditQuestion = Boolean(isAdmin && (isAdminControlsEnabled ?? true));
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
@@ -429,34 +427,19 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
         const slideSelectedAnswer = isActiveSlide
             ? selectedAnswer
             : attemptState.answers[slideQuestion.id];
-        const isLangSubjectWithHindi =
-            isLanguageTrackSubject(slideQuestion.subject) &&
-            Boolean(slideQuestion.question_hi?.trim());
-        const showEnglishStem =
-            !isLangSubjectWithHindi && (languageMode !== 'hi' || !slideQuestion.question_hi);
-        const showHindiStem =
-            isLangSubjectWithHindi ||
-            (languageMode !== 'en' && Boolean(slideQuestion.question_hi));
-        const parsedEnglishPassage = parsePassageQuestion(slideQuestion.question);
-        const parsedHindiPassage = parsePassageQuestion(slideQuestion.question_hi);
-        const activePassage = isLangSubjectWithHindi
-            ? parsedHindiPassage ?? parsedEnglishPassage
-            : showEnglishStem && parsedEnglishPassage
-              ? parsedEnglishPassage
-              : showHindiStem && parsedHindiPassage
-                ? parsedHindiPassage
-                : null;
+        const langView = resolveQuestionLanguagePresentation(slideQuestion, languageMode);
+        const {
+            isHindiTrackLocked: isLangSubjectWithHindi,
+            showEnglishStem,
+            showHindiStem,
+            activePassage,
+            englishStemText,
+            hindiStemText,
+            getOptionDisplay,
+        } = langView;
         const isPassageCollapsed = activePassage
             ? Boolean(collapsedPassageKeys[activePassage.passageKey])
             : false;
-        const englishStemText =
-            parsedEnglishPassage && activePassage
-                ? parsedEnglishPassage.questionStem
-                : stripLanguageTrackStemPrefix(slideQuestion.question || '');
-        const hindiStemText =
-            parsedHindiPassage && activePassage
-                ? parsedHindiPassage.questionStem
-                : stripLanguageTrackStemPrefix(slideQuestion.question_hi || '');
 
         const stemAndDiagramBlock = (
             <div className="space-y-4">
@@ -535,15 +518,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                         Boolean(slideSelectedAnswer) &&
                         String(slideSelectedAnswer).trim() === String(option).trim();
                     const optionHi = slideQuestion.options_hi?.[idx];
-                    const isLangSubjectWithHindiOption =
-                        isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
-                    const showEnglishOption =
-                        !isLangSubjectWithHindiOption && (languageMode !== 'hi' || !optionHi);
-                    const showHindiOption =
-                        isLangSubjectWithHindiOption ||
-                        (languageMode !== 'en' &&
-                            Boolean(optionHi) &&
-                            optionHi!.trim().toLowerCase() !== option.trim().toLowerCase());
+                    const { showEnglishOption, showHindiOption } = getOptionDisplay(option, optionHi);
                     const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
                     const optionCardClass = isSelected
@@ -808,6 +783,15 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                             <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300">
                                 {getPaletteStatusBadgeLabel(activePaletteStatus)}
                             </span>
+                            {resolveQuestionLanguagePresentation(activeQuestion, languageMode)
+                                .englishMockBadgeLabel && (
+                                <span
+                                    data-testid="english-only-section-badge"
+                                    className="inline-flex items-center px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 text-[11px] font-bold whitespace-nowrap"
+                                >
+                                    English Only
+                                </span>
+                            )}
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -835,7 +819,22 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                                             key={mode}
                                             type="button"
                                             aria-pressed={languageMode === mode}
-                                            onClick={() => setLanguageMode(mode)}
+                                            onClick={() => {
+                                                const activeLang = resolveQuestionLanguagePresentation(
+                                                    activeQuestion,
+                                                    mode
+                                                );
+                                                if (activeLang.isEnglishLocked && mode === 'hi') {
+                                                    showToast({
+                                                        variant: 'info',
+                                                        title: 'English Section',
+                                                        message:
+                                                            'English questions stay in English; other sections will show in Hindi.',
+                                                        duration: 2400,
+                                                    });
+                                                }
+                                                setLanguageMode(mode);
+                                            }}
                                             className={`min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold inline-flex items-center justify-center transition-colors cursor-pointer touch-manipulation ${
                                                 languageMode === mode
                                                     ? 'bg-[#1e3a5f] text-white'
