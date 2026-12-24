@@ -30,6 +30,7 @@ const {
     saveQuizMock,
     mockAuthState,
     fetchQuestionsByIdsMock,
+    rpcMock,
 } = vi.hoisted(() => ({
     fromMock: vi.fn(),
     getCacheEntryMock: vi.fn(),
@@ -55,12 +56,13 @@ const {
         loading: false,
     },
     fetchQuestionsByIdsMock: vi.fn(),
+    rpcMock: vi.fn().mockResolvedValue({ data: [], error: null }),
 }));
 
 vi.mock('@/lib/supabase', () => ({
     supabase: {
         from: fromMock,
-        rpc: vi.fn().mockResolvedValue({ data: [], error: null }),
+        rpc: rpcMock,
         auth: {
             getSession: vi.fn().mockImplementation(async () => ({
                 data: { session: { user: mockAuthState.user } },
@@ -272,6 +274,34 @@ describe('v1.0.386.1 Quiz/Mock UX, Durable Instant Pause, Minimal Series Page, F
             rejectRemote = reject;
         });
 
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (
+                fnName === 'get_exam_questions_for_attempt' ||
+                fnName === 'get_exam_solutions_for_attempt'
+            ) {
+                return {
+                    data: questions.map((q) => ({
+                        id: q.id,
+                        v1_id: q.v1_id,
+                        subject: q.subject,
+                        topic: q.topic,
+                        subTopic: q.subTopic,
+                        difficulty: q.properties.difficulty,
+                        examName: q.sourceInfo.examName,
+                        examYear: q.sourceInfo.examYear,
+                        question: q.question,
+                        question_hi: q.question_hi,
+                        options: q.options,
+                        options_hi: q.options_hi,
+                        correct: q.correct,
+                        explanation: q.explanation,
+                    })),
+                    error: null,
+                };
+            }
+            return { data: [], error: null };
+        });
+
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.QUIZ.SESSIONS) {
                 const chain: any = {
@@ -401,6 +431,34 @@ describe('v1.0.386.1 Quiz/Mock UX, Durable Instant Pause, Minimal Series Page, F
             return chain;
         };
 
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (
+                fnName === 'get_exam_questions_for_attempt' ||
+                fnName === 'get_exam_solutions_for_attempt'
+            ) {
+                return {
+                    data: questions.map((q) => ({
+                        id: q.id,
+                        v1_id: q.v1_id,
+                        subject: q.subject,
+                        topic: q.topic,
+                        subTopic: q.subTopic,
+                        difficulty: q.properties.difficulty,
+                        examName: q.sourceInfo.examName,
+                        examYear: q.sourceInfo.examYear,
+                        question: q.question,
+                        question_hi: q.question_hi,
+                        options: q.options,
+                        options_hi: q.options_hi,
+                        correct: q.correct,
+                        explanation: q.explanation,
+                    })),
+                    error: null,
+                };
+            }
+            return { data: [], error: null };
+        });
+
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.SERIES) return makeChain([seriesRow]);
             if (table === DB_TABLES.MOCK.TESTS) return makeChain(testsRows);
@@ -487,6 +545,34 @@ describe('v1.0.386.1 Quiz/Mock UX, Durable Instant Pause, Minimal Series Page, F
             };
             return chain;
         };
+
+        rpcMock.mockImplementation(async (fnName: string) => {
+            if (
+                fnName === 'get_exam_questions_for_attempt' ||
+                fnName === 'get_exam_solutions_for_attempt'
+            ) {
+                return {
+                    data: questions.map((q) => ({
+                        id: q.id,
+                        v1_id: q.v1_id,
+                        subject: q.subject,
+                        topic: q.topic,
+                        subTopic: q.subTopic,
+                        difficulty: q.properties.difficulty,
+                        examName: q.sourceInfo.examName,
+                        examYear: q.sourceInfo.examYear,
+                        question: q.question,
+                        question_hi: q.question_hi,
+                        options: q.options,
+                        options_hi: q.options_hi,
+                        correct: q.correct,
+                        explanation: q.explanation,
+                    })),
+                    error: null,
+                };
+            }
+            return { data: [], error: null };
+        });
 
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.MOCK.TESTS) return makeChain([mockTestRow]);

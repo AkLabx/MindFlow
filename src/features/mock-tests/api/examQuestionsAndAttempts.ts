@@ -1,11 +1,12 @@
 import { supabase } from '@/lib/supabase';
-import { DB_TABLES } from '@/config/dbTables';
+import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { db } from '@/lib/db';
 import { useSyncStore } from '@/features/quiz/stores/useSyncStore';
 import type { Question } from '@/types/models';
 import {
     MOCK_ACTIVE_ATTEMPT_IDB_PREFIX,
     MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX,
+    MOCK_ACTIVE_QUESTIONS_IDB_PREFIX,
     MOCK_SWR_STALE_TIMES_MS,
     MOCK_TEST_QUESTIONS_IDB_PREFIX,
     MOCK_TEST_QUESTIONS_STORAGE_PREFIX,
@@ -25,6 +26,7 @@ import {
     isMockCacheFresh,
     isTestAttemptLocallyCompleted,
     memoryActiveAttemptCache,
+    memoryActiveMockQuestionsCache,
     memoryTestQuestionsCache,
     normalizeActiveAttemptState,
     normalizeMockTestAttemptMode,
@@ -139,25 +141,43 @@ export const normalizePreparedMockQuestion = (row: any, index: number = 0): Ques
 
 /**
  * Synchronous 0ms cache lookup for hydrated prepared mock-test questions (`DEC-0004`).
+ * When `requireSolutions` is `false` (active mock exam), falls back to stripped
+ * `memoryActiveMockQuestionsCache` so active exams work offline without exposing answer keys.
+ * When `requireSolutions` is `true` (default), stripped active-mock payloads are NEVER returned.
  */
 export const getCachedPreparedTestQuestionsSnapshot = (
     testId: string,
-    expectedQuestionIds?: string[]
+    expectedQuestionIds?: string[],
+    options?: { requireSolutions?: boolean }
 ): Question[] | null => {
     const trimmedTestId = String(testId ?? '').trim();
     if (!trimmedTestId) return null;
 
+    const requireSolutions = options?.requireSolutions !== false;
     const normalizedExpected = normalizeQuestionIdsList(expectedQuestionIds);
     const expectedKey = normalizedExpected.join(',');
 
     const mem = memoryTestQuestionsCache.get(trimmedTestId);
     if (
         mem &&
+        mem.hasSolutions !== false &&
         Array.isArray(mem.questions) &&
         mem.questions.length > 0 &&
         (!expectedKey || mem.questionIdsKey === expectedKey)
     ) {
         return mem.questions;
+    }
+
+    if (!requireSolutions) {
+        const activeMem = memoryActiveMockQuestionsCache.get(trimmedTestId);
+        if (
+            activeMem &&
+            Array.isArray(activeMem.questions) &&
+            activeMem.questions.length > 0 &&
+            (!expectedKey || activeMem.questionIdsKey === expectedKey)
+        ) {
+            return activeMem.questions;
+        }
     }
 
     return null;
@@ -166,12 +186,19 @@ export const getCachedPreparedTestQuestionsSnapshot = (
 /**
  * Async IndexedDB hydration for prepared mock-test questions (`MindFlowDB.sync_metadata`).
  * Heavy question banks are stored exclusively in IndexedDB (`PERF-02`) to prevent `localStorage` quota bloat.
+ * Keeps stripped active-mock banks isolated from full solution banks (`SEC-01`).
  */
 export const readPreparedTestQuestionsIndexedDBCache = async (
     testId: string,
-    expectedQuestionIds?: string[]
+    expectedQuestionIds?: string[],
+    options?: { requireSolutions?: boolean }
 ): Promise<Question[] | null> => {
-    const syncSnapshot = getCachedPreparedTestQuestionsSnapshot(testId, expectedQuestionIds);
+    const requireSolutions = options?.requireSolutions !== false;
+    const syncSnapshot = getCachedPreparedTestQuestionsSnapshot(
+        testId,
+        expectedQuestionIds,
+        { requireSolutions }
+    );
     if (syncSnapshot) return syncSnapshot;
 
     const trimmedTestId = String(testId ?? '').trim();
@@ -185,9 +212,11 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
             questions: any[];
             questionIdsKey: string;
             fetchedAt: number;
+            hasSolutions?: boolean;
         }>(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`);
         if (
             entry?.data &&
+            entry.data.hasSolutions !== false &&
             Array.isArray(entry.data.questions) &&
             entry.data.questions.length > 0 &&
             (!expectedKey || entry.data.questionIdsKey === expectedKey)
@@ -199,6 +228,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
                 questions: normalized,
                 questionIdsKey: entry.data.questionIdsKey || expectedKey,
                 fetchedAt: entry.data.fetchedAt ?? Date.now(),
+                hasSolutions: true,
             };
             memoryTestQuestionsCache.set(trimmedTestId, payload);
             void touchMockQuestionsCacheLru(trimmedTestId);
@@ -208,50 +238,174 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
         // Ignore IndexedDB unavailability
     }
 
+    if (!requireSolutions) {
+        try {
+            const activeEntry = await db.getCacheEntry<{
+                questions: any[];
+                questionIdsKey: string;
+                fetchedAt: number;
+            }>(`${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`);
+            if (
+                activeEntry?.data &&
+                Array.isArray(activeEntry.data.questions) &&
+                activeEntry.data.questions.length > 0 &&
+                (!expectedKey || activeEntry.data.questionIdsKey === expectedKey)
+            ) {
+                const normalized = activeEntry.data.questions.map((q, idx) =>
+                    normalizePreparedMockQuestion(q, idx)
+                );
+                const payload = {
+                    questions: normalized,
+                    questionIdsKey: activeEntry.data.questionIdsKey || expectedKey,
+                    fetchedAt: activeEntry.data.fetchedAt ?? Date.now(),
+                };
+                memoryActiveMockQuestionsCache.set(trimmedTestId, payload);
+                void touchMockQuestionsCacheLru(trimmedTestId);
+                return normalized;
+            }
+        } catch {
+            // Ignore IndexedDB unavailability
+        }
+    }
+
     return null;
 };
 
+const isHardSecurityRpcError = (err: unknown): boolean => {
+    const msg = String((err as any)?.message ?? '').toLowerCase();
+    return (
+        msg.includes('purchase required') ||
+        msg.includes('solutions are locked') ||
+        msg.includes('forbidden') ||
+        msg.includes('scheduled window') ||
+        msg.includes('authentication required') ||
+        msg.includes('attempt belongs to another user') ||
+        msg.includes('mock test not found')
+    );
+};
+
 /**
- * Fetches ordered questions for a prepared mock test in 100-UUID chunks (`DB_TABLES.BANK.QUESTIONS`,
- * `.is('deleted_at', null)`), supporting >100-question BPSC mocks (e.g., 103 or 150 Qs) without
- * truncation and caching strictly in Memory + IndexedDB with LRU eviction (`DEC-0004`, `PERF-02`).
+ * Fetches ordered questions for a prepared mock test:
+ * - Active `mock` attempts call `get_exam_questions_for_attempt` (omits `correct` and `explanation*`, ~60% smaller).
+ * - Completed attempts, `instant` mode, and Admins call `get_exam_solutions_for_attempt`.
+ * - Falls back cleanly to chunked `DB_TABLES.BANK.QUESTIONS` only when `supabase.rpc` is unavailable (unit stubs),
+ *   never bypassing real server lock/entitlement errors (`SEC-01`).
  */
 export const fetchPreparedMockTestQuestions = async (
     testId: string,
     questionIds: string[],
-    options?: { forceRefresh?: boolean }
+    options?: {
+        forceRefresh?: boolean;
+        attemptId?: string | null;
+        attemptMode?: StudentAttemptMode | null;
+        requireSolutions?: boolean;
+        isAdmin?: boolean;
+    }
 ): Promise<Question[]> => {
     const trimmedTestId = String(testId ?? '').trim();
     const orderedIds = normalizeQuestionIdsList(questionIds);
     if (!trimmedTestId || orderedIds.length === 0) return [];
 
+    const wantsSolutions =
+        options?.requireSolutions !== undefined
+            ? options.requireSolutions
+            : options?.attemptMode === 'mock'
+              ? false
+              : true;
+
+    const cacheKeyExpected = orderedIds.join(',');
+
     if (!options?.forceRefresh) {
-        const expectedKey = orderedIds.join(',');
-        const mem = memoryTestQuestionsCache.get(trimmedTestId);
+        const memSol = memoryTestQuestionsCache.get(trimmedTestId);
         if (
-            mem &&
-            Array.isArray(mem.questions) &&
-            mem.questions.length > 0 &&
-            mem.questionIdsKey === expectedKey &&
-            isMockCacheFresh(mem.fetchedAt, MOCK_SWR_STALE_TIMES_MS.QUESTIONS)
+            memSol &&
+            memSol.hasSolutions !== false &&
+            Array.isArray(memSol.questions) &&
+            memSol.questions.length > 0 &&
+            memSol.questionIdsKey === cacheKeyExpected &&
+            isMockCacheFresh(memSol.fetchedAt, MOCK_SWR_STALE_TIMES_MS.QUESTIONS)
         ) {
             void touchMockQuestionsCacheLru(trimmedTestId);
-            return mem.questions;
+            return memSol.questions;
+        }
+        if (!wantsSolutions) {
+            const memActive = memoryActiveMockQuestionsCache.get(trimmedTestId);
+            if (
+                memActive &&
+                Array.isArray(memActive.questions) &&
+                memActive.questions.length > 0 &&
+                memActive.questionIdsKey === cacheKeyExpected &&
+                isMockCacheFresh(memActive.fetchedAt, MOCK_SWR_STALE_TIMES_MS.QUESTIONS)
+            ) {
+                void touchMockQuestionsCacheLru(trimmedTestId);
+                return memActive.questions;
+            }
         }
     }
 
-    const uuidIds = orderedIds.filter((id) => UUID_PATTERN.test(id));
-    const legacyIds = orderedIds.filter((id) => !UUID_PATTERN.test(id));
-
-    const chunkList = (ids: string[]): string[][] => {
-        const chunks: string[][] = [];
-        for (let i = 0; i < ids.length; i += UUID_CHUNK_SIZE) {
-            chunks.push(ids.slice(i, i + UUID_CHUNK_SIZE));
+    const persistNormalizedQuestions = (rows: Question[], hasSolutions: boolean) => {
+        if (rows.length === 0) return;
+        pruneLegacyQuestionLocalStorage();
+        const fetchedAt = Date.now();
+        if (hasSolutions) {
+            const payload = {
+                questions: rows,
+                questionIdsKey: cacheKeyExpected,
+                fetchedAt,
+                hasSolutions: true,
+            };
+            memoryTestQuestionsCache.set(trimmedTestId, payload);
+            db.setCacheEntry(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
+                () => {}
+            );
+        } else {
+            const payload = {
+                questions: rows,
+                questionIdsKey: cacheKeyExpected,
+                fetchedAt,
+            };
+            memoryActiveMockQuestionsCache.set(trimmedTestId, payload);
+            db.setCacheEntry(`${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
+                () => {}
+            );
         }
-        return chunks;
+        void touchMockQuestionsCacheLru(trimmedTestId);
     };
 
     try {
+        if (typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
+            const rpcName = wantsSolutions
+                ? DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+                : DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT;
+            const rpcRes = await supabase.rpc(rpcName, {
+                p_test_id: trimmedTestId,
+                p_attempt_id: options?.attemptId ? String(options.attemptId).trim() : null,
+            });
+            if (rpcRes && typeof rpcRes === 'object' && ('error' in rpcRes || 'data' in rpcRes)) {
+                if (rpcRes.error) throw rpcRes.error;
+                if (Array.isArray(rpcRes.data)) {
+                    const normalizedRpcQuestions = rpcRes.data.map((row: any, idx: number) =>
+                        normalizePreparedMockQuestion(row, idx)
+                    );
+                    if (normalizedRpcQuestions.length > 0) {
+                        persistNormalizedQuestions(normalizedRpcQuestions, wantsSolutions);
+                    }
+                    return normalizedRpcQuestions;
+                }
+            }
+        }
+
+        const uuidIds = orderedIds.filter((id) => UUID_PATTERN.test(id));
+        const legacyIds = orderedIds.filter((id) => !UUID_PATTERN.test(id));
+
+        const chunkList = (ids: string[]): string[][] => {
+            const chunks: string[][] = [];
+            for (let i = 0; i < ids.length; i += UUID_CHUNK_SIZE) {
+                chunks.push(ids.slice(i, i + UUID_CHUNK_SIZE));
+            }
+            return chunks;
+        };
+
         const chunkPromises: Promise<any[]>[] = [];
 
         for (const chunk of chunkList(uuidIds)) {
@@ -305,23 +459,17 @@ export const fetchPreparedMockTestQuestions = async (
         }
 
         if (orderedQuestions.length > 0) {
-            const payload = {
-                questions: orderedQuestions,
-                questionIdsKey: orderedIds.join(','),
-                fetchedAt: Date.now(),
-            };
-            memoryTestQuestionsCache.set(trimmedTestId, payload);
-            // PERF-02: Store heavy question banks exclusively in IndexedDB + LRU (drop localStorage copy)
-            pruneLegacyQuestionLocalStorage();
-            db.setCacheEntry(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
-                () => {}
-            );
-            void touchMockQuestionsCacheLru(trimmedTestId);
+            persistNormalizedQuestions(orderedQuestions, wantsSolutions);
         }
 
         return orderedQuestions;
     } catch (err) {
-        const cached = await readPreparedTestQuestionsIndexedDBCache(trimmedTestId, orderedIds);
+        if (isHardSecurityRpcError(err)) {
+            throw err;
+        }
+        const cached = await readPreparedTestQuestionsIndexedDBCache(trimmedTestId, orderedIds, {
+            requireSolutions: wantsSolutions,
+        });
         if (cached && cached.length > 0) {
             return cached;
         }
@@ -1018,13 +1166,17 @@ export const submitPreparedMockAttempt = async (params: {
     state: PreparedMockActiveAttemptState;
     test: any;
     questions: Question[];
+    tabSwitchCount?: number;
 }): Promise<PreparedMockSubmitResult> => {
     const { state, test, questions } = params;
     const sanitizedTiming = sanitizeTimeSpentMap(state.timeSpentByQuestion);
     const activePaper = resolveActiveTestPaperSlice(test, questions, state.selectedLanguageTrack);
     const resolvedTrack = activePaper.selectedTrackId ?? state.selectedLanguageTrack ?? null;
+    const hasClientAnswerKeys = activePaper.activeQuestions.some(
+        (q) => typeof q?.correct === 'string' && q.correct.trim() !== ''
+    );
 
-    const summary = computePreparedMockScore({
+    let summary = computePreparedMockScore({
         questions: activePaper.activeQuestions,
         answers: state.answers,
         totalMarks: Number(test?.total_marks ?? activePaper.activeQuestions.length),
@@ -1043,10 +1195,16 @@ export const submitPreparedMockAttempt = async (params: {
     }
 
     const nowIso = new Date().toISOString();
-    const timeTakenSeconds = Math.max(1, Math.trunc(state.elapsedSeconds));
+    const clientElapsedSeconds = Math.max(1, Math.trunc(state.elapsedSeconds));
     const questionTimesPayload = sanitizedTiming ?? {};
     const attemptMode = normalizeStudentAttemptMode(state.attemptMode);
+    const rawTabSwitches = Number(params.tabSwitchCount ?? state.tabSwitchCount ?? 0);
+    const safeTabSwitchCount =
+        Number.isFinite(rawTabSwitches) && rawTabSwitches >= 0
+            ? Math.min(10000, Math.trunc(rawTabSwitches))
+            : 0;
     let remoteSynced = false;
+    let serverScoredPayload: Record<string, any> | null = null;
 
     const upsertPayload = {
         id: state.attemptId,
@@ -1054,63 +1212,90 @@ export const submitPreparedMockAttempt = async (params: {
         test_id: state.testId,
         start_time: state.startedAt,
         end_time: nowIso,
-        time_taken_seconds: timeTakenSeconds,
-        score: summary.score,
-        accuracy: summary.accuracy,
+        time_taken_seconds: clientElapsedSeconds,
+        score: hasClientAnswerKeys ? summary.score : 0,
+        accuracy: hasClientAnswerKeys ? summary.accuracy : 0,
         status: 'completed' as const,
         attempt_mode: attemptMode,
-        is_qualified: summary.isQualified ?? true,
+        is_qualified: hasClientAnswerKeys ? (summary.isQualified ?? true) : true,
         selected_language_track: resolvedTrack,
-        section_results: summary.sectionResults ?? null,
+        section_results: hasClientAnswerKeys ? (summary.sectionResults ?? null) : null,
         answers: cleanAnswers,
         question_times: questionTimesPayload,
+        tab_switch_count: safeTabSwitchCount,
     };
 
     if (typeof navigator === 'undefined' || navigator.onLine !== false) {
         try {
-            if (state.remotePersisted) {
-                const updateQuery = supabase
-                    .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .update({
-                        status: 'completed',
-                        score: summary.score,
-                        accuracy: summary.accuracy,
-                        time_taken_seconds: timeTakenSeconds,
-                        end_time: nowIso,
-                        is_qualified: summary.isQualified ?? true,
-                        selected_language_track: resolvedTrack,
-                        section_results: summary.sectionResults ?? null,
-                        answers: cleanAnswers,
-                        question_times: questionTimesPayload,
-                    })
-                    .eq('id', state.attemptId)
-                    .eq('user_id', state.userId);
+            let handledByRpc = false;
+            if (typeof (supabase as { rpc?: unknown })?.rpc === 'function') {
+                const rpcRes = await supabase.rpc(DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT, {
+                    p_attempt_id: state.attemptId,
+                    p_answers: cleanAnswers,
+                    p_question_times: questionTimesPayload,
+                    p_test_id: state.testId,
+                    p_attempt_mode: attemptMode,
+                    p_selected_language_track: resolvedTrack,
+                    p_client_elapsed_seconds: clientElapsedSeconds,
+                    p_started_at: state.startedAt,
+                    p_tab_switch_count: safeTabSwitchCount,
+                });
 
-                if (typeof (updateQuery as any)?.select === 'function') {
-                    const { data: updatedRow, error: updateError } = await (updateQuery as any)
-                        .select('id')
-                        .maybeSingle();
-                    if (updateError) throw updateError;
-                    if (updatedRow?.id) {
+                if (rpcRes && typeof rpcRes === 'object' && ('error' in rpcRes || 'data' in rpcRes)) {
+                    handledByRpc = true;
+                    if (rpcRes.error) throw rpcRes.error;
+                    if (rpcRes.data && typeof rpcRes.data === 'object') {
+                        serverScoredPayload = rpcRes.data as Record<string, any>;
                         remoteSynced = true;
+                    }
+                }
+            }
+
+            if (!handledByRpc) {
+                if (state.remotePersisted) {
+                    const updateQuery = supabase
+                        .from(DB_TABLES.MOCK.ATTEMPTS)
+                        .update({
+                            status: 'completed',
+                            score: upsertPayload.score,
+                            accuracy: upsertPayload.accuracy,
+                            time_taken_seconds: clientElapsedSeconds,
+                            end_time: nowIso,
+                            is_qualified: upsertPayload.is_qualified,
+                            selected_language_track: resolvedTrack,
+                            section_results: upsertPayload.section_results,
+                            answers: cleanAnswers,
+                            question_times: questionTimesPayload,
+                        })
+                        .eq('id', state.attemptId)
+                        .eq('user_id', state.userId);
+
+                    if (typeof (updateQuery as any)?.select === 'function') {
+                        const { data: updatedRow, error: updateError } = await (updateQuery as any)
+                            .select('id')
+                            .maybeSingle();
+                        if (updateError) throw updateError;
+                        if (updatedRow?.id) {
+                            remoteSynced = true;
+                        } else {
+                            const { error: upsertFallbackError } = await supabase
+                                .from(DB_TABLES.MOCK.ATTEMPTS)
+                                .upsert(upsertPayload, { onConflict: 'id' });
+                            if (upsertFallbackError) throw upsertFallbackError;
+                            remoteSynced = true;
+                        }
                     } else {
-                        const { error: upsertFallbackError } = await supabase
-                            .from(DB_TABLES.MOCK.ATTEMPTS)
-                            .upsert(upsertPayload, { onConflict: 'id' });
-                        if (upsertFallbackError) throw upsertFallbackError;
+                        const { error } = await updateQuery;
+                        if (error) throw error;
                         remoteSynced = true;
                     }
                 } else {
-                    const { error } = await updateQuery;
+                    const { error } = await supabase
+                        .from(DB_TABLES.MOCK.ATTEMPTS)
+                        .upsert(upsertPayload, { onConflict: 'id' });
                     if (error) throw error;
                     remoteSynced = true;
                 }
-            } else {
-                const { error } = await supabase
-                    .from(DB_TABLES.MOCK.ATTEMPTS)
-                    .upsert(upsertPayload, { onConflict: 'id' });
-                if (error) throw error;
-                remoteSynced = true;
             }
         } catch {
             remoteSynced = false;
@@ -1124,6 +1309,58 @@ export const submitPreparedMockAttempt = async (params: {
         });
     }
 
+    const authoritativeScore =
+        serverScoredPayload && Number.isFinite(Number(serverScoredPayload.score))
+            ? Number(serverScoredPayload.score)
+            : hasClientAnswerKeys
+              ? summary.score
+              : 0;
+    const authoritativeAccuracy =
+        serverScoredPayload && Number.isFinite(Number(serverScoredPayload.accuracy))
+            ? Number(serverScoredPayload.accuracy)
+            : hasClientAnswerKeys
+              ? summary.accuracy
+              : 0;
+    const authoritativeQualified =
+        typeof serverScoredPayload?.is_qualified === 'boolean'
+            ? serverScoredPayload.is_qualified
+            : hasClientAnswerKeys
+              ? (summary.isQualified ?? true)
+              : true;
+    const authoritativeSections = Array.isArray(serverScoredPayload?.section_results)
+        ? serverScoredPayload.section_results
+        : hasClientAnswerKeys
+          ? (summary.sectionResults ?? null)
+          : null;
+    const authoritativeTimeTaken =
+        serverScoredPayload && Number.isFinite(Number(serverScoredPayload.time_taken_seconds))
+            ? Number(serverScoredPayload.time_taken_seconds)
+            : clientElapsedSeconds;
+    const authoritativeEndTime =
+        typeof serverScoredPayload?.end_time === 'string' && serverScoredPayload.end_time
+            ? serverScoredPayload.end_time
+            : nowIso;
+    const pendingServerScore = Boolean(!remoteSynced && !hasClientAnswerKeys);
+
+    if (serverScoredPayload) {
+        summary = {
+            ...summary,
+            score: authoritativeScore,
+            accuracy: authoritativeAccuracy,
+            isQualified: authoritativeQualified,
+            ...(typeof serverScoredPayload.correct_count === 'number'
+                ? { correctCount: serverScoredPayload.correct_count }
+                : {}),
+            ...(typeof serverScoredPayload.wrong_count === 'number'
+                ? { wrongCount: serverScoredPayload.wrong_count }
+                : {}),
+            ...(typeof serverScoredPayload.unanswered_count === 'number'
+                ? { unansweredCount: serverScoredPayload.unanswered_count }
+                : {}),
+            ...(authoritativeSections ? { sectionResults: authoritativeSections } : {}),
+        };
+    }
+
     await clearActivePreparedMockAttemptCache(
         state.testId,
         state.userId,
@@ -1135,15 +1372,15 @@ export const submitPreparedMockAttempt = async (params: {
         id: state.attemptId,
         test_id: state.testId,
         start_time: state.startedAt,
-        end_time: nowIso,
-        time_taken_seconds: timeTakenSeconds,
-        score: summary.score,
-        accuracy: summary.accuracy,
+        end_time: authoritativeEndTime,
+        time_taken_seconds: authoritativeTimeTaken,
+        score: authoritativeScore,
+        accuracy: authoritativeAccuracy,
         status: 'completed',
         attempt_mode: attemptMode,
-        is_qualified: summary.isQualified ?? true,
+        is_qualified: authoritativeQualified,
         selected_language_track: resolvedTrack,
-        section_results: summary.sectionResults ?? null,
+        section_results: authoritativeSections,
         created_at: state.startedAt,
     };
 
@@ -1154,7 +1391,16 @@ export const submitPreparedMockAttempt = async (params: {
     }
     cachePreparedMockAttemptDetail({
         ...upsertPayload,
+        end_time: authoritativeEndTime,
+        time_taken_seconds: authoritativeTimeTaken,
+        score: authoritativeScore,
+        accuracy: authoritativeAccuracy,
+        is_qualified: authoritativeQualified,
+        section_results: authoritativeSections,
         time_spent_by_question: sanitizedTiming,
+        pending_server_score: pendingServerScore,
+        integrity_flagged: Boolean(serverScoredPayload?.integrity_flagged),
+        tab_switch_count: Number(serverScoredPayload?.tab_switch_count ?? safeTabSwitchCount),
         created_at: state.startedAt,
     });
 

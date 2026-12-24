@@ -4,6 +4,7 @@ import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
 import { hasAdminRole } from '@/utils/user';
 import { triggerHaptic } from '@/lib/haptics';
+import { syncService } from '@/lib/syncService';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { DB_TABLES } from '@/config/dbTables';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
@@ -199,7 +200,13 @@ export const PreparedMockResultPage: React.FC = () => {
             try {
                 const qList = await fetchPreparedMockTestQuestions(
                     testId,
-                    resolvedTest.question_ids
+                    resolvedTest.question_ids,
+                    {
+                        attemptId: resolvedAttempt.id,
+                        attemptMode: resolvedAttempt.attempt_mode,
+                        requireSolutions: !resolvedAttempt.pending_server_score,
+                        isAdmin: isAdminUser,
+                    }
                 );
                 if (isMountedRef.current && seqRef.current === seq) {
                     setQuestions(qList);
@@ -374,6 +381,12 @@ export const PreparedMockResultPage: React.FC = () => {
         [attempt?.time_spent_by_question]
     );
 
+    const handleRetryOfflineSync = useCallback(async () => {
+        triggerHaptic('light');
+        await syncService.flushOfflineQueue().catch(() => {});
+        await loadResultData();
+    }, [loadResultData]);
+
     if (loading && (!attempt || !test || questions.length === 0)) {
         return (
             <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 gap-4">
@@ -388,6 +401,21 @@ export const PreparedMockResultPage: React.FC = () => {
                 >
                     Back
                 </button>
+            </div>
+        );
+    }
+
+    if (attempt?.pending_server_score) {
+        return (
+            <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
+                <EmptyState
+                    title="Submitted Offline — Pending Sync"
+                    description="Your answers are safely saved on this device. Reconnect to the internet to calculate your official server-verified score and unlock full solutions."
+                    actionLabel="Retry Sync"
+                    onAction={handleRetryOfflineSync}
+                    secondaryActionLabel="Return to Test Details"
+                    onSecondaryAction={handleBack}
+                />
             </div>
         );
     }
@@ -425,6 +453,13 @@ export const PreparedMockResultPage: React.FC = () => {
             test={test}
             attemptId={attempt.id}
             attemptMode={attempt.attempt_mode}
+            serverScore={attempt.status === 'completed' ? attempt.score : null}
+            serverAccuracy={attempt.status === 'completed' ? attempt.accuracy : null}
+            serverIsQualified={
+                attempt.status === 'completed' && typeof attempt.is_qualified === 'boolean'
+                    ? attempt.is_qualified
+                    : null
+            }
             sections={activePaperSlice?.sections}
             paperLabelByQId={activePaperSlice?.paperLabelByQId}
             selectedLanguageTrack={

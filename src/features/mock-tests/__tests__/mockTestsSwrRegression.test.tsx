@@ -277,10 +277,32 @@ const setupSupabaseBackend = (state: MockBackendState) => {
         state.callCounts[key] = (state.callCounts[key] || 0) + 1;
     };
 
-    rpcMock.mockImplementation(async (fnName: string) => {
+    rpcMock.mockImplementation(async (fnName: string, args?: any) => {
         bump(`rpc:${fnName}`);
         if (fnName === DB_RPCS.MOCK_LEADERBOARD) {
             return { data: state.leaderboard, error: null };
+        }
+        if (
+            fnName === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT ||
+            fnName === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+        ) {
+            return { data: state.questions, error: null };
+        }
+        if (fnName === DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT) {
+            state.upsertCalls.push({
+                payload: {
+                    id: args?.p_attempt_id,
+                    test_id: args?.p_test_id,
+                    answers: args?.p_answers ?? {},
+                    question_times: args?.p_question_times ?? {},
+                },
+                options: { rpc: fnName },
+            });
+            if (state.upsertDeferred) {
+                const res = await state.upsertDeferred.promise;
+                return { data: res?.error ? null : { id: args?.p_attempt_id, status: 'completed' }, error: res?.error ?? null };
+            }
+            return { data: { id: args?.p_attempt_id, status: 'completed' }, error: null };
         }
         return { data: [], error: null };
     });
@@ -612,23 +634,23 @@ describe('v1.0.379 Mock Tests SWR Cache, Admin Invalidation Cascade, Scoring Mat
         const hydratedDetail = await readTestDetailsIndexedDBCache('test-1', currentNow);
         expect(hydratedDetail?.id).toBe('test-1');
 
-        // 3. fetchPreparedMockTestQuestions (15m stale time)
+        // 3. fetchPreparedMockTestQuestions (15m stale time via Batch C solutions RPC)
         const qIds = [makeUuid(1), makeUuid(2)];
-        backend.callCounts[`select:${DB_TABLES.BANK.QUESTIONS}`] = 0;
+        backend.callCounts[`rpc:${DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT}`] = 0;
         const qs1 = await fetchPreparedMockTestQuestions('test-1', qIds);
         expect(qs1).toHaveLength(2);
-        expect(backend.callCounts[`select:${DB_TABLES.BANK.QUESTIONS}`]).toBe(1);
+        expect(backend.callCounts[`rpc:${DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT}`]).toBe(1);
 
         currentNow += MOCK_SWR_STALE_TIMES_MS.QUESTIONS - 10_000;
         await fetchPreparedMockTestQuestions('test-1', qIds);
-        expect(backend.callCounts[`select:${DB_TABLES.BANK.QUESTIONS}`]).toBe(1);
+        expect(backend.callCounts[`rpc:${DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT}`]).toBe(1);
 
         currentNow += 20_000;
         await fetchPreparedMockTestQuestions('test-1', qIds);
-        expect(backend.callCounts[`select:${DB_TABLES.BANK.QUESTIONS}`]).toBe(2);
+        expect(backend.callCounts[`rpc:${DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT}`]).toBe(2);
 
         await fetchPreparedMockTestQuestions('test-1', qIds, { forceRefresh: true });
-        expect(backend.callCounts[`select:${DB_TABLES.BANK.QUESTIONS}`]).toBe(3);
+        expect(backend.callCounts[`rpc:${DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT}`]).toBe(3);
 
         const savedQsIdb = syncMetadataMap.get('mock_test_questions_v1_test-1');
         clearPreparedMockTestsCache();
@@ -1073,10 +1095,10 @@ describe('v1.0.379 Mock Tests SWR Cache, Admin Invalidation Cascade, Scoring Mat
             resolveUpsert({ error: null });
             await Promise.all([p1, p2, p3]);
 
-            // Only 1 upsert executed (inFlightEventQueueSync coalesced concurrent flushes)
+            // Only 1 idempotent RPC submit executed (inFlightEventQueueSync coalesced concurrent flushes)
             expect(backend.upsertCalls).toHaveLength(1);
             expect(backend.upsertCalls[0].payload.id).toBe(attemptUuid);
-            expect(backend.upsertCalls[0].options).toEqual({ onConflict: 'id' });
+            expect(backend.upsertCalls[0].options).toEqual({ rpc: DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT });
 
             // Local event removed, foreign user_id event preserved
             const remainingQueue = useSyncStore.getState().queue;

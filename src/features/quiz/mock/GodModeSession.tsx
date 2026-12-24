@@ -14,6 +14,7 @@ import { cn } from '../../../utils/cn';
 import { APP_CONFIG } from '../../../constants/config';
 import { useGodSessionTimer } from '../hooks/useGodSessionTimer';
 import { useAntiCheat } from '../hooks/useAntiCheat';
+import { useNotification } from '@/hooks/useNotification';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { AdminQuestionSortControl } from '../components/AdminQuestionSortControl';
 import {
@@ -46,6 +47,7 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
     const [isFullScreen, setIsFullScreen] = useState(false);
     const scrollContainerRef = useRef<HTMLElement | null>(null);
     const { playTap, playSubmit } = useQuizSounds();
+    const { showToast } = useNotification();
 
     useEffect(() => {
         scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
@@ -73,17 +75,18 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
 
     // ENTERPRISE: Offline Auto-Save (IndexedDB Resilience)
 
-    // ENTERPRISE: Anti-Cheating System (Visibility change detection)
+    // Non-blocking tab-switch telemetry (DEC-0060: zero window.alert popups)
     useAntiCheat({
         isEnabled: true,
-        maxViolations: 3,
+        telemetryOnly: true,
         onViolation: (count) => {
-            alert(`⚠️ Warning! Tab switching or minimizing is not allowed during Mock Test. Violation ${count}/3`);
+            showToast({
+                variant: 'warning',
+                title: 'Window Switch Detected',
+                message: `Recorded tab switch #${count} for this session.`,
+                duration: 3000,
+            });
         },
-        onMaxViolationsReached: () => {
-            alert('❌ Maximum violations reached. The test is being auto-submitted.');
-            finishSession();
-        }
     });
 
         const finishSession = () => {

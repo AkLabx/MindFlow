@@ -794,6 +794,25 @@ describe('v1.0.384 Bundles, Shift Badges, 2-Step Onboarding, Eduquity Legend & 3
                     error: null,
                 });
             }
+            if (
+                fnName === DB_RPCS.GET_EXAM_QUESTIONS_FOR_ATTEMPT ||
+                fnName === DB_RPCS.GET_EXAM_SOLUTIONS_FOR_ATTEMPT
+            ) {
+                return Promise.resolve({
+                    data: [
+                        {
+                            id: q1Id,
+                            v1_id: q1Id,
+                            subject: 'General Awareness',
+                            question: 'Capital of India?',
+                            options: ['Mumbai', 'Delhi', 'Kolkata', 'Chennai'],
+                            correct: 'Delhi',
+                            explanation: { summary: 'New Delhi is the capital of India.' },
+                        },
+                    ],
+                    error: null,
+                });
+            }
             return Promise.resolve({ data: [], error: null });
         });
 

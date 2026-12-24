@@ -23,6 +23,7 @@ import { useQuizSounds } from '@/features/quiz/hooks/useQuizSounds';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
+import { useAntiCheat } from '@/features/quiz/hooks/useAntiCheat';
 import { hasDevanagariInExplanation } from '@/features/quiz/utils/passageParser';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
 import { normalizeLearningTimerPolicy } from '../utils/learningTimerPolicy';
@@ -193,9 +194,19 @@ export const PreparedMockExamPage: React.FC = () => {
                   : null,
           }).unlocked
         : false;
+    const initialCachedPolicy = initialCachedTest
+        ? normalizeMockTestAttemptMode(initialCachedTest?.attempt_mode)
+        : null;
+    const initialWantsSolutions = Boolean(
+        isAdminUser ||
+            requestedAttemptMode === 'instant' ||
+            initialCachedPolicy === 'instant_only'
+    );
     const initialCachedQuestions =
         testId && initialSyncAccessUnlocked
-            ? getCachedPreparedTestQuestionsSnapshot(testId, initialCachedTest?.question_ids) ?? []
+            ? getCachedPreparedTestQuestionsSnapshot(testId, initialCachedTest?.question_ids, {
+                  requireSolutions: initialWantsSolutions,
+              }) ?? []
             : [];
     const initialCachedAttempt =
         testId && userId && initialSyncAccessUnlocked && !isFreshLaunchRequested
@@ -363,6 +374,7 @@ export const PreparedMockExamPage: React.FC = () => {
     const testRef = useRef<any>(test);
     const questionsRef = useRef<Question[]>(questions);
     const isSubmittingRef = useRef<boolean>(false);
+    const tabSwitchCountRef = useRef<number>(0);
     const lastTickAtMsRef = useRef<number>(Date.now());
     const secondsSinceLocalSaveRef = useRef<number>(0);
     const secondsSinceRemoteSyncRef = useRef<number>(0);
@@ -371,6 +383,21 @@ export const PreparedMockExamPage: React.FC = () => {
     attemptStateRef.current = attemptState;
     testRef.current = test;
     questionsRef.current = questions;
+
+    // Opt-in silent Mock Mode tab-switch telemetry (DEC-0060: zero window.alert or auto-submit)
+    const isMockTelemetryActive = Boolean(
+        attemptState &&
+            attemptState.attemptMode !== 'instant' &&
+            !showOnboarding &&
+            !loading
+    );
+    useAntiCheat({
+        isEnabled: isMockTelemetryActive,
+        telemetryOnly: true,
+        onViolation: (count) => {
+            tabSwitchCountRef.current = Math.max(tabSwitchCountRef.current, count);
+        },
+    });
 
     const syncExamClock = useCallback((seconds?: number | null) => {
         if (typeof seconds === 'number' && Number.isFinite(seconds)) {
@@ -464,9 +491,19 @@ export const PreparedMockExamPage: React.FC = () => {
               }).unlocked
             : false;
 
+        const syncPolicy = syncTest
+            ? normalizeMockTestAttemptMode(syncTest?.attempt_mode)
+            : null;
+        const syncWantsSolutions = Boolean(
+            isAdminUser ||
+                requestedAttemptMode === 'instant' ||
+                syncPolicy === 'instant_only'
+        );
         const syncQuestions =
             syncTest && syncAccessUnlocked
-                ? getCachedPreparedTestQuestionsSnapshot(testId, syncTest.question_ids)
+                ? getCachedPreparedTestQuestionsSnapshot(testId, syncTest.question_ids, {
+                      requireSolutions: syncWantsSolutions,
+                  })
                 : null;
         const syncAttempt =
             userId && syncAccessUnlocked && !isFreshLaunchRequested
@@ -477,9 +514,6 @@ export const PreparedMockExamPage: React.FC = () => {
                       resumeAttemptId ? undefined : requestedAttemptMode
                   )
                 : null;
-        const syncPolicy = syncTest
-            ? normalizeMockTestAttemptMode(syncTest?.attempt_mode)
-            : null;
         const syncNeedsOnboarding = Boolean(
             !shouldSkipOnboardingFlag &&
                 requestedAttemptMode !== 'instant' &&
@@ -693,13 +727,27 @@ export const PreparedMockExamPage: React.FC = () => {
             setLoading(false);
         }
 
-        // 2. Hydrate ordered questions (>100-UUID chunking + 0ms IDB fallback)
+        // 2. Hydrate ordered questions (SEC-01: stripped RPC for active mock, solutions RPC for instant/admin)
         const expectedIds: string[] = Array.isArray(resolvedTest.question_ids)
             ? resolvedTest.question_ids
             : [];
+        const testPolicy = normalizeMockTestAttemptMode(resolvedTest?.attempt_mode);
+        const effectiveAttemptMode =
+            existingActiveAttempt?.attemptMode ??
+            requestedAttemptMode ??
+            (testPolicy === 'instant_only' ? 'instant' : 'mock');
+        const wantsSolutions = Boolean(
+            isAdminUser || effectiveAttemptMode === 'instant' || testPolicy === 'instant_only'
+        );
+        let targetInstantAttemptId: string | null = existingActiveAttempt?.attemptId ?? null;
+
         let resolvedQuestions =
-            getCachedPreparedTestQuestionsSnapshot(testId, expectedIds) ??
-            (await readPreparedTestQuestionsIndexedDBCache(testId, expectedIds));
+            getCachedPreparedTestQuestionsSnapshot(testId, expectedIds, {
+                requireSolutions: wantsSolutions,
+            }) ??
+            (await readPreparedTestQuestionsIndexedDBCache(testId, expectedIds, {
+                requireSolutions: wantsSolutions,
+            }));
 
         if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
 
@@ -711,12 +759,48 @@ export const PreparedMockExamPage: React.FC = () => {
             );
         }
 
+        // For Instant Mode on a `both` test, ensure an owned `in_progress` instant attempt exists
+        // before calling get_exam_solutions_for_attempt on the server.
+        let preInitializedAttempt: PreparedMockActiveAttemptState | null = null;
+        if (
+            wantsSolutions &&
+            !isAdminUser &&
+            testPolicy !== 'instant_only' &&
+            !shouldShowFullscreenOnboarding &&
+            !existingActiveAttempt?.remotePersisted &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+            try {
+                preInitializedAttempt = await startOrResumePreparedMockAttempt({
+                    test: resolvedTest,
+                    questions: resolvedQuestions ?? [],
+                    userId: effectiveUserId,
+                    resumeAttemptId,
+                    preferredAttemptMode: 'instant',
+                });
+                targetInstantAttemptId = preInitializedAttempt.attemptId;
+            } catch {
+                // Continue with cached/offline fallback below
+            }
+        }
+
+        const qFetchOptions = {
+            attemptId: targetInstantAttemptId,
+            attemptMode: effectiveAttemptMode as StudentAttemptMode,
+            requireSolutions: wantsSolutions,
+            isAdmin: isAdminUser,
+        };
+
         if (
             (!resolvedQuestions || resolvedQuestions.length === 0) &&
             expectedIds.length > 0
         ) {
             try {
-                resolvedQuestions = await fetchPreparedMockTestQuestions(testId, expectedIds);
+                resolvedQuestions = await fetchPreparedMockTestQuestions(
+                    testId,
+                    expectedIds,
+                    qFetchOptions
+                );
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
                 applyIncomingBaseQuestions(
                     resolvedQuestions,
@@ -735,7 +819,7 @@ export const PreparedMockExamPage: React.FC = () => {
             (typeof navigator === 'undefined' || navigator.onLine !== false)
         ) {
             // Silent background refresh when cached questions already rendered
-            fetchPreparedMockTestQuestions(testId, expectedIds)
+            fetchPreparedMockTestQuestions(testId, expectedIds, qFetchOptions)
                 .then((fresh) => {
                     if (isMountedRef.current && hydrationSeqRef.current === seq && fresh.length > 0) {
                         applyIncomingBaseQuestions(fresh);
@@ -759,7 +843,7 @@ export const PreparedMockExamPage: React.FC = () => {
         }
 
         // 3. Start or restore crash-safe in_progress attempt
-        const cachedAttempt = existingActiveAttempt;
+        const cachedAttempt = preInitializedAttempt ?? existingActiveAttempt;
 
         if (cachedAttempt) {
             hydrateLearningAttemptTimers(cachedAttempt, resolvedTest);
@@ -769,13 +853,15 @@ export const PreparedMockExamPage: React.FC = () => {
         }
 
         try {
-            const initializedAttempt = await startOrResumePreparedMockAttempt({
-                test: resolvedTest,
-                questions: resolvedQuestions,
-                userId: effectiveUserId,
-                resumeAttemptId,
-                preferredAttemptMode: requestedAttemptMode,
-            });
+            const initializedAttempt =
+                preInitializedAttempt ??
+                (await startOrResumePreparedMockAttempt({
+                    test: resolvedTest,
+                    questions: resolvedQuestions,
+                    userId: effectiveUserId,
+                    resumeAttemptId,
+                    preferredAttemptMode: requestedAttemptMode,
+                }));
             if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
             applyIncomingBaseQuestions(
                 resolvedQuestions,
@@ -866,8 +952,47 @@ export const PreparedMockExamPage: React.FC = () => {
                         payload.languageTrack ?? resolvedPaper.selectedTrackId ?? null,
                 });
                 if (!isMountedRef.current) return;
+
+                let hydratedPoolForMode = rawPool;
+                const poolHasSolutions = rawPool.some(
+                    (q) => typeof q?.correct === 'string' && q.correct.trim() !== ''
+                );
+                if (
+                    payload.attemptMode === 'instant' &&
+                    !poolHasSolutions &&
+                    Array.isArray(currentTest.question_ids) &&
+                    currentTest.question_ids.length > 0
+                ) {
+                    try {
+                        const solutionPool = await fetchPreparedMockTestQuestions(
+                            currentTest.id,
+                            currentTest.question_ids,
+                            {
+                                forceRefresh: true,
+                                attemptId: initializedAttempt.attemptId,
+                                attemptMode: 'instant',
+                                requireSolutions: true,
+                                isAdmin: isAdminUser,
+                            }
+                        );
+                        if (isMountedRef.current && solutionPool.length > 0) {
+                            hydratedPoolForMode = solutionPool;
+                        }
+                    } catch (solErr: any) {
+                        setIsStartingFromOnboarding(false);
+                        showToast({
+                            variant: 'error',
+                            title: 'Could Not Load Learning Solutions',
+                            message:
+                                solErr?.message ||
+                                'Please connect to the internet to load answers for Instant Mode.',
+                        });
+                        return;
+                    }
+                }
+
                 applyIncomingBaseQuestions(
-                    rawPool,
+                    hydratedPoolForMode,
                     currentTest,
                     initializedAttempt.selectedLanguageTrack ?? payload.languageTrack ?? null
                 );
@@ -969,12 +1094,16 @@ export const PreparedMockExamPage: React.FC = () => {
             setIsPaletteDrawerOpen(false);
 
             const flushed = withCurrentQuestionTimeFlushed(currentAttempt);
+            const hasClientKeys = currentQuestions.some(
+                (q) => typeof q?.correct === 'string' && q.correct.trim() !== ''
+            );
 
             try {
                 const result = await submitPreparedMockAttempt({
                     state: flushed,
                     test: currentTest,
                     questions: currentQuestions,
+                    tabSwitchCount: tabSwitchCountRef.current,
                 });
 
                 telemetry.emit('offline_sync_completed', {
@@ -982,17 +1111,19 @@ export const PreparedMockExamPage: React.FC = () => {
                     durationMs: Math.max(0, flushed.elapsedSeconds * 1000),
                 });
 
+                const pendingOfflineScore = !result.remoteSynced && !hasClientKeys;
                 showToast({
                     variant: 'success',
                     title: isAutoSubmit ? "Time's Up — Test Submitted" : 'Mock Test Submitted',
-                    message:
-                        result.summary.scoringMode === 'qualifying_plus_merit'
-                            ? `Merit: ${result.summary.score}/${result.summary.totalMarks} • Part-I ${
-                                  result.summary.isQualified === false ? 'Not Qualified' : 'Qualified'
-                              }${result.remoteSynced ? '' : ' • Saved offline'}.`
-                            : `Score: ${result.summary.score}/${result.summary.totalMarks} (${result.summary.accuracy}% accuracy)${
-                                  result.remoteSynced ? '' : ' • Saved offline'
-                              }.`,
+                    message: pendingOfflineScore
+                        ? 'Submitted offline — your official score & solutions will sync automatically when you reconnect.'
+                        : result.summary.scoringMode === 'qualifying_plus_merit'
+                          ? `Merit: ${result.summary.score}/${result.summary.totalMarks} • Part-I ${
+                                result.summary.isQualified === false ? 'Not Qualified' : 'Qualified'
+                            }${result.remoteSynced ? '' : ' • Saved offline'}.`
+                          : `Score: ${result.summary.score}/${result.summary.totalMarks} (${result.summary.accuracy}% accuracy)${
+                                result.remoteSynced ? '' : ' • Saved offline'
+                            }.`,
                     duration: 4500,
                 });
 

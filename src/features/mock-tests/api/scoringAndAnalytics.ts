@@ -811,7 +811,10 @@ export const computePreparedMockScore = (params: {
                 unansweredCount += 1;
                 continue;
             }
-            if (String(selected).trim() === String(q.correct ?? '').trim()) {
+            if (
+                String(selected).trim().toLowerCase() ===
+                String(q.correct ?? '').trim().toLowerCase()
+            ) {
                 correctCount += 1;
             } else {
                 wrongCount += 1;

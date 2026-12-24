@@ -20,6 +20,7 @@ import { Question, SavedQuiz, QuizHistoryRecord } from "../features/quiz/types";
 import { useSyncStore, type SyncEvent } from "@/features/quiz/stores/useSyncStore";
 import { telemetry } from "./telemetry";
 import {
+  cachePreparedMockAttemptDetail,
   invalidatePreparedMockPostReplayCaches,
   isTestAttemptLocallyCompleted,
   reconcileCourseEntitlementsOnReconnect,
@@ -719,6 +720,8 @@ export const syncService = {
                   console.warn('[SyncService] Skipping mock_test_attempt_submit for mismatched user:', event.id);
                   return null;
                 }
+                const attemptId = String(event.payload?.id ?? '').trim();
+                const testId = String(event.payload?.test_id ?? '').trim();
                 const rawAnswers =
                   event.payload?.answers && typeof event.payload.answers === 'object'
                     ? event.payload.answers
@@ -730,6 +733,68 @@ export const syncService = {
                   }
                 }
                 const sanitizedQuestionTimes = sanitizeTimeSpentMap(event.payload?.question_times) ?? {};
+                const rawTabSwitches = Number(event.payload?.tab_switch_count ?? 0);
+                const safeTabSwitches =
+                  Number.isFinite(rawTabSwitches) && rawTabSwitches >= 0
+                    ? Math.min(10000, Math.trunc(rawTabSwitches))
+                    : 0;
+
+                if (typeof (supabase as { rpc?: unknown })?.rpc === 'function' && attemptId) {
+                  const rpcRes = await supabase.rpc(DB_RPCS.SUBMIT_MOCK_TEST_ATTEMPT, {
+                    p_attempt_id: attemptId,
+                    p_answers: cleanAnswers,
+                    p_question_times: sanitizedQuestionTimes,
+                    p_test_id: testId || null,
+                    p_attempt_mode: event.payload?.attempt_mode === 'instant' ? 'instant' : 'mock',
+                    p_selected_language_track: event.payload?.selected_language_track ?? null,
+                    p_client_elapsed_seconds: Math.max(
+                      1,
+                      Math.trunc(Number(event.payload?.time_taken_seconds ?? 1))
+                    ),
+                    p_started_at: event.payload?.start_time ?? null,
+                    p_tab_switch_count: safeTabSwitches,
+                  });
+
+                  if (rpcRes && typeof rpcRes === 'object' && ('error' in rpcRes || 'data' in rpcRes)) {
+                    if (rpcRes.error) throw rpcRes.error;
+                    const serverRow = rpcRes.data && typeof rpcRes.data === 'object' ? (rpcRes.data as Record<string, any>) : null;
+                    if (serverRow && typeof cachePreparedMockAttemptDetail === 'function') {
+                      cachePreparedMockAttemptDetail({
+                        id: String(serverRow.id ?? attemptId),
+                        test_id: String(serverRow.test_id ?? testId),
+                        user_id: userId,
+                        start_time: serverRow.start_time ?? event.payload?.start_time ?? null,
+                        end_time: serverRow.end_time ?? new Date().toISOString(),
+                        time_taken_seconds: Number(
+                          serverRow.time_taken_seconds ?? event.payload?.time_taken_seconds ?? 1
+                        ),
+                        score: Number(serverRow.score ?? 0),
+                        accuracy: Number(serverRow.accuracy ?? 0),
+                        status: 'completed',
+                        attempt_mode: serverRow.attempt_mode === 'instant' ? 'instant' : 'mock',
+                        is_qualified:
+                          typeof serverRow.is_qualified === 'boolean' ? serverRow.is_qualified : true,
+                        selected_language_track:
+                          serverRow.selected_language_track ??
+                          event.payload?.selected_language_track ??
+                          null,
+                        section_results: Array.isArray(serverRow.section_results)
+                          ? serverRow.section_results
+                          : null,
+                        answers: cleanAnswers,
+                        time_spent_by_question: sanitizedQuestionTimes,
+                        pending_server_score: false,
+                        integrity_flagged: Boolean(serverRow.integrity_flagged),
+                        tab_switch_count: Number(serverRow.tab_switch_count ?? safeTabSwitches),
+                        created_at: serverRow.start_time ?? event.payload?.start_time ?? null,
+                      });
+                    }
+                    hasMockAttemptChanges = true;
+                    break;
+                  }
+                }
+
+                // Fallback for legacy unit-test stubs that mock only `.from().upsert()`
                 const sanitizedPayload = {
                   ...event.payload,
                   answers: cleanAnswers,
