@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   Award,
   Check,
@@ -15,6 +16,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { useNotification } from '@/hooks/useNotification';
 import { triggerHaptic } from '@/lib/haptics';
 import {
   normalizeMockTestAttemptMode,
@@ -29,6 +31,7 @@ import {
 } from './cbt/types';
 import { resolveExamOnboardingConfig } from '../config/examOnboardingRegistry';
 import {
+  normalizeMockTestSections,
   resolveActiveTestPaperSlice,
   resolveEffectiveMeritTotalMarks,
 } from '../utils/testBlueprint';
@@ -91,6 +94,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
   onStart,
   onCancel,
 }) => {
+  const { showToast } = useNotification();
   const testAttemptPolicy = useMemo(
     () => normalizeMockTestAttemptMode(test?.attempt_mode),
     [test?.attempt_mode]
@@ -116,8 +120,24 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
     () => paperPreview.selectedTrackId ?? paperPreview.availableTracks[0]?.id ?? null
   );
   const [declarationAccepted, setDeclarationAccepted] = useState<boolean>(false);
+  const [declarationAlert, setDeclarationAlert] = useState<boolean>(false);
+  const [isShakingDeclaration, setIsShakingDeclaration] = useState<boolean>(false);
+  const [hasScrollBelow, setHasScrollBelow] = useState<boolean>(false);
 
-  React.useEffect(() => {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const declarationContainerRef = useRef<HTMLDivElement | null>(null);
+  const declarationCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!isOpen) return;
     if (testAttemptPolicy === 'instant_only') {
       setSelectedAttemptMode('instant');
@@ -126,11 +146,24 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
     } else {
       setSelectedAttemptMode(initialAttemptMode ?? 'mock');
     }
+    setSelectedLanguage(initialLanguage);
+    setSelectedCbtSkin(initialCbtSkin ?? resolveDefaultExamCbtSkin(test));
     setSelectedLanguageTrack(
       paperPreview.selectedTrackId ?? paperPreview.availableTracks[0]?.id ?? null
     );
     setDeclarationAccepted(false);
-  }, [isOpen, initialAttemptMode, testAttemptPolicy, paperPreview.selectedTrackId, paperPreview.availableTracks]);
+    setDeclarationAlert(false);
+    setIsShakingDeclaration(false);
+  }, [
+    isOpen,
+    initialAttemptMode,
+    initialLanguage,
+    initialCbtSkin,
+    test,
+    testAttemptPolicy,
+    paperPreview.selectedTrackId,
+    paperPreview.availableTracks,
+  ]);
 
   const effectiveAttemptMode: StudentAttemptMode =
     testAttemptPolicy === 'instant_only'
@@ -149,20 +182,90 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
 
   const series = test?.mock_series ?? test?.test_series;
   const durationMinutes = Math.max(1, Number(test?.duration_minutes ?? 60));
+  const normalizedSections = useMemo(
+    () => normalizeMockTestSections(test?.sections),
+    [test?.sections]
+  );
+  const sectionDerivedQuestionCount = useMemo(() => {
+    if (normalizedSections.length === 0) return 0;
+    return normalizedSections.reduce((sum, sec) => {
+      const selectedTrack = sec.languageTracks?.tracks?.find(
+        (t) => t.id === selectedLanguageTrack
+      );
+      const trackCount =
+        selectedTrack?.questionIds.length ??
+        sec.languageTracks?.tracks?.[0]?.questionIds.length ??
+        0;
+      return sum + sec.questionIds.length + trackCount;
+    }, 0);
+  }, [normalizedSections, selectedLanguageTrack]);
   const questionCount = Math.max(
     0,
-    Number(
-      test?.question_count ??
-        (Array.isArray(test?.question_ids) ? test.question_ids.length : 0)
-    )
+    sectionDerivedQuestionCount > 0
+      ? sectionDerivedQuestionCount
+      : Number(
+          test?.question_count ??
+            (Array.isArray(test?.question_ids) ? test.question_ids.length : 0)
+        )
   );
   const totalMarks = Math.max(0, Number(test?.total_marks ?? questionCount));
   const isQualifyingPlusMerit = test?.scoring_mode === 'qualifying_plus_merit';
   const meritTotalMarks = resolveEffectiveMeritTotalMarks(test) || totalMarks;
   const negativeMarks = Math.max(0, Number(test?.negative_marks ?? 0));
 
-  const canStart =
-    isQuestionsReady && !isStarting && (isLearningMode || declarationAccepted);
+  const isBusyLoading = !isQuestionsReady || isStarting;
+  const canStart = !isBusyLoading && (isLearningMode || declarationAccepted);
+
+  const checkScrollOverflow = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) {
+      setHasScrollBelow(false);
+      return;
+    }
+    const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setHasScrollBelow(remaining > 20);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || isLearningMode || declarationAccepted) {
+      setHasScrollBelow(false);
+      return;
+    }
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    checkScrollOverflow();
+    const rafId =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(checkScrollOverflow)
+        : null;
+    el.addEventListener('scroll', checkScrollOverflow, { passive: true });
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(checkScrollOverflow);
+      resizeObserver.observe(el);
+    }
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      el.removeEventListener('scroll', checkScrollOverflow);
+      resizeObserver?.disconnect();
+    };
+  }, [isOpen, isLearningMode, declarationAccepted, selectedCbtSkin, checkScrollOverflow]);
+
+  const scrollToDeclarationBox = useCallback(() => {
+    if (typeof declarationContainerRef.current?.scrollIntoView === 'function') {
+      declarationContainerRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    } else if (typeof scrollContainerRef.current?.scrollTo === 'function') {
+      scrollContainerRef.current.scrollTo({
+        top: scrollContainerRef.current.scrollHeight,
+        behavior: 'smooth',
+      });
+    }
+  }, []);
 
   const handleSelectSkin = (skin: CbtInterfaceSkin) => {
     triggerHaptic('light');
@@ -173,7 +276,32 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
   };
 
   const handleConfirmStart = () => {
-    if (!canStart) return;
+    if (isBusyLoading) return;
+    if (!isLearningMode && !declarationAccepted) {
+      triggerHaptic('warning');
+      setDeclarationAlert(true);
+      setIsShakingDeclaration(false);
+      if (shakeTimerRef.current !== null) {
+        window.clearTimeout(shakeTimerRef.current);
+      }
+      // Re-trigger CSS shake cleanly on repeated taps
+      requestAnimationFrame(() => {
+        setIsShakingDeclaration(true);
+        shakeTimerRef.current = window.setTimeout(() => {
+          setIsShakingDeclaration(false);
+          shakeTimerRef.current = null;
+        }, 450);
+      });
+      scrollToDeclarationBox();
+      declarationCheckboxRef.current?.focus({ preventScroll: true });
+      showToast({
+        variant: 'warning',
+        title: 'Confirm Exam Rules First',
+        message: 'Please tick the declaration checkbox below to start the test.',
+        duration: 2800,
+      });
+      return;
+    }
     triggerHaptic('medium');
     onStart({
       attemptMode: effectiveAttemptMode,
@@ -261,7 +389,7 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
       </header>
 
       {/* Scrollable Compact Content */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-3 sm:px-6 py-4">
         <div className="max-w-3xl mx-auto space-y-3.5">
           {/* Compact Metrics Strip */}
           <dl className="flex flex-wrap items-center gap-2 text-xs font-bold">
@@ -617,37 +745,87 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
 
           {/* Crisp 1-Line Declaration (Mock Mode Only) */}
           {!isLearningMode && (
-            <label
-              htmlFor="mock-onboarding-declaration"
-              className="min-h-[44px] flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer select-none"
-            >
-              <input
-                id="mock-onboarding-declaration"
-                type="checkbox"
-                checked={declarationAccepted}
-                onChange={(e) => {
-                  triggerHaptic('light');
-                  setDeclarationAccepted(e.target.checked);
-                }}
-                data-testid="onboarding-declaration-checkbox"
-                className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
-              />
-              <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
-                <span>{onboardingConfig.shortDeclarationText}</span>
-              </span>
-            </label>
+            <div ref={declarationContainerRef} className="space-y-1.5">
+              <label
+                htmlFor="mock-onboarding-declaration"
+                data-testid="onboarding-declaration-card"
+                className={`min-h-[48px] flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border-2 cursor-pointer select-none transition-all ${
+                  declarationAlert && !declarationAccepted
+                    ? 'border-amber-500 dark:border-amber-400 ring-2 ring-amber-400/40 bg-amber-50/70 dark:bg-amber-950/35'
+                    : declarationAccepted
+                      ? 'border-emerald-500/80 dark:border-emerald-600/80 bg-emerald-50/40 dark:bg-emerald-950/20'
+                      : 'border-slate-200 dark:border-slate-800'
+                } ${isShakingDeclaration ? 'animate-shake' : ''}`}
+              >
+                <input
+                  ref={declarationCheckboxRef}
+                  id="mock-onboarding-declaration"
+                  type="checkbox"
+                  checked={declarationAccepted}
+                  aria-invalid={declarationAlert && !declarationAccepted ? true : undefined}
+                  aria-describedby={
+                    declarationAlert && !declarationAccepted
+                      ? 'mock-onboarding-declaration-alert'
+                      : undefined
+                  }
+                  onChange={(e) => {
+                    triggerHaptic('light');
+                    const checked = e.target.checked;
+                    setDeclarationAccepted(checked);
+                    if (checked) {
+                      setDeclarationAlert(false);
+                      setIsShakingDeclaration(false);
+                    }
+                  }}
+                  data-testid="onboarding-declaration-checkbox"
+                  className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                />
+                <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>{onboardingConfig.shortDeclarationText}</span>
+                </span>
+              </label>
+
+              {declarationAlert && !declarationAccepted && (
+                <p
+                  id="mock-onboarding-declaration-alert"
+                  role="alert"
+                  data-testid="onboarding-declaration-alert"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 text-xs font-bold text-amber-800 dark:text-amber-300"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Please tick this box to confirm exam rules before starting.</span>
+                </p>
+              )}
+            </div>
           )}
         </div>
       </div>
 
       {/* Bottom Sticky Launch Bar */}
       <footer className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-3xl mx-auto space-y-1.5">
+        <div className="max-w-3xl mx-auto space-y-2">
           {!isLearningMode && !declarationAccepted && isQuestionsReady && !isStarting && (
-            <p className="text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Tick the declaration box above to unlock Start Test
-            </p>
+            <div className="flex items-center justify-center">
+              {hasScrollBelow ? (
+                <button
+                  type="button"
+                  data-testid="onboarding-scroll-to-declaration-btn"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    scrollToDeclarationBox();
+                  }}
+                  className="min-h-[44px] px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 text-xs font-bold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Scroll down &amp; tick exam rules to start</span>
+                </button>
+              ) : (
+                <p className="text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Tick the declaration box above to confirm rules &amp; start
+                </p>
+              )}
+            </div>
           )}
           <div className="flex items-center gap-2.5">
             <button
@@ -662,13 +840,16 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
             </button>
           <button
             type="button"
-            disabled={!canStart}
+            disabled={isBusyLoading}
+            aria-disabled={!canStart}
             onClick={handleConfirmStart}
             data-testid="mock-onboarding-start-btn"
             className={`flex-1 min-h-[48px] px-6 py-2.5 rounded-xl font-black text-sm sm:text-base inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-md disabled:opacity-45 disabled:cursor-not-allowed ${
               isLearningMode
                 ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                : declarationAccepted
+                  ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
+                  : 'bg-indigo-600/80 hover:bg-indigo-600 text-white'
             }`}
           >
             {!isQuestionsReady || isStarting ? (

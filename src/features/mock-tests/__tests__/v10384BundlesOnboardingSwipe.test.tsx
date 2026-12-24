@@ -578,13 +578,15 @@ describe('v1.0.384 Bundles, Shift Badges, 2-Step Onboarding, Eduquity Legend & 3
         expect(overlay.innerHTML).toContain('bg-blue-600');
 
         const startBtn = screen.getByTestId('mock-onboarding-start-btn') as HTMLButtonElement;
-        expect(startBtn.disabled).toBe(true);
+        expect(startBtn.getAttribute('aria-disabled')).toBe('true');
 
         fireEvent.click(screen.getByTestId('onboarding-lang-hi'));
-        expect(startBtn.disabled).toBe(true);
+        expect(startBtn.getAttribute('aria-disabled')).toBe('true');
+        fireEvent.click(startBtn);
+        expect(onStartSsc).not.toHaveBeenCalled();
 
         fireEvent.click(screen.getByTestId('onboarding-declaration-checkbox'));
-        expect(startBtn.disabled).toBe(false);
+        expect(startBtn.getAttribute('aria-disabled')).toBe('false');
 
         fireEvent.click(startBtn);
         expect(onStartSsc).toHaveBeenCalledWith({

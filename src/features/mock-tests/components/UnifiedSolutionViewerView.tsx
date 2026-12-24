@@ -5,6 +5,7 @@ import {
     ArrowRight,
     Bookmark,
     Check,
+    Download,
     Edit,
     Filter,
     Menu,
@@ -25,7 +26,7 @@ import { telemetry } from '@/lib/telemetry/telemetryService';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
-import { parsePassageQuestion } from '@/features/quiz/utils/passageParser';
+import { resolveQuestionLanguagePresentation } from '@/features/quiz/utils/questionLanguagePolicy';
 import {
     PASSAGE_STEM_MARKDOWN_CLASS,
     PassageReaderPanel,
@@ -45,6 +46,7 @@ import {
     SolutionFiltersSheet,
 } from './SolutionFiltersSheet';
 import { QuestionMapDrawer } from './QuestionMapDrawer';
+import { ResultAiExportDialog } from './ResultAiExportDialog';
 import { SolutionAskAiCard } from './SolutionAskAiCard';
 import { type UnifiedPeerStatItem } from './UnifiedResultHubView';
 import {
@@ -57,8 +59,6 @@ import {
     upsertQuestionSolutionFeedback,
 } from '../api/mockTestsApi';
 import {
-    isLanguageTrackSubject,
-    stripLanguageTrackStemPrefix,
     type ResolvedExamSection,
 } from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
@@ -274,6 +274,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
     const [isReportOpen, setIsReportOpen] = useState<boolean>(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
+    const [isAiExportOpen, setIsAiExportOpen] = useState<boolean>(false);
     const [reportedQuestionIds, setReportedQuestionIds] = useState<Record<string, boolean>>({});
     const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
 
@@ -686,6 +687,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
             isDrawerOpen ||
             isReportOpen ||
             isEditModalOpen ||
+            isAiExportOpen ||
             Boolean(zoomedImageUrl) ||
             !activeQuestion,
         optionCount: activeQuestion?.options?.length ?? 0,
@@ -985,36 +987,19 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 ? `Q.${q.paper_question_no}`
                 : null);
         const partShortTitle = sectionTitleById.get(q.id);
-        const cleanedEnStem = stripLanguageTrackStemPrefix(q.question || '');
-        const isLangSubjectWithHindiStem =
-            isLanguageTrackSubject(q.subject) && Boolean(q.question_hi?.trim());
-        const showEnglishStem =
-            !isLangSubjectWithHindiStem &&
-            (languageMode !== 'hindi' || !q.question_hi) &&
-            Boolean(cleanedEnStem);
-        const showHindiStem =
-            (isLangSubjectWithHindiStem || languageMode === 'bilingual' || languageMode === 'hindi') &&
-            Boolean(q.question_hi);
-        const parsedEnglishPassage = parsePassageQuestion(cleanedEnStem);
-        const parsedHindiPassage = parsePassageQuestion(q.question_hi);
-        const activePassage = isLangSubjectWithHindiStem
-            ? parsedHindiPassage ?? parsedEnglishPassage
-            : showEnglishStem && parsedEnglishPassage
-              ? parsedEnglishPassage
-              : showHindiStem && parsedHindiPassage
-                ? parsedHindiPassage
-                : null;
+        const langView = resolveQuestionLanguagePresentation(q, languageMode);
+        const {
+            showEnglishStem,
+            showHindiStem,
+            activePassage,
+            englishStemText,
+            hindiStemText,
+            englishExplanationCueLabel,
+            getOptionDisplay,
+        } = langView;
         const isPassageCollapsed = activePassage
             ? Boolean(collapsedPassageKeys[activePassage.passageKey])
             : false;
-        const englishStemText =
-            parsedEnglishPassage && activePassage
-                ? parsedEnglishPassage.questionStem
-                : cleanedEnStem;
-        const hindiStemText =
-            parsedHindiPassage && activePassage
-                ? parsedHindiPassage.questionStem
-                : stripLanguageTrackStemPrefix(q.question_hi || '');
         const helpfulVote = typeof feedbackByQId[q.id] === 'boolean' ? feedbackByQId[q.id] : null;
 
         const stemBlock = (
@@ -1103,15 +1088,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                     {q.options.map((opt, idx) => {
                         const optionLetter = SOLUTION_OPTION_LETTERS[idx] ?? String(idx + 1);
                         const hindiOpt = q.options_hi?.[idx];
-                        const isLangSubjectWithHindiOpt =
-                            isLanguageTrackSubject(q.subject) && Boolean(hindiOpt?.trim());
-                        const showEnglishOption =
-                            !isLangSubjectWithHindiOpt && (languageMode !== 'hindi' || !hindiOpt);
-                        const showHindiOption =
-                            isLangSubjectWithHindiOpt ||
-                            (languageMode !== 'english' &&
-                                Boolean(hindiOpt) &&
-                                hindiOpt!.trim().toLowerCase() !== String(opt).trim().toLowerCase());
+                        const { showEnglishOption, showHindiOption } = getOptionDisplay(opt, hindiOpt);
 
                         if (!isRevealed) {
                             return (
@@ -1489,6 +1466,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 <span className={positiveCls}>+{formatMarkValue(marksPerQ)}</span>
                                 <span className={negativeCls}>-{formatMarkValue(negMarks)}</span>
                             </div>
+
+                            {englishExplanationCueLabel && (
+                                <span
+                                    data-testid={
+                                        isActiveSlide ? 'english-explanation-cue-badge' : undefined
+                                    }
+                                    className="inline-flex items-center px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/60 text-[10px] font-bold text-sky-700 dark:text-sky-300 whitespace-nowrap shrink-0"
+                                >
+                                    {englishExplanationCueLabel}
+                                </span>
+                            )}
                         </div>
 
                         <div className="flex items-center shrink-0">
@@ -1634,6 +1622,20 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                     </h1>
 
                     <div className="flex items-center shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setIsAiExportOpen(true);
+                            }}
+                            aria-label="Export test for AI analysis"
+                            title="Export for AI (.txt)"
+                            data-testid="solution-export-ai-btn"
+                            className="min-h-[44px] min-w-[44px] rounded-xl text-white hover:bg-white/10 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            <Download className="w-[18px] h-[18px]" aria-hidden="true" />
+                        </button>
+
                         <button
                             type="button"
                             onClick={handleCycleLanguage}
@@ -1933,6 +1935,21 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 onClose={() => setIsEditModalOpen(false)}
                 question={activeQuestion ?? null}
                 onQuestionUpdated={onQuestionUpdated}
+            />
+
+            <ResultAiExportDialog
+                isOpen={isAiExportOpen}
+                onClose={() => setIsAiExportOpen(false)}
+                title={title}
+                questions={questions}
+                userAnswers={userAnswers}
+                timeSpentSecondsByQId={timeSpentSecondsByQId}
+                totalMarks={totalMarks}
+                negativeMarks={negativeMarks}
+                passingMarks={passingMarks}
+                sections={sections}
+                selectedLanguageTrack={selectedLanguageTrack}
+                test={test}
             />
         </div>
     );

@@ -8,6 +8,7 @@ import {
     CheckCircle2,
     ChevronRight,
     Clock,
+    Download,
     Gauge,
     Grid,
     HelpCircle,
@@ -33,7 +34,12 @@ import { AiExplanationButton } from '@/features/quiz/components/AiExplanationBut
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { SwipeableTabViewport, type SwipeableTabItem } from '@/components/ui/SwipeableTabViewport';
 import { PaceSmileyBadge } from './PaceSmileyBadge';
+import { ResultAiExportDialog } from './ResultAiExportDialog';
 import { TestLeaderboardCard } from './TestLeaderboardCard';
+import {
+    hasAnySwitchableHindiContent,
+    resolveQuestionLanguagePresentation,
+} from '@/features/quiz/utils/questionLanguagePolicy';
 import {
     classifyQuestionPace,
     computePreparedMockScore,
@@ -44,7 +50,6 @@ import {
     type PreparedMockSubjectBreakdown,
 } from '../api/mockTestsApi';
 import {
-    stripLanguageTrackStemPrefix,
     type ResolvedExamSection,
 } from '../utils/testBlueprint';
 import {
@@ -229,6 +234,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     const [visibleSolutionsCount, setVisibleSolutionsCount] = useState<number>(SOLUTIONS_BATCH_SIZE);
     const [activeAiQuestion, setActiveAiQuestion] = useState<Question | null>(null);
     const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+    const [isAiExportOpen, setIsAiExportOpen] = useState<boolean>(false);
     const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
@@ -440,12 +446,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     );
 
     const hasAnyHindiInQuestions = useMemo(
-        () =>
-            questions.some(
-                (q) =>
-                    Boolean(q?.question_hi?.trim()) ||
-                    (Array.isArray(q?.options_hi) && q.options_hi.some(Boolean))
-            ),
+        () => hasAnySwitchableHindiContent(questions, { includeExplanations: false }),
         [questions]
     );
 
@@ -1244,6 +1245,31 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     </div>
                 )}
             </div>
+
+            {/* Export Test & Summary for External AI Chatbots (Gemini / ChatGPT / Claude) */}
+            <div className="p-4 rounded-2xl bg-slate-900 dark:bg-slate-900 border border-slate-800 dark:border-slate-700/80 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+                <div className="min-w-0">
+                    <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
+                        <span>Analyze with Your Own AI</span>
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                        Export your score summary, questions, attempts &amp; correct answers as a ready-to-paste .txt file for Gemini, ChatGPT, or Claude.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    data-testid="analysis-export-ai-btn"
+                    onClick={() => {
+                        triggerHaptic('light');
+                        setIsAiExportOpen(true);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-950 font-black text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                >
+                    <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Export for AI (.txt)</span>
+                </button>
+            </div>
         </div>
     );
 
@@ -1308,6 +1334,21 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             </span>
                         </button>
                     )}
+
+                    <button
+                        type="button"
+                        data-testid="solutions-export-ai-btn"
+                        onClick={() => {
+                            triggerHaptic('light');
+                            setIsAiExportOpen(true);
+                        }}
+                        aria-label="Export test for AI analysis"
+                        title="Export for AI (.txt)"
+                        className="min-h-[44px] min-w-[44px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
+                    >
+                        <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="hidden sm:inline">AI Export</span>
+                    </button>
 
                     <button
                         type="button"
@@ -1407,17 +1448,20 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                               ? 'bg-rose-500 text-white'
                               : 'bg-slate-400 dark:bg-slate-600 text-white';
 
-                        const cleanStemEn = toCompactQuestionPreview(
-                            stripLanguageTrackStemPrefix(q.question || '')
-                        );
-                        const cleanStemHi = toCompactQuestionPreview(q.question_hi || '');
+                        const langView = resolveQuestionLanguagePresentation(q, solutionsLangMode);
+                        const cleanStemEn = toCompactQuestionPreview(langView.englishStemText);
+                        const cleanStemHi = toCompactQuestionPreview(langView.hindiStemText);
                         const showHiPreview =
-                            Boolean(cleanStemHi) &&
-                            (solutionsLangMode === 'hi' ||
-                                (solutionsLangMode === 'bilingual' && !cleanStemEn));
+                            langView.showHindiStem && !langView.showEnglishStem && Boolean(cleanStemHi);
                         const stemPreview = showHiPreview
                             ? cleanStemHi
                             : cleanStemEn || cleanStemHi || `Question #${globalNumber}`;
+                        const showSecondaryHiPreview =
+                            langView.showEnglishStem &&
+                            langView.showHindiStem &&
+                            Boolean(cleanStemEn) &&
+                            Boolean(cleanStemHi) &&
+                            cleanStemHi !== cleanStemEn;
                         const pLabel = paperLabelByQId?.[q.id] || q.paper_label;
 
                         return (
@@ -1515,17 +1559,14 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                     >
                                         {stemPreview}
                                     </p>
-                                    {solutionsLangMode === 'bilingual' &&
-                                        cleanStemEn &&
-                                        cleanStemHi &&
-                                        cleanStemHi !== cleanStemEn && (
-                                            <p
-                                                lang="hi"
-                                                className="text-xs font-medium text-slate-600 dark:text-slate-400 leading-snug line-clamp-1 font-hindi"
-                                            >
-                                                {cleanStemHi}
-                                            </p>
-                                        )}
+                                    {showSecondaryHiPreview && (
+                                        <p
+                                            lang="hi"
+                                            className="text-xs font-medium text-slate-600 dark:text-slate-400 leading-snug line-clamp-1 font-hindi"
+                                        >
+                                            {cleanStemHi}
+                                        </p>
+                                    )}
                                 </div>
 
                                 <div className="flex items-center justify-between gap-3 pt-0.5">
@@ -1675,15 +1716,32 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                         </div>
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={onReattempt}
-                        data-testid="result-retake-btn"
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 dark:text-indigo-300 transition-colors active:scale-95 touch-manipulation shrink-0 cursor-pointer"
-                    >
-                        <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Retake</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setIsAiExportOpen(true);
+                            }}
+                            data-testid="result-export-ai-btn"
+                            aria-label="Export test for AI analysis"
+                            title="Export for AI (.txt)"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 transition-colors active:scale-95 touch-manipulation shrink-0 cursor-pointer"
+                        >
+                            <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="hidden sm:inline">Export AI</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={onReattempt}
+                            data-testid="result-retake-btn"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 dark:text-indigo-300 transition-colors active:scale-95 touch-manipulation shrink-0 cursor-pointer"
+                        >
+                            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Retake</span>
+                        </button>
+                    </div>
                 </div>
 
                 <div className="max-w-4xl mx-auto px-4">
@@ -1801,22 +1859,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
                                             {secQuestions.map((q) => {
                                                 const gIdx = (globalIndexById.get(q.id) ?? 0) + 1;
-                                                if (
-                filterMode === 'fast_correct' ||
-                filterMode === 'slow_correct' ||
-                filterMode === 'fast_wrong' ||
-                filterMode === 'slow_wrong'
-            ) {
-                return (
-                    classifyQuestionPace({
-                        selectedAnswer: userAnswers[q.id],
-                        correctAnswer: q.correct,
-                        userSeconds: timeSpentSecondsByQId[q.id],
-                        avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
-                    }) === filterMode
-                );
-            }
-            const ans = userAnswers[q.id];
+                                                const ans = userAnswers[q.id];
                                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                                 const isCorrect =
                                                     isAnswered &&
@@ -1860,22 +1903,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     ) : (
                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2 max-h-[70vh] overflow-y-auto pr-1">
                             {questions.map((q, idx) => {
-                                if (
-                filterMode === 'fast_correct' ||
-                filterMode === 'slow_correct' ||
-                filterMode === 'fast_wrong' ||
-                filterMode === 'slow_wrong'
-            ) {
-                return (
-                    classifyQuestionPace({
-                        selectedAnswer: userAnswers[q.id],
-                        correctAnswer: q.correct,
-                        userSeconds: timeSpentSecondsByQId[q.id],
-                        avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
-                    }) === filterMode
-                );
-            }
-            const ans = userAnswers[q.id];
+                                const ans = userAnswers[q.id];
                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                 const isCorrect =
                                     isAnswered &&
@@ -1929,6 +1957,28 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     }}
                 />
             )}
+
+            <ResultAiExportDialog
+                isOpen={isAiExportOpen}
+                onClose={() => setIsAiExportOpen(false)}
+                title={title}
+                subtitle={subtitle}
+                attemptMode={normalizedAttemptMode}
+                completedAtIso={completedAtIso}
+                questions={questions}
+                userAnswers={userAnswers}
+                timeSpentSecondsByQId={timeSpentSecondsByQId}
+                totalTimeSeconds={totalTimeSeconds}
+                totalMarks={totalMarks}
+                negativeMarks={negativeMarks}
+                passingMarks={passingMarks}
+                serverScore={serverScore}
+                serverAccuracy={serverAccuracy}
+                serverIsQualified={serverIsQualified}
+                sections={sections}
+                selectedLanguageTrack={selectedLanguageTrack}
+                test={test}
+            />
         </div>
     );
 };
