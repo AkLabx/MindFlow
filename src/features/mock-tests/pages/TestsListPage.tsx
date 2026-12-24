@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { CalendarClock, CheckCircle2, FileText, Lock, PlayCircle, Search, SlidersHorizontal, WifiOff, X } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { hasAdminRole } from '@/utils/user';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
@@ -185,7 +186,7 @@ export const TestsListPage: React.FC = () => {
     const { seriesId } = useParams<{ seriesId: string }>();
     const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? null;
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = hasAdminRole(isAdmin, profile);
     const currentReturnTo = `${location.pathname}${location.search}`;
 
     const initialViewPref = useMemo(

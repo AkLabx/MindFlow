@@ -54,6 +54,13 @@ interface MockOnboardingOverlayProps {
   initialCbtSkin?: CbtInterfaceSkin;
   initialAttemptMode?: StudentAttemptMode | null;
   hasOtherModePausedAttempt?: StudentAttemptMode | null;
+  pausedAttemptBanner?: {
+    mode: StudentAttemptMode;
+    answeredCount: number;
+    totalQuestions: number;
+    remainingLabel?: string | null;
+  } | null;
+  onResumePaused?: () => void;
   studentId?: string | null;
   onStart: (payload: MockOnboardingStartPayload) => void;
   onCancel: () => void;
@@ -78,6 +85,8 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
   initialCbtSkin,
   initialAttemptMode = null,
   hasOtherModePausedAttempt = null,
+  pausedAttemptBanner = null,
+  onResumePaused,
   studentId,
   onStart,
   onCancel,
@@ -334,6 +343,43 @@ export const MockOnboardingOverlay: React.FC<MockOnboardingOverlayProps> = ({
                 </button>
               </div>
             </section>
+          )}
+
+          {pausedAttemptBanner && onResumePaused && (
+            <div
+              data-testid="mock-onboarding-resume-banner"
+              className="rounded-2xl bg-indigo-50/95 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-100">
+                  {pausedAttemptBanner.mode === 'instant'
+                    ? 'Resume Paused Learning Session'
+                    : 'Resume Paused Mock'}
+                </p>
+                <p className="text-[11px] sm:text-xs font-semibold text-indigo-800/85 dark:text-indigo-300/90 mt-0.5 tabular-nums">
+                  {pausedAttemptBanner.answeredCount}/{pausedAttemptBanner.totalQuestions} answered
+                  {pausedAttemptBanner.remainingLabel
+                    ? ` • ${pausedAttemptBanner.remainingLabel} left`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="mock-onboarding-resume-btn"
+                onClick={() => {
+                  triggerHaptic('medium');
+                  onResumePaused();
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+              >
+                <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {pausedAttemptBanner.mode === 'instant'
+                    ? 'Resume Paused Learning'
+                    : 'Resume Paused Mock'}
+                </span>
+              </button>
+            </div>
           )}
 
           {hasOtherModePausedAttempt && hasOtherModePausedAttempt !== effectiveAttemptMode && (

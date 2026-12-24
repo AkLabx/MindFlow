@@ -179,9 +179,24 @@ export const classifyQuestionPace = (params: {
 }): QuestionPaceCategory => {
     const selected = String(params.selectedAnswer ?? '').trim();
     if (!selected) return 'unattempted';
+    // UX-20: Never label untimed/baseline-missing attempts as "Rushed & Wrong" or "Fast & Accurate".
+    const userVal = Number(params.userSeconds);
+    const avgVal = Number(params.avgSeconds);
+    if (
+        params.userSeconds === null ||
+        params.userSeconds === undefined ||
+        params.avgSeconds === null ||
+        params.avgSeconds === undefined ||
+        !Number.isFinite(userVal) ||
+        userVal <= 0 ||
+        !Number.isFinite(avgVal) ||
+        avgVal <= 0
+    ) {
+        return 'unmeasured';
+    }
     const isCorrect =
         selected.toLowerCase() === String(params.correctAnswer ?? '').trim().toLowerCase();
-    const overtime = isQuestionOvertime(params.userSeconds, params.avgSeconds);
+    const overtime = userVal > avgVal;
     if (isCorrect) return overtime ? 'slow_correct' : 'fast_correct';
     return overtime ? 'slow_wrong' : 'fast_wrong';
 };

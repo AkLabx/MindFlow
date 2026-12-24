@@ -48,6 +48,7 @@ import { QuestionMapDrawer } from './QuestionMapDrawer';
 import { SolutionAskAiCard } from './SolutionAskAiCard';
 import { type UnifiedPeerStatItem } from './UnifiedResultHubView';
 import {
+    classifyQuestionPace,
     computePreparedMockScore,
     fetchQuestionSolutionFeedback,
     getCachedQuestionSolutionFeedbackSnapshot,
@@ -68,7 +69,11 @@ export type SolutionFilterMode =
     | 'overtime'
     | 'unanswered'
     | 'saved'
-    | 'correct';
+    | 'correct'
+    | 'fast_correct'
+    | 'slow_correct'
+    | 'fast_wrong'
+    | 'slow_wrong';
 
 export type SolutionLanguageMode = 'bilingual' | 'english' | 'hindi';
 
@@ -112,6 +117,14 @@ const mapLegacyFilterToCriteria = (
     if (!initialFilter || initialFilter === 'all') return EMPTY_SOLUTION_FILTER;
     if (initialFilter === 'overtime') {
         return { statuses: [], onlyOvertime: true };
+    }
+    if (
+        initialFilter === 'fast_correct' ||
+        initialFilter === 'slow_correct' ||
+        initialFilter === 'fast_wrong' ||
+        initialFilter === 'slow_wrong'
+    ) {
+        return { statuses: [], onlyOvertime: false, paceQuadrant: initialFilter };
     }
     return { statuses: [initialFilter], onlyOvertime: false };
 };
@@ -421,10 +434,21 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     }, [isQuestionSaved, peerStatsByQId, questions, timeSpentSecondsByQId, userAnswers]);
 
     const filteredQuestions = useMemo(() => {
-        const { statuses, onlyOvertime } = filterCriteria;
-        if (statuses.length === 0 && !onlyOvertime) return questions;
+        const { statuses, onlyOvertime, paceQuadrant } = filterCriteria;
+        if (statuses.length === 0 && !onlyOvertime && !paceQuadrant) return questions;
 
         return questions.filter((q) => {
+            if (
+                paceQuadrant &&
+                classifyQuestionPace({
+                    selectedAnswer: userAnswers[q.id],
+                    correctAnswer: q.correct,
+                    userSeconds: timeSpentSecondsByQId[q.id],
+                    avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                }) !== paceQuadrant
+            ) {
+                return false;
+            }
             if (
                 onlyOvertime &&
                 !isQuestionOvertime(
@@ -465,7 +489,9 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     );
 
     const activeFilterCount =
-        filterCriteria.statuses.length + (filterCriteria.onlyOvertime ? 1 : 0);
+        filterCriteria.statuses.length +
+        (filterCriteria.onlyOvertime ? 1 : 0) +
+        (filterCriteria.paceQuadrant ? 1 : 0);
 
     const activeFilteredIndex = useMemo(() => {
         if (filteredQuestions.length === 0) return -1;

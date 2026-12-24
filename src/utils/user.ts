@@ -55,3 +55,15 @@ export const getUserDisplayName = (
 
   return fallback;
 };
+
+/**
+ * Single source of truth for checking admin/super_admin privilege across
+ * student-facing mock test surfaces (`UX-26`), preventing `??` / `super_admin` drift.
+ */
+export const hasAdminRole = (
+  isAdmin?: boolean | null,
+  profile?: { role?: unknown; [key: string]: unknown } | null
+): boolean => {
+  const role = typeof profile?.role === 'string' ? profile.role.trim().toLowerCase() : '';
+  return Boolean(isAdmin || role === 'admin' || role === 'super_admin');
+};

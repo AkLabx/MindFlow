@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { hasAdminRole } from '@/utils/user';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
 import { EmptyState } from '../components/EmptyState';
@@ -48,9 +49,7 @@ export const PreparedMockSolutionPage: React.FC = () => {
     const { testId, attemptId } = useParams<{ testId: string; attemptId: string }>();
     const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? '';
-    const isAdminUser = Boolean(
-        isAdmin || profile?.role === 'admin' || profile?.role === 'super_admin'
-    );
+    const isAdminUser = hasAdminRole(isAdmin, profile);
 
     const routeState = (location.state ?? null) as {
         initialQuestionId?: string;

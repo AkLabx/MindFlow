@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { hasAdminRole } from '@/utils/user';
 import { getCanonicalExamById } from '@/features/dashboard/constants/examRegistry';
 import { useNotification } from '@/hooks/useNotification';
 import { triggerHaptic } from '@/lib/haptics';
@@ -126,6 +127,31 @@ const formatDurationSeconds = (seconds: number | null): string => {
     return `${secs}s`;
 };
 
+const formatPreviewDescription = (
+    rawDescription: unknown,
+    testName: unknown,
+    hasCompletedAttempt: boolean
+): string | null => {
+    const desc = typeof rawDescription === 'string' ? rawDescription.trim() : '';
+    if (!desc) return null;
+    if (hasCompletedAttempt) return desc;
+
+    // UX-03: Hide spoiler RC passage title (third `•` segment) before the test is completed.
+    const isRcPreview =
+        /\bRC\b|reading comprehension/i.test(String(testName ?? '')) ||
+        /\b\d+\s*words?\b/i.test(desc);
+    if (isRcPreview) {
+        const parts = desc
+            .split('•')
+            .map((part) => part.trim())
+            .filter(Boolean);
+        if (parts.length >= 3) {
+            return parts.slice(0, 2).join(' • ');
+        }
+    }
+    return desc;
+};
+
 const formatAttemptDate = (isoDate: string | null): string => {
     if (!isoDate) return 'Recently';
     const parsed = Date.parse(isoDate);
@@ -190,7 +216,7 @@ export const TestDetailPage: React.FC = () => {
     const { showToast } = useNotification();
     const setHideGlobalFooter = useLayoutStore((s) => s.setHideGlobalFooter);
     const userId = user?.id ?? null;
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = hasAdminRole(isAdmin, profile);
 
     useEffect(() => {
         setHideGlobalFooter(true);
@@ -1053,16 +1079,7 @@ export const TestDetailPage: React.FC = () => {
                                 </>
                             ) : (
                                 <>
-                                    {attemptStats.inProgressAttempt && testAccess.unlocked && (
-                                        <button
-                                            type="button"
-                                            onClick={handleResumeInProgress}
-                                            className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-95 touch-manipulation cursor-pointer"
-                                        >
-                                            <PlayCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                            <span>Resume Attempt</span>
-                                        </button>
-                                    )}
+                                    {/* UX-03: Primary Resume action lives in the sticky bottom bar when only one mode is paused (avoid duplicate Resume CTAs). */}
                                     {attemptStats.inProgressAttempt &&
                                         testAttemptPolicy === 'both' &&
                                         testAccess.unlocked && (
@@ -1164,21 +1181,20 @@ export const TestDetailPage: React.FC = () => {
                                     <span>{shiftInfo.compactText}</span>
                                 </span>
                             )}
-                            {profile?.student_id && (
-                                <span
-                                    data-testid="test-detail-student-id"
-                                    className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300"
-                                >
-                                    {profile.student_id}
-                                </span>
-                            )}
                         </div>
 
-                        {test.description && (
-                            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                                {test.description}
-                            </p>
-                        )}
+                        {(() => {
+                            const previewDescription = formatPreviewDescription(
+                                test.description,
+                                test.name,
+                                attemptStats.completedAttempts.length > 0
+                            );
+                            return previewDescription ? (
+                                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                                    {previewDescription}
+                                </p>
+                            ) : null;
+                        })()}
 
                         {partsSummary.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -1492,18 +1508,26 @@ export const TestDetailPage: React.FC = () => {
 
                                                     <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-4 gap-y-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                                            <span>
-                                                                Score:{' '}
-                                                                <strong className="text-slate-900 dark:text-white">
-                                                                    {attempt.score} / {totalMarks}
-                                                                </strong>
-                                                            </span>
-                                                            <span>
-                                                                Accuracy:{' '}
-                                                                <strong className="text-slate-900 dark:text-white">
-                                                                    {attempt.accuracy}%
-                                                                </strong>
-                                                            </span>
+                                                            {isRowInProgress ? (
+                                                                <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                                                                    In progress — scored on submit
+                                                                </span>
+                                                            ) : (
+                                                                <>
+                                                                    <span>
+                                                                        Score:{' '}
+                                                                        <strong className="text-slate-900 dark:text-white">
+                                                                            {attempt.score} / {totalMarks}
+                                                                        </strong>
+                                                                    </span>
+                                                                    <span>
+                                                                        Accuracy:{' '}
+                                                                        <strong className="text-slate-900 dark:text-white">
+                                                                            {attempt.accuracy}%
+                                                                        </strong>
+                                                                    </span>
+                                                                </>
+                                                            )}
                                                             <span>{formatDurationSeconds(attempt.time_taken_seconds)}</span>
                                                             <span className="text-slate-500 dark:text-slate-400">
                                                                 {formatAttemptDate(
@@ -1570,6 +1594,17 @@ export const TestDetailPage: React.FC = () => {
                                     </div>
                                 )}
                             </div>
+                        )}
+                        {profile?.student_id && (
+                            <p className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-700/50 text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center justify-end gap-1.5">
+                                <span>Candidate ID:</span>
+                                <span
+                                    data-testid="test-detail-student-id"
+                                    className="font-mono font-bold text-slate-700 dark:text-slate-200"
+                                >
+                                    {profile.student_id}
+                                </span>
+                            </p>
                         )}
                     </section>
                 </div>

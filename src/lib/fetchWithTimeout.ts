@@ -100,6 +100,13 @@ export const fetchWithTimeout = async (url: RequestInfo | URL, options?: Request
   const reqId = `req_${++requestIdCounter}`;
   const urlStr = url.toString();
 
+  // UX-26: Short-circuit immediately when offline so we never trigger stale-session recovery storms.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineErr = new TypeError('Failed to fetch');
+      (offlineErr as any).isOffline = true;
+      throw offlineErr;
+  }
+
   // Conditionally expand timeout for Supabase Auth email-dispatching requests (signup/OTP/recovery/resend)
   if (isAuthEmailEndpoint(urlStr) && timeoutMs < AUTH_EMAIL_TIMEOUT_MS) {
       timeoutMs = AUTH_EMAIL_TIMEOUT_MS;

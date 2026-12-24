@@ -16,6 +16,7 @@ import {
 import { ROUTES, getPreparedMockTestsRoute } from '@/config/routes';
 import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
 import { useAuth } from '@/features/auth';
+import { hasAdminRole } from '@/utils/user';
 import { triggerHaptic } from '@/lib/haptics';
 import { telemetry } from '@/lib/telemetry';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
@@ -75,7 +76,7 @@ export const ExamPreparedMockTestsPage: React.FC = () => {
     const { examSlug } = useParams<{ examSlug?: string }>();
     const { user, profile, isAdmin } = useAuth();
     const searchInputId = useId();
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = hasAdminRole(isAdmin, profile);
 
     const effectiveSlug = examSlug || 'bpsc';
     const resolvedExam = useMemo(() => resolveCanonicalExamSlug(effectiveSlug), [effectiveSlug]);

@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.5] - 24 December 2026, 07:26 AM IST
+
+### ⚡ Performance & Refactoring
+- **Isolated Exam Clock Store (`PERF-01`):** Added `createExamClockStore` + memoized `<ExamCountdownClock />` (`useSyncExternalStore`) so 1-second CBT countdown ticks no longer re-render 150-question exam trees; `CbtPauseExitDialog` reads the live `clockStore.getSnapshot()` on open across BPSC, TCS iON, and Eduquity shells.
+- **IndexedDB-Only LRU Question Bank Cache (`PERF-02`):** Removed `localStorage` caching for `mindflow_mock_test_questions_v1_*` with `MAX_CACHED_QUESTION_BANKS = 10` LRU eviction and `pruneLegacyQuestionLocalStorage()` (live `localStorage` dropped `8511.6 KB → 2656.9 KB`, `-68.8%`); dropped redundant un-suffixed active-attempt mirrors and debounced periodic tick IDB saves (`450ms`).
+- **Windowed Result Hub Solutions & Dynamic `html2canvas` (`PERF-03`):** Added 25-card batching + `IntersectionObserver` `Load More` + single lifted `<AiExplanationButton />` dialog in `UnifiedResultHubView.tsx`, and split `html2canvas` into dynamic `vendor-capture` imports in `AiExplanationButton.tsx` and `QuizQuestionDisplay.tsx`.
+
+### ✨ Features Added
+- **Batch B Structural UX Overhaul (`UX-03/06/13/15/17/20/21/25`, `DEC-0091`):** Stripped RC passage-title spoilers on `TestDetailPage.tsx` with truthful `"In progress — scored on submit"` rows, single sticky Resume CTA, and quiet `Candidate ID` footer; consumed `startFresh` once and added `"Resume Paused Mock"` banner in `MockOnboardingOverlay.tsx`; standardized CBT palettes to `All | Unanswered | Marked` + Eduquity section grouping; merged `LearningSession.tsx` into a `62.4px` header (`0` sub-44px controls), unified `←` Pause/Back, single inline AI card, and mobile `⋯` question popover; added `'unmeasured'` pace + exact quadrant filter jumps + `EN+हिं` Result Hub Solutions toggle + `"All Questions"` fallback; and upgraded `TestLeaderboardCard.tsx` with pinned `"Your Rank"` / percentile strip, initials avatars, Refresh timestamp, and offline state.
+
+### 🔒 Security & Architecture
+- **Offline Short-Circuit, Unified Admin Check & Back Hygiene (`UX-26`):** Short-circuited `fetchWithTimeout.ts` when `navigator.onLine === false`, centralized `hasAdminRole(isAdmin, profile)` in `src/utils/user.ts` across 6 mock-test pages, removed `'offline-student'` cache fallbacks, and aligned `PreparedMockResultPage.tsx` UI back fallback to `useHardwareBackButton.ts`.
+
+---
+
 ## [v1.0.386.9.7.4] - 22 December 2026, 02:15 PM IST
 
 ### ✨ Features Added

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 import { useAuth } from '@/features/auth';
+import { hasAdminRole } from '@/utils/user';
 import { triggerHaptic } from '@/lib/haptics';
 import { usePaidScreenSecurity } from '@/lib/nativeScreenSecurity';
 import { DB_TABLES } from '@/config/dbTables';
@@ -44,7 +45,7 @@ export const PreparedMockResultPage: React.FC = () => {
     const { testId, attemptId } = useParams<{ testId: string; attemptId: string }>();
     const { user, profile, isAdmin } = useAuth();
     const userId = user?.id ?? '';
-    const isAdminUser = Boolean(isAdmin ?? profile?.role === 'admin');
+    const isAdminUser = hasAdminRole(isAdmin, profile);
 
     const [test, setTest] = useState<any>(() =>
         testId ? getCachedTestDetailsSnapshot(testId, Date.now(), { includeScheduled: isAdminUser }) : null
@@ -227,6 +228,11 @@ export const PreparedMockResultPage: React.FC = () => {
             navigate(candidate);
             return;
         }
+        // UX-26: Match useHardwareBackButton fallback order (TEST -> SERIES -> ROOT)
+        if (testId) {
+            navigate(ROUTES.TEST_SERIES.TEST(testId));
+            return;
+        }
         const resolvedSeriesId = String(
             test?.series_id ?? test?.mock_series?.id ?? test?.test_series?.id ?? ''
         ).trim();
@@ -234,11 +240,7 @@ export const PreparedMockResultPage: React.FC = () => {
             navigate(ROUTES.TEST_SERIES.SERIES(resolvedSeriesId));
             return;
         }
-        if (testId) {
-            navigate(ROUTES.TEST_SERIES.TEST(testId));
-        } else {
-            navigate(ROUTES.TEST_SERIES.ROOT);
-        }
+        navigate(ROUTES.TEST_SERIES.ROOT);
     }, [location.state, navigate, test, testId]);
 
     const handleSwitchMode = useCallback(
@@ -406,7 +408,7 @@ export const PreparedMockResultPage: React.FC = () => {
     return (
         <UnifiedResultHubView
             title={test.name || 'Mock Test'}
-            sectionLabel={test.series_name || 'TEST'}
+            sectionLabel={test.series_name || 'All Questions'}
             completedAtIso={attempt.end_time || attempt.created_at}
             questions={activeQuestions}
             userAnswers={userAnswers}

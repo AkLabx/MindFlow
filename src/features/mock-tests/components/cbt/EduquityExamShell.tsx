@@ -5,7 +5,6 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
-    Clock,
     Edit,
     Eraser,
     Flag,
@@ -47,11 +46,8 @@ import {
 } from '../../api/mockTestsApi';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
 import { CbtPauseExitDialog } from './CbtPauseExitDialog';
+import { ExamCountdownClock } from './ExamCountdownClock';
 import type { Question } from '@/types/models';
-import {
-    InstantAnswerReveal,
-    resolveInstantOptionVisualState,
-} from './InstantAnswerReveal';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -85,7 +81,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
-    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     filteredPaletteItems,
@@ -108,6 +103,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     isSubmitDialogOpen,
     setIsSubmitDialogOpen,
     formatCountdown,
+    clockStore,
     onSelectOption,
     onToggleMarkForReview,
     onClearResponse,
@@ -143,7 +139,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
 
     usePreloadQuestionDiagrams([nextQuestionItem, prevQuestionItem], {
-        includeExplanation: Boolean(isInstantAnswerMode),
+        includeExplanation: false,
     });
 
     useExamKeyboardShortcuts({
@@ -156,7 +152,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
             Boolean(zoomedDiagramUrl),
         optionCount: activeQuestion.options?.length ?? 0,
         onSelectOption: (optIdx) => {
-            if (isInstantAnswerMode && Boolean(selectedAnswer)) return;
             const candidate = activeQuestion.options?.[optIdx];
             if (candidate !== undefined) onSelectOption(candidate);
         },
@@ -191,7 +186,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
         }
     }, [activeQuestion.id]);
 
-    const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
     const unansweredCount = Math.max(0, questions.length - totalAnsweredCount);
     const totalMarks = Number(test.total_marks ?? questions.length);
@@ -206,6 +200,15 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
     const activeSection = useMemo(
         () => sections.find((sec) => sec.indices.includes(currentIndex)) ?? sections[0] ?? null,
         [sections, currentIndex]
+    );
+    const hasStructuredSections = sections.length > 1;
+    const filteredIndexSet = useMemo(
+        () => new Set(filteredPaletteItems.map((item) => item.index)),
+        [filteredPaletteItems]
+    );
+    const paletteItemByIndex = useMemo(
+        () => new Map(filteredPaletteItems.map((item) => [item.index, item])),
+        [filteredPaletteItems]
     );
 
     const renderLeftPalette = (headingId?: string) => (
@@ -263,8 +266,8 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 {(
                     [
                         { id: 'all', label: 'All' },
-                        { id: 'unanswered', label: 'Pending' },
-                        { id: 'marked', label: 'Flagged' },
+                        { id: 'unanswered', label: 'Unanswered' },
+                        { id: 'marked', label: 'Marked' },
                     ] as const
                 ).map((chip) => (
                     <button
@@ -283,11 +286,59 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto pr-1 py-1">
+            <div className="flex-1 overflow-y-auto pr-1 py-1 space-y-4">
                 {filteredPaletteItems.length === 0 ? (
                     <div className="text-center py-8 px-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-dashed border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-500">
                         No questions match this filter.
                     </div>
+                ) : hasStructuredSections ? (
+                    sections.map((sec) => {
+                        const secItems = sec.indices
+                            .filter((idx) => filteredIndexSet.has(idx))
+                            .map((idx) => paletteItemByIndex.get(idx)!)
+                            .filter(Boolean);
+                        if (secItems.length === 0) return null;
+                        return (
+                            <div key={sec.id} className="space-y-2">
+                                <div className="flex items-center justify-between gap-2 px-0.5">
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-teal-800 dark:text-teal-300 truncate">
+                                        {sec.shortName || sec.name}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                                        {sec.answeredCount + sec.answeredAndMarkedCount}/{sec.totalCount}
+                                    </span>
+                                </div>
+                                <div className="grid grid-cols-5 gap-2">
+                                    {secItems.map(({ question, index, status }) => {
+                                        const isCurrent = index === currentIndex;
+                                        return (
+                                            <button
+                                                key={question.id}
+                                                type="button"
+                                                onClick={() => onJumpToIndex(index)}
+                                                aria-label={`Question ${index + 1}, ${getPaletteStatusBadgeLabel(status)}${
+                                                    isCurrent ? ', current question' : ''
+                                                }`}
+                                                aria-current={isCurrent ? 'step' : undefined}
+                                                className={`min-h-[44px] min-w-[44px] scroll-mb-32 rounded-lg border text-xs font-black inline-flex items-center justify-center transition-all active:scale-95 touch-manipulation cursor-pointer ${getEduquityTileClasses(
+                                                    status,
+                                                    isCurrent
+                                                )}`}
+                                            >
+                                                {index + 1}
+                                                {status === 'answered_and_marked' && (
+                                                    <span
+                                                        aria-hidden="true"
+                                                        className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-white dark:border-slate-900"
+                                                    />
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        );
+                    })
                 ) : (
                     <div className="grid grid-cols-5 gap-2">
                         {filteredPaletteItems.map(({ question, index, status }) => {
@@ -436,13 +487,9 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="space-y-3"
             >
                 {slideQuestion.options.map((option, idx) => {
-                    const visual = resolveInstantOptionVisualState({
-                        isInstantAnswerMode,
-                        option,
-                        selectedAnswer: slideSelectedAnswer,
-                        correctAnswer: slideQuestion.correct,
-                    });
-                    const isSelected = visual.isSelected;
+                    const isSelected =
+                        Boolean(slideSelectedAnswer) &&
+                        String(slideSelectedAnswer).trim() === String(option).trim();
                     const optionHi = slideQuestion.options_hi?.[idx];
                     const isLangSubjectWithHindiOption =
                         isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
@@ -455,25 +502,13 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                             optionHi!.trim().toLowerCase() !== option.trim().toLowerCase());
                     const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
-                    const optionCardClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
-                              : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                        : isSelected
-                          ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-600 text-teal-950 dark:text-teal-100 cursor-pointer'
-                          : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-teal-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+                    const optionCardClass = isSelected
+                        ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-600 text-teal-950 dark:text-teal-100 cursor-pointer'
+                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-teal-400 text-slate-800 dark:text-slate-100 cursor-pointer';
 
-                    const badgeClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-600 text-white'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-600 text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                        : isSelected
-                          ? 'bg-teal-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+                    const badgeClass = isSelected
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
 
                     return (
                         <button
@@ -482,9 +517,8 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                             tabIndex={isActiveSlide ? 0 : -1}
                             role="radio"
                             aria-checked={isSelected}
-                            disabled={visual.isChecked}
                             onClick={() => {
-                                if (isActiveSlide && !visual.isChecked) {
+                                if (isActiveSlide) {
                                     onSelectOption(option);
                                 }
                             }}
@@ -529,14 +563,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                         </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                        {isInstantAnswerMode && (
-                            <span
-                                data-testid={isActiveSlide ? 'cbt-instant-mode-badge' : undefined}
-                                className="text-[10px] font-black uppercase tracking-wide px-2 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                            >
-                                Instant Mode
-                            </span>
-                        )}
                         <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                             {getPaletteStatusBadgeLabel(slideStatus)}
                         </span>
@@ -630,14 +656,6 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                         {optionsGroupBlock}
                     </>
                 )}
-
-                {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
-                    <InstantAnswerReveal
-                        question={slideQuestion}
-                        selectedAnswer={slideSelectedAnswer}
-                        languageMode={languageMode}
-                    />
-                )}
             </article>
         );
     };
@@ -683,19 +701,12 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
 
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                         {adminSortSlot}
-                        <div
-                            role="timer"
-                            aria-label="Time remaining"
-                            data-testid="cbt-countdown-timer"
-                            className={`min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl border font-mono font-black text-xs sm:text-sm inline-flex items-center gap-1.5 ${
-                                isUrgentTime
-                                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-300 animate-pulse'
-                                    : 'bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-200'
-                            }`}
-                        >
-                            <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{formatCountdown(attemptState.remainingSeconds)}</span>
-                        </div>
+                        <ExamCountdownClock
+                            clockStore={clockStore}
+                            fallbackSeconds={attemptState.remainingSeconds}
+                            formatCountdown={formatCountdown}
+                            variant="eduquity"
+                        />
 
                         <button
                             type="button"
@@ -881,7 +892,7 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <button
                             type="button"
                             onClick={onClearResponse}
-                            disabled={!selectedAnswer || Boolean(isInstantAnswerMode)}
+                            disabled={!selectedAnswer}
                             data-testid="cbt-clear-response-btn"
                             className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40"
                         >
@@ -927,9 +938,17 @@ export const EduquityExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onClose={() => setIsExitDialogOpen(false)}
                 onConfirmPauseAndExit={onConfirmPauseAndExit}
                 answeredCount={totalAnsweredCount}
-                remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
+                remainingSecondsFormatted={formatCountdown(
+                    isExitDialogOpen && clockStore
+                        ? clockStore.getSnapshot()
+                        : attemptState.remainingSeconds
+                )}
                 title="Pause & Exit Assessment?"
-                subtitle={`${totalAnsweredCount} answered responses and ${formatCountdown(attemptState.remainingSeconds)} remaining time are saved.`}
+                subtitle={`${totalAnsweredCount} answered responses and ${formatCountdown(
+                    isExitDialogOpen && clockStore
+                        ? clockStore.getSnapshot()
+                        : attemptState.remainingSeconds
+                )} remaining time are saved.`}
                 accentTone="teal"
                 continueLabel="Cancel"
                 exitLabel="Pause & Exit"
