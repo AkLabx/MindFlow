@@ -45,6 +45,7 @@ import { EmptyState } from '../components/EmptyState';
 import { ExpertMockDayRail } from '../components/ExpertMockDayRail';
 import { ExpertMockTrackRail } from '../components/ExpertMockTrackRail';
 import { MockTestListCard } from '../components/MockTestListCard';
+import { WeekendRevisionCard } from '../components/WeekendRevisionCard';
 import {
     SeriesViewSettingsSheet,
     type SeriesCategoryBreakdownItem,
@@ -57,6 +58,7 @@ import {
     buildExpertMockDaySchedule,
     buildExpertMockTrackBuckets,
     detectExpertMockTrack,
+    getDisplayTestForScheduleSlot,
     type ExpertMockTrackId,
     type ExpertMockViewMode,
 } from '../utils/expertMockTracks';
@@ -126,24 +128,34 @@ const formatSeriesTimeSpent = (seconds: number): string => {
 
 const EXPERT_VIEW_STORAGE_PREFIX = 'mindflow_expert_view_v1_';
 
+const ISO_DATE_PARAM_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
 const readSavedExpertViewPref = (
     seriesId: string | undefined,
     searchParams: URLSearchParams
-): { view: ExpertMockViewMode; day: number | null } => {
+): { view: ExpertMockViewMode; day: number | null; offDay: string | null } => {
     const paramView = searchParams.get('view');
     const paramDayRaw = Number(searchParams.get('day'));
+    const paramOffRaw = searchParams.get('off');
     const validParamView: ExpertMockViewMode | null =
         paramView === 'day' || paramView === 'subject' ? paramView : null;
     const validParamDay =
         Number.isInteger(paramDayRaw) && paramDayRaw >= 1 && paramDayRaw <= 365 ? paramDayRaw : null;
+    const validParamOff =
+        paramOffRaw && ISO_DATE_PARAM_REGEX.test(paramOffRaw) ? paramOffRaw : null;
 
     let storedView: ExpertMockViewMode | null = null;
     let storedDay: number | null = null;
+    let storedOffDay: string | null = null;
     if (seriesId && typeof window !== 'undefined') {
         try {
             const raw = window.localStorage.getItem(`${EXPERT_VIEW_STORAGE_PREFIX}${seriesId}`);
             if (raw) {
-                const parsed = JSON.parse(raw) as { view?: unknown; day?: unknown };
+                const parsed = JSON.parse(raw) as {
+                    view?: unknown;
+                    day?: unknown;
+                    offDay?: unknown;
+                };
                 if (parsed?.view === 'day' || parsed?.view === 'subject') {
                     storedView = parsed.view;
                 }
@@ -151,28 +163,40 @@ const readSavedExpertViewPref = (
                 if (Number.isInteger(d) && d >= 1 && d <= 365) {
                     storedDay = d;
                 }
+                if (typeof parsed?.offDay === 'string' && ISO_DATE_PARAM_REGEX.test(parsed.offDay)) {
+                    storedOffDay = parsed.offDay;
+                }
             }
         } catch {
             // Ignore localStorage unavailability
         }
     }
 
+    const resolvedDay = validParamOff ? null : (validParamDay ?? storedDay ?? null);
+    const resolvedOffDay = validParamDay ? null : (validParamOff ?? storedOffDay ?? null);
+
     return {
         view: validParamView ?? storedView ?? 'day',
-        day: validParamDay ?? storedDay ?? null,
+        day: resolvedDay,
+        offDay: resolvedOffDay,
     };
 };
 
 const writeSavedExpertViewPref = (
     seriesId: string | undefined,
     view: ExpertMockViewMode,
-    day: number | null
+    day: number | null,
+    offDay: string | null = null
 ): void => {
     if (!seriesId || typeof window === 'undefined') return;
     try {
         window.localStorage.setItem(
             `${EXPERT_VIEW_STORAGE_PREFIX}${seriesId}`,
-            JSON.stringify({ view, ...(day !== null ? { day } : {}) })
+            JSON.stringify({
+                view,
+                ...(day !== null ? { day } : {}),
+                ...(offDay !== null ? { offDay } : {}),
+            })
         );
     } catch {
         // Ignore storage quota errors
@@ -212,6 +236,7 @@ export const TestsListPage: React.FC = () => {
     );
     const [expertViewMode, setExpertViewMode] = useState<ExpertMockViewMode>(initialViewPref.view);
     const [selectedDayNumber, setSelectedDayNumber] = useState<number | null>(initialViewPref.day);
+    const [selectedOffDayIso, setSelectedOffDayIso] = useState<string | null>(initialViewPref.offDay);
     const [selectedTrackId, setSelectedTrackId] = useState<ExpertMockTrackId>('all');
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
@@ -427,6 +452,7 @@ export const TestsListPage: React.FC = () => {
         const pref = readSavedExpertViewPref(seriesId, searchParams);
         setExpertViewMode(pref.view);
         setSelectedDayNumber(pref.day);
+        setSelectedOffDayIso(pref.offDay);
         setSelectedTrackId('all');
         setProgressModeFilter('all');
         setIsSearchOpen(false);
@@ -439,26 +465,49 @@ export const TestsListPage: React.FC = () => {
     const handleSelectExpertViewMode = useCallback(
         (nextMode: ExpertMockViewMode) => {
             setExpertViewMode(nextMode);
-            writeSavedExpertViewPref(seriesId, nextMode, selectedDayNumber);
+            writeSavedExpertViewPref(seriesId, nextMode, selectedDayNumber, selectedOffDayIso);
             const nextParams = new URLSearchParams(searchParams);
             nextParams.set('view', nextMode);
-            if (nextMode === 'day' && selectedDayNumber !== null) {
-                nextParams.set('day', String(selectedDayNumber));
+            if (nextMode === 'day') {
+                if (selectedOffDayIso) {
+                    nextParams.set('off', selectedOffDayIso);
+                    nextParams.delete('day');
+                } else if (selectedDayNumber !== null) {
+                    nextParams.set('day', String(selectedDayNumber));
+                    nextParams.delete('off');
+                }
             } else if (nextMode === 'subject') {
                 nextParams.delete('day');
+                nextParams.delete('off');
             }
             setSearchParams(nextParams, { replace: true });
         },
-        [searchParams, selectedDayNumber, seriesId, setSearchParams]
+        [searchParams, selectedDayNumber, selectedOffDayIso, seriesId, setSearchParams]
     );
 
     const handleSelectExpertDay = useCallback(
         (nextDay: number) => {
             setSelectedDayNumber(nextDay);
-            writeSavedExpertViewPref(seriesId, 'day', nextDay);
+            setSelectedOffDayIso(null);
+            writeSavedExpertViewPref(seriesId, 'day', nextDay, null);
             const nextParams = new URLSearchParams(searchParams);
             nextParams.set('view', 'day');
             nextParams.set('day', String(nextDay));
+            nextParams.delete('off');
+            setSearchParams(nextParams, { replace: true });
+        },
+        [searchParams, seriesId, setSearchParams]
+    );
+
+    const handleSelectExpertOffDay = useCallback(
+        (isoDate: string) => {
+            setSelectedOffDayIso(isoDate);
+            setSelectedDayNumber(null);
+            writeSavedExpertViewPref(seriesId, 'day', null, isoDate);
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.set('view', 'day');
+            nextParams.set('off', isoDate);
+            nextParams.delete('day');
             setSearchParams(nextParams, { replace: true });
         },
         [searchParams, seriesId, setSearchParams]
@@ -696,6 +745,25 @@ export const TestsListPage: React.FC = () => {
         [isAdminUser, testsByTab.MOCK]
     );
 
+    const effectiveOffDaySlot = useMemo(() => {
+        if (!expertDaySchedule.showDayView || expertDaySchedule.offDays.length === 0) return null;
+        if (selectedOffDayIso) {
+            return (
+                expertDaySchedule.offDays.find((slot) => slot.isoDate === selectedOffDayIso) ?? null
+            );
+        }
+        if (selectedDayNumber === null && expertDaySchedule.todayOffDayIsoDate) {
+            return (
+                expertDaySchedule.offDays.find(
+                    (slot) => slot.isoDate === expertDaySchedule.todayOffDayIsoDate
+                ) ?? null
+            );
+        }
+        return null;
+    }, [expertDaySchedule, selectedDayNumber, selectedOffDayIso]);
+
+    const effectiveOffDayIso = effectiveOffDaySlot?.isoDate ?? null;
+
     const effectiveDayNumber =
         selectedDayNumber !== null &&
         selectedDayNumber >= 1 &&
@@ -917,10 +985,14 @@ export const TestsListPage: React.FC = () => {
         const dayRailNode = showExpertDayRail ? (
             <ExpertMockDayRail
                 days={expertDaySchedule.days}
+                timelineSlots={expertDaySchedule.timelineSlots}
                 selectedDayNumber={effectiveDayNumber}
+                selectedOffDayIso={effectiveOffDayIso}
                 todayDayNumber={expertDaySchedule.todayDayNumber}
+                todayOffDayIsoDate={expertDaySchedule.todayOffDayIsoDate}
                 isTodayInWindow={expertDaySchedule.isTodayInWindow}
                 onSelectDay={handleSelectExpertDay}
+                onSelectOffDay={handleSelectExpertOffDay}
                 completedCountByDay={completedCountByDay}
                 activeSearchTerm={activeSearchTerm}
                 rightSlot={settingsTriggerButton}
@@ -937,6 +1009,22 @@ export const TestsListPage: React.FC = () => {
                 rightSlot={settingsTriggerButton}
             />
         ) : null;
+
+        if (showExpertDayRail && !activeSearchTerm && effectiveOffDaySlot) {
+            return (
+                <div className="space-y-3">
+                    {dayRailNode}
+                    <WeekendRevisionCard
+                        key={effectiveOffDaySlot.isoDate}
+                        offDay={effectiveOffDaySlot}
+                        days={expertDaySchedule.days}
+                        completedCountByDay={completedCountByDay}
+                        onJumpToDay={handleSelectExpertDay}
+                        onBrowseSubjectWise={() => handleSelectExpertViewMode('subject')}
+                    />
+                </div>
+            );
+        }
 
         if (displayTests.length === 0) {
             if (showExpertDayRail && !activeSearchTerm && selectedDaySlot) {
@@ -1027,6 +1115,8 @@ export const TestsListPage: React.FC = () => {
             );
         }
 
+        const nowMs = Date.now();
+
         return (
             <div className="space-y-3">
                 {compactFilterBar}
@@ -1034,6 +1124,18 @@ export const TestsListPage: React.FC = () => {
                 {trackRailNode}
                 <div className="flex flex-col gap-3">
                     {displayTests.map((t, index) => {
+                        const scheduledSlot =
+                            tabFilter === 'MOCK' && expertDaySchedule.showDayView
+                                ? expertDaySchedule.slotByTest.get(t)
+                                : undefined;
+                        const displayTest = scheduledSlot
+                            ? getDisplayTestForScheduleSlot(
+                                  t,
+                                  scheduledSlot,
+                                  nowMs,
+                                  isAdminUser
+                              )
+                            : t;
                         const isInProgress = progressStats.inProgressTestIds.includes(t.id);
                         const bestAttempt = progressStats.bestAttemptByTestId[t.id];
                         const attemptIds = attemptLookupByTestId.get(String(t.id));
@@ -1063,7 +1165,7 @@ export const TestsListPage: React.FC = () => {
                         return (
                             <MockTestListCard
                                 key={t.id}
-                                test={t}
+                                test={displayTest}
                                 index={index}
                                 access={access}
                                 trackChip={trackChip}

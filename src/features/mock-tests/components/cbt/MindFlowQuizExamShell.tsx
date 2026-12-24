@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { isHorizontalScrollTarget, tagHorizontalScrollRegions } from '@/lib/touchScrollGuard';
 import {
     AlertTriangle,
     Calendar,
@@ -133,6 +134,12 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     const progressPercent =
         questions.length > 0 ? Math.min(100, ((currentIndex + 1) / questions.length) * 100) : 0;
 
+    const activeCardRef = useRef<HTMLElement | null>(null);
+
+    useEffect(() => {
+        tagHorizontalScrollRegions(activeCardRef.current);
+    }, [activeQuestion?.id, languageMode]);
+
     // DEC-0012 2D axis-locked touch swipe for effortless mobile question navigation
     const touchRef = useRef<{
         startX: number;
@@ -144,12 +151,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
         if (e.touches.length !== 1 || isEditModalOpen) return;
         const target = e.target as HTMLElement | null;
-        const hContainer = target?.closest(
-            '[data-h-rail="true"], .katex-display, pre, table'
-        ) as HTMLElement | null;
-        const hasHorizontalOverflow = Boolean(
-            hContainer && hContainer.scrollWidth > hContainer.clientWidth + 2
-        );
+        const hasHorizontalOverflow = isHorizontalScrollTarget(e.target);
         const isInteractiveControl = Boolean(target?.closest('button, a, input, textarea, select'));
         const shouldIgnore = hasHorizontalOverflow || isInteractiveControl;
         touchRef.current = {
@@ -470,7 +472,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                 <div className="w-full bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800">
                     <div
                         data-h-rail="true"
-                        className="max-w-3xl mx-auto px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x"
+                        className="max-w-3xl mx-auto px-3 sm:px-5 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar mf-touch-pan-both"
                     >
                         {sections.map((sec) => {
                             const isActiveSection = sec.indices.includes(currentIndex);
@@ -503,6 +505,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="flex-1 w-full max-w-3xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-32 scroll-mb-32"
             >
                 <article
+                    ref={activeCardRef}
                     id="quiz-card-container"
                     className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-7 shadow-sm space-y-6"
                     style={{ fontSize: `${zoomScale}rem` }}

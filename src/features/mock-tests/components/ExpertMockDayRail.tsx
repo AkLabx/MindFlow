@@ -2,7 +2,11 @@ import React, { useEffect, useRef } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Lock, Sparkles } from 'lucide-react';
 import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '@/utils/cn';
-import type { ExpertMockDaySlot, ExpertMockViewMode } from '../utils/expertMockTracks';
+import type {
+    ExpertMockDaySlot,
+    ExpertMockTimelineSlot,
+    ExpertMockViewMode,
+} from '../utils/expertMockTracks';
 
 export interface ExpertMockViewToggleProps {
     viewMode: ExpertMockViewMode;
@@ -60,10 +64,14 @@ export const ExpertMockViewToggle: React.FC<ExpertMockViewToggleProps> = ({
 
 export interface ExpertMockDayRailProps {
     days: Array<ExpertMockDaySlot<any>>;
+    timelineSlots?: Array<ExpertMockTimelineSlot<any>>;
     selectedDayNumber: number;
+    selectedOffDayIso?: string | null;
     todayDayNumber: number;
+    todayOffDayIsoDate?: string | null;
     isTodayInWindow: boolean;
     onSelectDay: (dayNumber: number) => void;
+    onSelectOffDay?: (isoDate: string) => void;
     completedCountByDay?: Map<number, number>;
     activeSearchTerm?: string;
     rightSlot?: React.ReactNode;
@@ -71,10 +79,14 @@ export interface ExpertMockDayRailProps {
 
 export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
     days,
+    timelineSlots,
     selectedDayNumber,
+    selectedOffDayIso = null,
     todayDayNumber,
+    todayOffDayIsoDate = null,
     isTodayInWindow,
     onSelectDay,
+    onSelectOffDay,
     completedCountByDay,
     activeSearchTerm,
     rightSlot,
@@ -82,6 +94,10 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
     const railRef = useRef<HTMLDivElement>(null);
     const activeBtnRef = useRef<HTMLButtonElement | null>(null);
     const hasAutoScrolledRef = useRef<boolean>(false);
+
+    const renderedSlots: Array<ExpertMockTimelineSlot<any>> =
+        timelineSlots && timelineSlots.length > 0 ? timelineSlots : days;
+    const activeSlotKey = selectedOffDayIso ?? String(selectedDayNumber);
 
     // Progressive-enhancement edge-fade fallback for browsers without scroll-driven animations
     useEffect(() => {
@@ -114,9 +130,9 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
         observer.observe(first);
         observer.observe(last);
         return () => observer.disconnect();
-    }, [days.length]);
+    }, [renderedSlots.length]);
 
-    // Keep active day visible inside the horizontal scroller (never scroll the outer page)
+    // Keep active day or weekend off-day visible inside the horizontal scroller
     useEffect(() => {
         const rail = railRef.current;
         const btn = activeBtnRef.current;
@@ -134,7 +150,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
         } else {
             rail.scrollLeft = Math.max(0, targetLeft);
         }
-    }, [selectedDayNumber]);
+    }, [activeSlotKey]);
 
     const scrollRail = (direction: -1 | 1) => {
         const rail = railRef.current;
@@ -154,11 +170,29 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
         }
     };
 
-    const selectedDay = days.find((d) => d.dayNumber === selectedDayNumber) ?? days[0];
-    if (!selectedDay) return null;
+    const selectedSlot =
+        renderedSlots.find((s) => s.slotKey === activeSlotKey) ?? renderedSlots[0];
+    if (!selectedSlot) return null;
 
-    const selectedCompleted = completedCountByDay?.get(selectedDay.dayNumber) ?? 0;
+    const selectedDay: ExpertMockDaySlot<any> | null = selectedSlot.isWeekendOff
+        ? null
+        : (selectedSlot as ExpertMockDaySlot<any>);
+    const selectedCompleted = selectedDay
+        ? (completedCountByDay?.get(selectedDay.dayNumber) ?? 0)
+        : 0;
     const hasSearch = Boolean(activeSearchTerm?.trim());
+    const isViewingToday = todayOffDayIsoDate
+        ? selectedOffDayIso === todayOffDayIsoDate
+        : !selectedOffDayIso && selectedDayNumber === todayDayNumber;
+
+    const handleJumpToday = () => {
+        triggerHaptic('light');
+        if (todayOffDayIsoDate && onSelectOffDay) {
+            onSelectOffDay(todayOffDayIsoDate);
+        } else {
+            onSelectDay(todayDayNumber);
+        }
+    };
 
     return (
         <section
@@ -178,14 +212,21 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                     >
                         {hasSearch
                             ? 'Showing search matches across all days'
-                            : `Day ${selectedDay.dayNumber} · ${selectedDay.fullDateLabel}`}
+                            : selectedSlot.isWeekendOff
+                              ? `${selectedSlot.offDayKind === 'saturday' ? 'Sat' : 'Sun'} Off · ${selectedSlot.fullDateLabel}`
+                              : `Day ${selectedSlot.dayNumber} · ${selectedSlot.fullDateLabel}`}
                     </p>
-                    {!hasSearch && selectedDay.isToday && (
+                    {!hasSearch && selectedSlot.isToday && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-indigo-600 text-white shrink-0">
                             Today
                         </span>
                     )}
-                    {!hasSearch && selectedDay.totalCount > 0 && (
+                    {!hasSearch && selectedSlot.isWeekendOff && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-amber-500 text-black shrink-0">
+                            Revision
+                        </span>
+                    )}
+                    {!hasSearch && selectedDay && selectedDay.totalCount > 0 && (
                         <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 shrink-0 tabular-nums">
                             {selectedCompleted}/{selectedDay.totalCount} Done
                         </span>
@@ -193,14 +234,11 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                    {isTodayInWindow && selectedDayNumber !== todayDayNumber && (
+                    {isTodayInWindow && !isViewingToday && (
                         <button
                             type="button"
                             data-testid="expert-day-jump-today-btn"
-                            onClick={() => {
-                                triggerHaptic('light');
-                                onSelectDay(todayDayNumber);
-                            }}
+                            onClick={handleJumpToday}
                             className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl text-xs font-extrabold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-800 border border-slate-300/75 dark:border-slate-700 hover:border-indigo-400 active:scale-95 transition-all touch-manipulation cursor-pointer inline-flex items-center justify-center gap-1 shadow-2xs"
                         >
                             <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -233,10 +271,67 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
                 aria-label="60-day schedule selector"
                 data-h-rail="true"
                 data-testid="expert-mock-day-rail"
-                className="mf-h-rail mf-h-rail-fade gap-2 py-1 px-0.5 scroll-px-3 overscroll-x-contain touch-pan-x"
+                className="mf-h-rail mf-h-rail-fade gap-2 py-1 px-0.5 scroll-px-3 overscroll-x-contain"
             >
-                {days.map((day) => {
-                    const isSelected = !hasSearch && day.dayNumber === selectedDayNumber;
+                {renderedSlots.map((slot) => {
+                    if (slot.isWeekendOff) {
+                        const isSelected = !hasSearch && selectedOffDayIso === slot.isoDate;
+                        const labelDay = slot.offDayKind === 'saturday' ? 'Sat' : 'Sun';
+                        return (
+                            <button
+                                key={slot.slotKey}
+                                ref={isSelected ? activeBtnRef : undefined}
+                                type="button"
+                                aria-pressed={isSelected}
+                                aria-label={`${labelDay} Off, ${slot.fullDateLabel}, Revision and Backlog Clearance`}
+                                data-testid={`expert-offday-pill-${slot.isoDate}`}
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    onSelectOffDay?.(slot.isoDate);
+                                }}
+                                className={cn(
+                                    'relative w-[74px] h-[74px] sm:w-[80px] sm:h-[80px] shrink-0 snap-start rounded-2xl border p-2 flex flex-col items-center justify-between text-center transition-all active:scale-95 touch-manipulation cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900',
+                                    isSelected
+                                        ? 'border-amber-500 dark:border-amber-400 bg-amber-500 text-black shadow-sm ring-2 ring-amber-500/30'
+                                        : 'bg-amber-50/85 dark:bg-amber-950/35 border-amber-300/90 dark:border-amber-700/70 text-amber-950 dark:text-amber-100 hover:border-amber-400'
+                                )}
+                            >
+                                {slot.isToday && !isSelected && (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-slate-900"
+                                    />
+                                )}
+                                <span
+                                    className={cn(
+                                        'text-[10px] font-black uppercase tracking-wider leading-none',
+                                        isSelected
+                                            ? 'text-amber-950'
+                                            : 'text-amber-700 dark:text-amber-300'
+                                    )}
+                                >
+                                    {labelDay}
+                                </span>
+                                <span className="text-xs font-black leading-tight whitespace-nowrap">
+                                    {slot.shortDateLabel}
+                                </span>
+                                <span
+                                    className={cn(
+                                        'inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase leading-none',
+                                        isSelected
+                                            ? 'bg-black/15 text-black'
+                                            : 'bg-amber-200/80 dark:bg-amber-900/70 text-amber-950 dark:text-amber-200'
+                                    )}
+                                >
+                                    Off
+                                </span>
+                            </button>
+                        );
+                    }
+
+                    const day = slot as ExpertMockDaySlot<any>;
+                    const isSelected =
+                        !hasSearch && !selectedOffDayIso && day.dayNumber === selectedDayNumber;
                     const hasTests = day.totalCount > 0;
                     const completedCount = completedCountByDay?.get(day.dayNumber) ?? 0;
                     const isAllDone = hasTests && completedCount >= day.totalCount;
@@ -244,7 +339,7 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
 
                     return (
                         <button
-                            key={day.dayNumber}
+                            key={day.slotKey}
                             ref={isSelected ? activeBtnRef : undefined}
                             type="button"
                             aria-pressed={isSelected}
@@ -327,3 +422,4 @@ export const ExpertMockDayRail: React.FC<ExpertMockDayRailProps> = ({
         </section>
     );
 };
+

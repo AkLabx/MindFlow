@@ -22,6 +22,7 @@ import { db } from '@/lib/db';
 import { supabase } from '@/lib/supabase';
 import { syncService } from '@/lib/syncService';
 import { triggerHaptic } from '@/lib/haptics';
+import { isHorizontalScrollTarget, tagHorizontalScrollRegions } from '@/lib/touchScrollGuard';
 import { telemetry } from '@/lib/telemetry/telemetryService';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
@@ -547,12 +548,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     }, [activeQuestion?.id, filterCriteria]);
 
     useEffect(() => {
-        if (!activePanelRef.current) return;
-        const nodes = activePanelRef.current.querySelectorAll('.katex-display, table');
-        nodes.forEach((node) => {
-            node.setAttribute('data-h-rail', 'true');
-            node.classList.add('touch-pan-x');
-        });
+        tagHorizontalScrollRegions(activePanelRef.current);
     }, [
         activeQuestion?.id,
         languageMode,
@@ -784,12 +780,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
         if (e.touches.length !== 1 || isAnimatingRef.current || isEditModalOpen) return;
         const target = e.target as HTMLElement | null;
-        const hContainer = target?.closest(
-            '[data-h-rail="true"], .katex-display, pre, table'
-        ) as HTMLElement | null;
-        const hasHorizontalOverflow = Boolean(
-            hContainer && hContainer.scrollWidth > hContainer.clientWidth + 2
-        );
+        const hasHorizontalOverflow = isHorizontalScrollTarget(e.target);
         const isFormField = Boolean(
             target?.closest('input, textarea, select, [contenteditable="true"]')
         );
@@ -1678,7 +1669,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                     data-testid="solution-number-strip"
                     role="navigation"
                     aria-label="Question numbers"
-                    className="flex-1 min-w-0 flex items-stretch gap-1 px-2 overflow-x-auto hide-scrollbar mf-h-rail touch-pan-x overscroll-x-contain"
+                    className="flex-1 min-w-0 flex items-stretch gap-1 px-2 overflow-x-auto hide-scrollbar mf-h-rail mf-touch-pan-both overscroll-x-contain"
                 >
                     {filteredQuestions.map((q) => {
                         const gNum = (globalIndexById.get(q.id) ?? 0) + 1;
