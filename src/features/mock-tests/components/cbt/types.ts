@@ -5,6 +5,7 @@ import type {
     PreparedMockPaletteStatus,
 } from '../../api/mockTestsApi';
 import type { ResolvedExamSection } from '../../utils/testBlueprint';
+import type { ExamClockStore } from './ExamCountdownClock';
 
 export type CbtInterfaceSkin =
     | 'bpsc_default'
@@ -85,6 +86,7 @@ export interface ExamRunnerSkinProps {
     isSubmitDialogOpen: boolean;
     setIsSubmitDialogOpen: (open: boolean) => void;
     formatCountdown: (totalSeconds: number) => string;
+    clockStore?: ExamClockStore | null;
     onSelectOption: (optionValue: string) => void;
     onToggleMarkForReview: () => void;
     onClearResponse: () => void;

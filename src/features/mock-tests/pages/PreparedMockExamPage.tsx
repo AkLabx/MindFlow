@@ -15,7 +15,7 @@ import {
 } from '@/features/quiz/utils/questionSortUtils';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { syncService } from '@/lib/syncService';
-import { getUserDisplayName } from '@/utils/user';
+import { getUserDisplayName, hasAdminRole } from '@/utils/user';
 import type { Question } from '@/types/models';
 import { useNotification } from '@/hooks/useNotification';
 import { useSettingsStore } from '@/stores/useSettingsStore';
@@ -69,6 +69,10 @@ import { HeroSkeleton } from '../components/Skeletons';
 import { BpscDefaultExamShell } from '../components/cbt/BpscDefaultExamShell';
 import { CbtPauseExitDialog } from '../components/cbt/CbtPauseExitDialog';
 import { EduquityExamShell } from '../components/cbt/EduquityExamShell';
+import {
+    createExamClockStore,
+    type ExamClockStore,
+} from '../components/cbt/ExamCountdownClock';
 import { TcsIonExamShell } from '../components/cbt/TcsIonExamShell';
 import {
     buildCbtSections,
@@ -143,9 +147,7 @@ export const PreparedMockExamPage: React.FC = () => {
     const setStoredLanguageMode = useSettingsStore((s) => s.setPreferredLanguageMode);
     const { playTap, playSubmit } = useQuizSounds();
     const userId = user?.id ?? null;
-    const isAdminUser = Boolean(
-        isAdmin || profile?.role === 'admin' || profile?.role === 'super_admin'
-    );
+    const isAdminUser = hasAdminRole(isAdmin, profile);
 
     const routeStateObj = location.state as {
         resumeAttemptId?: unknown;
@@ -351,6 +353,12 @@ export const PreparedMockExamPage: React.FC = () => {
 
     const isMountedRef = useRef<boolean>(true);
     const hydrationSeqRef = useRef<number>(0);
+    const examClockStoreRef = useRef<ExamClockStore | null>(null);
+    if (!examClockStoreRef.current) {
+        examClockStoreRef.current = createExamClockStore(
+            initialCachedAttempt?.remainingSeconds ?? 0
+        );
+    }
     const attemptStateRef = useRef<PreparedMockActiveAttemptState | null>(attemptState);
     const testRef = useRef<any>(test);
     const questionsRef = useRef<Question[]>(questions);
@@ -363,6 +371,12 @@ export const PreparedMockExamPage: React.FC = () => {
     attemptStateRef.current = attemptState;
     testRef.current = test;
     questionsRef.current = questions;
+
+    const syncExamClock = useCallback((seconds?: number | null) => {
+        if (typeof seconds === 'number' && Number.isFinite(seconds)) {
+            examClockStoreRef.current?.setSeconds(seconds);
+        }
+    }, []);
 
     const hydrateLearningAttemptTimers = useCallback(
         (nextAttempt: PreparedMockActiveAttemptState | null, resolvedTestObj?: any) => {
@@ -491,7 +505,10 @@ export const PreparedMockExamPage: React.FC = () => {
             setAttemptState(null);
             setLoading(false);
         } else {
-            if (syncAttempt) setAttemptState(syncAttempt);
+            if (syncAttempt) {
+                syncExamClock(syncAttempt.remainingSeconds);
+                setAttemptState(syncAttempt);
+            }
             if (
                 !syncTest ||
                 !syncAccessUnlocked ||
@@ -640,8 +657,15 @@ export const PreparedMockExamPage: React.FC = () => {
             }
         }
 
-        // 1c. Determine whether fullscreen non-URL onboarding should open while questions pre-hydrate
-        const effectiveUserId = userId || 'offline-student';
+        // 1c. Require an authenticated userId (DEC-0006 — never fall back to a shared 'offline-student' cache key)
+        if (!userId) {
+            setShowOnboarding(false);
+            setAttemptState(null);
+            setLoading(false);
+            setLoadError('Please sign in to start or resume this mock test.');
+            return;
+        }
+        const effectiveUserId = userId;
         const resolvedPolicy = normalizeMockTestAttemptMode(resolvedTest?.attempt_mode);
         const existingActiveAttempt =
             !isFreshLaunchRequested
@@ -739,6 +763,7 @@ export const PreparedMockExamPage: React.FC = () => {
 
         if (cachedAttempt) {
             hydrateLearningAttemptTimers(cachedAttempt, resolvedTest);
+            syncExamClock(cachedAttempt.remainingSeconds);
             setAttemptState(cachedAttempt);
             setLoading(false);
         }
@@ -758,6 +783,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 initializedAttempt.selectedLanguageTrack ?? null
             );
             hydrateLearningAttemptTimers(initializedAttempt, resolvedTest);
+            syncExamClock(initializedAttempt.remainingSeconds);
             setAttemptState(initializedAttempt);
             lastTickAtMsRef.current = Date.now();
             questionEnteredAtMsRef.current = Date.now();
@@ -819,7 +845,16 @@ export const PreparedMockExamPage: React.FC = () => {
                 payload.languageTrack ?? null
             );
             const activeSlice = resolvedPaper.activeQuestions;
-            const effectiveUserId = userId || 'offline-student';
+            if (!userId) {
+                setIsStartingFromOnboarding(false);
+                showToast({
+                    variant: 'error',
+                    title: 'Sign In Required',
+                    message: 'Please sign in before starting a mock test.',
+                });
+                return;
+            }
+            const effectiveUserId = userId;
             try {
                 const initializedAttempt = await startOrResumePreparedMockAttempt({
                     test: currentTest,
@@ -839,11 +874,24 @@ export const PreparedMockExamPage: React.FC = () => {
                 setHiddenOptions({});
                 hydrateLearningAttemptTimers(initializedAttempt, currentTest);
                 attemptStateRef.current = initializedAttempt;
+                syncExamClock(initializedAttempt.remainingSeconds);
                 setAttemptState(initializedAttempt);
                 lastTickAtMsRef.current = Date.now();
                 questionEnteredAtMsRef.current = Date.now();
                 setShowOnboarding(false);
                 setIsStartingFromOnboarding(false);
+                // UX-06: Consume startFresh flag once so mid-exam reloads resume active attempt cleanly
+                if (isFreshLaunchRequested || routeStateObj?.startFresh === true) {
+                    const nextState = {
+                        ...(routeStateObj ?? {}),
+                        startFresh: false,
+                        resumeAttemptId: initializedAttempt.attemptId,
+                        attemptMode: initializedAttempt.attemptMode,
+                        cbtSkin: payload.cbtSkin,
+                        initialLanguage: payload.languageMode,
+                    };
+                    navigate(location.pathname, { replace: true, state: nextState });
+                }
                 telemetry.emit('quiz_session_started', {
                     examId: currentTest.name,
                     mode: initializedAttempt.attemptMode === 'instant' ? 'instant' : 'mock',
@@ -859,7 +907,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 });
             }
         },
-        [showToast, userId]
+        [applyIncomingBaseQuestions, hydrateLearningAttemptTimers, isFreshLaunchRequested, location.pathname, navigate, routeStateObj, setLanguageMode, showToast, syncExamClock, userId]
     );
 
     useEffect(() => {
@@ -1017,7 +1065,8 @@ export const PreparedMockExamPage: React.FC = () => {
                 updatedAt: new Date(now).toISOString(),
             };
             attemptStateRef.current = updated;
-            setAttemptState(updated);
+            // PERF-01: Push 1s ticks exclusively to external clock store so 150-Q tree never re-renders per second
+            syncExamClock(nextRemaining);
 
             secondsSinceLocalSaveRef.current += deltaSecs;
             secondsSinceRemoteSyncRef.current += deltaSecs;
@@ -1030,10 +1079,10 @@ export const PreparedMockExamPage: React.FC = () => {
             if (secondsSinceRemoteSyncRef.current >= 30) {
                 secondsSinceRemoteSyncRef.current = 0;
                 secondsSinceLocalSaveRef.current = 0;
-                savePreparedMockAttemptProgress(updated, { syncRemote: true }).catch(() => {});
+                savePreparedMockAttemptProgress(updated, { syncRemote: true, immediate: true }).catch(() => {});
             } else if (secondsSinceLocalSaveRef.current >= 5) {
                 secondsSinceLocalSaveRef.current = 0;
-                savePreparedMockAttemptProgress(updated, { syncRemote: false }).catch(() => {});
+                savePreparedMockAttemptProgress(updated, { syncRemote: false, immediate: false }).catch(() => {});
             }
         };
 
@@ -1044,7 +1093,7 @@ export const PreparedMockExamPage: React.FC = () => {
                 if (current && !isSubmittingRef.current) {
                     const flushed = withCurrentQuestionTimeFlushed(current);
                     attemptStateRef.current = flushed;
-                    savePreparedMockAttemptProgress(flushed, { syncRemote: false }).catch(() => {});
+                    savePreparedMockAttemptProgress(flushed, { syncRemote: false, immediate: true }).catch(() => {});
                 }
             } else {
                 advanceClock();
@@ -1055,7 +1104,7 @@ export const PreparedMockExamPage: React.FC = () => {
             if (current && !isSubmittingRef.current) {
                 const flushed = withCurrentQuestionTimeFlushed(current);
                 attemptStateRef.current = flushed;
-                savePreparedMockAttemptProgress(flushed, { syncRemote: false }).catch(() => {});
+                savePreparedMockAttemptProgress(flushed, { syncRemote: false, immediate: true }).catch(() => {});
             }
         };
 
@@ -1239,6 +1288,7 @@ export const PreparedMockExamPage: React.FC = () => {
             const persisted = await savePreparedMockAttemptProgress(flushed, {
                 syncRemote: true,
                 backgroundRemoteSync: true,
+                immediate: true,
             });
 
             // Rule 2: Optimistically update Dashboard React Query cache before exiting
@@ -1590,9 +1640,18 @@ export const PreparedMockExamPage: React.FC = () => {
 
     if (showOnboarding && test && !blockedCourseSeries && !loadError) {
         const effectiveOnboardingMode = requestedAttemptMode;
+        const localActives =
+            testId && userId ? readLocalActiveAttemptsForTest(testId, userId) : [];
+        const pausedSameMode =
+            localActives.find((a) =>
+                effectiveOnboardingMode
+                    ? normalizeStudentAttemptMode(a.attemptMode) === effectiveOnboardingMode
+                    : normalizeStudentAttemptMode(a.attemptMode) === 'mock'
+            ) ??
+            localActives[0] ??
+            null;
         const pausedOtherForOnboarding: StudentAttemptMode | null = (() => {
-            if (!testId || !userId) return null;
-            const localActives = readLocalActiveAttemptsForTest(testId, userId);
+            if (!localActives.length) return null;
             const otherLocal = localActives.find(
                 (a) =>
                     !effectiveOnboardingMode ||
@@ -1601,6 +1660,33 @@ export const PreparedMockExamPage: React.FC = () => {
             if (otherLocal) return normalizeStudentAttemptMode(otherLocal.attemptMode);
             return null;
         })();
+
+        const handleResumePausedFromOnboarding = () => {
+            if (!pausedSameMode || !testId) return;
+            hydrateLearningAttemptTimers(pausedSameMode, test);
+            applyIncomingBaseQuestions(
+                allHydratedQuestionsRef.current.length > 0
+                    ? allHydratedQuestionsRef.current
+                    : questions,
+                test,
+                pausedSameMode.selectedLanguageTrack ?? null
+            );
+            attemptStateRef.current = pausedSameMode;
+            syncExamClock(pausedSameMode.remainingSeconds);
+            setAttemptState(pausedSameMode);
+            setShowOnboarding(false);
+            lastTickAtMsRef.current = Date.now();
+            questionEnteredAtMsRef.current = Date.now();
+            navigate(location.pathname, {
+                replace: true,
+                state: {
+                    ...(routeStateObj ?? {}),
+                    startFresh: false,
+                    resumeAttemptId: pausedSameMode.attemptId,
+                    attemptMode: pausedSameMode.attemptMode,
+                },
+            });
+        };
 
         return (
             <MockOnboardingOverlay
@@ -1612,6 +1698,23 @@ export const PreparedMockExamPage: React.FC = () => {
                 initialCbtSkin={selectedCbtSkinOverride}
                 initialAttemptMode={effectiveOnboardingMode}
                 hasOtherModePausedAttempt={pausedOtherForOnboarding}
+                pausedAttemptBanner={
+                    pausedSameMode
+                        ? {
+                              mode: normalizeStudentAttemptMode(pausedSameMode.attemptMode),
+                              answeredCount: Object.keys(pausedSameMode.answers || {}).length,
+                              totalQuestions: Math.max(
+                                  questions.length,
+                                  Array.isArray(test?.question_ids) ? test.question_ids.length : 0
+                              ),
+                              remainingLabel:
+                                  normalizeStudentAttemptMode(pausedSameMode.attemptMode) === 'mock'
+                                      ? formatExamCountdown(pausedSameMode.remainingSeconds)
+                                      : null,
+                          }
+                        : null
+                }
+                onResumePaused={pausedSameMode ? handleResumePausedFromOnboarding : undefined}
                 studentId={profile?.student_id ?? null}
                 onStart={handleCompleteOnboarding}
                 onCancel={handleCancelOnboarding}
@@ -1734,6 +1837,7 @@ export const PreparedMockExamPage: React.FC = () => {
         isSubmitDialogOpen,
         setIsSubmitDialogOpen,
         formatCountdown: formatExamCountdown,
+        clockStore: examClockStoreRef.current,
         onSelectOption: handleSelectOption,
         onToggleMarkForReview: handleToggleMarkForReview,
         onClearResponse: handleClearResponse,

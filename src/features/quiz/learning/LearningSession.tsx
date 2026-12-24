@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { triggerHaptic } from '@/lib/haptics';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import {
+    ArrowLeft,
     ArrowRight,
     Bookmark,
     Settings,
@@ -17,7 +18,6 @@ import {
     Minimize2,
     Clock,
     ChevronLeft,
-    Home,
     AlertCircle,
     X,
     Pause,
@@ -736,50 +736,46 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const compactLangLabel =
         languageMode === 'en' ? 'EN' : languageMode === 'hi' ? 'हिं' : 'EN+हिं';
-    const compactModePill =
-        modeBadgeLabel?.toLowerCase() === 'learning mode' ? 'Learning' : modeBadgeLabel;
 
     // --- RENDER ---
 
     const header = (
         <div className="w-full relative z-20 flex flex-col select-none">
-            {/* Primary Quiz Title Bar */}
-            <div className="relative flex items-center justify-between gap-1.5 px-2.5 sm:px-4 py-2 bg-indigo-600 dark:bg-indigo-900 text-white w-full pt-[max(0.65rem,env(safe-area-inset-top))]">
-                <div className="flex items-center gap-1.5 sm:gap-2 overflow-hidden flex-1 min-w-0">
+            {/* Primary Merged Single-Row Header (UX-17: unified ← Pause/Back + counter/timer/lang inline) */}
+            <div className="relative flex items-center justify-between gap-1.5 px-2 sm:px-4 py-2 bg-indigo-600 dark:bg-indigo-900 text-white w-full pt-[max(0.65rem,env(safe-area-inset-top))]">
+                <div className="flex items-center gap-1 sm:gap-2 overflow-hidden flex-1 min-w-0">
                     <button
                         type="button"
-                        onClick={() => {
-                            if (isHapticEnabled) triggerHaptic('light');
-                            playTap();
-                            onGoHome();
-                        }}
+                        onClick={handlePause}
                         className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-90 touch-manipulation shrink-0 cursor-pointer"
-                        title="Go Home"
-                        aria-label="Go Home"
+                        title="Pause & Exit"
+                        aria-label="Pause and exit session"
+                        data-testid="pause-button"
                     >
-                        <Home className="w-5 h-5 text-white" aria-hidden="true" />
+                        <ArrowLeft className="w-5 h-5 text-white" aria-hidden="true" />
                     </button>
 
-                    <TestTitlePopover
-                        title={quizName || 'Learning Session'}
-                        badge={modeBadgeLabel || 'Learning Mode'}
-                        subtitle={`Question ${currentIndex + 1} of ${questions.length}`}
-                        variant="indigo"
-                        titleClassName="font-semibold text-white text-sm sm:text-base md:text-lg"
-                    />
+                    <div className="min-w-0 flex-1">
+                        <TestTitlePopover
+                            title={quizName || 'Learning Session'}
+                            badge={modeBadgeLabel || 'Learning Mode'}
+                            subtitle={`Question ${currentIndex + 1} of ${questions.length}`}
+                            variant="indigo"
+                            titleClassName="font-semibold text-white text-sm sm:text-base md:text-lg"
+                        />
+                    </div>
 
                     {modeBadgeLabel && (
                         <span
                             data-testid="cbt-instant-mode-badge"
-                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-100 border border-emerald-300/40 shrink-0"
+                            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-100 border border-emerald-300/40 shrink-0 whitespace-nowrap"
                         >
-                            <span className="sm:hidden">{compactModePill}</span>
-                            <span className="hidden sm:inline">{modeBadgeLabel}</span>
+                            <span>{modeBadgeLabel}</span>
                         </span>
                     )}
                 </div>
 
-                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                     {adminSortSlot ?? (
                         <AdminQuestionSortControl
                             questions={questions}
@@ -791,19 +787,38 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             variant="indigo"
                         />
                     )}
-                    {!isToolbarExpanded && (
-                        <button
-                            type="button"
-                            onClick={handleCycleLanguage}
-                            aria-label={`Switch display language (current: ${languageMode})`}
-                            data-testid="learning-header-lang-btn"
-                            className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation text-xs font-bold text-white cursor-pointer"
-                            title="Switch Language"
+                    <span
+                        data-testid="learning-question-counter"
+                        className="hidden sm:inline-flex text-[11px] font-bold text-indigo-100 tabular-nums whitespace-nowrap px-1 shrink-0"
+                    >
+                        {currentIndex + 1}/{questions.length}
+                    </span>
+                    {effectiveTimerEnabled && (
+                        <span
+                            className={cn(
+                                'inline-flex items-center gap-1 font-mono text-[11px] font-bold tabular-nums px-2 py-1 rounded-lg border shrink-0',
+                                timeLeft <= 5
+                                    ? 'bg-red-500 border-red-300 text-white animate-pulse'
+                                    : timeLeft <= 15
+                                      ? 'bg-amber-400 border-amber-300 text-slate-950'
+                                      : 'bg-white/15 border-white/25 text-white'
+                            )}
                         >
-                            <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{compactLangLabel}</span>
-                        </button>
+                            <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            <span>{formatTime(timeLeft)}</span>
+                        </span>
                     )}
+                    <button
+                        type="button"
+                        onClick={handleCycleLanguage}
+                        aria-label={`Switch display language (current: ${languageMode})`}
+                        data-testid="learning-lang-cycle-btn"
+                        className="min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1 hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation text-xs font-bold text-white cursor-pointer shrink-0"
+                        title="Switch Language"
+                    >
+                        <Languages className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="whitespace-nowrap">{compactLangLabel}</span>
+                    </button>
                     <button
                         type="button"
                         onClick={() => {
@@ -811,8 +826,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             playTap();
                             toggleToolbar();
                         }}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
-                        title={isToolbarExpanded ? 'Collapse Tools' : 'Expand Tools'}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                        title={isToolbarExpanded ? 'Hide Display Tools' : 'Show Display Tools'}
                         aria-label={isToolbarExpanded ? 'Collapse Tools' : 'Expand Tools'}
                     >
                         {isToolbarExpanded ? (
@@ -820,16 +835,6 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                         ) : (
                             <ChevronDown className="w-5 h-5 text-white" aria-hidden="true" />
                         )}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handlePause}
-                        className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-indigo-700 dark:hover:bg-indigo-800 rounded-xl transition-all active:scale-95 touch-manipulation cursor-pointer"
-                        title="Pause Quiz"
-                        aria-label="Pause Quiz"
-                        data-testid="pause-button"
-                    >
-                        <Pause className="w-5 h-5 fill-current text-white" aria-hidden="true" />
                     </button>
                 </div>
 
@@ -868,18 +873,17 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 </div>
             </div>
 
-            {/* Secondary Single-Row Compact Utility Toolbar (Collapsible, Zero Clipping on 360-390px) */}
+            {/* Optional Collapsible Display Tools Drawer (Zoom + Fullscreen + Breadcrumbs) */}
             <div
                 data-testid="learning-utility-toolbar"
                 className={cn(
                     'w-full bg-white dark:bg-gray-800 transition-all duration-300 ease-in-out origin-top border-b border-gray-100 dark:border-gray-800',
                     isToolbarExpanded
-                        ? 'max-h-24 opacity-100 px-2.5 py-1.5 sm:px-4 sm:py-2.5'
+                        ? 'max-h-24 opacity-100 px-2.5 py-1.5 sm:px-4 sm:py-2'
                         : 'max-h-0 opacity-0 overflow-hidden py-0 border-transparent'
                 )}
             >
                 <div className="flex items-center justify-between gap-2 w-full">
-                    {/* Desktop Breadcrumbs */}
                     <div className="hidden sm:block min-w-0 truncate">
                         {filters && (filters.subject?.length > 0 || filters.examName) ? (
                             <QuizBreadcrumbs filters={filters} onGoHome={onGoHome} />
@@ -888,59 +892,18 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                         )}
                     </div>
 
-                    {/* Single-Row Compact Tools Group — fits 360–390px smartphones cleanly without cutting icons */}
-                    <div className="flex items-center justify-between sm:justify-end gap-1 sm:gap-2 overflow-x-auto no-scrollbar flex-nowrap w-full sm:w-auto">
-                        {/* Left pair: Question Counter + Timer */}
-                        <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                                data-testid="learning-question-counter"
-                                className="text-xs font-bold text-gray-600 dark:text-gray-300 tabular-nums whitespace-nowrap shrink-0"
+                    <div className="flex items-center justify-between sm:justify-end gap-2 flex-nowrap w-full sm:w-auto">
+                        {!effectiveTimerEnabled && learningTimerPolicy?.mode === 'untimed' && (
+                            <Badge
+                                variant="neutral"
+                                data-testid="learning-untimed-badge"
+                                className="text-[11px] font-bold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 shrink-0"
                             >
-                                {currentIndex + 1}/{questions.length}
-                            </span>
-
-                            {effectiveTimerEnabled ? (
-                                <Badge
-                                    variant="neutral"
-                                    icon={<Clock className="w-3 h-3" />}
-                                    className={cn(
-                                        'font-mono text-[11px] font-bold tabular-nums px-1.5 py-0.5 justify-center transition-colors shrink-0',
-                                        timeLeft <= 5
-                                            ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50 animate-pulse'
-                                            : timeLeft <= 15
-                                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-900/50'
-                                              : 'bg-gray-50 dark:bg-gray-900'
-                                    )}
-                                >
-                                    {formatTime(timeLeft)}
-                                </Badge>
-                            ) : learningTimerPolicy?.mode === 'untimed' ? (
-                                <Badge
-                                    variant="neutral"
-                                    data-testid="learning-untimed-badge"
-                                    className="text-[11px] font-bold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 shrink-0"
-                                >
-                                    Untimed
-                                </Badge>
-                            ) : null}
-                        </div>
-
-                        {/* Right tools: Single Cycling Language Button + Zoom + Fullscreen + Bookmark */}
-                        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                            {/* Single-Button Language Cycler (EN+हिं -> EN -> हिं) */}
-                            <button
-                                type="button"
-                                onClick={handleCycleLanguage}
-                                aria-label={`Switch display language (current: ${languageMode})`}
-                                data-testid="learning-lang-cycle-btn"
-                                title="Tap to switch language (EN+हिं / EN / हिन्दी)"
-                                className="min-h-[44px] min-w-[44px] px-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold inline-flex items-center justify-center gap-1 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
-                            >
-                                <Languages className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span className="whitespace-nowrap">{compactLangLabel}</span>
-                            </button>
-
-                            {/* Compact Zoom Controls */}
+                                Untimed
+                            </Badge>
+                        )}
+                        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                            {/* >=44x44px Zoom Controls (UX-17) */}
                             <div className="flex items-center border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-900 shrink-0">
                                 <button
                                     type="button"
@@ -949,7 +912,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                         playTap();
                                         setZoomLevel((z) => z - 0.1);
                                     }}
-                                    className="min-w-[40px] sm:min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
+                                    className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
                                     aria-label="Zoom out"
                                 >
                                     <ZoomOut className="w-4 h-4" aria-hidden="true" />
@@ -962,14 +925,13 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                                         playTap();
                                         setZoomLevel((z) => z + 0.1);
                                     }}
-                                    className="min-w-[40px] sm:min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
+                                    className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 active:scale-95 touch-manipulation cursor-pointer"
                                     aria-label="Zoom in"
                                 >
                                     <ZoomIn className="w-4 h-4" aria-hidden="true" />
                                 </button>
                             </div>
 
-                            {/* Fullscreen Toggle */}
                             <button
                                 type="button"
                                 onClick={() => {
@@ -1176,9 +1138,9 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             type="button"
                             onClick={() => setShowExplanationCoachMark(false)}
                             aria-label="Dismiss swipe up hint"
-                            className="min-w-[32px] min-h-[32px] -mr-1.5 inline-flex items-center justify-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                            className="min-w-[44px] min-h-[44px] -my-2 -mr-2 inline-flex items-center justify-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                         >
-                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                            <X className="w-4 h-4" aria-hidden="true" />
                         </button>
                     </div>
                 </div>
@@ -1374,6 +1336,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                     onTogglePassageCollapse={handleTogglePassageCollapse}
                     onQuestionUpdated={handleLearningQuestionUpdated}
                     onEditModalOpenChange={setIsEditModalOpen}
+                    hideAiButton={true}
                 />
 
                 {isActiveSlide && slideAnswered && isExplanationEnabled && (

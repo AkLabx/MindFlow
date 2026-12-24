@@ -158,6 +158,7 @@ export type QuestionPaceCategory =
     | 'slow_correct'
     | 'fast_wrong'
     | 'slow_wrong'
+    | 'unmeasured'
     | 'unattempted';
 
 export interface UserTestAttemptItem {
@@ -508,6 +509,8 @@ export const MOCK_SAVED_TESTS_STORAGE_PREFIX = 'mindflow_saved_mock_tests_v1_';
 export const MOCK_SAVED_TESTS_IDB_PREFIX = 'saved_mock_tests_v1_';
 export const MOCK_TEST_QUESTIONS_STORAGE_PREFIX = 'mindflow_mock_test_questions_v1_';
 export const MOCK_TEST_QUESTIONS_IDB_PREFIX = 'mock_test_questions_v1_';
+export const MOCK_TEST_QUESTIONS_LRU_IDB_KEY = 'mock_test_questions_lru_v1';
+export const MAX_CACHED_QUESTION_BANKS = 10;
 export const MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX = 'mindflow_mock_active_attempt_v1_';
 export const MOCK_ACTIVE_ATTEMPT_IDB_PREFIX = 'mock_active_attempt_v1_';
 export const MOCK_CONTINUE_LEARNING_STORAGE_PREFIX = 'mindflow_mock_continue_learning_v1_';
@@ -1472,6 +1475,64 @@ export const getCachedUserPurchaseReceiptsMeta = (
 };
 
 /**
+ * Removes legacy heavy question-bank JSON blobs (`mindflow_mock_test_questions_v1_*`)
+ * from synchronous `localStorage` so only `MindFlowDB` IndexedDB stores them (`PERF-02`).
+ */
+export const pruneLegacyQuestionLocalStorage = (): void => {
+    removeLocalStorageKeysByPrefixes([MOCK_TEST_QUESTIONS_STORAGE_PREFIX]);
+};
+
+let legacyQuestionLsPruned = false;
+let memoryQuestionsLruOrder: string[] = [];
+
+/**
+ * Updates MRU->LRU ordering for cached mock question banks in `MindFlowDB.sync_metadata`
+ * and evicts the oldest banks beyond `MAX_CACHED_QUESTION_BANKS` (never touching active attempts).
+ */
+export const touchMockQuestionsCacheLru = async (testId: string): Promise<void> => {
+    const trimmedTestId = String(testId ?? '').trim();
+    if (!trimmedTestId) return;
+
+    if (!legacyQuestionLsPruned) {
+        legacyQuestionLsPruned = true;
+        pruneLegacyQuestionLocalStorage();
+    }
+
+    try {
+        if (memoryQuestionsLruOrder.length === 0) {
+            const entry = await db.getCacheEntry<string[]>(MOCK_TEST_QUESTIONS_LRU_IDB_KEY);
+            if (Array.isArray(entry?.data)) {
+                memoryQuestionsLruOrder = entry.data.map((id) => String(id ?? '').trim()).filter(Boolean);
+            }
+        }
+    } catch {
+        // Ignore IndexedDB unavailability
+    }
+
+    const deduped = [
+        trimmedTestId,
+        ...memoryQuestionsLruOrder.filter((id) => id && id !== trimmedTestId),
+    ];
+    const evicted = deduped.slice(MAX_CACHED_QUESTION_BANKS);
+    memoryQuestionsLruOrder = deduped.slice(0, MAX_CACHED_QUESTION_BANKS);
+
+    if (evicted.length > 0) {
+        for (const evictedId of evicted) {
+            memoryTestQuestionsCache.delete(evictedId);
+        }
+        await db
+            .deleteCacheEntriesByPrefix?.(
+                evicted.map((id) => `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${id}`)
+            )
+            ?.catch(() => {});
+    }
+
+    await db
+        .setCacheEntry?.(MOCK_TEST_QUESTIONS_LRU_IDB_KEY, memoryQuestionsLruOrder)
+        ?.catch(() => {});
+};
+
+/**
  * Evicts cached question payloads for a locked/unentitled mock test across Memory, `localStorage`,
  * and `MindFlowDB.sync_metadata`, without touching `mock_active_attempt_*` (`DEC-0026`/`DEC-0027`).
  */
@@ -1480,6 +1541,7 @@ export const purgeLockedTestQuestionPayload = (testId?: string | null): void => 
     if (!trimmedTestId) return;
 
     memoryTestQuestionsCache.delete(trimmedTestId);
+    memoryQuestionsLruOrder = memoryQuestionsLruOrder.filter((id) => id !== trimmedTestId);
     safeRemoveLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`);
     db.deleteCacheEntriesByPrefix?.([`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`])?.catch(
         () => {}

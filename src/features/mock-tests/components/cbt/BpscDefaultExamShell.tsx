@@ -6,7 +6,6 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
-    Clock,
     Edit,
     Eraser,
     FileText,
@@ -47,15 +46,12 @@ import {
 } from '../../utils/testBlueprint';
 import type { Question } from '@/types/models';
 import { CbtPauseExitDialog } from './CbtPauseExitDialog';
+import { ExamCountdownClock } from './ExamCountdownClock';
 import {
     getPaletteStatusBadgeLabel,
     isPenPaperExamContext,
     type ExamRunnerSkinProps,
 } from './types';
-import {
-    InstantAnswerReveal,
-    resolveInstantOptionVisualState,
-} from './InstantAnswerReveal';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -89,7 +85,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
-    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     filteredPaletteItems,
@@ -112,6 +107,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     isSubmitDialogOpen,
     setIsSubmitDialogOpen,
     formatCountdown,
+    clockStore,
     onSelectOption,
     onToggleMarkForReview,
     onClearResponse,
@@ -220,7 +216,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
     const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
 
     usePreloadQuestionDiagrams([nextQuestionItem, prevQuestionItem], {
-        includeExplanation: Boolean(isInstantAnswerMode),
+        includeExplanation: false,
     });
 
     const handleToggleStrike = (optionValue: string) => {
@@ -244,7 +240,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
             Boolean(zoomedDiagramUrl),
         optionCount: activeQuestion.options?.length ?? 0,
         onSelectOption: (optIdx) => {
-            if (isInstantAnswerMode && Boolean(selectedAnswer)) return;
             const candidate = activeQuestion.options?.[optIdx];
             if (candidate === undefined) return;
             if (currentStruckOptions.includes(candidate)) {
@@ -275,7 +270,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
         contentVersion: `${selectedAnswer ?? ''}-${languageMode}`,
     });
 
-    const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
     const unansweredCount = Math.max(0, questions.length - totalAnsweredCount);
     const totalMarks = Number(test.total_marks ?? questions.length);
@@ -608,13 +602,9 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="space-y-3"
             >
                 {slideQuestion.options.map((option, idx) => {
-                    const visual = resolveInstantOptionVisualState({
-                        isInstantAnswerMode,
-                        option,
-                        selectedAnswer: slideSelectedAnswer,
-                        correctAnswer: slideQuestion.correct,
-                    });
-                    const isSelected = visual.isSelected;
+                    const isSelected =
+                        Boolean(slideSelectedAnswer) &&
+                        String(slideSelectedAnswer).trim() === String(option).trim();
                     const optionHi = slideQuestion.options_hi?.[idx];
                     const isLangSubjectWithHindiOption =
                         isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
@@ -629,31 +619,18 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
 
                     const isStruck =
                         allowStrikeThrough &&
-                        !visual.isChecked &&
                         !isSelected &&
                         slideStruckOptions.includes(option);
 
-                    const optionCardClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 ring-1 ring-emerald-500 text-emerald-950 dark:text-emerald-100 cursor-default'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 ring-1 ring-rose-500 text-rose-950 dark:text-rose-100 cursor-default'
-                              : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700/70 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                        : isSelected
-                          ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
-                          : isStruck
-                            ? 'bg-slate-50/50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-55 line-through cursor-pointer'
-                            : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
+                    const optionCardClass = isSelected
+                        ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-600 ring-1 ring-indigo-600 text-indigo-950 dark:text-indigo-100 cursor-pointer'
+                        : isStruck
+                          ? 'bg-slate-50/50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 opacity-55 line-through cursor-pointer'
+                          : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 hover:border-indigo-400 text-slate-800 dark:text-slate-100 cursor-pointer';
 
-                    const badgeClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-600 text-white'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-600 text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                        : isSelected
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+                    const badgeClass = isSelected
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
 
                     return (
                         <div
@@ -665,9 +642,8 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 tabIndex={isActiveSlide ? 0 : -1}
                                 role="radio"
                                 aria-checked={isSelected}
-                                disabled={visual.isChecked}
                                 onClick={() => {
-                                    if (isActiveSlide && !visual.isChecked) {
+                                    if (isActiveSlide) {
                                         if (currentStruckOptions.includes(option)) {
                                             handleToggleStrike(option);
                                         }
@@ -703,7 +679,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 </div>
                             </button>
 
-                            {allowStrikeThrough && !visual.isChecked && (
+                            {allowStrikeThrough && (
                                 <button
                                     type="button"
                                     tabIndex={isActiveSlide ? 0 : -1}
@@ -738,17 +714,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 p-3.5 sm:p-6 shadow-sm space-y-4 sm:space-y-6"
                 style={{ fontSize: `${zoomScale}rem` }}
             >
-                {isInstantAnswerMode && (
-                    <div className="flex items-center">
-                        <span
-                            data-testid={isActiveSlide ? 'cbt-instant-mode-badge' : undefined}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
-                        >
-                            Instant Answer Mode
-                        </span>
-                    </div>
-                )}
-
                 {activePassage ? (
                     <div
                         className={
@@ -791,14 +756,6 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         {stemAndDiagramBlock}
                         {optionsGroupBlock}
                     </>
-                )}
-
-                {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
-                    <InstantAnswerReveal
-                        question={slideQuestion}
-                        selectedAnswer={slideSelectedAnswer}
-                        languageMode={languageMode}
-                    />
                 )}
             </article>
         );
@@ -843,19 +800,12 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                        <div
-                            role="timer"
-                            aria-label="Time remaining"
-                            data-testid="cbt-countdown-timer"
-                            className={`min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl border font-mono font-black text-xs sm:text-sm inline-flex items-center gap-1.5 ${
-                                isUrgentTime
-                                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-300 animate-pulse'
-                                    : 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
-                            }`}
-                        >
-                            <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{formatCountdown(attemptState.remainingSeconds)}</span>
-                        </div>
+                        <ExamCountdownClock
+                            clockStore={clockStore}
+                            fallbackSeconds={attemptState.remainingSeconds}
+                            formatCountdown={formatCountdown}
+                            variant="bpsc"
+                        />
 
                         <button
                             type="button"
@@ -1226,7 +1176,7 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                         <button
                             type="button"
                             onClick={onClearResponse}
-                            disabled={!selectedAnswer || Boolean(isInstantAnswerMode)}
+                            disabled={!selectedAnswer}
                             aria-label="Clear selected response"
                             data-testid="cbt-clear-response-btn"
                             className="min-h-[44px] min-w-[44px] px-3 sm:px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 hover:border-rose-400 transition-all active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1273,7 +1223,11 @@ export const BpscDefaultExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onClose={() => setIsExitDialogOpen(false)}
                 onConfirmPauseAndExit={onConfirmPauseAndExit}
                 answeredCount={totalAnsweredCount}
-                remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
+                remainingSecondsFormatted={formatCountdown(
+                    isExitDialogOpen && clockStore
+                        ? clockStore.getSnapshot()
+                        : attemptState.remainingSeconds
+                )}
                 title="Pause & Exit Mock Test?"
                 accentTone="indigo"
                 continueLabel="Cancel"

@@ -1,6 +1,5 @@
-import React, { useState, useRef, useEffect, useId } from 'react';
-import { Bot, X, Loader2, Sparkles, AlertCircle, Copy, Download, ThumbsUp, ThumbsDown } from 'lucide-react';
-import html2canvas from 'html2canvas';
+import React, { useState, useRef, useEffect } from 'react';
+import { Bot, X, Sparkles, AlertCircle, Copy, Download, ThumbsUp, ThumbsDown } from 'lucide-react';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { useNotification } from '../../../stores/useNotificationStore';
 import 'katex/dist/katex.min.css';
@@ -17,6 +16,10 @@ interface AiExplanationButtonProps {
     triggerLabel?: React.ReactNode;
     triggerClassName?: string;
     stopPropagation?: boolean;
+    /** Optional controlled open mode used when lifted once for long question lists (PERF-03). */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    hideTrigger?: boolean;
 }
 
 interface AiResponse {
@@ -71,8 +74,17 @@ export const AiExplanationButton: React.FC<AiExplanationButtonProps> = ({
     triggerLabel,
     triggerClassName,
     stopPropagation = true,
+    open,
+    onOpenChange,
+    hideTrigger = false,
 }) => {
-    const [isOpen, setIsOpen] = useState(false);
+    const isControlled = open !== undefined;
+    const [internalIsOpen, setInternalIsOpen] = useState(false);
+    const isOpen = isControlled ? Boolean(open) : internalIsOpen;
+    const setDialogOpen = (next: boolean) => {
+        if (!isControlled) setInternalIsOpen(next);
+        onOpenChange?.(next);
+    };
 
 
     const [isLoading, setIsLoading] = useState(false);
@@ -121,6 +133,7 @@ Fun Fact: ${data.fun_fact}
             element.style.height = 'max-content';
             element.style.overflow = 'visible';
 
+            const { default: html2canvas } = await import('html2canvas');
             const canvas = await html2canvas(element, {
                 scale: 2,
                 useCORS: true,
@@ -164,7 +177,7 @@ Fun Fact: ${data.fun_fact}
     };
 
     const handleCloseModal = () => {
-        setIsOpen(false);
+        setDialogOpen(false);
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
             abortControllerRef.current = null;
@@ -175,7 +188,7 @@ Fun Fact: ${data.fun_fact}
         if (stopPropagation) {
             e?.stopPropagation(); // Prevent bubbling that might trigger parent card click handlers
         }
-        setIsOpen(true);
+        setDialogOpen(true);
         if (data || isLoading) return; // Concurrency protection
 
         // Instant 0ms display when English explanation is already cached on the question object
@@ -330,7 +343,9 @@ Fun Fact: ${data.fun_fact}
     // Question ID change reset & Strict Unmount Cleanup
     useEffect(() => {
         // Reset state if question identity changes
-        setIsOpen(false);
+        if (!isControlled) {
+            setInternalIsOpen(false);
+        }
         setIsLoading(false);
         setData(null);
         setExplanationId(null);
@@ -347,38 +362,48 @@ Fun Fact: ${data.fun_fact}
                 abortControllerRef.current.abort();
             }
         };
-    }, [question.id]);
+    }, [question.id, isControlled]);
+
+    // Auto-trigger explanation when opened in controlled lifted-modal mode (PERF-03)
+    useEffect(() => {
+        if (isControlled && open && !data && !isLoading && !error) {
+            void handleExplain();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isControlled, open, question.id]);
 
     return (
         <>
-            {triggerVariant === 'compact-pill' ? (
-                <button
-                    type="button"
-                    onClick={handleExplain}
-                    data-testid={`ask-ai-pill-${question.id}`}
-                    className={
-                        triggerClassName ||
-                        'min-h-[44px] px-3.5 py-1.5 rounded-full border border-indigo-200 dark:border-indigo-700/60 bg-white dark:bg-slate-800/90 text-indigo-700 dark:text-indigo-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs hover:border-indigo-400 dark:hover:border-indigo-500 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0'
-                    }
-                    title="Get AI Explanation"
-                >
-                    <Sparkles className="w-3.5 h-3.5 text-sky-500 shrink-0" aria-hidden="true" />
-                    <span>{triggerLabel || 'Ask MindFlow AI'}</span>
-                </button>
-            ) : (
-                <button
-                    type="button"
-                    onClick={handleExplain}
-                    data-testid={`ask-ai-btn-${question.id}`}
-                    className={
-                        triggerClassName ||
-                        'mt-3 min-h-[44px] flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-full text-sm font-medium shadow-md hover:shadow-lg transition-all hover:scale-105 active:scale-95 touch-manipulation cursor-pointer'
-                    }
-                    title="Get AI Explanation"
-                >
-                    <Bot className="w-4 h-4" aria-hidden="true" />
-                    <span>{triggerLabel || 'Ask AI Tutor'}</span>
-                </button>
+            {!hideTrigger && (
+                triggerVariant === 'compact-pill' ? (
+                    <button
+                        type="button"
+                        onClick={handleExplain}
+                        data-testid={`ask-ai-pill-${question.id}`}
+                        className={
+                            triggerClassName ||
+                            'min-h-[44px] px-3.5 py-1.5 rounded-full border border-indigo-200 dark:border-indigo-700/60 bg-white dark:bg-slate-800/90 text-indigo-700 dark:text-indigo-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs hover:border-indigo-400 dark:hover:border-indigo-500 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0'
+                        }
+                        title="Get AI Explanation"
+                    >
+                        <Sparkles className="w-3.5 h-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                        <span>{triggerLabel || 'Ask MindFlow AI'}</span>
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={handleExplain}
+                        data-testid={`ask-ai-btn-${question.id}`}
+                        className={
+                            triggerClassName ||
+                            'mt-3 min-h-[44px] flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white rounded-full text-sm font-medium shadow-md hover:shadow-lg transition-all hover:scale-105 active:scale-95 touch-manipulation cursor-pointer'
+                        }
+                        title="Get AI Explanation"
+                    >
+                        <Bot className="w-4 h-4" aria-hidden="true" />
+                        <span>{triggerLabel || 'Ask AI Tutor'}</span>
+                    </button>
+                )
             )}
 
             <NativeDialog

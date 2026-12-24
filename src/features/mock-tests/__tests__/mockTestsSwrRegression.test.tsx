@@ -756,7 +756,7 @@ describe('v1.0.379 Mock Tests SWR Cache, Admin Invalidation Cascade, Scoring Mat
         };
         await savePreparedMockAttemptProgress(activeState, { syncRemote: false });
 
-        const activeCacheKey = `${mockUser.id}_test-1`;
+        const activeCacheKey = `${mockUser.id}_test-1__mock`;
         expect(getCachedActivePreparedMockAttempt('test-1', mockUser.id)).not.toBeNull();
         expect(window.localStorage.getItem(`mindflow_mock_active_attempt_v1_${activeCacheKey}`)).not.toBeNull();
         expect(syncMetadataMap.has(`mock_active_attempt_v1_${activeCacheKey}`)).toBe(true);

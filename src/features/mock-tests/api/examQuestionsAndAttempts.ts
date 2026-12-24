@@ -31,16 +31,39 @@ import {
     normalizeQuestionIdsList,
     normalizeStudentAttemptMode,
     parseContinueLearningTimestampMs,
+    pruneLegacyQuestionLocalStorage,
     resolveAllowedStudentAttemptMode,
     safeReadLocalStorage,
     safeRemoveLocalStorage,
     safeWriteLocalStorage,
     sanitizeTimeSpentMap,
     syncContinueLearningOnLocalSubmit,
+    touchMockQuestionsCacheLru,
     upsertCachedUserAttemptSummary,
 } from './mockCacheAndSync';
 import { computePreparedMockScore } from './scoringAndAnalytics';
 import { resolveActiveTestPaperSlice } from '../utils/testBlueprint';
+
+const ACTIVE_ATTEMPT_IDB_DEBOUNCE_MS = 450;
+const pendingAttemptIdbTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+const writeActiveAttemptToIndexedDB = async (
+    cacheKey: string,
+    state: PreparedMockActiveAttemptState
+): Promise<void> => {
+    await Promise.allSettled([
+        Promise.resolve(db.saveActiveSession?.(`mock_exam_${cacheKey}`, state)),
+        Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`, state)),
+    ]);
+};
+
+const cancelPendingAttemptIdbWrite = (cacheKey: string): void => {
+    const existingTimer = pendingAttemptIdbTimers.get(cacheKey);
+    if (existingTimer !== undefined) {
+        clearTimeout(existingTimer);
+        pendingAttemptIdbTimers.delete(cacheKey);
+    }
+};
 
 const generateAttemptUuid = (): string => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -137,32 +160,12 @@ export const getCachedPreparedTestQuestionsSnapshot = (
         return mem.questions;
     }
 
-    const stored = safeReadLocalStorage<{
-        questions: any[];
-        questionIdsKey: string;
-        fetchedAt: number;
-    }>(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`);
-    if (
-        stored &&
-        Array.isArray(stored.questions) &&
-        stored.questions.length > 0 &&
-        (!expectedKey || stored.questionIdsKey === expectedKey)
-    ) {
-        const normalized = stored.questions.map((q, idx) => normalizePreparedMockQuestion(q, idx));
-        const entry = {
-            questions: normalized,
-            questionIdsKey: stored.questionIdsKey || expectedKey,
-            fetchedAt: stored.fetchedAt ?? Date.now(),
-        };
-        memoryTestQuestionsCache.set(trimmedTestId, entry);
-        return normalized;
-    }
-
     return null;
 };
 
 /**
- * Async IndexedDB fallback hydration for prepared mock-test questions (`MindFlowDB.sync_metadata`).
+ * Async IndexedDB hydration for prepared mock-test questions (`MindFlowDB.sync_metadata`).
+ * Heavy question banks are stored exclusively in IndexedDB (`PERF-02`) to prevent `localStorage` quota bloat.
  */
 export const readPreparedTestQuestionsIndexedDBCache = async (
     testId: string,
@@ -198,7 +201,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
                 fetchedAt: entry.data.fetchedAt ?? Date.now(),
             };
             memoryTestQuestionsCache.set(trimmedTestId, payload);
-            safeWriteLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`, payload);
+            void touchMockQuestionsCacheLru(trimmedTestId);
             return normalized;
         }
     } catch {
@@ -211,7 +214,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
 /**
  * Fetches ordered questions for a prepared mock test in 100-UUID chunks (`DB_TABLES.BANK.QUESTIONS`,
  * `.is('deleted_at', null)`), supporting >100-question BPSC mocks (e.g., 103 or 150 Qs) without
- * truncation and updating 0ms Memory/`localStorage`/IndexedDB caches (`DEC-0004`).
+ * truncation and caching strictly in Memory + IndexedDB with LRU eviction (`DEC-0004`, `PERF-02`).
  */
 export const fetchPreparedMockTestQuestions = async (
     testId: string,
@@ -225,33 +228,15 @@ export const fetchPreparedMockTestQuestions = async (
     if (!options?.forceRefresh) {
         const expectedKey = orderedIds.join(',');
         const mem = memoryTestQuestionsCache.get(trimmedTestId);
-        const stored = !mem
-            ? safeReadLocalStorage<{
-                  questions: any[];
-                  questionIdsKey: string;
-                  fetchedAt: number;
-              }>(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`)
-            : null;
-        const candidate = mem ?? stored;
         if (
-            candidate &&
-            Array.isArray(candidate.questions) &&
-            candidate.questions.length > 0 &&
-            candidate.questionIdsKey === expectedKey &&
-            isMockCacheFresh(candidate.fetchedAt, MOCK_SWR_STALE_TIMES_MS.QUESTIONS)
+            mem &&
+            Array.isArray(mem.questions) &&
+            mem.questions.length > 0 &&
+            mem.questionIdsKey === expectedKey &&
+            isMockCacheFresh(mem.fetchedAt, MOCK_SWR_STALE_TIMES_MS.QUESTIONS)
         ) {
-            if (mem) {
-                return mem.questions;
-            }
-            const normalized = candidate.questions.map((q, idx) =>
-                normalizePreparedMockQuestion(q, idx)
-            );
-            memoryTestQuestionsCache.set(trimmedTestId, {
-                questions: normalized,
-                questionIdsKey: candidate.questionIdsKey,
-                fetchedAt: candidate.fetchedAt,
-            });
-            return normalized;
+            void touchMockQuestionsCacheLru(trimmedTestId);
+            return mem.questions;
         }
     }
 
@@ -326,10 +311,12 @@ export const fetchPreparedMockTestQuestions = async (
                 fetchedAt: Date.now(),
             };
             memoryTestQuestionsCache.set(trimmedTestId, payload);
-            safeWriteLocalStorage(`${MOCK_TEST_QUESTIONS_STORAGE_PREFIX}${trimmedTestId}`, payload);
+            // PERF-02: Store heavy question banks exclusively in IndexedDB + LRU (drop localStorage copy)
+            pruneLegacyQuestionLocalStorage();
             db.setCacheEntry(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
                 () => {}
             );
+            void touchMockQuestionsCacheLru(trimmedTestId);
         }
 
         return orderedQuestions;
@@ -485,6 +472,7 @@ export const readActivePreparedMockAttemptIndexedDB = async (
 };
 
 const clearActiveCacheKeyEverywhere = async (cacheKey: string): Promise<void> => {
+    cancelPendingAttemptIdbWrite(cacheKey);
     memoryActiveAttemptCache.delete(cacheKey);
     safeRemoveLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`);
     await Promise.allSettled([
@@ -640,7 +628,7 @@ const syncPreparedMockAttemptProgressRemote = async (
  */
 export const savePreparedMockAttemptProgress = async (
     state: PreparedMockActiveAttemptState,
-    options?: { syncRemote?: boolean; backgroundRemoteSync?: boolean }
+    options?: { syncRemote?: boolean; backgroundRemoteSync?: boolean; immediate?: boolean }
 ): Promise<PreparedMockActiveAttemptState> => {
     const normalizedMode = normalizeStudentAttemptMode(state.attemptMode);
     const nextState: PreparedMockActiveAttemptState = {
@@ -654,11 +642,9 @@ export const savePreparedMockAttemptProgress = async (
         nextState.userId,
         normalizedMode
     );
-    const legacyKey = buildActiveAttemptCacheKey(nextState.testId, nextState.userId);
+    // PERF-02: Write strictly to mode-scoped key (drop redundant legacy un-suffixed mirror writes).
     memoryActiveAttemptCache.set(cacheKey, nextState);
     safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${cacheKey}`, nextState);
-    memoryActiveAttemptCache.set(legacyKey, nextState);
-    safeWriteLocalStorage(`${MOCK_ACTIVE_ATTEMPT_STORAGE_PREFIX}${legacyKey}`, nextState);
 
     upsertCachedUserAttemptSummary(nextState.userId, nextState.testId, {
         id: nextState.attemptId,
@@ -669,17 +655,26 @@ export const savePreparedMockAttemptProgress = async (
         score: 0,
         accuracy: 0,
         status: 'in_progress',
-        attempt_mode: normalizeStudentAttemptMode(nextState.attemptMode),
+        attempt_mode: normalizedMode,
         created_at: nextState.startedAt,
     });
 
-    // Guarantee fast local IndexedDB durability before returning (~2-8ms)
-    await Promise.allSettled([
-        Promise.resolve(db.saveActiveSession?.(`mock_exam_${cacheKey}`, nextState)),
-        Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${cacheKey}`, nextState)),
-        Promise.resolve(db.saveActiveSession?.(`mock_exam_${legacyKey}`, nextState)),
-        Promise.resolve(db.setCacheEntry?.(`${MOCK_ACTIVE_ATTEMPT_IDB_PREFIX}${legacyKey}`, nextState)),
-    ]);
+    const flushImmediate =
+        options?.immediate !== false ||
+        Boolean(options?.syncRemote || options?.backgroundRemoteSync);
+
+    if (flushImmediate) {
+        cancelPendingAttemptIdbWrite(cacheKey);
+        await writeActiveAttemptToIndexedDB(cacheKey, nextState);
+    } else {
+        cancelPendingAttemptIdbWrite(cacheKey);
+        const timer = setTimeout(() => {
+            pendingAttemptIdbTimers.delete(cacheKey);
+            const latest = memoryActiveAttemptCache.get(cacheKey) ?? nextState;
+            void writeActiveAttemptToIndexedDB(cacheKey, latest);
+        }, ACTIVE_ATTEMPT_IDB_DEBOUNCE_MS);
+        pendingAttemptIdbTimers.set(cacheKey, timer);
+    }
 
     if (options?.syncRemote) {
         if (options.backgroundRemoteSync) {

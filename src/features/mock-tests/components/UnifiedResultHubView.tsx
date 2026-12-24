@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowLeft,
     ArrowLeftRight,
@@ -11,6 +11,7 @@ import {
     Gauge,
     Grid,
     HelpCircle,
+    Languages,
     MinusCircle,
     PlayCircle,
     RotateCcw,
@@ -60,7 +61,20 @@ export type QuestionFilterMode =
     | 'overtime'
     | 'unanswered'
     | 'saved'
-    | 'correct';
+    | 'correct'
+    | 'fast_correct'
+    | 'slow_correct'
+    | 'fast_wrong'
+    | 'slow_wrong';
+
+const SOLUTIONS_BATCH_SIZE = 25;
+
+const PACE_QUADRANT_LABELS: Partial<Record<QuestionFilterMode, string>> = {
+    fast_correct: 'Fast & Accurate',
+    slow_correct: 'Slow & Correct',
+    fast_wrong: 'Rushed & Wrong',
+    slow_wrong: 'Slow & Wrong',
+};
 
 export interface UnifiedPeerStatItem {
     avg_time_seconds?: number | null;
@@ -205,7 +219,15 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
 
     const [viewMode, setViewMode] = useState<ResultTabId>(() => resolveValidTab(initialTab));
     const [filterMode, setFilterMode] = useState<QuestionFilterMode>('all');
+    const [solutionsLangMode, setSolutionsLangMode] = useState<'bilingual' | 'en' | 'hi'>('bilingual');
+    const [visibleSolutionsCount, setVisibleSolutionsCount] = useState<number>(SOLUTIONS_BATCH_SIZE);
+    const [activeAiQuestion, setActiveAiQuestion] = useState<Question | null>(null);
     const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+    const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+    useEffect(() => {
+        setVisibleSolutionsCount(SOLUTIONS_BATCH_SIZE);
+    }, [filterMode, viewMode]);
 
     useEffect(() => {
         if (initialTab) {
@@ -357,6 +379,21 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     peerStatsByQId[q.id]?.avg_time_seconds
                 );
             }
+            if (
+                filterMode === 'fast_correct' ||
+                filterMode === 'slow_correct' ||
+                filterMode === 'fast_wrong' ||
+                filterMode === 'slow_wrong'
+            ) {
+                return (
+                    classifyQuestionPace({
+                        selectedAnswer: userAnswers[q.id],
+                        correctAnswer: q.correct,
+                        userSeconds: timeSpentSecondsByQId[q.id],
+                        avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                    }) === filterMode
+                );
+            }
             const ans = userAnswers[q.id];
             const hasAnswered = ans && String(ans).trim() !== '';
             const isCorrect =
@@ -371,11 +408,47 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [filterMode, bookmarks, peerStatsByQId, questions, timeSpentSecondsByQId, userAnswers]);
 
+    useEffect(() => {
+        if (viewMode !== 'solutions') return;
+        const sentinel = loadMoreSentinelRef.current;
+        if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+        if (visibleSolutionsCount >= filteredQuestions.length) return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    setVisibleSolutionsCount((prev) =>
+                        Math.min(filteredQuestions.length, prev + SOLUTIONS_BATCH_SIZE)
+                    );
+                }
+            },
+            { rootMargin: '240px' }
+        );
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, [filteredQuestions.length, viewMode, visibleSolutionsCount]);
+
+    const visibleFilteredQuestions = useMemo(
+        () => filteredQuestions.slice(0, visibleSolutionsCount),
+        [filteredQuestions, visibleSolutionsCount]
+    );
+
+    const hasAnyHindiInQuestions = useMemo(
+        () =>
+            questions.some(
+                (q) =>
+                    Boolean(q?.question_hi?.trim()) ||
+                    (Array.isArray(q?.options_hi) && q.options_hi.some(Boolean))
+            ),
+        [questions]
+    );
+
     const paceSummary = useMemo(() => {
         let fastCorrect = 0;
         let slowCorrect = 0;
         let fastWrong = 0;
         let slowWrong = 0;
+        let unmeasured = 0;
         let unattempted = 0;
         for (const q of questions) {
             const cat = classifyQuestionPace({
@@ -388,10 +461,20 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
             else if (cat === 'slow_correct') slowCorrect += 1;
             else if (cat === 'fast_wrong') fastWrong += 1;
             else if (cat === 'slow_wrong') slowWrong += 1;
+            else if (cat === 'unmeasured') unmeasured += 1;
             else unattempted += 1;
         }
-        return { fastCorrect, slowCorrect, fastWrong, slowWrong, unattempted };
+        return { fastCorrect, slowCorrect, fastWrong, slowWrong, unmeasured, unattempted };
     }, [peerStatsByQId, questions, timeSpentSecondsByQId, userAnswers]);
+
+    const jumpToSolutionsWithFilter = (nextFilter: QuestionFilterMode) => {
+        triggerHaptic('light');
+        setFilterMode(nextFilter);
+        setViewMode('solutions');
+        if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    };
 
     const filterCounts = useMemo(() => {
         let correct = 0;
@@ -1020,10 +1103,8 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <button
                         type="button"
-                        onClick={() => {
-                            setFilterMode('correct');
-                            setViewMode('solutions');
-                        }}
+                        data-testid="pace-quadrant-fast-correct"
+                        onClick={() => jumpToSolutionsWithFilter('fast_correct')}
                         className="min-h-[68px] p-3 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-left active:scale-95 transition-transform cursor-pointer"
                     >
                         <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -1035,10 +1116,8 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => {
-                            setFilterMode('overtime');
-                            setViewMode('solutions');
-                        }}
+                        data-testid="pace-quadrant-slow-correct"
+                        onClick={() => jumpToSolutionsWithFilter('slow_correct')}
                         className="min-h-[68px] p-3 rounded-2xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-left active:scale-95 transition-transform cursor-pointer"
                     >
                         <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
@@ -1050,10 +1129,8 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => {
-                            setFilterMode('incorrect');
-                            setViewMode('solutions');
-                        }}
+                        data-testid="pace-quadrant-fast-wrong"
+                        onClick={() => jumpToSolutionsWithFilter('fast_wrong')}
                         className="min-h-[68px] p-3 rounded-2xl border border-orange-200/80 dark:border-orange-800/60 bg-orange-50/70 dark:bg-orange-950/30 text-left active:scale-95 transition-transform cursor-pointer"
                     >
                         <div className="text-[11px] font-bold text-orange-700 dark:text-orange-300">
@@ -1065,10 +1142,8 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     </button>
                     <button
                         type="button"
-                        onClick={() => {
-                            setFilterMode('overtime');
-                            setViewMode('solutions');
-                        }}
+                        data-testid="pace-quadrant-slow-wrong"
+                        onClick={() => jumpToSolutionsWithFilter('slow_wrong')}
                         className="min-h-[68px] p-3 rounded-2xl border border-rose-200/80 dark:border-rose-800/60 bg-rose-50/70 dark:bg-rose-950/30 text-left active:scale-95 transition-transform cursor-pointer"
                     >
                         <div className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
@@ -1079,6 +1154,16 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                         </div>
                     </button>
                 </div>
+                {paceSummary.unmeasured > 0 && (
+                    <p
+                        data-testid="pace-unmeasured-note"
+                        className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                    >
+                        {paceSummary.unmeasured} answered{' '}
+                        {paceSummary.unmeasured === 1 ? 'question is' : 'questions are'} excluded
+                        from speed quadrants (timing or peer baseline unavailable).
+                    </p>
+                )}
             </div>
 
             {/* Quick Jump CTAs to Solutions & Optional Leaderboard */}
@@ -1169,24 +1254,67 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     ))}
                 </div>
 
-                <button
-                    type="button"
-                    onClick={() => {
-                        triggerHaptic('light');
-                        setIsPaletteOpen(true);
-                    }}
-                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
-                    aria-label="Open Question Palette Grid"
-                    title="Jump to Question"
-                >
-                    <Grid className="w-4 h-4" aria-hidden="true" />
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {hasAnyHindiInQuestions && (
+                        <button
+                            type="button"
+                            data-testid="solutions-list-lang-toggle"
+                            aria-label={`Switch solution list language (current: ${solutionsLangMode})`}
+                            onClick={() => {
+                                triggerHaptic('light');
+                                setSolutionsLangMode((prev) =>
+                                    prev === 'bilingual' ? 'en' : prev === 'en' ? 'hi' : 'bilingual'
+                                );
+                            }}
+                            className="min-h-[44px] min-w-[44px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
+                        >
+                            <Languages className="w-3.5 h-3.5 text-indigo-500 shrink-0" aria-hidden="true" />
+                            <span>
+                                {solutionsLangMode === 'bilingual'
+                                    ? 'EN+हिं'
+                                    : solutionsLangMode === 'en'
+                                      ? 'EN'
+                                      : 'हिं'}
+                            </span>
+                        </button>
+                    )}
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            triggerHaptic('light');
+                            setIsPaletteOpen(true);
+                        }}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
+                        aria-label="Open Question Palette Grid"
+                        title="Jump to Question"
+                    >
+                        <Grid className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                </div>
             </div>
+
+            {PACE_QUADRANT_LABELS[filterMode] && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800/60 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                    <span>Pace filter: {PACE_QUADRANT_LABELS[filterMode]}</span>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            triggerHaptic('light');
+                            setFilterMode('all');
+                        }}
+                        className="min-h-[44px] px-2.5 -my-2 -mr-2 rounded-lg text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Clear</span>
+                    </button>
+                </div>
+            )}
 
             <div className="flex items-center justify-between gap-2 px-0.5">
                 <div>
                     <div className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                        {sectionLabel || 'TEST'}
+                        {sectionLabel && sectionLabel !== 'TEST' ? sectionLabel : 'All Questions'}
                     </div>
                     <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         {filteredQuestions.length}{' '}
@@ -1208,7 +1336,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
 
             {filteredQuestions.length > 0 ? (
                 <div className="space-y-3">
-                    {filteredQuestions.map((q) => {
+                    {visibleFilteredQuestions.map((q) => {
                         const globalNumber = (globalIndexById.get(q.id) ?? 0) + 1;
                         const selectedOption = userAnswers[q.id];
                         const isAnswered = Boolean(
@@ -1227,13 +1355,17 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             Number.isFinite(Number(qTimeSecs)) &&
                             Number(qTimeSecs) > 0 &&
                             isAnswered;
+                        const hasPeerAvg =
+                            peerStat?.avg_time_seconds != null &&
+                            Number.isFinite(Number(peerStat.avg_time_seconds)) &&
+                            Number(peerStat.avg_time_seconds) > 0;
                         const paceStatus = resolvePaceSmileyStatus({
                             userSeconds: qTimeSecs,
                             avgSeconds: peerStat?.avg_time_seconds,
                             isAnswered,
                         });
                         const paceLabel =
-                            hasValidTime && peerStat?.avg_time_seconds == null
+                            hasValidTime && !hasPeerAvg
                                 ? showLeaderboard
                                     ? 'Peer pace baseline collecting'
                                     : 'Pace baseline collecting'
@@ -1245,11 +1377,17 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                               ? 'bg-rose-500 text-white'
                               : 'bg-slate-400 dark:bg-slate-600 text-white';
 
-                        const cleanStem = stripLanguageTrackStemPrefix(q.question || '');
-                        const stemPreview =
-                            toCompactQuestionPreview(cleanStem) ||
-                            toCompactQuestionPreview(q.question_hi) ||
-                            `Question #${globalNumber}`;
+                        const cleanStemEn = toCompactQuestionPreview(
+                            stripLanguageTrackStemPrefix(q.question || '')
+                        );
+                        const cleanStemHi = toCompactQuestionPreview(q.question_hi || '');
+                        const showHiPreview =
+                            Boolean(cleanStemHi) &&
+                            (solutionsLangMode === 'hi' ||
+                                (solutionsLangMode === 'bilingual' && !cleanStemEn));
+                        const stemPreview = showHiPreview
+                            ? cleanStemHi
+                            : cleanStemEn || cleanStemHi || `Question #${globalNumber}`;
                         const pLabel = paperLabelByQId?.[q.id] || q.paper_label;
 
                         return (
@@ -1275,10 +1413,33 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                                 {pLabel}
                                             </span>
                                         )}
-                                        <PaceSmileyBadge status={paceStatus} size={20} label={paceLabel} />
-                                        <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                                            {hasValidTime ? formatCompactClock(qTimeSecs) : '--:--'}
-                                        </span>
+                                        {/* UX-21: Show PaceSmileyBadge only when timed & baseline exists; omit blank smiley when untimed */}
+                                        {hasValidTime ? (
+                                            <>
+                                                {hasPeerAvg && (
+                                                    <PaceSmileyBadge
+                                                        status={paceStatus}
+                                                        size={20}
+                                                        label={paceLabel}
+                                                    />
+                                                )}
+                                                <span
+                                                    data-pace-status={hasPeerAvg ? undefined : 'neutral'}
+                                                    title={
+                                                        hasPeerAvg
+                                                            ? undefined
+                                                            : 'Peer average timing is still collecting'
+                                                    }
+                                                    className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums"
+                                                >
+                                                    {formatCompactClock(qTimeSecs)}
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                                                {isAnswered ? 'Untimed' : 'Skipped'}
+                                            </span>
+                                        )}
                                         {showLeaderboard && (
                                             <>
                                                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
@@ -1317,9 +1478,25 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                     </button>
                                 </div>
 
-                                <p className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug line-clamp-2">
-                                    {stemPreview}
-                                </p>
+                                <div className="space-y-1">
+                                    <p
+                                        lang={showHiPreview ? 'hi' : undefined}
+                                        className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug line-clamp-2"
+                                    >
+                                        {stemPreview}
+                                    </p>
+                                    {solutionsLangMode === 'bilingual' &&
+                                        cleanStemEn &&
+                                        cleanStemHi &&
+                                        cleanStemHi !== cleanStemEn && (
+                                            <p
+                                                lang="hi"
+                                                className="text-xs font-medium text-slate-600 dark:text-slate-400 leading-snug line-clamp-1 font-hindi"
+                                            >
+                                                {cleanStemHi}
+                                            </p>
+                                        )}
+                                </div>
 
                                 <div className="flex items-center justify-between gap-3 pt-0.5">
                                     <button
@@ -1335,16 +1512,43 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         <ChevronRight className="w-4 h-4" aria-hidden="true" />
                                     </button>
 
-                                    <AiExplanationButton
-                                        question={q}
-                                        selectedAnswer={userAnswers[q.id]}
-                                        triggerVariant="compact-pill"
-                                        triggerLabel="Ask MindFlow AI"
-                                    />
+                                    {/* PERF-03: Lightweight button delegating to single lifted AiExplanationButton dialog */}
+                                    <button
+                                        type="button"
+                                        data-testid={`ask-ai-pill-${q.id}`}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            triggerHaptic('light');
+                                            setActiveAiQuestion(q);
+                                        }}
+                                        className="min-h-[44px] px-3.5 py-1.5 rounded-full border border-indigo-200 dark:border-indigo-700/60 bg-white dark:bg-slate-800/90 text-indigo-700 dark:text-indigo-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs hover:border-indigo-400 dark:hover:border-indigo-500 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                        title="Get AI Explanation"
+                                    >
+                                        <Sparkles className="w-3.5 h-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                                        <span>Ask MindFlow AI</span>
+                                    </button>
                                 </div>
                             </article>
                         );
                     })}
+
+                    {visibleSolutionsCount < filteredQuestions.length && (
+                        <div ref={loadMoreSentinelRef} className="pt-2 flex justify-center">
+                            <button
+                                type="button"
+                                data-testid="solutions-load-more-btn"
+                                onClick={() => {
+                                    triggerHaptic('light');
+                                    setVisibleSolutionsCount((prev) =>
+                                        Math.min(filteredQuestions.length, prev + SOLUTIONS_BATCH_SIZE)
+                                    );
+                                }}
+                                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-extrabold hover:border-indigo-400 active:scale-95 touch-manipulation cursor-pointer shadow-2xs"
+                            >
+                                Load More ({filteredQuestions.length - visibleSolutionsCount} remaining)
+                            </button>
+                        </div>
+                    )}
                 </div>
             ) : (
                 <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 text-center border border-slate-200 dark:border-slate-800 space-y-3">
@@ -1567,7 +1771,22 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
                                             {secQuestions.map((q) => {
                                                 const gIdx = (globalIndexById.get(q.id) ?? 0) + 1;
-                                                const ans = userAnswers[q.id];
+                                                if (
+                filterMode === 'fast_correct' ||
+                filterMode === 'slow_correct' ||
+                filterMode === 'fast_wrong' ||
+                filterMode === 'slow_wrong'
+            ) {
+                return (
+                    classifyQuestionPace({
+                        selectedAnswer: userAnswers[q.id],
+                        correctAnswer: q.correct,
+                        userSeconds: timeSpentSecondsByQId[q.id],
+                        avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                    }) === filterMode
+                );
+            }
+            const ans = userAnswers[q.id];
                                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                                 const isCorrect =
                                                     isAnswered &&
@@ -1611,7 +1830,22 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     ) : (
                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2 max-h-[70vh] overflow-y-auto pr-1">
                             {questions.map((q, idx) => {
-                                const ans = userAnswers[q.id];
+                                if (
+                filterMode === 'fast_correct' ||
+                filterMode === 'slow_correct' ||
+                filterMode === 'fast_wrong' ||
+                filterMode === 'slow_wrong'
+            ) {
+                return (
+                    classifyQuestionPace({
+                        selectedAnswer: userAnswers[q.id],
+                        correctAnswer: q.correct,
+                        userSeconds: timeSpentSecondsByQId[q.id],
+                        avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                    }) === filterMode
+                );
+            }
+            const ans = userAnswers[q.id];
                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                 const isCorrect =
                                     isAnswered &&
@@ -1651,6 +1885,20 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     )}
                 </div>
             </NativeDialog>
+            {/* PERF-03: Single lifted AI Explanation dialog instance shared across all 150 cards */}
+            {activeAiQuestion && (
+                <AiExplanationButton
+                    key={activeAiQuestion.id}
+                    question={activeAiQuestion}
+                    selectedAnswer={userAnswers[activeAiQuestion.id]}
+                    languageMode={solutionsLangMode}
+                    open={true}
+                    hideTrigger={true}
+                    onOpenChange={(nextOpen) => {
+                        if (!nextOpen) setActiveAiQuestion(null);
+                    }}
+                />
+            )}
         </div>
     );
 };

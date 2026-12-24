@@ -6,7 +6,6 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
-    Clock,
     Edit,
     Eraser,
     Flag,
@@ -51,10 +50,7 @@ import {
 import type { Question } from '@/types/models';
 import { getPaletteStatusBadgeLabel, type ExamRunnerSkinProps } from './types';
 import { CbtPauseExitDialog } from './CbtPauseExitDialog';
-import {
-    InstantAnswerReveal,
-    resolveInstantOptionVisualState,
-} from './InstantAnswerReveal';
+import { ExamCountdownClock } from './ExamCountdownClock';
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
@@ -88,7 +84,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     activeQuestion,
     selectedAnswer,
     isCurrentMarked,
-    isInstantAnswerMode = false,
     activePaletteStatus,
     paletteCounts,
     paletteFilter,
@@ -111,6 +106,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     isSubmitDialogOpen,
     setIsSubmitDialogOpen,
     formatCountdown,
+    clockStore,
     onSelectOption,
     onToggleMarkForReview,
     onClearResponse,
@@ -147,7 +143,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
     const nextQuestionItem = canSwipeNext ? questions[currentIndex + 1] : undefined;
 
     usePreloadQuestionDiagrams([nextQuestionItem, prevQuestionItem], {
-        includeExplanation: Boolean(isInstantAnswerMode),
+        includeExplanation: false,
     });
 
     useExamKeyboardShortcuts({
@@ -160,7 +156,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
             Boolean(zoomedDiagramUrl),
         optionCount: activeQuestion.options?.length ?? 0,
         onSelectOption: (optIdx) => {
-            if (isInstantAnswerMode && Boolean(selectedAnswer)) return;
             const candidate = activeQuestion.options?.[optIdx];
             if (candidate !== undefined) onSelectOption(candidate);
         },
@@ -195,7 +190,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
         }
     }, [activeQuestion.id]);
 
-    const isUrgentTime = attemptState.remainingSeconds <= 300;
     const totalAnsweredCount = paletteCounts.answered + paletteCounts.answeredAndMarked;
     const unansweredCount = Math.max(0, questions.length - totalAnsweredCount);
     const totalMarks = Number(test.total_marks ?? questions.length);
@@ -344,7 +338,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                     {(
                         [
                             { id: 'all', label: 'All' },
-                            { id: 'unanswered', label: 'Unans' },
+                            { id: 'unanswered', label: 'Unanswered' },
                             { id: 'marked', label: 'Marked' },
                         ] as const
                     ).map((chip) => {
@@ -537,13 +531,9 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="space-y-2.5"
             >
                 {slideQuestion.options.map((option, idx) => {
-                    const visual = resolveInstantOptionVisualState({
-                        isInstantAnswerMode,
-                        option,
-                        selectedAnswer: slideSelectedAnswer,
-                        correctAnswer: slideQuestion.correct,
-                    });
-                    const isSelected = visual.isSelected;
+                    const isSelected =
+                        Boolean(slideSelectedAnswer) &&
+                        String(slideSelectedAnswer).trim() === String(option).trim();
                     const optionHi = slideQuestion.options_hi?.[idx];
                     const isLangSubjectWithHindiOption =
                         isLanguageTrackSubject(slideQuestion.subject) && Boolean(optionHi?.trim());
@@ -556,25 +546,13 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                             optionHi!.trim().toLowerCase() !== option.trim().toLowerCase());
                     const letter = OPTION_LETTERS[idx] ?? String(idx + 1);
 
-                    const optionCardClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-950 dark:text-emerald-100 cursor-default'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-600 text-rose-950 dark:text-rose-100 cursor-default'
-                              : 'bg-slate-50/40 dark:bg-slate-800/20 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 opacity-75 cursor-default'
-                        : isSelected
-                          ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
-                          : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
+                    const optionCardClass = isSelected
+                        ? 'bg-sky-50 dark:bg-sky-950/40 border-[#1e3a5f] text-slate-900 dark:text-white cursor-pointer'
+                        : 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-[#2c5e9e] text-slate-800 dark:text-slate-100 cursor-pointer';
 
-                    const badgeClass = visual.isChecked
-                        ? visual.isCorrectOption
-                            ? 'bg-emerald-600 text-white'
-                            : visual.isSelectedWrong
-                              ? 'bg-rose-600 text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400'
-                        : isSelected
-                          ? 'bg-[#1e3a5f] text-white'
-                          : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
+                    const badgeClass = isSelected
+                        ? 'bg-[#1e3a5f] text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300';
 
                     return (
                         <button
@@ -583,9 +561,8 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                             tabIndex={isActiveSlide ? 0 : -1}
                             role="radio"
                             aria-checked={isSelected}
-                            disabled={visual.isChecked}
                             onClick={() => {
-                                if (isActiveSlide && !visual.isChecked) {
+                                if (isActiveSlide) {
                                     onSelectOption(option);
                                 }
                             }}
@@ -620,17 +597,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                 className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-sm space-y-5"
                 style={{ fontSize: `${zoomScale}rem` }}
             >
-                {isInstantAnswerMode && (
-                    <div className="flex items-center">
-                        <span
-                            data-testid={isActiveSlide ? 'cbt-instant-mode-badge' : undefined}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-black uppercase tracking-wide"
-                        >
-                            Instant Answer Mode
-                        </span>
-                    </div>
-                )}
-
                 {activePassage ? (
                     <div
                         className={
@@ -673,14 +639,6 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                         {stemAndDiagramBlock}
                         {optionsGroupBlock}
                     </>
-                )}
-
-                {isActiveSlide && isInstantAnswerMode && slideSelectedAnswer && (
-                    <InstantAnswerReveal
-                        question={slideQuestion}
-                        selectedAnswer={slideSelectedAnswer}
-                        languageMode={languageMode}
-                    />
                 )}
             </article>
         );
@@ -727,19 +685,12 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
 
                     <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                         {adminSortSlot}
-                        <div
-                            role="timer"
-                            aria-label="Time remaining"
-                            data-testid="cbt-countdown-timer"
-                            className={`min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-lg border font-mono font-black text-xs sm:text-sm inline-flex items-center gap-1.5 ${
-                                isUrgentTime
-                                    ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
-                                    : 'bg-slate-900/50 border-white/20 text-sky-100'
-                            }`}
-                        >
-                            <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                            <span>{formatCountdown(attemptState.remainingSeconds)}</span>
-                        </div>
+                        <ExamCountdownClock
+                            clockStore={clockStore}
+                            fallbackSeconds={attemptState.remainingSeconds}
+                            formatCountdown={formatCountdown}
+                            variant="tcs"
+                        />
 
                         <button
                             type="button"
@@ -1019,7 +970,7 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                             type="button"
                             aria-label="Clear response"
                             onClick={onClearResponse}
-                            disabled={!selectedAnswer || Boolean(isInstantAnswerMode)}
+                            disabled={!selectedAnswer}
                             data-testid="cbt-clear-response-btn"
                             className="min-h-[44px] min-w-[44px] px-2.5 sm:px-4 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-rose-600 dark:text-rose-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer disabled:opacity-40"
                         >
@@ -1065,9 +1016,17 @@ export const TcsIonExamShell: React.FC<ExamRunnerSkinProps> = ({
                 onClose={() => setIsExitDialogOpen(false)}
                 onConfirmPauseAndExit={onConfirmPauseAndExit}
                 answeredCount={totalAnsweredCount}
-                remainingSecondsFormatted={formatCountdown(attemptState.remainingSeconds)}
+                remainingSecondsFormatted={formatCountdown(
+                    isExitDialogOpen && clockStore
+                        ? clockStore.getSnapshot()
+                        : attemptState.remainingSeconds
+                )}
                 title="Pause & Exit SSC CGL Exam?"
-                subtitle={`${totalAnsweredCount} responses and ${formatCountdown(attemptState.remainingSeconds)} remaining are saved locally.`}
+                subtitle={`${totalAnsweredCount} responses and ${formatCountdown(
+                    isExitDialogOpen && clockStore
+                        ? clockStore.getSnapshot()
+                        : attemptState.remainingSeconds
+                )} remaining are saved locally.`}
                 accentTone="navy"
                 continueLabel="Cancel"
                 exitLabel="Pause & Exit"

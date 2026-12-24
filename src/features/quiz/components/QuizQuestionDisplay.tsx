@@ -24,9 +24,9 @@ import {
     AlertTriangle,
     Bookmark,
     Info,
+    MoreHorizontal,
     X,
 } from 'lucide-react';
-import html2canvas from 'html2canvas';
 import { useTextToSpeech } from '../hooks/useTextToSpeech';
 import { useNotification } from '../../../hooks/useNotification';
 import { useAuth } from '../../../features/auth/context/AuthContext';
@@ -74,6 +74,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     onTogglePassageCollapse,
     onQuestionUpdated,
     onEditModalOpenChange,
+    hideAiButton = false,
 }: {
     question: Question;
     selectedAnswer?: string;
@@ -97,6 +98,8 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     onTogglePassageCollapse?: (passageKey: string) => void;
     onQuestionUpdated?: (updatedQuestion: Question) => void;
     onEditModalOpenChange?: (isOpen: boolean) => void;
+    /** Hide redundant top AI button when parent mounts inline SolutionAskAiCard (UX-15). */
+    hideAiButton?: boolean;
 }) {
     const isAnswered = !!selectedAnswer;
     const { speak, stop, isPlaying, isLoading, error } = useTextToSpeech();
@@ -108,6 +111,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     const [isDownloadConfirmOpen, setIsDownloadConfirmOpen] = useState(false);
     const [isDownloading, setIsDownloading] = useState(false);
     const [isMetaInfoOpen, setIsMetaInfoOpen] = useState(false);
+    const [isMobileUtilsOpen, setIsMobileUtilsOpen] = useState(false);
     const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
     const [reportedIds, setReportedIds] = useState<Record<string, boolean>>({});
     const [struckByQuestion, setStruckByQuestion] = useState<Record<string, string[]>>({});
@@ -132,6 +136,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     );
 
     const metaPopoverId = useId();
+    const mobileUtilsMenuRef = useRef<HTMLDivElement | null>(null);
     const downloadTitleId = useId();
     const metaPopoverRef = useRef<HTMLDivElement | null>(null);
     const metaTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -142,12 +147,36 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     const currentStruckOptions = struckByQuestion[question.id] ?? [];
     const isCurrentReported = Boolean(reportedIds[question.id]);
 
-    // Close info popover & diagram preview on question switch
+    // Close info popover, utility menu & diagram preview on question switch
     useEffect(() => {
         setIsMetaInfoOpen(false);
+        setIsMobileUtilsOpen(false);
         setIsDownloadConfirmOpen(false);
         setZoomedDiagramUrl(null);
     }, [question.id]);
+
+    useEffect(() => {
+        if (!isMobileUtilsOpen) return;
+        const onPointerDown = (e: MouseEvent | TouchEvent) => {
+            if (
+                mobileUtilsMenuRef.current &&
+                !mobileUtilsMenuRef.current.contains(e.target as Node)
+            ) {
+                setIsMobileUtilsOpen(false);
+            }
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setIsMobileUtilsOpen(false);
+        };
+        document.addEventListener('mousedown', onPointerDown);
+        document.addEventListener('touchstart', onPointerDown, { passive: true });
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('touchstart', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [isMobileUtilsOpen]);
 
     // Top-Layer native Popover lifecycle for Question Exam Info
     useEffect(() => {
@@ -283,6 +312,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
 
             await new Promise((resolve) => setTimeout(resolve, 50));
 
+            const { default: html2canvas } = await import('html2canvas');
             const canvas = await html2canvas(container, {
                 useCORS: true,
                 scale: 2,
@@ -728,6 +758,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
 
                     {showPostAnswerTools && (
                         <>
+                            {/* Desktop inline Copy & Download controls */}
                             <button
                                 type="button"
                                 tabIndex={isActiveSlide ? 0 : -1}
@@ -737,7 +768,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                     void handleCopy();
                                 }}
                                 data-testid={isActiveSlide ? 'quiz-copy-btn' : undefined}
-                                className="min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                className="hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
                                 title="Copy Question & Options"
                                 aria-label="Copy question and options"
                             >
@@ -758,14 +789,74 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                 }}
                                 disabled={isDownloading}
                                 data-testid={isActiveSlide ? 'quiz-download-btn' : undefined}
-                                className="min-w-[44px] min-h-[44px] -mx-1 flex items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 disabled:opacity-50"
+                                className="hidden sm:flex min-w-[44px] min-h-[44px] items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0 disabled:opacity-50"
                                 title="Download Question Screenshot"
                                 aria-label="Download question screenshot"
                             >
                                 <Download className="w-4 h-4" aria-hidden="true" />
                             </button>
 
+                            {/* Mobile ⋯ popover consolidating secondary Copy & Download utilities (UX-15) */}
                             {isActiveSlide && (
+                                <div ref={mobileUtilsMenuRef} className="relative sm:hidden">
+                                    <button
+                                        type="button"
+                                        aria-haspopup="menu"
+                                        aria-expanded={isMobileUtilsOpen}
+                                        aria-label="More question actions"
+                                        data-testid="quiz-more-utils-btn"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            triggerHaptic('light');
+                                            setIsMobileUtilsOpen((prev) => !prev);
+                                        }}
+                                        className="min-w-[44px] min-h-[44px] flex items-center justify-center text-gray-500 dark:text-gray-300 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 transition-all active:scale-95 touch-manipulation cursor-pointer shrink-0"
+                                    >
+                                        <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+                                    </button>
+                                    {isMobileUtilsOpen && (
+                                        <div
+                                            role="menu"
+                                            data-testid="quiz-more-utils-menu"
+                                            className="absolute right-0 mt-1 w-48 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-50"
+                                        >
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setIsMobileUtilsOpen(false);
+                                                    void handleCopy();
+                                                }}
+                                                className="w-full min-h-[44px] px-3.5 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2.5 cursor-pointer"
+                                            >
+                                                {isCopied ? (
+                                                    <Check className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
+                                                ) : (
+                                                    <Copy className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden="true" />
+                                                )}
+                                                <span>Copy Question</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                disabled={isDownloading}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setIsMobileUtilsOpen(false);
+                                                    setIsDownloadConfirmOpen(true);
+                                                }}
+                                                className="w-full min-h-[44px] px-3.5 text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2.5 disabled:opacity-50 cursor-pointer"
+                                            >
+                                                <Download className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden="true" />
+                                                <span>Save Screenshot</span>
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {isActiveSlide && !hideAiButton && (
                                 <AiExplanationButton
                                     key={question.id}
                                     question={question}

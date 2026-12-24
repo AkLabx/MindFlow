@@ -8,11 +8,13 @@ export type SolutionStatusFilter = 'incorrect' | 'unanswered' | 'correct' | 'sav
 export interface SolutionFilterCriteria {
     statuses: SolutionStatusFilter[];
     onlyOvertime: boolean;
+    paceQuadrant?: 'fast_correct' | 'slow_correct' | 'fast_wrong' | 'slow_wrong' | null;
 }
 
 export const EMPTY_SOLUTION_FILTER: SolutionFilterCriteria = {
     statuses: [],
     onlyOvertime: false,
+    paceQuadrant: null,
 };
 
 export interface SolutionFilterCounts {
@@ -89,6 +91,7 @@ export const SolutionFiltersSheet: React.FC<SolutionFiltersSheetProps> = ({
         onApply({
             statuses: draftStatuses,
             onlyOvertime: draftOnlyOvertime,
+            paceQuadrant: activeFilter.paceQuadrant ?? null,
         });
         onClose();
     };
