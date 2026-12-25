@@ -14,7 +14,7 @@ This skill defines the end-to-end execution lifecycle for every autonomous AI ch
 ```mermaid
 flowchart TD
     START["1. Cold Start: Read <20 KB Hot Context<br/>(CURRENT_HANDOVER.md + DECISIONS_MASTER.md)"] --> PRE["2. Cognitive Pre-Flight & Circuit Breakers<br/>(Simulate lifecycles, identify 3 failure modes)"]
-    PRE --> EXEC["3. Execution & Live HMR Preview<br/>(Slot port, real implementations, zero mocks)"]
+    PRE --> EXEC["3. Execution & Live HMR Preview<br/>(Port 3000, real implementations, zero mocks)"]
     EXEC --> VERIFY["4. Real Verification<br/>(tsc + build + live browser/webview check)"]
     VERIFY --> CLOSEOUT["5. Mandatory 7-Step Closeout Ritual<br/>(Dossier + Decisions + Handover Overwrite)"]
     CLOSEOUT --> NEXT["6. Output Fresh Chat Starter Prompt<br/>(Ready for next session)"]
@@ -34,9 +34,9 @@ Every fresh chat session MUST read ONLY the three Hot Context files to prevent c
 > NEVER read historical version dossiers (`docs/versions/*`), the full changelog (`docs/APP_JOURNEY_LOG.md`), or legacy ADRs on session startup. They are on-demand archives only.
 
 ### 1.2 Git & Workspace Sanity Check
-- Verify current slot and working branch (`git branch --show-current`, `git status`).
-- Slot 1 (`D:\MindFlow-main`) owns `main`; Worker 1 and Worker 2 must branch from `origin/main`.
-- Ensure working tree is clean.
+- Verify current branch and status (`git branch --show-current`, `git status`).
+- MindFlow runs as a **single local checkout** (open sessions in **Local** workspace mode, one feature at a time; persistent `worker-1` / `worker-2` worktrees are retired).
+- Sync `main` cleanly (`git checkout main; git pull --ff-only origin main`) and note any pre-existing unrelated local edits so they are never staged or discarded.
 
 ### 1.3 30-Second Circuit Breaker Check ("Stop & Ask")
 Pause and ask user confirmation immediately if the planned work will:
@@ -57,8 +57,7 @@ Before editing any file:
 ## Phase 2: Isolated Execution & Manifest Synchronization
 
 ### 2.1 Branch Creation
-- Slot 1: `git checkout -b feat/vX.Y.Z-<task-slug>`
-- Worker 1 / 2: `git checkout -B feat/vX.Y.Z-<task-slug> origin/main`
+- From synced `main` (never commit directly to `main`): `git checkout -b feat/vX.Y.Z-<task-slug>`
 
 ### 2.2 Version Manifest Synchronization
 Whenever a new version cycle begins, bump the version:
@@ -66,11 +65,8 @@ Whenever a new version cycle begins, bump the version:
 - `android/app/build.gradle`: Increment `versionCode` by 1 and update `versionName` when modifying native mobile or Capacitor behavior.
 
 ### 2.3 Live HMR & Real-World Development
-- Develop directly in the workspace slot.
-- Dev server runs on deterministic port:
-  - Slot 1: `npm run dev` (`http://localhost:3000/`)
-  - Slot 2: `npm run dev -- --port 3001` (`http://localhost:3001/`)
-  - Slot 3: `npm run dev -- --port 3002` (`http://localhost:3002/`)
+- Develop directly in the single local checkout.
+- Dev server runs on port `3000`: `npm run dev` (`http://localhost:3000/`). Inspect Vite's startup output to confirm the bound port before reporting the preview URL.
 - Test live edits in milliseconds using Vite HMR without committing to git.
 - Record live *Path A vs Path B* trade-offs in memory for the decision ledger.
 
@@ -156,23 +152,14 @@ Do **NOT** stop after opening a PR! Complete the full end-to-end release lifecyc
    - **Android Build Policy:** `.github/workflows/android-build.yml` is intentionally `workflow_dispatch`-only (manual trigger on demand). Do **NOT** trigger Android builds automatically on routine merges; only run `& "C:\Program Files\GitHub CLI\gh.exe" workflow run android-build.yml --ref main` when the user explicitly requests an Android release build, and watch that run to `success` if triggered.
 
 4. **Execute Post-Merge Local Cleanup Ritual:**
-   - **In Slot 1 (Host `main`):**
-     ```powershell
-     git checkout main
-     git pull --ff-only origin main
-     git branch -D feat/vX.Y.Z-<task-slug>
-     git fetch --prune
-     git status --short
-     ```
-     *(If pre-existing unrelated user edits exist in the working tree, preserve them untouched — never discard or stage them.)*
-   - **In Worker 1 / Worker 2 Worktrees (NEVER checkout `main`):**
-     ```powershell
-     git fetch --prune origin
-     git checkout worker-1 # or worker-2
-     git merge --ff-only origin/main
-     git branch -D feat/vX.Y.Z-<task-slug>
-     git status --short
-     ```
+   ```powershell
+   git checkout main
+   git pull --ff-only origin main
+   git branch -D feat/vX.Y.Z-<task-slug>
+   git fetch --prune
+   git status --short
+   ```
+   *(If pre-existing unrelated user edits exist in the working tree, preserve them untouched — never discard or stage them.)*
 
 5. **Final Handover Output:**
    Report the merged PR URL, verified `Deploy to GitHub Pages` run URL/status, clean local sync state, and output the Section 5 copy-paste starter prompt from `CURRENT_HANDOVER.md` to the user!

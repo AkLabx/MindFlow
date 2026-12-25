@@ -11,9 +11,9 @@ You MUST read and strictly adhere to these directives before analyzing, executin
 ### 0.1 Decision Precedence Hierarchy
 When conflicting instructions or ambiguous choices arise, strictly follow this order of priority:
 1. **Explicit User Prompt** (The user's direct instruction in chat).
-2. **Sound Engineering Best Practices & Pragmatic Constitution** ([`docs/MINDFLOW_CONSTITUTION.md`](file:///d:/MindFlow-main/docs/MINDFLOW_CONSTITUTION.md) — Supreme product, UX & state standard, subject to the Pragmatic Amendment Clause: if a rule conflicts with a sound best practice, the best practice may be chosen provided the rationale is recorded in `docs/DECISIONS_MASTER.md` and `docs/PRODUCT_DECISIONS.md`).
+2. **Sound Engineering Best Practices & Pragmatic Constitution** ([`docs/MINDFLOW_CONSTITUTION.md`](./docs/MINDFLOW_CONSTITUTION.md) — Supreme product, UX & state standard, subject to the Pragmatic Amendment Clause: if a rule conflicts with a sound best practice, the best practice may be chosen provided the rationale is recorded in `docs/DECISIONS_MASTER.md` and `docs/PRODUCT_DECISIONS.md`).
 3. **Repository Guardrails & Safety** (This file and Section 2 Stack Invariants).
-4. **Master Technical Decision Ledger** ([`docs/DECISIONS_MASTER.md`](file:///d:/MindFlow-main/docs/DECISIONS_MASTER.md) and [`docs/PRODUCT_DECISIONS.md`](file:///d:/MindFlow-main/docs/PRODUCT_DECISIONS.md)).
+4. **Master Technical Decision Ledger** ([`docs/DECISIONS_MASTER.md`](./docs/DECISIONS_MASTER.md) and [`docs/PRODUCT_DECISIONS.md`](./docs/PRODUCT_DECISIONS.md)).
 5. **Existing Codebase Conventions & Feature-Sliced Architecture** (`src/features/*`).
 6. **Project Documentation** (`docs/AI_MEMORY_CONTEXT.md` and `docs/APP_JOURNEY_LOG.md`).
 7. **General Best Practices** (Industry standards).
@@ -114,17 +114,12 @@ Autonomous agents implementing or modifying MindFlow UI, styles, scheduling, or 
   - Respect project configuration in `.mwgrc` (`allowOriginTrials: false`, `allowVolatileFeatures: false`).
 
 ### [NORMAL] Architectural & Domain Conventions
-- **Development Server & Deterministic Port Architecture:**
-  - The default Vite dev server port is **3000** for Slot 1 (`http://localhost:3000/`).
-  - Ports are deterministically mapped by workspace slot to prevent port collisions during parallel multi-agent development:
-    - **Slot 1 (Anchor / Host: `D:\MindFlow-main`):** Port `3000` (`http://localhost:3000/`).
-    - **Slot 2 (Worker 1: `worktrees/...` or `worker-1`):** Port `3001` (`http://localhost:3001/`).
-    - **Slot 3 (Worker 2: `worktrees/...` or `worker-2`):** Port `3002` (`http://localhost:3002/`).
-  - **Live Preview Without Commits:** Vite's Hot Module Replacement (HMR) reflects live file edits on disk in milliseconds directly inside the slot where the dev server is running. Zero commits to git are needed to preview or verify changes.
+- **Development Server & Port Architecture:**
+  - MindFlow runs as a **single local checkout** (one feature at a time) on the default Vite dev server port **`3000`** (`http://localhost:3000/`).
+  - Persistent `worker-1` / `worker-2` worktrees are retired. Always open Antigravity sessions in **Local** workspace mode on the repository root.
+  - **Live Preview Without Commits:** Vite's Hot Module Replacement (HMR) reflects live file edits on disk in milliseconds. Zero commits to git are needed to preview or verify changes.
   - **Dev Server Startup Protocol:**
-    - Slot 1: `npm run dev`
-    - Worker 1: `npm run dev -- --port 3001` (or `npx vite --port 3001`)
-    - Worker 2: `npm run dev -- --port 3002` (or `npx vite --port 3002`)
+    - Start with `npm run dev` (port `3000`).
     - Autonomous agents must inspect the command output to verify the actual bound port before reporting the preview URL to the user.
 - **Dependency Installation:** ALWAYS use `npm install --legacy-peer-deps` to bypass ERESOLVE peer dependency conflicts arising from Capacitor Android plugins.
 - **App Architecture & Navigation:**
@@ -163,64 +158,46 @@ Autonomous agents implementing or modifying MindFlow UI, styles, scheduling, or 
 
 ## 3. Automated GitHub PR, Git Workflow & Antigravity Working Method
 
-### 3.1 Multi-Slot Architecture & Deterministic Port Mapping (Solo Developer Standard)
-MindFlow uses a standardized Multi-Slot Architecture designed specifically for solo developers operating parallel Antigravity AI sessions without branch collisions, port clashing, or disk bloat:
+### 3.1 Single-Checkout Architecture & Port Mapping (Solo Developer Standard)
+MindFlow uses a **single local checkout** workflow (one feature at a time) to avoid orphaned worktrees, branch drift, and stale NTFS junctions:
 
 | Slot | Workspace Location | Assigned Branch | Dev Port | Preview URL | Primary Function |
 | :--- | :--- | :--- | :---: | :--- | :--- |
-| **Slot 1 (Anchor / Host)** | `D:\MindFlow-main` | `main` | **`3000`** | `http://localhost:3000/` | Sole owner of `main`, stable release preview, root documentation, fast-forward post-merge pulls |
-| **Slot 2 (Worker 1)** | `worktrees/.../supabase_user_profiles_count` | `worker-1` / `feat/...` | **`3001`** | `http://localhost:3001/` | Primary parallel AI session, feature branch development & live preview |
-| **Slot 3 (Worker 2)** | `worktrees/.../update_main_feature_branch` | `worker-2` / `feat/...` | **`3002`** | `http://localhost:3002/` | Secondary parallel AI session, audit/refactor tasks & independent live preview |
+| **Local Host (Single Repo)** | Repository root | `main` (synced) / `feat/vX.Y.Z-<slug>` | **`3000`** | `http://localhost:3000/` | Sole local checkout, feature branch development, live preview, docs, and post-merge pulls |
 
 - **CRITICAL INVARIANTS**:
-  - **Slot 1 is the Sole Owner of Local `main`**: Never checkout `main` in Worker 1 or Worker 2.
-  - **Branching Protocol**: Always branch directly from `origin/main` in workers:
+  - **Open Sessions in Local Mode**: Always open Antigravity chats in **Local** workspace mode against the repository root — do **not** create persistent `worker-*` worktrees.
+  - **Branching Protocol**: Never commit directly to `main`. Always pull `origin/main` first, then branch `feat/vX.Y.Z-<task-slug>` from `origin/main`:
     ```powershell
-    git fetch origin main
-    git checkout -B feat/vX.Y.Z-<task-slug> origin/main
+    git checkout main
+    git pull --ff-only origin main
+    git checkout -b feat/vX.Y.Z-<task-slug>
     ```
-  - **Deterministic Port & Live Preview Awareness**:
-    - An agent must check its working directory (`pwd` / system working directory).
-    - If in Slot 1 (`D:\MindFlow-main`): Launch dev server with default port `3000` (`npm run dev`).
-    - If in Worker 1 (`supabase_user_profiles_count`): Launch dev server with `--port 3001` (`npm run dev -- --port 3001`).
-    - If in Worker 2 (`update_main_feature_branch`): Launch dev server with `--port 3002` (`npm run dev -- --port 3002`).
-    - Agents must inspect Vite's startup output to confirm the actual bound port before reporting preview URLs to the user.
-    - **Zero Commits Needed for Preview**: Vite's HMR hot-reloads uncommitted disk edits in milliseconds. Neither local nor remote commits to `main` are required to test or view changes in the browser.
-  - **Worker Post-Merge Protocol**:
-    After PR merge on GitHub, delete the local feature branch, prune tracking references, and return to the slot's idle scratch branch:
+  - **Live Preview Without Commits**: Vite's HMR hot-reloads uncommitted disk edits in milliseconds on `http://localhost:3000/`. Inspect Vite's startup output to confirm the bound port before reporting the preview URL.
+  - **Post-Merge Protocol**:
+    After PR merge on GitHub, return to `main`, fast-forward from `origin/main`, delete the local feature branch, and prune stale remote refs:
     ```powershell
-    # In Worker 1:
-    git checkout worker-1
-    git merge --ff-only origin/main
-    git branch -d feat/vX.Y.Z-<task-slug>
-    git fetch --prune
-
-    # In Worker 2:
-    git checkout worker-2
-    git merge --ff-only origin/main
+    git checkout main
+    git pull --ff-only origin main
     git branch -d feat/vX.Y.Z-<task-slug>
     git fetch --prune
     ```
-    Never checkout `main` in worker worktrees! Slot 1 will pull `origin/main` cleanly.
 
 ### 3.2 User Flexibility & Decision Governance (Recommendation vs User Choice)
-If the user prompt instructs or prefers a different workflow (e.g., creating a new ephemeral worktree or working directly in Slot 1), the agent **must not** blindly refuse or proceed silently. The agent must provide a brief **Recommendation vs User Decision with Pros & Cons** before executing:
+If the user prompt instructs or prefers a different workflow (e.g., creating a temporary worktree for a parallel session), the agent **must not** blindly refuse or proceed silently. The agent must provide a brief **Recommendation vs User Decision with Pros & Cons** before executing:
 
 > **Template for Workflow Tradeoffs**:
-> - **Recommended Default (2-Slot System)**: Use Slot 2 (`worktrees/...`) branched from `origin/main`.
->   - *Pros*: Zero `main` branch lock collisions; no extra disk space wasted; persistent `node_modules` junction; Vite dev server in Slot 1 stays uninterrupted.
->   - *Cons*: Reuses a dedicated worker directory.
-> - **Alternative A (New Ephemeral Worktree)**: Create a brand new worktree for this single task.
->   - *Pros*: 100% clean-slate isolation.
->   - *Cons*: Accumulates orphaned folders on C: drive; requires running `git worktree remove` at session end.
-> - **Alternative B (Direct in Slot 1 `D:\MindFlow-main`)**: Develop directly in the host repo.
->   - *Pros*: Fastest for small 1-file edits.
->   - *Cons*: Cannot run parallel AI sessions; switches branches out from under live dev server.
+> - **Recommended Default (Single Local Checkout)**: Work directly on a `feat/vX.Y.Z-<slug>` branch in the repository root (port `3000`).
+>   - *Pros*: Zero worktree clutter or orphaned folders/junctions; single port `3000`; simplest branch and PR housekeeping.
+>   - *Cons*: One active feature branch at a time; switching branches changes files under a running `localhost:3000` dev server.
+> - **Alternative (Temporary Parallel Worktree)**: Create a temporary worktree for a single parallel task.
+>   - *Pros*: Allows simultaneous independent sessions without branch switching.
+>   - *Cons*: Extra disk usage and cleanup overhead; on Windows, any `node_modules` NTFS junction must be unlinked via `cmd /c rmdir` before running `git worktree remove`.
 >
 > *(After presenting tradeoffs, the agent respects and executes the user's chosen approach).*
 
 ### 3.3 Operational Prerequisites & Windows Shell Runner
-- **Local Execution Truth**: Antigravity operates directly on the user's local disk (`d:\MindFlow-main` for Slot 1, or the worktree path for Slot 2).
+- **Local Execution Truth**: Antigravity operates directly on the local repository checkout (repository root, port `3000`).
 - **Installed CLI**: The official GitHub CLI is installed at `C:\Program Files\GitHub CLI\gh.exe` and authenticated as `AkLabx`.
 - **Git Credential Bridge**: Run `& "C:\Program Files\GitHub CLI\gh.exe" auth setup-git` before pushing to avoid interactive GCM GUI deadlocks in background shells.
 - **Antigravity Windows Shell Runner (`exebox`) Workaround**:
@@ -234,26 +211,20 @@ If the user prompt instructs or prefers a different workflow (e.g., creating a n
     ```
   - *Git Hygiene*: `powershell.bat` and `powershell.cmd` MUST remain in `.gitignore` so they are never staged or committed to remote.
 
-### 3.4 Worktree-Aware Standard 4-Step Working Method
+### 3.4 Standard 4-Step Working Method (Single Local Checkout)
 1. **Step 1: Session Start & Pre-Task Branch Sync Ritual**:
    - Check current working directory and branch: `git branch --show-current`.
-   - **If in Slot 1 (`D:\MindFlow-main`)**: `git checkout main` and `git pull origin main`.
-   - **If in Slot 2 (Worker Worktree)**: `git fetch origin main` (branch directly from `origin/main` in Step 2; never checkout `main` in worker).
+   - Sync `main` cleanly: `git checkout main` and `git pull --ff-only origin main`.
 2. **Step 2: Isolated Feature Development**:
-   - Create a descriptive feature branch:
-     - *In Slot 1*: `git checkout -b feat/vX.Y.Z-<task-slug>`
-     - *In Worker 1 or 2*: `git checkout -B feat/vX.Y.Z-<task-slug> origin/main`
-   - Make changes directly in the workspace. Test with local dev server on the assigned port:
-     - *Slot 1*: `npm run dev` (`http://localhost:3000/`)
-     - *Worker 1*: `npm run dev -- --port 3001` (`http://localhost:3001/`)
-     - *Worker 2*: `npm run dev -- --port 3002` (`http://localhost:3002/`)
+   - Create a descriptive feature branch: `git checkout -b feat/vX.Y.Z-<task-slug>`.
+   - Make changes directly in the workspace. Test with the local dev server: `npm run dev` (`http://localhost:3000/`).
    - Verify live in browser BEFORE committing. Vite HMR reloads in milliseconds without committing.
 3. **Step 3: Verification, Version Bump & PR Creation Ritual**:
    - Verification: Run `npx.cmd tsc --noEmit` and `npx.cmd vite build` (and `npx.cmd vitest --run --pool=forks` when applicable) to guarantee 0 errors.
    - Version Bump: Increase version by 0.0.1 (`npm version patch --no-git-tag-version`), and append an entry in `docs/APP_JOURNEY_LOG.md` with the current IST timestamp.
-   - Commit and push via the GitHub CLI bridge:
+   - Commit and push via the GitHub CLI bridge (stage only explicitly scoped files — never `git add .` when unrelated local edits exist):
      ```powershell
-     git add .
+     git add <explicitly-scoped-files>
      git commit -m "feat: release vX.Y.Z - <summary>"
      & "C:\Program Files\GitHub CLI\gh.exe" auth setup-git
      git push -u origin feat/vX.Y.Z-<task-slug>
@@ -264,10 +235,8 @@ If the user prompt instructs or prefers a different workflow (e.g., creating a n
      ```
 4. **Step 4: Post-Merge Local Sync & Housekeeping Ritual**:
    - Once the PR is merged on GitHub:
-     - **In Slot 1**: `git checkout main`, `git pull origin main`, `git branch -d feat/vX.Y.Z-<task-slug>`, `git fetch --prune`.
-     - **In Worker 1**: `git checkout worker-1`, `git merge --ff-only origin/main`, `git branch -d feat/vX.Y.Z-<task-slug>`, `git fetch --prune`.
-     - **In Worker 2**: `git checkout worker-2`, `git merge --ff-only origin/main`, `git branch -d feat/vX.Y.Z-<task-slug>`, `git fetch --prune`.
-   - Confirm with `git status` that working tree is clean. Slot 1 remains the sole holder of `main`.
+     - `git checkout main`, `git pull --ff-only origin main`, `git branch -d feat/vX.Y.Z-<task-slug>`, `git fetch --prune`.
+   - Confirm with `git status` that the working tree is clean (preserving any intentional local untracked/unstaged files).
 
 ### 3.5 Zero-Leak Privacy & Git Rules
 - **Zero-Leak Policy:** NEVER commit, stage, or log:
@@ -277,7 +246,7 @@ If the user prompt instructs or prefers a different workflow (e.g., creating a n
 - **Branch & PR Discipline:**
   - **NEVER commit directly to `main`**.
   - Always branch from `origin/main` using the version format: `feat/vX.Y.Z-<task-slug>`.
-  - Squash-and-merge PRs on GitHub, pull `main` into Slot 1, and delete the feature branch.
+  - Squash-and-merge PRs on GitHub, pull `main` locally (`git pull --ff-only origin main`), and delete the feature branch.
 
 ---
 
