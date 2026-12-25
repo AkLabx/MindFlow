@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.1] - 25 December 2026, 11:16 PM IST
+
+Upgraded 3D Mindy with a full 360° Sunrise Nature Valley, pinch/wheel zoom, natural 360° orbit, sculpted jawline, and AI Voice Model selector; rebuilt Custom Quiz Live Viva into a 100% hands-free 1-by-1 3D Mindy Quiz Master; shipped the Dashboard Mindy → Footer AI Orb curved flight animation & centralized `MindFlowAiIcon` SSOT; and polished Mock Test Series, Saved Questions, Profile privacy masking, and `AIHome`.
+
+### ✨ Features Added
+- **Dashboard Mindy → Footer AI Orb Flight (`MindyAiOrbFlightOverlay.tsx`, `DashboardGreeting.tsx`, `MainLayout.tsx`):** Tapping the Dashboard top-right Mindy circle flies her portrait along a curved quadratic Bézier arc down into the elevated center Brain AI orb with a glowing merge pulse + haptic before opening `/ai` (honors `prefers-reduced-motion`).
+- **3D Mindy Sunrise Nature Valley, Zoom, Natural 360° Orbit & Jawline (`mindyGirlScene.ts`):** Added 2-finger pinch & wheel zoom (`[2.05, 8.4]` stage with face-centering interpolation and multi-touch tap guard), fixed mirrored 360° rotation (`targetYaw -= dx * 0.011`, unbounded), sculpted an oval-heart Pixar jawline & facial depth (`headGeo` + flush ears/blush/hair cap), and built a 360° sunrise sky dome, glowing sun, drifting clouds, snow-capped mountains, hills, pine/leafy/blossom trees, wildflower meadow, and animated shimmering river.
+- **Talk to Mindy AI Voice Model Picker (`AITalkPage.tsx`, `useLiveAPI.ts`, `workerCore.js`, `live-proxy-server/src/index.js`):** Added a 4-option model selector (`Auto / Smart Failover`, `Gemini 4 Live`, `Gemini 3.8 Live`, `Gemini 2.5 Native Audio + Google Search`) persisted in `localStorage`, reordered first-in-chain with full failover, and deployed live to Cloudflare Edge (`mindflow-live-proxy` `v1.0.386.9.7.8.1`).
+- **100% Hands-Free 3D Mindy Live Viva Quiz Master (`LiveQuizRoom.tsx`, `SavedQuizCard.tsx`, `AttemptedQuizCard.tsx`):** Rebuilt `/quiz/live/:id` (retiring stub `useGenAILive.ts`) with offline-first + 100-UUID chunked Supabase hydration for 50–300+ custom questions, dual-layer 1-by-1 streaming (`advance_viva_question` client-forwarded tool + `turnComplete` fallback honoring `DEC-0088`), Screen Wake Lock, `<NativeDialog>` customization sheet, toggleable spoiler-free Question HUD, and non-destructive Oral Viva Scorecard.
+- **Centralized AI Icon SSOT (`MindFlowAiIcon.tsx`):** Unified all AI icons (`tutor | viva | chat | companion | orb | brand`) across Mistake Notebook / Quiz, Solution Viewer, AI Chat, Custom Quiz Cards, Dashboard, and Global Nav.
+- **Profile Contact Privacy Masking (`usernameUtils.ts`, `ProfilePage.tsx`):** Added `maskPhoneNumber()` and masked Email & Phone by default on Profile with `>=44x44px` `Eye`/`EyeOff` reveal toggles for safe screen sharing/recording.
+
+### 🐛 Bug Fixes
+- **Mock Test Series Scrollbar, Parallel Tab Auto-Scroll & Vertical Category Stack (`src/index.css`, `ExamCategoriesPage.tsx`, `QuizLibrary.tsx`):** Defined missing `.no-scrollbar` rule (fixing 30+ horizontal rails where native grey scrollbars overlapped active blue tab underlines), added horizontal-only parallel tab auto-scroll on swipe, and switched single-category Mock Series tabs to a vertical responsive top-to-bottom grid (preserving horizontal rails on `All`).
+- **Saved Questions Dedicated Header & `AIHome` Deduplication (`BookmarksPage.tsx`, `MainLayout.tsx`, `AIHome.tsx`, `useHardwareBackButton.ts`):** Mounted `<DedicatedPageHeader title="Saved Questions" />` across all states while hiding the global header on `/quiz/bookmarks` & `/bookmarks`; removed the duplicate `Talk to 3D AI` card from `AIHome`; and added deterministic hardware back targets for `/quiz/live/:id` and `/quiz/bookmarks`.
+
+### 🧪 Impacted Scope
+- `src/features/ai/`, `src/features/quiz/live/LiveQuizRoom.tsx`, `src/features/quiz/components/{AiExplanationButton,SavedQuizCard,AttemptedQuizCard,QuizLibrary}.tsx`, `src/features/mock-tests/{components/SolutionAskAiCard.tsx,pages/ExamCategoriesPage.tsx}`, `src/pages/BookmarksPage.tsx`, `src/features/auth/{utils/usernameUtils.ts,components/ProfilePage.tsx}`, `src/features/dashboard/components/DashboardGreeting.tsx`, `src/layouts/MainLayout.tsx`, `src/hooks/useHardwareBackButton.ts`, `src/index.css`, `cloudflare-live-proxy/src/workerCore.js`, `live-proxy-server/src/index.js`.
+
+---
+
 ## [v1.0.386.9.7.8] - 25 December 2026, 02:46 AM IST
 
 Fixed Match-the-Column vertical scroll freezing across all quiz, CBT mock test, and solution modes via a centralized dual-axis `touchScrollGuard` utility, and added weekly Saturday & Sunday off days for Revision & Backlog Clearance to the BPSC TRE 4.0 Day-Wise schedule with an interactive SVG card.

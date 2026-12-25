@@ -193,6 +193,28 @@ export const QuizLibrary: React.FC = () => {
         },
     ];
 
+    const tabListRef = React.useRef<HTMLDivElement>(null);
+
+    React.useEffect(() => {
+        const container = tabListRef.current;
+        if (!container) return;
+        const activeBtn = container.querySelector<HTMLElement>(`#history-tab-${activeTab}`);
+        if (!activeBtn) return;
+        const targetLeft = Math.max(
+            0,
+            activeBtn.offsetLeft - container.clientWidth / 2 + activeBtn.clientWidth / 2
+        );
+        const prefersReduced =
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof container.scrollTo === 'function') {
+            container.scrollTo({ left: targetLeft, behavior: prefersReduced ? 'auto' : 'smooth' });
+        } else {
+            container.scrollLeft = targetLeft;
+        }
+    }, [activeTab]);
+
     return (
         <div className="flex flex-col min-h-[100dvh] w-full pb-28 scroll-mb-28 transition-colors duration-700 relative overflow-x-clip">
             {/* Aurora Atmosphere Background */}
@@ -223,9 +245,10 @@ export const QuizLibrary: React.FC = () => {
             >
                 {/* 3-Tab Unified Navigation */}
                 <div
+                    ref={tabListRef}
                     role="tablist"
                     aria-label="Quiz history sections"
-                    className="flex items-center gap-1 p-1 bg-indigo-50/70 dark:bg-slate-800/70 rounded-xl border border-indigo-100/80 dark:border-slate-700/70 backdrop-blur-sm shadow-sm w-full sm:w-fit overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar"
+                    className="flex items-center gap-1 p-1 bg-indigo-50/70 dark:bg-slate-800/70 rounded-xl border border-indigo-100/80 dark:border-slate-700/70 backdrop-blur-sm shadow-sm w-full sm:w-fit overflow-x-auto touch-pan-x overscroll-x-contain no-scrollbar mf-h-rail-fade"
                 >
                     {tabs.map((tab) => {
                         const isSelected = activeTab === tab.id;

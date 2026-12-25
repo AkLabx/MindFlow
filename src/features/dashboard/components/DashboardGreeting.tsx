@@ -13,7 +13,8 @@ import { useAuth } from "@/features/auth";
 import { getUserDisplayName } from "@/utils/user";
 import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard';
 import { triggerHaptic } from '@/lib/haptics';
-import { MindyAvatar } from '@/features/ai/components/MindyAvatar';
+import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
+import { triggerMindyOrbFlight } from '@/features/ai/components/MindyAiOrbFlightOverlay';
 import { useIntentPrefetch } from '@/hooks/useIntentPrefetch';
 import { navigateWithViewTransition } from '@/lib/navigation/viewTransition';
 
@@ -39,6 +40,15 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
   const { user: authUser, profile: authProfile } = useAuth();
   const user = propUser ?? authUser;
   const profile = propProfile ?? authProfile;
+  const mindyBtnRef = React.useRef<HTMLButtonElement>(null);
+  const [isMindyFlying, setIsMindyFlying] = React.useState(false);
+  const isFlyingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    return () => {
+      isFlyingRef.current = false;
+    };
+  }, []);
 
   const displayName = getUserDisplayName(profile, user, "Aspirant");
 
@@ -180,23 +190,60 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
             👋
           </h2>
           <button
+            ref={mindyBtnRef}
             type="button"
+            data-testid="dashboard-mindy-launch-btn"
             onPointerDown={() => prefetchRoute('ai')}
             onFocus={() => prefetchRoute('ai')}
             onClick={() => {
+              if (isFlyingRef.current) return;
               triggerHaptic('selection');
-              navigateWithViewTransition(navigate, ROUTES.AI);
+              const btnEl = mindyBtnRef.current;
+              const avatarEl = btnEl?.querySelector<HTMLElement>('[data-testid="mindy-avatar-portrait"]') ?? btnEl;
+              if (!avatarEl) {
+                navigateWithViewTransition(navigate, ROUTES.AI);
+                return;
+              }
+              const rect = avatarEl.getBoundingClientRect();
+              isFlyingRef.current = true;
+              setIsMindyFlying(true);
+              const started = triggerMindyOrbFlight({
+                sourceRect: {
+                  left: rect.left,
+                  top: rect.top,
+                  width: rect.width,
+                  height: rect.height,
+                },
+                state: 'cheering',
+                onComplete: () => {
+                  isFlyingRef.current = false;
+                  setIsMindyFlying(false);
+                  navigateWithViewTransition(navigate, ROUTES.AI);
+                },
+                onCancel: () => {
+                  isFlyingRef.current = false;
+                  setIsMindyFlying(false);
+                },
+              });
+              if (!started) {
+                isFlyingRef.current = false;
+                setIsMindyFlying(false);
+              }
             }}
             aria-label="Open Mindy 3D AI Companion"
             className="min-h-[44px] min-w-[44px] -my-2 -mr-1 px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all shrink-0"
           >
-            <MindyAvatar
-              variant="portrait"
-              crewId="milo"
-              size="sm"
-              state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'waving'}
-              disableFlightAnchor
-            />
+            <span
+              className="inline-flex transition-opacity duration-150"
+              style={{ opacity: isMindyFlying ? 0 : 1 }}
+            >
+              <MindFlowAiIcon
+                variant="companion"
+                crewId="milo"
+                size="md"
+                state={resumeTarget || bookmarkCount > 0 ? 'cheering' : 'waving'}
+              />
+            </span>
             <span className="hidden xs:inline sm:inline">Ask Mindy</span>
           </button>
         </div>

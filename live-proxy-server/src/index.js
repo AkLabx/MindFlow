@@ -23,7 +23,7 @@ app.get('/health', (req, res) => {
     res.json({
         status: 'ok',
         provider: 'render',
-        version: '1.0.386.6',
+        version: '1.0.386.9.7.8.1',
         timestamp: new Date().toISOString()
     });
 });
@@ -54,6 +54,7 @@ const DEFAULT_MODEL_CHAIN = [
     'gemini-3.8-live',
     'gemini-2.5-flash-native-audio-preview-12-2025'
 ];
+const ALLOWED_PREFERRED_MODELS = new Set(DEFAULT_MODEL_CHAIN);
 const ALLOWED_VOICES = new Set(['Aoede', 'Puck', 'Charon', 'Kore', 'Fenrir']);
 const ALLOWED_THINKING_MODES = new Set(['off', 'low', 'high']);
 const DEFAULT_SYSTEM_INSTRUCTION = "You are Mindy (she/her), a knowledgeable Indian competitive-exam mentor built by Aalok (your creator and owner). Give fact-rich spoken Hinglish answers with zero raw markdown.";
@@ -67,6 +68,27 @@ const SEARCH_TOOL_DECLARATION = {
         required: ['query']
     }
 };
+const VIVA_TOOL_DECLARATION = {
+    name: 'advance_viva_question',
+    description: 'Record the student answer verdict for the current live quiz question and receive the next question payload (or repeat, jump, or end viva).',
+    parameters: {
+        type: 'OBJECT',
+        properties: {
+            verdict: { type: 'STRING', description: 'Outcome: correct, wrong, skipped, or repeat' },
+            action: { type: 'STRING', description: 'Navigation: next, repeat, jump, or end' },
+            target_question_number: { type: 'INTEGER', description: '1-based question number when action is jump' }
+        },
+        required: ['verdict', 'action']
+    }
+};
+
+function resolveEffectiveModelChain(chain, preferredModel) {
+    const base = Array.isArray(chain) && chain.length > 0 ? [...chain] : [...DEFAULT_MODEL_CHAIN];
+    if (typeof preferredModel !== 'string') return base;
+    const clean = preferredModel.replace(/^models\//, '').trim();
+    if (!clean || clean === 'auto' || !ALLOWED_PREFERRED_MODELS.has(clean)) return base;
+    return [clean, ...base.filter((m) => m !== clean)];
+}
 
 const sessionRegistry = new Map();
 
@@ -161,7 +183,7 @@ class LiveSession {
                 err.code = 'FEATURE_DISABLED';
                 throw err;
             }
-            candidateModels = config.modelChain;
+            candidateModels = resolveEffectiveModelChain(config.modelChain, this.clientSetup?.preferredModel);
         }
 
         let lastError = null;
@@ -234,6 +256,7 @@ class LiveSession {
                 const rawThink = typeof this.clientSetup?.thinkingMode === 'string' ? this.clientSetup.thinkingMode.toLowerCase() : 'off';
                 const thinkingMode = ALLOWED_THINKING_MODES.has(rawThink) ? rawThink : 'off';
                 const enableSearch = this.clientSetup?.enableSearch !== false;
+                const enableVivaTool = Boolean(this.clientSetup?.enableVivaTool);
 
                 let systemInstruction = {
                     parts: [{ text: DEFAULT_SYSTEM_INSTRUCTION }]
@@ -264,17 +287,24 @@ class LiveSession {
                     }
                 };
                 let tools;
+                const decls = [];
+                if (enableSearch) decls.push(SEARCH_TOOL_DECLARATION);
+                if (enableVivaTool) decls.push(VIVA_TOOL_DECLARATION);
+
                 if (model.startsWith('gemini-4-live')) {
                     if (thinkingMode === 'low' || thinkingMode === 'high') {
                         generationConfig.thinkingConfig = { thinkingLevel: thinkingMode.toUpperCase() };
-                    } else if (enableSearch) {
-                        tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+                    } else if (decls.length > 0) {
+                        tools = [{ functionDeclarations: decls }];
                     }
                 } else if (model.startsWith('gemini-2.5-flash-native-audio')) {
                     generationConfig.thinkingConfig = { thinkingBudget: thinkingMode === 'high' ? 2048 : thinkingMode === 'low' ? 512 : 0 };
-                    if (enableSearch) tools = [{ googleSearch: {} }];
-                } else if (enableSearch) {
-                    tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+                    const nativeTools = [];
+                    if (enableSearch) nativeTools.push({ googleSearch: {} });
+                    if (enableVivaTool) nativeTools.push({ functionDeclarations: [VIVA_TOOL_DECLARATION] });
+                    if (nativeTools.length > 0) tools = nativeTools;
+                } else if (decls.length > 0) {
+                    tools = [{ functionDeclarations: decls }];
                 }
 
                 const setupMessage = {
@@ -311,6 +341,21 @@ class LiveSession {
                             resolve({ model, latencyMs });
                         }
                         return;
+                    }
+
+                    if (Array.isArray(msg.toolCall?.functionCalls) && msg.toolCall.functionCalls.length > 0) {
+                        const vivaCalls = msg.toolCall.functionCalls.filter((fc) => fc && fc.name === VIVA_TOOL_DECLARATION.name);
+                        if (vivaCalls.length > 0 && this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
+                            for (const fc of vivaCalls) {
+                                this.clientSocket.send(JSON.stringify({
+                                    type: 'client_tool_call',
+                                    id: String(fc.id || ''),
+                                    name: fc.name,
+                                    args: fc.args && typeof fc.args === 'object' ? fc.args : {}
+                                }));
+                            }
+                            return;
+                        }
                     }
 
                     if (msg.serverContent?.modelTurn?.parts) {

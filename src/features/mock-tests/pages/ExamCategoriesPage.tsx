@@ -289,6 +289,8 @@ export const ExamCategoriesPage: React.FC = () => {
         };
     }, [loadCatalog, userId]);
 
+    const tabListRef = useRef<HTMLDivElement>(null);
+
     useEffect(() => {
         if (
             activeTab !== ALL_TAB &&
@@ -298,6 +300,27 @@ export const ExamCategoriesPage: React.FC = () => {
             setActiveTab(ALL_TAB);
         }
     }, [activeTab, categories]);
+
+    // Auto-scroll active category tab horizontally in parallel whenever user swipes or selects tabs
+    useEffect(() => {
+        const container = tabListRef.current;
+        if (!container) return;
+        const activeBtn = container.querySelector<HTMLElement>(`#series-tab-${CSS?.escape ? CSS.escape(activeTab) : activeTab}`);
+        if (!activeBtn) return;
+        const targetLeft = Math.max(
+            0,
+            activeBtn.offsetLeft - container.clientWidth / 2 + activeBtn.clientWidth / 2
+        );
+        const prefersReduced =
+            typeof window !== 'undefined' &&
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (typeof container.scrollTo === 'function') {
+            container.scrollTo({ left: targetLeft, behavior: prefersReduced ? 'auto' : 'smooth' });
+        } else {
+            container.scrollLeft = targetLeft;
+        }
+    }, [activeTab, categories.length]);
 
     const handleBack = () => {
         navigate(resolveSafeReturnTarget(location.state));
@@ -670,16 +693,12 @@ export const ExamCategoriesPage: React.FC = () => {
         return (
             <div className="space-y-4">
                 <CategoryCoverBanner category={matchedCategory} seriesCount={tabSeries.length} />
-                <CategorySeriesRail
-                    group={{
-                        categoryId: tabId,
-                        categoryName: String(matchedCategory?.name ?? tabSeries[0]?.category_name ?? 'Series'),
-                        items: tabSeries,
-                    }}
-                    showSeeAll={false}
-                    hideHeader
-                    renderCard={renderSeriesCard}
-                />
+                <div
+                    data-testid={`category-vertical-series-grid-${tabId}`}
+                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+                >
+                    {tabSeries.map((s) => renderSeriesCard(s, 'w-full'))}
+                </div>
             </div>
         );
     };
@@ -694,9 +713,10 @@ export const ExamCategoriesPage: React.FC = () => {
                 rightActions={refreshBtn}
             >
                 <div
+                    ref={tabListRef}
                     role="tablist"
                     aria-label="Mock test series categories"
-                    className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain border-t border-slate-100 dark:border-slate-800/80 pt-1"
+                    className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar mf-h-rail-fade touch-pan-x overscroll-x-contain border-t border-slate-100 dark:border-slate-800/80 pt-1"
                 >
                     {tabs.map((tab) => {
                         const isSelected = activeTab === tab.id;

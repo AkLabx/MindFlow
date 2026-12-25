@@ -252,6 +252,32 @@ export const maskEmailAddress = (email: string | null | undefined): string => {
   return `${local[0]}***${local[local.length - 1]}@${domain}`;
 };
 
+/**
+ * Masks a phone number for privacy during screen sharing/recordings
+ * (e.g. `+91 9876543210` -> `+91 98******10`, `9876543210` -> `98******10`).
+ */
+export const maskPhoneNumber = (phone: string | null | undefined): string => {
+  const clean = String(phone || '').trim();
+  if (!clean) return '';
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length < 4) return '****';
+
+  // Preserve optional country code prefix (e.g. +91) when present
+  const prefixMatch = clean.match(/^(\+\d{1,3})[\s-]?(.+)$/);
+  if (prefixMatch) {
+    const countryPrefix = prefixMatch[1];
+    const nationalDigits = prefixMatch[2].replace(/\D/g, '');
+    if (nationalDigits.length >= 6) {
+      const hiddenLen = Math.max(4, nationalDigits.length - 4);
+      return `${countryPrefix} ${nationalDigits.slice(0, 2)}${'*'.repeat(hiddenLen)}${nationalDigits.slice(-2)}`;
+    }
+    return `${countryPrefix} ${'*'.repeat(Math.max(4, nationalDigits.length - 2))}${nationalDigits.slice(-2)}`;
+  }
+
+  const hiddenLen = Math.max(4, digits.length - 4);
+  return `${digits.slice(0, 2)}${'*'.repeat(hiddenLen)}${digits.slice(-2)}`;
+};
+
 export type MembershipTier = 'FREE' | 'PLUS' | 'PRO';
 
 /**

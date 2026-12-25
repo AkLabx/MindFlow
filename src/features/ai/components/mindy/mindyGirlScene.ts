@@ -531,6 +531,9 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   canvas.style.width = '100%';
   canvas.style.height = '100%';
   canvas.style.display = 'block';
+  if (interactive) {
+    canvas.style.touchAction = 'none';
+  }
   canvas.setAttribute('aria-hidden', 'true');
   host.innerHTML = '';
   host.appendChild(canvas);
@@ -549,49 +552,203 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
 
   const scene = new THREE.Scene();
   if (isStage) {
-    scene.background = new THREE.Color(0xe6d4fc);
-    // Very light pastel haze only far behind (never washes out Mindy!)
-    scene.fog = new THREE.FogExp2(0xe6d4fc, 0.018);
+    scene.background = new THREE.Color(0xfde8d0);
+    // Warm sunlit morning mountain mist in the far distance (never washes out Mindy!)
+    scene.fog = new THREE.FogExp2(0xfde2c8, 0.0155);
   }
 
   const envMap = track(createStudioEnvMap(renderer));
   scene.environment = envMap;
   // Balanced environment strength (r174 supports scene.environmentIntensity!)
-  (scene as unknown as { environmentIntensity: number }).environmentIntensity = 0.34;
+  (scene as unknown as { environmentIntensity: number }).environmentIntensity = 0.36;
 
-  // Bright pastel backdrop sphere (stage mode only so compact cards blend cleanly!)
+  // --- 360° SUNRISE NATURE VALLEY SKY, MOUNTAINS, CLOUDS, TREES & SHIMMERING RIVER (stage mode) ---
+  const createSunriseSkyTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(512, 256);
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, 256);
+    skyGrad.addColorStop(0.0, '#1d4ed8');
+    skyGrad.addColorStop(0.2, '#38bdf8');
+    skyGrad.addColorStop(0.38, '#7dd3fc');
+    skyGrad.addColorStop(0.5, '#fed7aa');
+    skyGrad.addColorStop(0.57, '#fda4af');
+    skyGrad.addColorStop(0.64, '#fde68a');
+    skyGrad.addColorStop(0.76, '#fef3c7');
+    skyGrad.addColorStop(1.0, '#bbf7d0');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Warm golden sunrise bloom on the horizon behind Mindy
+    const sunX = 330;
+    const sunY = 136;
+    const sunHalo = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
+    sunHalo.addColorStop(0.0, 'rgba(255, 251, 235, 0.98)');
+    sunHalo.addColorStop(0.14, 'rgba(254, 240, 138, 0.88)');
+    sunHalo.addColorStop(0.38, 'rgba(251, 146, 60, 0.42)');
+    sunHalo.addColorStop(0.7, 'rgba(251, 113, 133, 0.14)');
+    sunHalo.addColorStop(1.0, 'rgba(251, 113, 133, 0)');
+    ctx.fillStyle = sunHalo;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Subtle high-altitude sunrise cirrus streaks
+    ctx.strokeStyle = 'rgba(255, 247, 237, 0.28)';
+    for (let i = 0; i < 14; i++) {
+      ctx.lineWidth = 2 + (i % 3);
+      ctx.beginPath();
+      const y = 32 + i * 7.5;
+      ctx.moveTo((i * 47) % 512, y);
+      ctx.bezierCurveTo(
+        ((i * 47 + 90) % 512),
+        y - 5,
+        ((i * 47 + 190) % 512),
+        y + 5,
+        ((i * 47 + 260) % 512),
+        y - 1
+      );
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const createMeadowTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(512, 512);
+    const rad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
+    rad.addColorStop(0.0, '#bef264');
+    rad.addColorStop(0.28, '#86efac');
+    rad.addColorStop(0.62, '#4ade80');
+    rad.addColorStop(1.0, '#15803d');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Soft sunlit meadow patches & warm morning grass blades
+    for (let i = 0; i < 650; i++) {
+      const x = (Math.sin(i * 12.9898) * 0.5 + 0.5) * 512;
+      const y = (Math.cos(i * 78.233) * 0.5 + 0.5) * 512;
+      ctx.fillStyle =
+        i % 4 === 0
+          ? 'rgba(254, 240, 138, 0.22)'
+          : i % 3 === 0
+            ? 'rgba(21, 128, 61, 0.24)'
+            : 'rgba(134, 239, 172, 0.28)';
+      ctx.fillRect(x, y, 2 + (i % 4), 6 + (i % 6));
+    }
+
+    // Tiny scattered wildflowers around outer meadow
+    const flowerColors = ['#fef08a', '#fbcfe8', '#ffffff', '#fed7aa'];
+    for (let i = 0; i < 110; i++) {
+      const ang = i * 2.39996;
+      const r = 70 + ((i * 37) % 165);
+      const fx = 256 + Math.cos(ang) * r;
+      const fy = 256 + Math.sin(ang) * r;
+      ctx.fillStyle = flowerColors[i % flowerColors.length];
+      ctx.beginPath();
+      ctx.arc(fx, fy, 1.8 + (i % 2) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const createRiverWaterTexture = (): THREE.CanvasTexture => {
+    const [c, ctx] = makeCanvas(256, 128);
+    const g = ctx.createLinearGradient(0, 0, 0, 128);
+    g.addColorStop(0.0, '#0ea5e9');
+    g.addColorStop(0.32, '#38bdf8');
+    g.addColorStop(0.5, '#bae6fd');
+    g.addColorStop(0.68, '#38bdf8');
+    g.addColorStop(1.0, '#0284c7');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Flowing sunrise water ripples & golden specular glints
+    for (let i = 0; i < 42; i++) {
+      const x = (i * 29) % 256;
+      const y = 14 + ((i * 23) % 100);
+      const w = 18 + (i % 4) * 10;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(254, 240, 138, 0.58)' : 'rgba(255, 255, 255, 0.48)';
+      ctx.fillRect(x, y, w, 2.2);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(5, 1);
+    return tex;
+  };
+
+  const cloudDrifters: Array<{ group: THREE.Group; radius: number; angle: number; y: number; speed: number }> = [];
+  let riverTex: THREE.CanvasTexture | null = null;
+  let sunriseSunGlow: THREE.Mesh | null = null;
+
   if (isStage) {
-    const backdropTex = track(createPastelBackdropTexture());
-    const backdropGeo = track(new THREE.SphereGeometry(26, 32, 24));
+    const backdropTex = track(createSunriseSkyTexture());
+    const backdropGeo = track(new THREE.SphereGeometry(34, 36, 24));
     const backdropMat = track(
       new THREE.MeshBasicMaterial({ map: backdropTex, side: THREE.BackSide, fog: false })
     );
     scene.add(new THREE.Mesh(backdropGeo, backdropMat));
+
+    // Glowing Sunrise Sun Orb + Soft Halo behind distant peaks
+    const sunDisc = new THREE.Mesh(
+      track(new THREE.SphereGeometry(1.45, 20, 16)),
+      track(new THREE.MeshBasicMaterial({ color: 0xfffbeb, fog: false }))
+    );
+    sunDisc.position.set(10.5, 5.1, -24.5);
+    scene.add(sunDisc);
+
+    sunriseSunGlow = new THREE.Mesh(
+      track(new THREE.CircleGeometry(4.4, 32)),
+      track(
+        new THREE.MeshBasicMaterial({
+          map: track(createSoftCircleTexture('rgba(254, 240, 138, 0.85)', 'rgba(251, 146, 60, 0.28)', 0.42)),
+          transparent: true,
+          depthWrite: false,
+          fog: false,
+        })
+      )
+    );
+    sunriseSunGlow.position.set(10.2, 5.0, -23.8);
+    scene.add(sunriseSunGlow);
   }
 
-  // Generous camera framing so full top bun + sneakers + studio rings all breathe cleanly!
-  const camera = new THREE.PerspectiveCamera(isStage ? 35 : 32, dims.w / dims.h, 0.1, 60);
-  const camTarget = isStage ? new THREE.Vector3(0, -0.05, 0) : new THREE.Vector3(0, 0.08, 0);
-  let baseCamDist = isStage ? 6.3 : 5.4;
+  // Generous camera framing so full top bun + sneakers + sunrise valley all breathe cleanly!
+  const camera = new THREE.PerspectiveCamera(isStage ? 35 : 32, dims.w / dims.h, 0.1, 80);
+  const defaultCamTargetY = isStage ? -0.05 : 0.08;
+  const camTarget = new THREE.Vector3(0, defaultCamTargetY, 0);
+  const minCamDist = isStage ? 2.05 : 2.4;
+  const maxCamDist = isStage ? 8.4 : 6.6;
+  const defaultCamDist = isStage ? 6.3 : 5.4;
+  let baseCamDist = defaultCamDist;
+  let targetCamDist = defaultCamDist;
   let baseCamY = isStage ? 0.3 : 0.28;
+  let camPresetActive = false;
   camera.position.set(0, baseCamY, baseCamDist);
   camera.lookAt(camTarget);
 
-  // Balanced Pixar-style 4-Point Studio Lighting (Rich sculpting, NO overexposure!)
-  const hemiLight = new THREE.HemisphereLight(0xfffaff, 0xc3a6de, 0.72);
+  // Balanced Pixar-style Golden-Hour Lighting (Warm sunrise sculpting, NO overexposure!)
+  const hemiLight = new THREE.HemisphereLight(
+    isStage ? 0xfff7ed : 0xfffaff,
+    isStage ? 0x86efac : 0xc3a6de,
+    isStage ? 0.78 : 0.72
+  );
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight(0xfff2e2, 1.32);
-  keyLight.position.set(2.8, 4.4, 4.2);
+  const keyLight = new THREE.DirectionalLight(isStage ? 0xffefd2 : 0xfff2e2, isStage ? 1.38 : 1.32);
+  keyLight.position.set(3.2, 4.6, 4.2);
   keyLight.castShadow = isStage;
   if (isStage) {
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 18;
-    keyLight.shadow.camera.left = -3.5;
-    keyLight.shadow.camera.right = 3.5;
-    keyLight.shadow.camera.top = 3.5;
-    keyLight.shadow.camera.bottom = -3.5;
+    keyLight.shadow.camera.left = -3.8;
+    keyLight.shadow.camera.right = 3.8;
+    keyLight.shadow.camera.top = 3.8;
+    keyLight.shadow.camera.bottom = -3.8;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.radius = 4;
   }
@@ -601,28 +758,25 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   fillLight.position.set(-3.4, 2.0, 3.0);
   scene.add(fillLight);
 
-  const pinkRim = new THREE.DirectionalLight(0xf472b6, 0.56);
-  pinkRim.position.set(-2.5, 2.8, -3.5);
+  const pinkRim = new THREE.DirectionalLight(isStage ? 0xfdba74 : 0xf472b6, isStage ? 0.72 : 0.56);
+  pinkRim.position.set(2.8, 2.8, -3.8);
   scene.add(pinkRim);
 
-  const mintRim = new THREE.DirectionalLight(0x6ee7b7, 0.34);
-  mintRim.position.set(2.8, 1.6, -3.2);
+  const mintRim = new THREE.DirectionalLight(isStage ? 0x7dd3fc : 0x6ee7b7, 0.36);
+  mintRim.position.set(-2.8, 1.8, -3.2);
   scene.add(mintRim);
 
-  // Soft luminous pastel studio floor with crisp real drop shadows (stage mode)
-  const stageRings: THREE.Mesh[] = [];
+  // Full 360° Sunrise Meadow, Winding Shimmering River, Layered Mountains, Trees & Clouds (stage mode)
   if (isStage) {
-    const floorTex = track(
-      createSoftCircleTexture('rgba(253, 244, 255, 0.96)', 'rgba(221, 206, 250, 0.55)', 0.55)
-    );
-    const floorGeo = track(new THREE.CircleGeometry(7.6, 64));
+    // 1. Grassy Riverbank Meadow Ground (receives Mindy's real drop shadow)
+    const meadowTex = track(createMeadowTexture());
+    const floorGeo = track(new THREE.CircleGeometry(24, 64));
     const floorMat = track(
       new THREE.MeshStandardMaterial({
-        map: floorTex,
-        color: 0xf7eefe,
-        roughness: 0.92,
+        map: meadowTex,
+        color: 0xeafde4,
+        roughness: 0.94,
         metalness: 0.0,
-        transparent: true,
       })
     );
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
@@ -631,28 +785,245 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     floorMesh.receiveShadow = true;
     scene.add(floorMesh);
 
-    // Soft pastel concentric stage rings
-    const ringColors = [0xf472b6, 0xa78bfa, 0x5eead4];
-    [0.85, 1.62, 2.5].forEach((r, i) => {
-      const rGeo = track(new THREE.TorusGeometry(r, 0.014, 8, 72));
-      const rMat = track(
-        new THREE.MeshBasicMaterial({
-          color: ringColors[i],
-          transparent: true,
-          opacity: 0.44 - i * 0.1,
-        })
-      );
-      const ring = new THREE.Mesh(rGeo, rMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = GROUND_Y + 0.008;
-      scene.add(ring);
-      stageRings.push(ring);
-    });
+    // 2. Winding 3D Shimmering River flowing gracefully behind Mindy's meadow
+    riverTex = track(createRiverWaterTexture());
+    const riverPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 24; i++) {
+      const tNorm = i / 24;
+      const x = -18 + tNorm * 36;
+      const z = -5.4 + Math.sin(tNorm * Math.PI * 1.9 + 0.4) * 2.1 - Math.abs(tNorm - 0.5) * 1.4;
+      riverPts.push(new THREE.Vector3(x, GROUND_Y + 0.018, z));
+    }
+    const buildRibbonGeo = (pts: THREE.Vector3[], halfWidth: number, yOffset: number) => {
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        const tx = next.x - prev.x;
+        const tz = next.z - prev.z;
+        const len = Math.hypot(tx, tz) || 1;
+        const nx = -tz / len;
+        const nz = tx / len;
+        const widthMod = halfWidth * (0.85 + 0.3 * Math.sin(i * 0.42));
+        positions.push(
+          p.x - nx * widthMod, p.y + yOffset, p.z - nz * widthMod,
+          p.x + nx * widthMod, p.y + yOffset, p.z + nz * widthMod
+        );
+        const u = i / (pts.length - 1);
+        uvs.push(u, 0, u, 1);
+        if (i < pts.length - 1) {
+          const base = i * 2;
+          indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return track(geo);
+    };
+
+    const bankMat = track(
+      new THREE.MeshStandardMaterial({ color: 0xd6c7a9, roughness: 0.96, metalness: 0.0 })
+    );
+    const bankMesh = new THREE.Mesh(buildRibbonGeo(riverPts, 1.52, -0.008), bankMat);
+    bankMesh.receiveShadow = true;
+    scene.add(bankMesh);
+
+    const riverMat = track(
+      new THREE.MeshPhysicalMaterial({
+        map: riverTex,
+        color: 0xe0f2fe,
+        roughness: 0.14,
+        metalness: 0.08,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    const riverMesh = new THREE.Mesh(buildRibbonGeo(riverPts, 1.18, 0.004), riverMat);
+    scene.add(riverMesh);
+
+    // Riverbank smooth stones
+    const stoneGeo = track(new THREE.DodecahedronGeometry(0.18, 1));
+    const stoneMat = track(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.88 }));
+    for (let i = 0; i < 16; i++) {
+      const pt = riverPts[Math.min(riverPts.length - 1, 2 + Math.floor((i / 16) * (riverPts.length - 4)))];
+      const side = i % 2 === 0 ? 1 : -1;
+      const stone = new THREE.Mesh(stoneGeo, stoneMat);
+      stone.position.set(pt.x + (i % 3) * 0.25, GROUND_Y + 0.05, pt.z + side * (1.28 + (i % 3) * 0.16));
+      stone.scale.set(1.1 + (i % 3) * 0.35, 0.55, 0.9 + (i % 2) * 0.4);
+      stone.rotation.y = i * 0.9;
+      scene.add(stone);
+    }
+
+    // 3. 360° Distant Snow-Capped Sunrise Mountain Peaks Ring
+    const alpineMat = track(
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02, flatShading: true })
+    );
+    const createMountainGeo = (radius: number, height: number, seed: number): THREE.BufferGeometry => {
+      const geo = new THREE.ConeGeometry(radius, height, 7, 4);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const colors: number[] = [];
+      const col = new THREE.Color();
+      const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const hNorm = (v.y + height * 0.5) / height; // 0 bottom .. 1 peak
+        const jitter = (1 - hNorm) * (Math.sin(i * 3.7 + seed) * 0.45 + Math.cos(i * 2.1 - seed) * 0.35);
+        v.x += jitter;
+        v.z += Math.sin(i * 2.9 + seed * 1.3) * (1 - hNorm) * 0.4;
+        pos.setXYZ(i, v.x, v.y, v.z);
+        if (hNorm > 0.72) {
+          col.setHex(0xfff1e6).lerp(new THREE.Color(0xfde68a), 0.25);
+        } else if (hNorm > 0.42) {
+          col.setHex(0x64748b).lerp(new THREE.Color(0x818cf8), 0.35);
+        } else {
+          col.setHex(0x3b5949).lerp(new THREE.Color(0x4f46e5), 0.3);
+        }
+        colors.push(col.r, col.g, col.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+      return track(geo);
+    };
+
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + 0.14;
+      const dist = 21.5 + (i % 3) * 1.9;
+      const height = 6.2 + ((i * 5) % 4) * 1.45;
+      const rad = 4.4 + (i % 3) * 1.1;
+      const peak = new THREE.Mesh(createMountainGeo(rad, height, i * 1.7), alpineMat);
+      peak.position.set(Math.sin(ang) * dist, GROUND_Y + height * 0.46, Math.cos(ang) * dist);
+      peak.rotation.y = ang + i * 0.5;
+      scene.add(peak);
+    }
+
+    // 4. Midground Lush Rolling Green Foothills Ring
+    const hillGeo = track(new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52));
+    const hillMats = [
+      track(new THREE.MeshStandardMaterial({ color: 0x2f855a, roughness: 0.94 })),
+      track(new THREE.MeshStandardMaterial({ color: 0x38a169, roughness: 0.94 })),
+      track(new THREE.MeshStandardMaterial({ color: 0x48bb78, roughness: 0.94 })),
+    ];
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + 0.25;
+      const dist = 14.5 + (i % 2) * 1.8;
+      const hill = new THREE.Mesh(hillGeo, hillMats[i % hillMats.length]);
+      hill.position.set(Math.sin(ang) * dist, GROUND_Y - 0.1, Math.cos(ang) * dist);
+      hill.scale.set(4.2 + (i % 3) * 0.9, 1.8 + (i % 3) * 0.55, 3.6 + (i % 2) * 0.8);
+      hill.rotation.y = ang;
+      scene.add(hill);
+    }
+
+    // 5. 360° Woodland: Layered Alpine Pines & Sunlit Leafy Trees (outside r > 4.2 clearing!)
+    const trunkGeo = track(new THREE.CylinderGeometry(0.08, 0.14, 0.95, 8));
+    const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.92 }));
+    const pineTier1Geo = track(new THREE.ConeGeometry(0.74, 1.05, 8));
+    const pineTier2Geo = track(new THREE.ConeGeometry(0.58, 0.92, 8));
+    const pineTier3Geo = track(new THREE.ConeGeometry(0.4, 0.78, 8));
+    const pineMatDark = track(new THREE.MeshStandardMaterial({ color: 0x1e5631, roughness: 0.9 }));
+    const pineMatMid = track(new THREE.MeshStandardMaterial({ color: 0x2d7a47, roughness: 0.88 }));
+    const canopyGeo = track(new THREE.IcosahedronGeometry(0.62, 1));
+    const canopyMats = [
+      track(new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.86 })),
+      track(new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.88 })),
+      track(new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.85 })), // soft blossom accent
+    ];
+
+    for (let i = 0; i < 26; i++) {
+      const ang = (i / 26) * Math.PI * 2 + (i % 2) * 0.08;
+      const dist = 5.4 + ((i * 7) % 5) * 1.45;
+      const tx = Math.sin(ang) * dist;
+      const tz = Math.cos(ang) * dist;
+      // Skip directly inside the river water channel
+      if (tz < -3.6 && tz > -7.2 && Math.abs(tx) < 12) continue;
+
+      const tree = new THREE.Group();
+      const s = 0.82 + (i % 4) * 0.18;
+      tree.position.set(tx, GROUND_Y, tz);
+      tree.scale.setScalar(s);
+
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 0.45;
+      tree.add(trunk);
+
+      if (i % 3 !== 0) {
+        const pMat = i % 2 === 0 ? pineMatDark : pineMatMid;
+        const c1 = new THREE.Mesh(pineTier1Geo, pMat);
+        c1.position.y = 1.05;
+        const c2 = new THREE.Mesh(pineTier2Geo, pMat);
+        c2.position.y = 1.65;
+        const c3 = new THREE.Mesh(pineTier3Geo, pMat);
+        c3.position.y = 2.18;
+        tree.add(c1, c2, c3);
+      } else {
+        const cMat = canopyMats[i % canopyMats.length];
+        const b1 = new THREE.Mesh(canopyGeo, cMat);
+        b1.position.set(0, 1.32, 0);
+        const b2 = new THREE.Mesh(canopyGeo, cMat);
+        b2.position.set(0.36, 1.12, 0.16);
+        b2.scale.setScalar(0.72);
+        const b3 = new THREE.Mesh(canopyGeo, cMat);
+        b3.position.set(-0.34, 1.15, -0.14);
+        b3.scale.setScalar(0.68);
+        tree.add(b1, b2, b3);
+      }
+      scene.add(tree);
+    }
+
+    // 6. Drifting Soft Sunrise Cumulus Clouds across the 360° Sky
+    const puffGeo = track(new THREE.SphereGeometry(0.75, 14, 10));
+    const cloudMatTop = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xfffbeb,
+        emissive: 0xfed7aa,
+        emissiveIntensity: 0.24,
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + 0.3;
+      const radius = 14.5 + (i % 3) * 2.8;
+      const y = 4.6 + (i % 4) * 0.92;
+      const cg = new THREE.Group();
+      const puffs = [
+        [0, 0, 0, 1.25, 0.72, 0.9],
+        [-0.85, -0.12, 0.15, 0.9, 0.58, 0.78],
+        [0.92, -0.08, -0.1, 0.98, 0.62, 0.82],
+        [0.24, 0.32, 0.1, 0.82, 0.56, 0.72],
+      ];
+      puffs.forEach(([px, py, pz, sx, sy, sz]) => {
+        const p = new THREE.Mesh(puffGeo, cloudMatTop);
+        p.position.set(px, py, pz);
+        p.scale.set(sx, sy, sz);
+        cg.add(p);
+      });
+      const cScale = 0.9 + (i % 3) * 0.32;
+      cg.scale.setScalar(cScale);
+      cg.position.set(Math.sin(ang) * radius, y, Math.cos(ang) * radius);
+      cg.lookAt(0, y, 0);
+      scene.add(cg);
+      cloudDrifters.push({
+        group: cg,
+        radius,
+        angle: ang,
+        y,
+        speed: 0.012 + (i % 3) * 0.004,
+      });
+    }
   }
 
   // Soft dynamic contact shadow under sneakers
   const shadowTex = track(
-    createSoftCircleTexture('rgba(88, 60, 128, 0.45)', 'rgba(112, 85, 158, 0.16)', 0.5)
+    createSoftCircleTexture('rgba(28, 68, 42, 0.42)', 'rgba(38, 88, 54, 0.14)', 0.5)
   );
   const contactShadowMat = track(
     new THREE.MeshBasicMaterial({
@@ -666,15 +1037,15 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   contactShadow.position.y = GROUND_Y + 0.004;
   scene.add(contactShadow);
 
-  // True 360° Full-Depth 3D Floating Hearts, Stars, Twinkle Sparkles & Orbs
-  // (Distributed ALL AROUND Mindy: foreground + sides + high above + deep background, clear face cone!)
+  // Subtle Warm Morning Sunbeam Pollen Motes (Replaces permanent floating hearts/stars in stage mode!)
+  // Emote VFX Burst Pool below still spawns joyful 3D hearts/stars/sparkles on emote trigger.
   const floatGroup = new THREE.Group();
   floatGroup.visible = isStage;
   scene.add(floatGroup);
   const heartGeo = track(createHeartGeometry(0.14));
   const starGeo = track(createStarGeometry(0.125, 0.068));
   const sparkleGeo = track(createStarGeometry(0.095, 0.024));
-  const orbGeo = track(new THREE.SphereGeometry(0.052, 16, 14));
+  const moteGeo = track(new THREE.SphereGeometry(0.028, 10, 8));
 
   const floatMats = [
     track(new THREE.MeshPhysicalMaterial({ color: 0xf9a8d4, roughness: 0.2, clearcoat: 0.65, emissive: 0xf472b6, emissiveIntensity: 0.26 })),
@@ -684,58 +1055,32 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     track(new THREE.MeshPhysicalMaterial({ color: 0x6ee7b7, roughness: 0.2, clearcoat: 0.65, emissive: 0x34d399, emissiveIntensity: 0.22 })),
     track(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.1, clearcoat: 0.8, emissive: 0xfff7ed, emissiveIntensity: 0.55 })),
   ];
+  const sunMoteMat = track(
+    new THREE.MeshBasicMaterial({
+      color: 0xfef3c7,
+      transparent: true,
+      opacity: 0.65,
+    })
+  );
 
   const floatItems: Array<{ mesh: THREE.Mesh; baseY: number; baseX: number; speed: number; phase: number; rotSpeed: number }> = [];
-  const floatSpecs = [
-    // FOREGROUND (z > +0.9 — true 3D depth parallax IN FRONT of Mindy around edges!)
-    { kind: 'heart', pos: [-1.18, -0.34, 1.35], scale: 0.72, matIdx: 0 },
-    { kind: 'star', pos: [1.18, 0.94, 1.38], scale: 0.68, matIdx: 2 },
-    { kind: 'sparkle', pos: [-1.26, 0.88, 1.48], scale: 0.82, matIdx: 5 },
-    { kind: 'sparkle', pos: [1.28, -0.24, 1.42], scale: 0.76, matIdx: 1 },
-    { kind: 'orb', pos: [-0.92, -0.78, 1.55], scale: 0.78, matIdx: 4 },
-    { kind: 'heart', pos: [1.46, 0.34, 1.02], scale: 0.62, matIdx: 3 },
-    { kind: 'sparkle', pos: [0.68, 1.42, 1.05], scale: 0.65, matIdx: 5 },
-    { kind: 'orb', pos: [-1.45, 0.24, 0.98], scale: 0.66, matIdx: 2 },
-
-    // MIDGROUND FLANKING (z = -0.35 .. +0.35 — right beside her!)
-    { kind: 'star', pos: [-1.48, 1.24, 0.12], scale: 0.88, matIdx: 1 },
-    { kind: 'heart', pos: [1.62, -0.45, -0.18], scale: 0.84, matIdx: 0 },
-    { kind: 'sparkle', pos: [-1.05, 1.5, -0.22], scale: 0.78, matIdx: 5 },
-    { kind: 'orb', pos: [1.58, 1.18, 0.28], scale: 0.82, matIdx: 4 },
-
-    // BACKGROUND (z < -1.3 — deep studio atmosphere behind her!)
-    { kind: 'heart', pos: [-1.72, 0.68, -1.65], scale: 1.05, matIdx: 0 },
-    { kind: 'star', pos: [-1.52, 1.38, -2.5], scale: 0.94, matIdx: 1 },
-    { kind: 'star', pos: [1.68, 1.06, -1.95], scale: 0.9, matIdx: 2 },
-    { kind: 'heart', pos: [1.85, 0.22, -1.45], scale: 0.92, matIdx: 0 },
-    { kind: 'heart', pos: [-1.68, -0.34, -1.45], scale: 0.86, matIdx: 3 },
-    { kind: 'star', pos: [1.52, -0.32, -2.15], scale: 0.82, matIdx: 1 },
-    { kind: 'sparkle', pos: [-0.35, 1.72, -1.75], scale: 0.92, matIdx: 5 },
-    { kind: 'orb', pos: [-1.42, 0.2, -2.6], scale: 0.98, matIdx: 4 },
-    { kind: 'orb', pos: [1.36, 1.38, -2.7], scale: 0.85, matIdx: 0 },
-    { kind: 'star', pos: [-2.05, 0.06, -2.8], scale: 0.78, matIdx: 2 },
+  const moteSpecs = [
+    [-1.4, 0.5, 1.1], [1.45, 0.85, 1.0], [-1.7, 1.1, -0.5], [1.65, 0.2, -0.8],
+    [-0.9, 1.55, -1.2], [1.1, 1.35, -1.6], [-2.1, 0.1, -1.9], [2.0, 0.9, -1.7],
+    [-1.2, -0.35, 1.3], [1.3, -0.25, 1.2], [0.4, 1.65, -0.9], [-0.45, 1.45, 1.05],
   ];
-  floatSpecs.forEach((s, i) => {
-    const geo =
-      s.kind === 'heart'
-        ? heartGeo
-        : s.kind === 'star'
-          ? starGeo
-          : s.kind === 'sparkle'
-            ? sparkleGeo
-            : orbGeo;
-    const m = new THREE.Mesh(geo, floatMats[s.matIdx]);
-    m.position.set(s.pos[0], s.pos[1], s.pos[2]);
-    m.scale.setScalar(s.scale);
-    m.rotation.set(0.18 * Math.sin(i), 0.42 * i, 0.14 * Math.cos(i));
+  moteSpecs.forEach(([mx, my, mz], i) => {
+    const m = new THREE.Mesh(moteGeo, sunMoteMat);
+    m.position.set(mx, my, mz);
+    m.scale.setScalar(0.75 + (i % 3) * 0.28);
     floatGroup.add(m);
     floatItems.push({
       mesh: m,
-      baseY: s.pos[1],
-      baseX: s.pos[0],
-      speed: 1.0 + (i % 4) * 0.22,
-      phase: i * 1.15,
-      rotSpeed: (i % 2 === 0 ? 1 : -1) * (s.kind === 'sparkle' ? 0.95 : 0.48),
+      baseY: my,
+      baseX: mx,
+      speed: 0.65 + (i % 4) * 0.15,
+      phase: i * 1.25,
+      rotSpeed: 0.3,
     });
   });
 
@@ -1375,21 +1720,55 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     const v = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      v.x *= 1.07;
-      v.y *= 1.0;
-      v.z *= 0.99;
-      // Soft cute cheek fullness
-      if (v.y < 0.02 && v.y > -0.24 && v.z > 0.05) {
-        const cheekBell = Math.exp(-Math.pow((v.y + 0.1) / 0.11, 2));
-        const sideBell = Math.exp(-Math.pow((Math.abs(v.x) - 0.21) / 0.14, 2));
-        v.x += Math.sign(v.x) * cheekBell * sideBell * 0.025;
-        v.z += cheekBell * sideBell * 0.02;
+      // Balanced Pixar-human oval-heart skull (replaces wide spherical look!)
+      v.x *= 0.96;
+      v.y *= 1.035;
+      v.z *= 1.01;
+
+      // Subtle brow ridge & eye-socket orbital recess for real facial depth
+      if (v.z > 0.2) {
+        if (v.y > -0.02 && v.y < 0.1) {
+          const socketY = Math.exp(-Math.pow((v.y - 0.036) / 0.055, 2));
+          const socketX = Math.exp(-Math.pow((Math.abs(v.x) - 0.15) / 0.085, 2));
+          v.z -= socketY * socketX * 0.014;
+        }
+        if (v.y >= 0.09 && v.y < 0.2) {
+          const browY = Math.exp(-Math.pow((v.y - 0.135) / 0.045, 2));
+          const browX = Math.exp(-Math.pow(v.x / 0.22, 2));
+          v.z += browY * browX * 0.012;
+        }
+        // Subtle nose-bridge plane between the eyes
+        if (v.y > -0.07 && v.y < 0.09 && Math.abs(v.x) < 0.068) {
+          const bridgeY = Math.exp(-Math.pow((v.y - 0.005) / 0.065, 2));
+          const bridgeX = Math.exp(-Math.pow(v.x / 0.036, 2));
+          v.z += bridgeY * bridgeX * 0.014;
+        }
       }
-      // Sweet gently tapered chin
-      if (v.y < -0.18) {
-        const chinT = Math.min(1, (-0.18 - v.y) / 0.23);
-        v.x *= 1 - chinT * 0.22;
-        v.z *= 1 - chinT * 0.08;
+
+      // Lean sculpted cheekbones (higher, defined planes instead of puffy low sphere)
+      if (v.y < 0.03 && v.y > -0.14 && v.z > 0.08) {
+        const cheekBell = Math.exp(-Math.pow((v.y + 0.055) / 0.075, 2));
+        const sideBell = Math.exp(-Math.pow((Math.abs(v.x) - 0.195) / 0.11, 2));
+        v.x += Math.sign(v.x) * cheekBell * sideBell * 0.011;
+        v.z += cheekBell * sideBell * 0.015;
+      }
+
+      // Defined V-tapered mandibular jawline + delicate forward chin projection
+      if (v.y < -0.1) {
+        const jawT = Math.min(1, (-0.1 - v.y) / 0.31);
+        const smoothJaw = jawT * jawT * (3 - 2 * jawT);
+        v.x *= 1 - smoothJaw * 0.31;
+        // Subtle angular jawline definition along lower cheeks
+        if (v.z > -0.08 && v.z < 0.26) {
+          const angleBell = Math.exp(-Math.pow((v.y + 0.19) / 0.07, 2));
+          v.x *= 1 - angleBell * 0.04;
+        }
+        // Gentle forward chin tip projection so side profile has real human contour
+        if (v.y < -0.21 && v.z > 0.05) {
+          const chinProj = Math.min(1, (-0.21 - v.y) / 0.18) * Math.exp(-Math.pow(v.x / 0.11, 2));
+          v.z += chinProj * 0.036;
+          v.y -= chinProj * 0.016;
+        }
       }
       pos.setXYZ(i, v.x, v.y, v.z);
     }
@@ -1400,23 +1779,23 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
   headMesh.receiveShadow = true;
   headGroup.add(headMesh);
 
-  // Cute sculpted ears
+  // Cute sculpted ears (tucked cleanly flush to sculpted temples)
   [-1, 1].forEach((side) => {
     const ear = new THREE.Mesh(track(new THREE.SphereGeometry(0.08, 16, 14)), skinMat);
     ear.scale.set(0.45, 0.96, 0.7);
-    ear.position.set(side * 0.432, -0.02, -0.02);
+    ear.position.set(side * 0.392, -0.02, -0.02);
     ear.rotation.z = side * -0.16;
     const innerEar = new THREE.Mesh(track(new THREE.SphereGeometry(0.046, 12, 10)), earInnerMat);
     innerEar.scale.set(0.35, 0.74, 0.52);
-    innerEar.position.set(side * 0.448, -0.02, 0.0);
+    innerEar.position.set(side * 0.408, -0.02, 0.0);
     headGroup.add(ear, innerEar);
   });
 
   // Soft Cute Human Button Nose (grouped for subtle sound-reactive scrunch/pulse!)
   const noseGroup = new THREE.Group();
-  noseGroup.position.set(0, -0.072, 0.402);
+  noseGroup.position.set(0, -0.07, 0.406);
   const nose = new THREE.Mesh(track(new THREE.SphereGeometry(0.036, 18, 16)), noseMat);
-  nose.scale.set(1.06, 0.72, 0.88);
+  nose.scale.set(1.04, 0.72, 0.9);
   noseGroup.add(nose);
   // Subtle delicate side nostril wings
   [-1, 1].forEach((side) => {
@@ -1433,13 +1812,13 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       map: blushTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.8,
+      opacity: 0.78,
     })
   );
   const blushPatches: THREE.Mesh[] = [];
   [-1, 1].forEach((side) => {
-    const patch = new THREE.Mesh(track(new THREE.PlaneGeometry(0.21, 0.14)), blushMat);
-    patch.position.set(side * 0.222, -0.092, 0.388);
+    const patch = new THREE.Mesh(track(new THREE.PlaneGeometry(0.19, 0.13)), blushMat);
+    patch.position.set(side * 0.204, -0.088, 0.372);
     patch.rotation.set(0.06, side * 0.58, side * -0.08);
     headGroup.add(patch);
     blushPatches.push(patch);
@@ -1747,8 +2126,8 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     const v = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      v.x *= 1.05;
-      v.y *= 1.02;
+      v.x *= 0.985;
+      v.y *= 1.035;
       v.z *= 1.03;
       // Smoothstep feather pushing front face opening backward cleanly
       if (v.z > -0.04) {
@@ -2007,11 +2386,32 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     playEmote(action === 'wave' ? 'wave' : action === 'hop' ? 'victory_dance' : 'hero_spin');
   };
 
+  const activePointers = new Map<number, { x: number; y: number }>();
+  let pinchStartDist = 0;
+  let pinchStartCamDist = defaultCamDist;
+  let wasMultiTouchGesture = false;
+
+  const getPinchDistance = (): number => {
+    const pts = Array.from(activePointers.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
+
   const handleDown = (e: PointerEvent) => {
-    isDragging = true;
-    dragDist = 0;
-    lastPtr = { x: e.clientX, y: e.clientY };
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    camPresetActive = false;
     try { canvas.setPointerCapture(e.pointerId); } catch {}
+    if (activePointers.size === 1) {
+      isDragging = true;
+      dragDist = 0;
+      wasMultiTouchGesture = false;
+      lastPtr = { x: e.clientX, y: e.clientY };
+    } else if (activePointers.size >= 2) {
+      isDragging = false;
+      wasMultiTouchGesture = true;
+      pinchStartDist = Math.max(12, getPinchDistance());
+      pinchStartCamDist = targetCamDist;
+    }
   };
   const handleMove = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -2019,30 +2419,59 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       pointerLook.x = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
       pointerLook.y = Math.max(-1, Math.min(1, -(((e.clientY - rect.top) / rect.height) * 2 - 1)));
     }
-    if (isDragging) {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size >= 2) {
+      const currentPinch = getPinchDistance();
+      if (pinchStartDist > 0 && currentPinch > 0) {
+        const scale = pinchStartDist / currentPinch;
+        targetCamDist = Math.max(minCamDist, Math.min(maxCamDist, pinchStartCamDist * scale));
+      }
+      return;
+    }
+    if (isDragging && !wasMultiTouchGesture) {
       const dx = e.clientX - lastPtr.x;
       const dy = e.clientY - lastPtr.y;
       dragDist += Math.hypot(dx, dy);
       lastPtr = { x: e.clientX, y: e.clientY };
-      targetYaw = Math.max(-3.14, Math.min(3.14, targetYaw + dx * 0.011));
-      targetPitch = Math.max(-0.28, Math.min(0.45, targetPitch + dy * 0.008));
+      // Natural non-mirrored continuous 360° orbit (drag right turns Mindy right!)
+      targetYaw -= dx * 0.011;
+      targetPitch = Math.max(-0.24, Math.min(0.45, targetPitch + dy * 0.008));
     }
   };
-  const handleUp = () => {
-    if (isDragging && dragDist < 10) {
-      const seq: Array<Exclude<MindyEmoteId, 'none'>> = [
-        'wave', 'heart_pop', 'peace_pose', 'thumbs_up', 'victory_dance', 'namaste_bow', 'hero_spin',
-      ];
-      playEmote(seq[tapIdx % seq.length]);
-      tapIdx++;
-      options.onAvatarTap?.();
+  const handleUp = (e: PointerEvent) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) {
+      if (isDragging && !wasMultiTouchGesture && dragDist < 10) {
+        const seq: Array<Exclude<MindyEmoteId, 'none'>> = [
+          'wave', 'heart_pop', 'peace_pose', 'thumbs_up', 'victory_dance', 'namaste_bow', 'hero_spin',
+        ];
+        playEmote(seq[tapIdx % seq.length]);
+        tapIdx++;
+        options.onAvatarTap?.();
+      }
+      isDragging = false;
+      wasMultiTouchGesture = false;
+      pinchStartDist = 0;
+    } else if (activePointers.size === 1) {
+      // Transition cleanly after releasing 1 finger of a 2-finger pinch without jerking rotation
+      const remaining = Array.from(activePointers.values())[0];
+      lastPtr = { x: remaining.x, y: remaining.y };
+      isDragging = false;
     }
-    isDragging = false;
+  };
+  const handleWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    camPresetActive = false;
+    targetCamDist = Math.max(minCamDist, Math.min(maxCamDist, targetCamDist + e.deltaY * 0.0045));
   };
   if (interactive) {
     canvas.addEventListener('pointerdown', handleDown);
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
     window.addEventListener('pointermove', handleMove, { passive: true });
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   }
 
   const ro = new ResizeObserver(() => {
@@ -2137,8 +2566,19 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
 
     orbitYaw += (targetYaw - orbitYaw) * Math.min(1, dt * 8);
     orbitPitch += (targetPitch - orbitPitch) * Math.min(1, dt * 8);
+    baseCamDist += (targetCamDist - baseCamDist) * Math.min(1, dt * 9);
     currentLook.x += (pointerLook.x - currentLook.x) * Math.min(1, dt * 6);
     currentLook.y += (pointerLook.y - currentLook.y) * Math.min(1, dt * 6);
+
+    if (!camPresetActive) {
+      // Smoothly lift camera focus toward Mindy's face when user zooms in close!
+      const zoomInRatio = Math.max(
+        0,
+        Math.min(1, (defaultCamDist - baseCamDist) / Math.max(0.5, defaultCamDist - minCamDist))
+      );
+      camTarget.y = defaultCamTargetY + zoomInRatio * 0.56;
+      baseCamY = (isStage ? 0.3 : 0.28) + zoomInRatio * 0.36;
+    }
 
     camera.position.set(
       Math.sin(orbitYaw) * Math.cos(orbitPitch) * baseCamDist,
@@ -2604,9 +3044,18 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       bp.scale.setScalar(1.0 + cheekBoost * 0.06);
     });
 
-    stageRings.forEach((ring, i) => {
-      const p = 1 + Math.sin(t * 1.6 - i * 0.8) * 0.02;
-      ring.scale.set(p, p, 1);
+    if (riverTex) {
+      riverTex.offset.x = (riverTex.offset.x + dt * 0.14) % 1;
+    }
+    if (sunriseSunGlow) {
+      sunriseSunGlow.lookAt(camera.position);
+      const pulse = 1 + Math.sin(t * 1.1) * 0.04;
+      sunriseSunGlow.scale.setScalar(pulse);
+    }
+    cloudDrifters.forEach((c) => {
+      c.angle += dt * c.speed;
+      c.group.position.set(Math.sin(c.angle) * c.radius, c.y + Math.sin(t * 0.4 + c.angle) * 0.08, Math.cos(c.angle) * c.radius);
+      c.group.lookAt(0, c.y, 0);
     });
     floatItems.forEach((it) => {
       it.mesh.position.y = it.baseY + Math.sin(t * it.speed + it.phase) * 0.085;
@@ -2698,16 +3147,18 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
     },
     triggerAction,
     setCameraPreset(preset) {
+      camPresetActive = true;
       if (preset === 'stage') {
-        targetYaw = 0; targetPitch = 0.04; baseCamDist = 6.3; baseCamY = 0.3; camTarget.set(0, -0.05, 0);
+        camPresetActive = false;
+        targetYaw = 0; targetPitch = 0.04; baseCamDist = 6.3; targetCamDist = 6.3; baseCamY = 0.3; camTarget.set(0, -0.05, 0);
       } else if (preset === 'closeup') {
-        targetYaw = 0.06; targetPitch = 0.05; baseCamDist = 2.02; baseCamY = 0.72; camTarget.set(0, 0.56, 0.06);
+        targetYaw = 0.06; targetPitch = 0.05; baseCamDist = 2.02; targetCamDist = 2.02; baseCamY = 0.72; camTarget.set(0, 0.56, 0.06);
       } else if (preset === 'side') {
-        targetYaw = 1.28; targetPitch = 0.06; baseCamDist = 4.65; baseCamY = 0.22; camTarget.set(0, 0.05, 0);
+        targetYaw = 1.28; targetPitch = 0.06; baseCamDist = 4.65; targetCamDist = 4.65; baseCamY = 0.22; camTarget.set(0, 0.05, 0);
       } else if (preset === 'back') {
-        targetYaw = 2.95; targetPitch = 0.1; baseCamDist = 4.55; baseCamY = 0.32; camTarget.set(0, 0.1, 0);
+        targetYaw = 2.95; targetPitch = 0.1; baseCamDist = 4.55; targetCamDist = 4.55; baseCamY = 0.32; camTarget.set(0, 0.1, 0);
       } else if (preset === 'run_shot') {
-        targetYaw = 1.18; targetPitch = 0.06; baseCamDist = 4.4; baseCamY = 0.08; camTarget.set(-0.2, -0.22, -2.55);
+        targetYaw = 1.18; targetPitch = 0.06; baseCamDist = 4.4; targetCamDist = 4.4; baseCamY = 0.08; camTarget.set(-0.2, -0.22, -2.55);
       }
       orbitYaw = targetYaw;
       orbitPitch = targetPitch;
@@ -2732,8 +3183,10 @@ export function mountMindyGirlScene(host: HTMLElement, options: MindySceneOption
       canvas.removeEventListener('webglcontextlost', handleContextLost, false);
       if (interactive) {
         canvas.removeEventListener('pointerdown', handleDown);
+        canvas.removeEventListener('wheel', handleWheel);
         window.removeEventListener('pointermove', handleMove);
         window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleUp);
       }
       disposables.forEach((d) => { try { d.dispose(); } catch {} });
       renderer.dispose();

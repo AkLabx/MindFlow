@@ -5,6 +5,7 @@ import { ROUTES } from '@/config/routes';
 import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { MindFlowAiIcon } from '../components/MindFlowAiIcon';
 import { resolveCrewPersona } from '../config/crewPersonas';
 import { ChatMessage } from './ChatMessage';
 import { ProcessedDocument } from './utils/fileProcessing';
@@ -470,8 +471,8 @@ export const AIChatPage: React.FC = () => {
  transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
  className="absolute inset-0 bg-indigo-400/30 blur-2xl rounded-full"
  />
- <div className="relative rounded-full bg-indigo-50 p-5 ring-1 ring-indigo-100 shadow-xl shadow-indigo-500/10 ">
- <Brain className="h-10 w-10 text-indigo-600 " />
+ <div className="relative rounded-full bg-indigo-50 p-3 ring-1 ring-indigo-100 shadow-xl shadow-indigo-500/10">
+ <MindFlowAiIcon variant="chat" size="xl" />
  </div>
  </div>
  <h2 className="mb-2 text-2xl font-bold text-gray-900 ">How can I help you learn today?</h2>

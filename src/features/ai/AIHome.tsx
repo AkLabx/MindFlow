@@ -8,7 +8,7 @@ import { triggerHaptic } from '@/lib/haptics';
 import { navigateWithViewTransition, getViewTransitionStyle } from '@/lib/navigation/viewTransition';
 import { useIntentPrefetch } from '@/hooks/useIntentPrefetch';
 import { useNavSpinner } from '../../hooks/useNavSpinner';
-import { ChatWithAISVG, TalkToAISVG, GenerateQuizAISVG, AIStudyPlannerSVG } from './AIHomeSVGs';
+import { ChatWithAISVG, GenerateQuizAISVG, AIStudyPlannerSVG } from './AIHomeSVGs';
 import { AIAdaptiveQuizModal } from './components/AIAdaptiveQuizModal';
 import { AIStudyPlannerModal } from './components/AIStudyPlannerModal';
 import { MindyAvatar } from './components/MindyAvatar';
@@ -122,15 +122,15 @@ export const AIHome: React.FC = () => {
           </div>
         </section>
 
-        {/* 4 Semantic Accessible AI Bento Action Cards */}
-        <section aria-label="MindFlow AI Tools" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-5">
+        {/* 3 Semantic Accessible AI Bento Action Cards (Talk to Mindy lives exclusively in the hero above) */}
+        <section aria-label="MindFlow AI Tools" className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-5">
           {/* Chat with AI */}
           <button
             type="button"
             onPointerDown={() => prefetchRoute('ai-chat')}
             onFocus={() => prefetchRoute('ai-chat')}
             onClick={() => handleFeatureClick('chat', 'Chat with AI')}
-            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-blue-200 dark:border-b-blue-900/80 shadow-sm hover:border-blue-300 dark:hover:border-blue-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[176px] sm:min-h-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-blue-200 dark:border-b-blue-900/80 shadow-sm hover:border-blue-300 dark:hover:border-blue-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[168px] sm:min-h-[200px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
             {loadingId === 'chat' && (
               <span className="absolute inset-0 flex items-center justify-center z-20 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xs rounded-[28px]">
@@ -150,37 +150,11 @@ export const AIHome: React.FC = () => {
             </div>
           </button>
 
-          {/* Talk to AI */}
-          <button
-            type="button"
-            onPointerDown={() => prefetchRoute('ai-talk')}
-            onFocus={() => prefetchRoute('ai-talk')}
-            onClick={() => handleFeatureClick('talk', 'Talk to AI')}
-            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-emerald-200 dark:border-b-emerald-900/80 shadow-sm hover:border-emerald-300 dark:hover:border-emerald-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[176px] sm:min-h-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-          >
-            {loadingId === 'talk' && (
-              <span className="absolute inset-0 flex items-center justify-center z-20 bg-white/70 dark:bg-slate-900/70 backdrop-blur-xs rounded-[28px]">
-                <Loader2 className="w-7 h-7 text-emerald-500 animate-spin" />
-              </span>
-            )}
-            <div className="w-16 h-16 sm:w-20 sm:h-20 mt-1 drop-shadow-md">
-              <TalkToAISVG />
-            </div>
-            <div className="text-center mt-3">
-              <h3 className="text-sm sm:text-base font-black text-emerald-700 dark:text-emerald-400 leading-tight">
-                Talk to 3D AI
-              </h3>
-              <p className="text-[11px] sm:text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
-                Real-time live voice mentor.
-              </p>
-            </div>
-          </button>
-
           {/* Generate Quiz with AI */}
           <button
             type="button"
             onClick={() => handleFeatureClick('quiz', 'Generate Quiz with AI')}
-            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-purple-200 dark:border-b-purple-900/80 shadow-sm hover:border-purple-300 dark:hover:border-purple-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[176px] sm:min-h-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
+            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-purple-200 dark:border-b-purple-900/80 shadow-sm hover:border-purple-300 dark:hover:border-purple-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[168px] sm:min-h-[200px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
           >
             <span className="absolute top-3 right-3 inline-flex items-center rounded-full bg-purple-100 dark:bg-purple-950/80 px-2 py-0.5 text-[10px] font-bold text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
               BETA
@@ -202,7 +176,7 @@ export const AIHome: React.FC = () => {
           <button
             type="button"
             onClick={() => handleFeatureClick('planner', 'AI Study Planner')}
-            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-amber-200 dark:border-b-amber-900/80 shadow-sm hover:border-amber-300 dark:hover:border-amber-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[176px] sm:min-h-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            className="relative group text-left rounded-[28px] p-4 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200/85 dark:border-slate-800 border-b-4 border-b-amber-200 dark:border-b-amber-900/80 shadow-sm hover:border-amber-300 dark:hover:border-amber-700 active:scale-95 transition-all flex flex-col items-center justify-between min-h-[168px] sm:min-h-[200px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
           >
             <div className="w-16 h-16 sm:w-20 sm:h-20 mt-1 drop-shadow-md">
               <AIStudyPlannerSVG />

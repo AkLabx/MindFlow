@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Bot, X, Sparkles, AlertCircle, Copy, Download, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { X, AlertCircle, Copy, Download, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { useNotification } from '../../../stores/useNotificationStore';
 import 'katex/dist/katex.min.css';
@@ -386,7 +387,7 @@ Fun Fact: ${data.fun_fact}
                         }
                         title="Get AI Explanation"
                     >
-                        <Sparkles className="w-3.5 h-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                        <MindFlowAiIcon variant="tutor" size="xs" />
                         <span>{triggerLabel || 'Ask MindFlow AI'}</span>
                     </button>
                 ) : (
@@ -400,7 +401,7 @@ Fun Fact: ${data.fun_fact}
                         }
                         title="Get AI Explanation"
                     >
-                        <Bot className="w-4 h-4" aria-hidden="true" />
+                        <MindFlowAiIcon variant="tutor" size="xs" />
                         <span>{triggerLabel || 'Ask AI Tutor'}</span>
                     </button>
                 )
@@ -416,7 +417,7 @@ Fun Fact: ${data.fun_fact}
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-800 bg-gradient-to-r from-indigo-50 to-purple-50 dark:from-indigo-900/40 dark:to-purple-900/40">
                     <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400">
-                        <Sparkles className="w-5 h-5" />
+                        <MindFlowAiIcon variant="tutor" size="sm" />
                         <h3 className="font-bold text-lg">AI Explanation</h3>
                     </div>
                     <div className="flex items-center gap-2">

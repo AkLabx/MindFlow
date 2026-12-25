@@ -1,5 +1,11 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { LiveConnection, LiveToolStatus, MindyThinkingMode } from './LiveConnection';
+import {
+    LiveConnection,
+    LiveClientToolCall,
+    LiveToolStatus,
+    MindyPreferredModel,
+    MindyThinkingMode,
+} from './LiveConnection';
 import {
     arrayBufferToBase64,
     floatTo16BitPCM,
@@ -51,6 +57,10 @@ export interface LiveConnectOptions {
     speechRate?: VoiceSpeed;
     thinkingMode?: MindyThinkingMode;
     enableSearch?: boolean;
+    preferredModel?: MindyPreferredModel;
+    enableVivaTool?: boolean;
+    onClientToolCall?: (call: LiveClientToolCall) => void;
+    onTurnComplete?: (payload: { userText: string; modelText: string }) => void;
 }
 
 export interface LiveSessionState {
@@ -116,6 +126,8 @@ export function useLiveSession() {
     const subtitleFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pendingUserTurnTextRef = useRef<string>('');
     const pendingModelTurnTextRef = useRef<string>('');
+    const onClientToolCallRef = useRef<((call: LiveClientToolCall) => void) | undefined>(undefined);
+    const onTurnCompleteRef = useRef<((payload: { userText: string; modelText: string }) => void) | undefined>(undefined);
 
     const cancelSpeakingEndTimer = useCallback(() => {
         if (speakingEndTimerRef.current) {
@@ -366,6 +378,8 @@ export function useLiveSession() {
             }
 
             pendingGreetingRef.current = options.initialGreetingPrompt?.trim() || null;
+            onClientToolCallRef.current = options.onClientToolCall;
+            onTurnCompleteRef.current = options.onTurnComplete;
             pendingUserTurnTextRef.current = '';
             pendingModelTurnTextRef.current = '';
             turnCompleteReceivedRef.current = false;
@@ -470,6 +484,8 @@ export function useLiveSession() {
                         resumptionHandle: resumptionHandleRef.current || undefined,
                         thinkingMode,
                         enableSearch: options.enableSearch ?? thinkingMode === 'off',
+                        preferredModel: options.preferredModel ?? 'auto',
+                        enableVivaTool: Boolean(options.enableVivaTool),
                     },
                     onConnectedMeta: (meta) => {
                         setState((s) => ({
@@ -485,6 +501,9 @@ export function useLiveSession() {
                             ...s,
                             activeToolStatus: toolStatus.status === 'done' ? null : toolStatus,
                         }));
+                    },
+                    onClientToolCall: (call) => {
+                        onClientToolCallRef.current?.(call);
                     },
                     onMessage: (msg) => {
                         const newHandle = msg?.sessionResumptionUpdate?.newHandle;
@@ -534,10 +553,16 @@ export function useLiveSession() {
                         if (msg?.serverContent?.turnComplete) {
                             turnCompleteReceivedRef.current = true;
                             scheduleSubtitleFlush(true);
-                            flushTurnTranscript('user', pendingUserTurnTextRef.current);
-                            flushTurnTranscript('model', pendingModelTurnTextRef.current);
+                            const completedUserText = pendingUserTurnTextRef.current.trim();
+                            const completedModelText = pendingModelTurnTextRef.current.trim();
+                            flushTurnTranscript('user', completedUserText);
+                            flushTurnTranscript('model', completedModelText);
                             pendingUserTurnTextRef.current = '';
                             pendingModelTurnTextRef.current = '';
+                            onTurnCompleteRef.current?.({
+                                userText: completedUserText,
+                                modelText: completedModelText,
+                            });
                             setState((s) => (s.activeToolStatus ? { ...s, activeToolStatus: null } : s));
                             if (activeSourcesRef.current.size === 0) {
                                 scheduleSpeakingEnd(TURN_COMPLETE_GRACE_MS);
@@ -632,6 +657,10 @@ export function useLiveSession() {
         connectionRef.current?.sendTextMessage(text);
     }, []);
 
+    const sendToolResponse = useCallback((id: string, name: string, response: Record<string, any>) => {
+        connectionRef.current?.sendToolResponse(id, name, response);
+    }, []);
+
     useEffect(() => {
         return () => {
             connectionRef.current?.disconnect();
@@ -647,6 +676,7 @@ export function useLiveSession() {
         disconnect,
         toggleMute,
         sendMessage,
+        sendToolResponse,
         setSpeechRate,
     };
 }
