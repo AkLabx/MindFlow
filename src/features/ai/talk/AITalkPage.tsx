@@ -27,6 +27,7 @@ import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
 import type { MindyThinkingMode } from '../live/LiveConnection';
 import {
     FEMALE_VOICES,
+    MINDY_PREFERRED_MODEL_OPTIONS,
     sanitizeMindyVoice,
     useLiveAPI,
     VoicePersonality,
@@ -103,6 +104,7 @@ export const AITalkPage: React.FC = () => {
         voiceName,
         voiceSpeed,
         thinkingMode,
+        preferredModel,
         customInstructions,
         activeToolStatus,
         currentSubtitle,
@@ -116,6 +118,7 @@ export const AITalkPage: React.FC = () => {
         changeVoice,
         changeVoiceSpeed,
         changeThinkingMode,
+        changePreferredModel,
         changeCustomInstructions,
     } = useLiveAPI();
 
@@ -384,7 +387,7 @@ export const AITalkPage: React.FC = () => {
     return (
         <div
             data-testid="ai-talk-root"
-            className="h-full max-h-[100dvh] w-full bg-gradient-to-b from-[#e8dcff] via-[#f6e8f8] to-[#e4f0ff] flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),10px)] pb-[max(env(safe-area-inset-bottom,0px),14px)] relative overflow-hidden font-sans text-slate-900"
+            className="h-full max-h-[100dvh] w-full bg-gradient-to-b from-[#7dd3fc] via-[#fde68a] to-[#bbf7d0] flex flex-col items-center justify-between px-4 pt-[max(env(safe-area-inset-top,0px),10px)] pb-[max(env(safe-area-inset-bottom,0px),14px)] relative overflow-hidden font-sans text-slate-900"
         >
             {/* Soft Luminous Pastel Studio Glow */}
             <div
@@ -561,8 +564,8 @@ export const AITalkPage: React.FC = () => {
                     })}
                 </div>
 
-                <p className="text-[11px] font-semibold text-slate-600 tracking-wide mt-0.5 shrink-0 select-none">
-                    Drag 360° · Tap {MINDY_NAME} or pick an emote
+                <p className="text-[11px] font-semibold text-slate-700 tracking-wide mt-0.5 shrink-0 select-none">
+                    Drag 360° · Pinch to Zoom · Tap {MINDY_NAME} or pick an emote
                 </p>
             </div>
 
@@ -763,6 +766,70 @@ export const AITalkPage: React.FC = () => {
                             );
                         })}
                     </div>
+                </div>
+
+                {/* AI Model Selector (Primary Choice + Smart Automatic Failover) */}
+                <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            AI Voice Model
+                        </span>
+                        <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                            {activeModel || (preferredModel === 'auto' ? 'Auto Failover' : preferredModel)}
+                        </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2" role="group" aria-label="AI voice model">
+                        {MINDY_PREFERRED_MODEL_OPTIONS.map((opt) => {
+                            const active = preferredModel === opt.value;
+                            return (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    aria-pressed={active}
+                                    data-testid={`mindy-model-${opt.value}`}
+                                    onClick={() => {
+                                        triggerHaptic('selection');
+                                        changePreferredModel(opt.value);
+                                    }}
+                                    className={cn(
+                                        'min-h-[52px] px-2.5 py-2 rounded-xl border active:scale-95 transition-all flex flex-col items-start justify-center text-left',
+                                        active
+                                            ? 'bg-indigo-600 border-indigo-500 text-white shadow-sm'
+                                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                                    )}
+                                >
+                                    <div className="w-full flex items-center justify-between gap-1">
+                                        <span className="text-xs font-extrabold leading-tight truncate">
+                                            {opt.label}
+                                        </span>
+                                        {opt.badge && (
+                                            <span
+                                                className={cn(
+                                                    'text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0',
+                                                    active
+                                                        ? 'bg-white/20 text-white'
+                                                        : 'bg-indigo-100 text-indigo-700'
+                                                )}
+                                            >
+                                                {opt.badge}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <span
+                                        className={cn(
+                                            'text-[10px] font-medium leading-tight mt-0.5',
+                                            active ? 'text-indigo-100' : 'text-slate-500'
+                                        )}
+                                    >
+                                        {opt.caption}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                        Selected model runs first with automatic fallback if busy. Reconnect to switch models.
+                    </p>
                 </div>
 
                 {/* Thinking Mode Toggle (Free Tier — gemini-4-live Hybrid Architecture) */}

@@ -6,7 +6,9 @@ import { PresenceAvatar } from '../components/ui/PresenceAvatar';
 import { getCanonicalAvatarUrl } from '../utils/avatar';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { BrainCircuit, LayoutDashboard, ClipboardCheck, ShoppingBag, User, Settings, Brain, Menu, Search, Play, MessageSquare, ArrowLeft } from 'lucide-react';
+import { LayoutDashboard, ClipboardCheck, ShoppingBag, User, Settings, Menu, Search, Play, MessageSquare, ArrowLeft } from 'lucide-react';
+import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
+import { MindyAiOrbFlightOverlay, MINDY_ORB_MERGE_EVENT } from '@/features/ai/components/MindyAiOrbFlightOverlay';
 import { cn } from '../utils/cn';
 import { useAuth } from '../features/auth/context/AuthContext';
 import { useQuizContext } from '../features/quiz/context/QuizContext';
@@ -130,7 +132,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
     };
   }, [user?.id, navigate]);
-  const isAIFullScreen = location.pathname.startsWith('/ai/chat') || location.pathname.startsWith('/ai/talk') || location.pathname.startsWith('/tools/text-exporter') || location.pathname.startsWith('/tools/flashcard-maker');
+  const isAIFullScreen = location.pathname.startsWith('/ai/chat') || location.pathname.startsWith('/ai/talk') || location.pathname.startsWith('/quiz/live') || location.pathname.startsWith('/tools/text-exporter') || location.pathname.startsWith('/tools/flashcard-maker');
   const isReelCommentsRoute = /^\/community\/reels\/[^/]+\/comments\/?$/.test(location.pathname);
   const isReelsFullScreen = location.pathname.startsWith('/community/reels') && !isReelCommentsRoute;
   const isMessagingFullScreen = location.pathname.startsWith('/messages');
@@ -149,6 +151,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/settings/delete-account',
     '/quiz/config',
     '/quiz/analytics',
+    '/quiz/bookmarks',
+    '/bookmarks',
     '/vocab/synonyms/config',
     '/vocab/idioms/config',
     '/vocab/ows/config',
@@ -177,7 +181,25 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   }, [location.pathname]);
 
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(false);
+  const [isAiOrbMerging, setIsAiOrbMerging] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let resetTimer: number | null = null;
+    const handleMergePulse = () => {
+      setIsAiOrbMerging(true);
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        setIsAiOrbMerging(false);
+        resetTimer = null;
+      }, 420);
+    };
+    window.addEventListener(MINDY_ORB_MERGE_EVENT, handleMergePulse);
+    return () => {
+      window.removeEventListener(MINDY_ORB_MERGE_EVENT, handleMergePulse);
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+    };
+  }, []);
   const bottomNavContainerRef = useRef<HTMLElement>(null);
   const isNavHiddenRef = useRef<boolean>(isBottomNavHidden);
   isNavHiddenRef.current = isBottomNavHidden;
@@ -482,7 +504,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2 cursor-pointer" onClick={() => onTabChange('home')}>
             <div className="bg-indigo-600 p-1.5 rounded-lg">
-              <BrainCircuit className="h-5 w-5 text-white" />
+              <MindFlowAiIcon variant="brand" size="sm" className="text-white" />
             </div>
             <div className="flex flex-col">
               <span className="text-lg font-black tracking-tight text-gray-900 dark:text-white transition-colors duration-300 leading-none">MindFlow</span>
@@ -689,6 +711,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               <button 
                 type="button"
                 ref={aiRef}
+                data-testid="main-nav-ai-orb"
                 onPointerDown={() => prefetchRouteIntent('ai')}
                 onFocus={() => prefetchRouteIntent('ai')}
                 onClick={() => {
@@ -701,13 +724,17 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                   "relative w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all duration-300 border-4 border-white dark:border-slate-900",
                   activeTab === 'ai'
                     ? "bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-indigo-500/50 translate-y-1"
-                    : "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white hover:from-indigo-500 hover:to-indigo-600 shadow-indigo-600/30"
+                    : "bg-gradient-to-br from-indigo-600 to-indigo-700 text-white hover:from-indigo-500 hover:to-indigo-600 shadow-indigo-600/30",
+                  isAiOrbMerging && "scale-125 ring-4 ring-fuchsia-400/70 shadow-2xl shadow-fuchsia-500/60"
                 )}>
                   <div className="absolute inset-0 rounded-full border border-white/20"></div>
-                  {activeTab === 'ai' && (
-                    <div className="absolute inset-0 rounded-full blur-md bg-indigo-500/30 -z-10"></div>
+                  {(activeTab === 'ai' || isAiOrbMerging) && (
+                    <div className={cn(
+                      "absolute inset-0 rounded-full blur-md -z-10",
+                      isAiOrbMerging ? "bg-fuchsia-500/70 scale-125 animate-ping" : "bg-indigo-500/30"
+                    )}></div>
                   )}
-                  <Brain className="w-7 h-7" />
+                  <MindFlowAiIcon variant="orb" size="md" />
                 </div>
                 <span className={cn(
                   "absolute -bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-bold transition-colors hidden md:block",
@@ -757,6 +784,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         </div>
       )}
       {user?.id && pendingShare && <ShareToChatSheet />}
+      <MindyAiOrbFlightOverlay />
     </div>
   );
 };

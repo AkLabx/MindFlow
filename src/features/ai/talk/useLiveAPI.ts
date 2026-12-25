@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useLiveSession } from '../../ai/live/useLiveSession';
-import type { MindyThinkingMode } from '../../ai/live/LiveConnection';
+import type {
+    LiveClientToolCall,
+    MindyPreferredModel,
+    MindyThinkingMode,
+} from '../../ai/live/LiveConnection';
 import { sanitizeCustomInstructions } from '../config/crewPersonas';
 import { sanitizeVoiceSpeed, type VoiceSpeed } from './audio-helpers';
 
@@ -24,6 +28,35 @@ export function sanitizeMindyThinkingMode(mode?: string | null): MindyThinkingMo
     return 'off';
 }
 
+export const MINDY_PREFERRED_MODEL_OPTIONS: Array<{
+    value: MindyPreferredModel;
+    label: string;
+    caption: string;
+    badge?: string;
+}> = [
+    { value: 'auto', label: 'Auto (Recommended)', caption: 'Smart failover chain', badge: 'Default' },
+    { value: 'gemini-4-live', label: 'Gemini 4 Live', caption: 'Fastest & smartest voice' },
+    { value: 'gemini-3.8-live', label: 'Gemini 3.8 Live', caption: 'Balanced live fallback' },
+    {
+        value: 'gemini-2.5-flash-native-audio-preview-12-2025',
+        label: 'Gemini 2.5 Native',
+        caption: 'Native audio + Google Search',
+        badge: 'Search',
+    },
+];
+
+export function sanitizeMindyPreferredModel(model?: string | null): MindyPreferredModel {
+    const normalized = String(model ?? '').trim();
+    if (
+        normalized === 'gemini-4-live' ||
+        normalized === 'gemini-3.8-live' ||
+        normalized === 'gemini-2.5-flash-native-audio-preview-12-2025'
+    ) {
+        return normalized;
+    }
+    return 'auto';
+}
+
 export interface ChatMessage {
     role: 'user' | 'model';
     text: string;
@@ -33,17 +66,25 @@ export interface ChatMessage {
 const VOICE_STORAGE_KEY = 'mindflow_ai_voice_personality';
 const SPEED_STORAGE_KEY = 'mindflow_ai_voice_speed';
 const THINKING_STORAGE_KEY = 'mindflow_ai_thinking_mode';
+const PREFERRED_MODEL_STORAGE_KEY = 'mindflow_ai_live_preferred_model';
 const CUSTOM_INSTRUCTIONS_STORAGE_KEY = 'mindflow_ai_custom_instructions';
 
 export interface LiveConnectOverrides {
     speed?: VoiceSpeed;
     thinkingMode?: MindyThinkingMode;
+    preferredModel?: MindyPreferredModel;
+    enableSearch?: boolean;
+    enableVivaTool?: boolean;
+    initialGreetingPrompt?: string;
+    onClientToolCall?: (call: LiveClientToolCall) => void;
+    onTurnComplete?: (payload: { userText: string; modelText: string }) => void;
 }
 
 export function useLiveAPI() {
     const {
         status,
         error,
+        isSpeaking,
         audioVolume,
         audioVolumeRef,
         agentState,
@@ -60,6 +101,7 @@ export function useLiveAPI() {
         disconnect,
         toggleMute,
         sendMessage,
+        sendToolResponse,
         setSpeechRate,
     } = useLiveSession();
 
@@ -100,6 +142,12 @@ export function useLiveAPI() {
             return sanitizeMindyThinkingMode(localStorage.getItem(THINKING_STORAGE_KEY));
         } catch {}
         return 'off';
+    });
+    const [preferredModel, setPreferredModel] = useState<MindyPreferredModel>(() => {
+        try {
+            return sanitizeMindyPreferredModel(localStorage.getItem(PREFERRED_MODEL_STORAGE_KEY));
+        } catch {}
+        return 'auto';
     });
     const [customInstructions, setCustomInstructions] = useState<string>(() => {
         try {
@@ -144,6 +192,14 @@ export function useLiveAPI() {
         } catch {}
     }, []);
 
+    const changePreferredModel = useCallback((model: MindyPreferredModel) => {
+        const safeModel = sanitizeMindyPreferredModel(model);
+        setPreferredModel(safeModel);
+        try {
+            localStorage.setItem(PREFERRED_MODEL_STORAGE_KEY, safeModel);
+        } catch {}
+    }, []);
+
     const changeCustomInstructions = useCallback((raw: string) => {
         // Keep typing fluid while capping at 250 chars; full injection sanitization runs on connect
         const capped = raw.slice(0, 250);
@@ -161,6 +217,7 @@ export function useLiveAPI() {
             }
             const chosenSpeed = sanitizeVoiceSpeed(overrides?.speed ?? voiceSpeed);
             const chosenThinking = sanitizeMindyThinkingMode(overrides?.thinkingMode ?? thinkingMode);
+            const chosenModel = sanitizeMindyPreferredModel(overrides?.preferredModel ?? preferredModel);
 
             wasConnectedRef.current = false;
             setManualTranscript([]);
@@ -169,13 +226,20 @@ export function useLiveAPI() {
                 systemInstruction: sysPrompt,
                 speechRate: chosenSpeed,
                 thinkingMode: chosenThinking,
-                enableSearch: chosenThinking === 'off',
-                initialGreetingPrompt: sysPrompt
-                    ? 'The user just tapped Talk to Mindy after your welcome animation. Say one warm, energetic South-Delhi-style Hinglish line (like "Haan bolo, main sun rahi hoon! Aaj kya discuss karein?" using feminine Hindi grammar) and wait for their question.'
-                    : undefined,
+                preferredModel: chosenModel,
+                enableSearch: overrides?.enableSearch ?? chosenThinking === 'off',
+                enableVivaTool: Boolean(overrides?.enableVivaTool),
+                onClientToolCall: overrides?.onClientToolCall,
+                onTurnComplete: overrides?.onTurnComplete,
+                initialGreetingPrompt:
+                    overrides?.initialGreetingPrompt !== undefined
+                        ? overrides.initialGreetingPrompt
+                        : sysPrompt
+                          ? 'The user just tapped Talk to Mindy after your welcome animation. Say one warm, energetic South-Delhi-style Hinglish line (like "Haan bolo, main sun rahi hoon! Aaj kya discuss karein?" using feminine Hindi grammar) and wait for their question.'
+                          : undefined,
             });
         },
-        [voiceName, voiceSpeed, thinkingMode, changeVoice, connect]
+        [voiceName, voiceSpeed, thinkingMode, preferredModel, changeVoice, connect]
     );
 
     const disconnectFromGemini = useCallback(() => {
@@ -196,6 +260,7 @@ export function useLiveAPI() {
     return {
         connectionState,
         agentState: agentState === 'thinking' ? 'listening' : agentState,
+        isSpeaking,
         errorMsg,
         volume: audioVolume,
         audioVolumeRef,
@@ -205,6 +270,7 @@ export function useLiveAPI() {
         connectToGemini,
         disconnectFromGemini,
         sendTextMessage,
+        sendToolResponse,
         isMicMuted: isMuted,
         toggleMic: toggleMute,
         userAnalyser,
@@ -213,6 +279,7 @@ export function useLiveAPI() {
         voiceName,
         voiceSpeed,
         thinkingMode,
+        preferredModel,
         customInstructions,
         activeToolStatus,
         currentSubtitle,
@@ -223,6 +290,7 @@ export function useLiveAPI() {
         changeVoice,
         changeVoiceSpeed,
         changeThinkingMode,
+        changePreferredModel,
         changeCustomInstructions,
     };
 }

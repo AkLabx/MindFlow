@@ -19,6 +19,8 @@ import {
   Check,
   Mail,
   Phone,
+  Eye,
+  EyeOff,
   Pencil,
   ShoppingBag,
   Crown,
@@ -41,6 +43,8 @@ import {
   getMembershipTierVisuals,
   getVisibleAccountEmail,
   hasVerifiedRealEmail,
+  maskEmailAddress,
+  maskPhoneNumber,
 } from '../utils/usernameUtils';
 import { VerifyIdentityModal } from './VerifyIdentityModal';
 import { UnverifiedAccountBanner } from './UnverifiedAccountBanner';
@@ -144,6 +148,8 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
 
   const [copiedStudentId, setCopiedStudentId] = useState(false);
   const [copiedUsername, setCopiedUsername] = useState(false);
+  const [isEmailRevealed, setIsEmailRevealed] = useState(false);
+  const [isPhoneRevealed, setIsPhoneRevealed] = useState(false);
   const [isVerifyEmailOpen, setIsVerifyEmailOpen] = useState(false);
   const copyResetTimerRef = useRef<number | null>(null);
   const copyUsernameResetTimerRef = useRef<number | null>(null);
@@ -564,42 +570,76 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
               </div>
             </div>
 
-            {/* Compact Read-Only Contact Strip: Email & Phone */}
+            {/* Compact Read-Only Contact Strip: Email & Phone (Privacy-Masked by Default) */}
             <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-300">
-                <Mail className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
-                <span className="text-slate-400 dark:text-slate-500 font-medium shrink-0">Email:</span>
-                {isEmailVerifiedReal ? (
-                  <span data-testid="profile-email" className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                    {displayEmail}
-                  </span>
-                ) : (
+              <div className="flex items-center justify-between gap-1 min-w-0 text-slate-600 dark:text-slate-300">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <Mail className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+                  <span className="text-slate-400 dark:text-slate-500 font-medium shrink-0">Email:</span>
+                  {isEmailVerifiedReal ? (
+                    <span data-testid="profile-email" className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                      {isEmailRevealed ? displayEmail : (maskEmailAddress(visibleEmail) || displayEmail)}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="profile-verify-email-btn"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setIsVerifyEmailOpen(true);
+                      }}
+                      className="min-h-[44px] -my-2.5 px-2 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all truncate cursor-pointer"
+                    >
+                      Not linked — Verify Email
+                    </button>
+                  )}
+                </div>
+                {isEmailVerifiedReal && visibleEmail && (
                   <button
                     type="button"
-                    data-testid="profile-verify-email-btn"
+                    data-testid="profile-email-reveal-toggle"
                     onClick={() => {
-                      triggerHaptic('light');
-                      setIsVerifyEmailOpen(true);
+                      triggerHaptic('selection');
+                      setIsEmailRevealed((v) => !v);
                     }}
-                    className="min-h-[44px] -my-2.5 px-2 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 active:scale-95 transition-all truncate cursor-pointer"
+                    aria-pressed={isEmailRevealed}
+                    aria-label={isEmailRevealed ? 'Hide email address' : 'Reveal email address'}
+                    className="min-w-[44px] min-h-[44px] -my-2.5 inline-flex items-center justify-center rounded-full text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-colors shrink-0 cursor-pointer"
                   >
-                    Not linked — Verify Email
+                    {isEmailRevealed ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2 min-w-0 text-slate-600 dark:text-slate-300">
-                <Phone className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
-                <span className="text-slate-400 dark:text-slate-500 font-medium shrink-0">Phone:</span>
-                <span
-                  data-testid="profile-phone"
-                  className={`font-medium truncate ${
-                    rawPhone
-                      ? 'text-slate-800 dark:text-slate-200'
-                      : 'text-slate-400 dark:text-slate-500 italic'
-                  }`}
-                >
-                  {displayPhone}
-                </span>
+              <div className="flex items-center justify-between gap-1 min-w-0 text-slate-600 dark:text-slate-300">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" aria-hidden="true" />
+                  <span className="text-slate-400 dark:text-slate-500 font-medium shrink-0">Phone:</span>
+                  <span
+                    data-testid="profile-phone"
+                    className={`font-medium truncate ${
+                      rawPhone
+                        ? 'text-slate-800 dark:text-slate-200'
+                        : 'text-slate-400 dark:text-slate-500 italic'
+                    }`}
+                  >
+                    {rawPhone ? (isPhoneRevealed ? displayPhone : maskPhoneNumber(rawPhone)) : displayPhone}
+                  </span>
+                </div>
+                {rawPhone && (
+                  <button
+                    type="button"
+                    data-testid="profile-phone-reveal-toggle"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      setIsPhoneRevealed((v) => !v);
+                    }}
+                    aria-pressed={isPhoneRevealed}
+                    aria-label={isPhoneRevealed ? 'Hide phone number' : 'Reveal phone number'}
+                    className="min-w-[44px] min-h-[44px] -my-2.5 inline-flex items-center justify-center rounded-full text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-colors shrink-0 cursor-pointer"
+                  >
+                    {isPhoneRevealed ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                  </button>
+                )}
               </div>
             </div>
           </section>

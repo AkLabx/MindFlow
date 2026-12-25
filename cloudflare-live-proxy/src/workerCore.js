@@ -8,7 +8,7 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.386.9.7.2';
+export const WORKER_VERSION = '1.0.386.9.7.8.1';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
@@ -16,11 +16,41 @@ export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-2.5-flash-native-audio-preview-12-2025',
 ];
 
+export const ALLOWED_PREFERRED_LIVE_MODELS = new Set([
+  'gemini-4-live',
+  'gemini-3.8-live',
+  'gemini-2.5-flash-native-audio-preview-12-2025',
+]);
+
 export const ALLOWED_VOICES = new Set(['Aoede', 'Puck', 'Charon', 'Kore', 'Fenrir']);
 export const ALLOWED_THINKING_MODES = new Set(['off', 'low', 'high']);
 
 export const DEFAULT_SYSTEM_INSTRUCTION =
   'You are Mindy (she/her), a knowledgeable, warm Indian competitive-exam mentor built by Aalok (your creator and owner). Give rich, fact-backed spoken Hinglish answers with zero raw markdown.';
+
+export const VIVA_TOOL_DECLARATION = {
+  name: 'advance_viva_question',
+  description:
+    'Record the student answer verdict for the current live quiz question and immediately receive the next question payload (or repeat, jump to a question number, or finish the viva). Call this ONLY AFTER verifying the student answer and finishing your explanation for the current question.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      verdict: {
+        type: 'STRING',
+        description: 'Outcome for the current question: "correct", "wrong", "skipped", or "repeat".',
+      },
+      action: {
+        type: 'STRING',
+        description: 'Navigation action: "next", "repeat", "jump", or "end".',
+      },
+      target_question_number: {
+        type: 'INTEGER',
+        description: '1-based question number when action is "jump".',
+      },
+    },
+    required: ['verdict', 'action'],
+  },
+};
 
 export const SEARCH_TOOL_DECLARATION = {
   name: 'search_latest_news_and_facts',
@@ -149,6 +179,22 @@ export function parseModelChain(raw) {
   }
 
   return normalized.length > 0 ? normalized : [...DEFAULT_LIVE_MODEL_CHAIN];
+}
+
+/**
+ * Reorders `configuredChain` so an allowed user-selected `preferredModel` is tried first,
+ * while preserving the rest of the chain for seamless automatic failover.
+ */
+export function resolveEffectiveModelChain(configuredChain, preferredModel) {
+  const baseChain = Array.isArray(configuredChain) && configuredChain.length > 0
+    ? [...configuredChain]
+    : [...DEFAULT_LIVE_MODEL_CHAIN];
+  if (typeof preferredModel !== 'string') return baseChain;
+  const cleanPref = preferredModel.replace(/^models\//, '').trim();
+  if (!cleanPref || cleanPref === 'auto' || !ALLOWED_PREFERRED_LIVE_MODELS.has(cleanPref)) {
+    return baseChain;
+  }
+  return [cleanPref, ...baseChain.filter((m) => m !== cleanPref)];
 }
 
 /**
@@ -365,6 +411,7 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
   const voiceName = sanitizeVoiceName(setup?.voiceName);
   const thinkingMode = sanitizeThinkingMode(setup?.thinkingMode);
   const enableSearch = setup?.enableSearch !== false;
+  const enableVivaTool = Boolean(setup?.enableVivaTool);
 
   const rawInstruction =
     typeof setup?.systemInstruction === 'string' ? setup.systemInstruction.trim() : '';
@@ -386,6 +433,13 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
   let tools = undefined;
   let headlinesSuffix = '';
 
+  const buildFunctionDeclarations = () => {
+    const decls = [];
+    if (enableSearch) decls.push(SEARCH_TOOL_DECLARATION);
+    if (enableVivaTool) decls.push(VIVA_TOOL_DECLARATION);
+    return decls;
+  };
+
   if (isG4) {
     if (thinkingMode === 'low' || thinkingMode === 'high') {
       // NEVER combine thinkingLevel and functionDeclarations on gemini-4-live (upstream server error)
@@ -393,15 +447,19 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
       if (options?.cachedHeadlinesText) {
         headlinesSuffix = options.cachedHeadlinesText;
       }
-    } else if (enableSearch) {
-      tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+    } else {
+      const decls = buildFunctionDeclarations();
+      if (decls.length > 0) {
+        tools = [{ functionDeclarations: decls }];
+      }
     }
   } else if (isG25Native) {
     const budget = thinkingMode === 'high' ? 2048 : thinkingMode === 'low' ? 512 : 0;
     generationConfig.thinkingConfig = { thinkingBudget: budget };
-    if (enableSearch) {
-      tools = [{ googleSearch: {} }];
-    }
+    const nativeTools = [];
+    if (enableSearch) nativeTools.push({ googleSearch: {} });
+    if (enableVivaTool) nativeTools.push({ functionDeclarations: [VIVA_TOOL_DECLARATION] });
+    if (nativeTools.length > 0) tools = nativeTools;
   } else if (isG38Ext) {
     generationConfig.thinkingConfig = { thinkingLevel: thinkingMode === 'high' ? 'HIGH' : 'LOW' };
     if (options?.cachedHeadlinesText) {
@@ -409,8 +467,9 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
     }
   } else {
     // gemini-3.8-live & other live models
-    if (enableSearch) {
-      tools = [{ functionDeclarations: [SEARCH_TOOL_DECLARATION] }];
+    const decls = buildFunctionDeclarations();
+    if (decls.length > 0) {
+      tools = [{ functionDeclarations: decls }];
     }
     if (options?.cachedHeadlinesText) {
       headlinesSuffix = options.cachedHeadlinesText;
@@ -960,7 +1019,8 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             return;
           }
 
-          const modelChain = parseModelChain(featureRow?.model_chain ?? env?.DEFAULT_MODEL_CHAIN);
+          const baseChain = parseModelChain(featureRow?.model_chain ?? env?.DEFAULT_MODEL_CHAIN);
+          const modelChain = resolveEffectiveModelChain(baseChain, msg.setup?.preferredModel);
           configuredFallbackChain = modelChain;
 
           const failures = [];
@@ -1079,9 +1139,30 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             }
 
             if (Array.isArray(parsed?.toolCall?.functionCalls) && parsed.toolCall.functionCalls.length > 0) {
-              // Non-blocking background execution: never stalls the live audio relay loop!
-              scheduleBackground(handleSearchToolCalls(parsed.toolCall.functionCalls));
-              return;
+              const serverSearchCalls = [];
+              const clientForwardedCalls = [];
+              for (const fc of parsed.toolCall.functionCalls) {
+                if (fc?.name === SEARCH_TOOL_DECLARATION.name) {
+                  serverSearchCalls.push(fc);
+                } else if (fc?.name === VIVA_TOOL_DECLARATION.name) {
+                  clientForwardedCalls.push(fc);
+                }
+              }
+              if (serverSearchCalls.length > 0) {
+                // Non-blocking background execution: never stalls the live audio relay loop!
+                scheduleBackground(handleSearchToolCalls(serverSearchCalls));
+              }
+              for (const fc of clientForwardedCalls) {
+                sendJson(serverSocket, {
+                  type: 'client_tool_call',
+                  id: String(fc.id || ''),
+                  name: fc.name,
+                  args: fc.args && typeof fc.args === 'object' ? fc.args : {},
+                });
+              }
+              if (serverSearchCalls.length > 0 || clientForwardedCalls.length > 0) {
+                return;
+              }
             }
 
             if (!sessionClosed && serverSocket.readyState === WebSocket.OPEN) {

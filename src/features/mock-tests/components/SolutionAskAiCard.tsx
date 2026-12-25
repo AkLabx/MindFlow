@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Loader2, Sparkles, Square } from 'lucide-react';
+import { ArrowUp, Loader2, Square } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
-import { CrewMascot } from '@/features/onboarding/components/MindFlowCrewMascots';
+import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
 import { sanitizeOutboundAiPrompt } from '@/lib/security/piiScrubber';
@@ -300,11 +300,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
         >
             <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                    <CrewMascot id="milo" size="xs" state="waving" disableFlightAnchor />
-                    <Sparkles
-                        className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0"
-                        aria-hidden="true"
-                    />
+                    <MindFlowAiIcon variant="tutor" size="sm" state="waving" />
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                         Still confused? Ask MindFlow AI
                     </h3>

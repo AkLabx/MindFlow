@@ -214,6 +214,12 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     if (normalized === '/quiz/analytics') {
         return resolveSafeReturnPath(locationState) ?? '/dashboard';
     }
+    if (normalized === '/quiz/bookmarks' || normalized === '/bookmarks') {
+        return resolveSafeReturnPath(locationState) ?? '/dashboard';
+    }
+    if (normalized.startsWith('/quiz/live/')) {
+        return resolveSafeReturnPath(locationState) ?? '/quiz/library?tab=created';
+    }
 
     // Feature Sub-routes -> Feature Hub
     if (normalized.startsWith('/school/')) {

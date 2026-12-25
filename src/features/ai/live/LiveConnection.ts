@@ -4,10 +4,22 @@ import { resolveLiveProxyUrl, useAppConfigStore } from '../../../stores/useAppCo
 
 export type MindyThinkingMode = 'off' | 'low' | 'high';
 
+export type MindyPreferredModel =
+    | 'auto'
+    | 'gemini-4-live'
+    | 'gemini-3.8-live'
+    | 'gemini-2.5-flash-native-audio-preview-12-2025';
+
 export interface LiveToolStatus {
     name: string;
     status: 'searching' | 'done';
     query?: string;
+}
+
+export interface LiveClientToolCall {
+    id: string;
+    name: string;
+    args: Record<string, any>;
 }
 
 export interface LiveConnectionSetup {
@@ -16,6 +28,8 @@ export interface LiveConnectionSetup {
     resumptionHandle?: string;
     thinkingMode?: MindyThinkingMode;
     enableSearch?: boolean;
+    preferredModel?: MindyPreferredModel;
+    enableVivaTool?: boolean;
 }
 
 export interface LiveConnectedMeta {
@@ -32,6 +46,7 @@ export interface LiveConnectionConfig {
     onError: (err: string) => void;
     onConnectedMeta?: (meta: LiveConnectedMeta) => void;
     onToolStatus?: (status: LiveToolStatus) => void;
+    onClientToolCall?: (call: LiveClientToolCall) => void;
 }
 
 export class LiveConnection {
@@ -146,6 +161,12 @@ export class LiveConnection {
                             status: msg.status === 'done' ? 'done' : 'searching',
                             query: typeof msg.query === 'string' ? msg.query : undefined,
                         });
+                    } else if (msg.type === 'client_tool_call') {
+                        this.config.onClientToolCall?.({
+                            id: String(msg.id || ''),
+                            name: String(msg.name || ''),
+                            args: (msg.args && typeof msg.args === 'object' ? msg.args : {}) as Record<string, any>,
+                        });
                     } else if (msg.type === 'ping') {
                         this.ws?.send(JSON.stringify({ type: 'pong' }));
                     } else if (msg.type === 'pong') {
@@ -225,6 +246,24 @@ export class LiveConnection {
                             },
                         ],
                         turnComplete: true,
+                    },
+                })
+            );
+        }
+    }
+
+    sendToolResponse(id: string, name: string, response: Record<string, any>) {
+        if (this.status === 'connected' && this.ws?.readyState === WebSocket.OPEN) {
+            this.ws.send(
+                JSON.stringify({
+                    toolResponse: {
+                        functionResponses: [
+                            {
+                                id,
+                                name,
+                                response,
+                            },
+                        ],
                     },
                 })
             );

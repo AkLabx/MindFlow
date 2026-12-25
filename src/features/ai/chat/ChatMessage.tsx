@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkBreaks from 'remark-breaks';
 import rehypeKatex from 'rehype-katex';
-import { Bot, User, Copy, Check, Volume2, RotateCcw, Brain, Edit2, FileText } from 'lucide-react';
+import { User, Copy, Check, Volume2, RotateCcw, Edit2, FileText } from 'lucide-react';
+import { MindFlowAiIcon } from '../components/MindFlowAiIcon';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { useState } from 'react';
@@ -82,13 +83,9 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({ message, onRegenerate,
  ) : (
  <div className={cn(
  "flex h-7 w-7 items-center justify-center rounded-full overflow-hidden shrink-0 mt-1",
- "bg-indigo-100 text-indigo-600 ",
- isGenerating ? "animate-pulse" : "" // We'll add custom throbbing class if needed, but animate-pulse + spin works well
+ isGenerating ? "animate-pulse" : ""
  )}>
- <Brain className={cn(
- "h-4 w-4",
- isGenerating ? "animate-[spin_3s_linear_infinite,pulse_1.5s_ease-in-out_infinite]" : ""
- )} />
+ <MindFlowAiIcon variant="chat" size="sm" />
  </div>
  )}
  </div>

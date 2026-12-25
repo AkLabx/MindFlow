@@ -103,9 +103,9 @@ describe('v1.0.386.9.7.2 SOTA Suite (Unified Mindy, Decluttered AIHome, Relocate
     expect(screen.queryByRole('tab', { name: /Mistake Audit/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('fsrs-memory-curve-card')).not.toBeInTheDocument();
 
-    // All 4 bottom bento cards intact
+    // 3 bottom bento cards intact (duplicate Talk to 3D AI card removed in v1.0.386.9.7.8.1)
     expect(screen.getByRole('button', { name: /Chat with AI/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Talk to 3D AI/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Talk to 3D AI/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /AI Quizzes/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Study Planner/i })).toBeInTheDocument();
     unmount();

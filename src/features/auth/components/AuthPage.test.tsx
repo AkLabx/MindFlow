@@ -983,6 +983,9 @@ describe('AuthPage linear UX & auth flows', () => {
     expect(screen.getByTestId('profile-full-name').textContent).toContain('Riya Verma');
     expect(screen.getByTestId('profile-username').textContent).toBe('@riya_bpsc');
     expect(screen.getByTestId('profile-student-id').textContent).toBe('MIND-100088');
+    // Email is privacy-masked by default (v1.0.386.9.7.8.1) and reveals on Eye toggle click
+    expect(screen.getByTestId('profile-email').textContent).toBe('a***t@mindflow.in');
+    fireEvent.click(screen.getByTestId('profile-email-reveal-toggle'));
     expect(screen.getByTestId('profile-email').textContent).toBe('aspirant@mindflow.in');
     expect(screen.getByTestId('profile-phone').textContent).toBe('Not added');
     expect(screen.getByTestId('profile-membership-badge').textContent).toContain('PLUS');

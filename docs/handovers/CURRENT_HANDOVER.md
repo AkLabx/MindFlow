@@ -1,68 +1,66 @@
-# MindFlow Live Handover Baton (CURRENT_HANDOVER.md)
+# MindFlow Live Handover Baton (`CURRENT_HANDOVER.md`)
 
-> **Cold-Start Instruction:** Always read `CURRENT_HANDOVER.md` -> [`docs/DECISIONS_MASTER.md`](../DECISIONS_MASTER.md) -> [`docs/blueprint/v2.0_blueprint.md`](../blueprint/v2.0_blueprint.md). Never load `docs/versions/*` or `docs/APP_JOURNEY_LOG.md` during cold start.
-
----
-
-## 1. Current Verified State
-- **Latest Version:** `v1.0.386.9.7.8` (`25 December 2026`, `feat/v1.0.386.9.7.8-match-scroll-weekend-off` → `main`)
-- **Prior Release Merged:** `v1.0.386.9.7.7` (`feat/v1.0.386.9.7.7-lang-export-onboarding`)
-- **CI/CD Policy:** `.github/workflows/deploy.yml` auto-runs on PR & `main` push; `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only.
-- **Android Manifest:** `versionCode 44`, `versionName "1.44"` (`android/app/build.gradle`)
-- **Supabase Live DB (`sjcfagpjstbfxuiwhlps`):** Zero DDL/data changes in `v1.0.386.9.7.8` (live DB remains at `20261224080000_v1_0_386_9_7_6_exam_security_and_scoring.sql`, `0` Security/Performance Advisor ERRORs).
-- **Baseline Health (Verified Post-Final-Edit):**
-  - Typecheck (`npm run typecheck`): `0` errors
-  - Build (`npx vite build`): built cleanly in `44.84s`, `225` PWA precache entries (`5976.89 KiB`)
-  - Vitest (11 targeted suites): **`86/86` passed** (`touchScrollGuard` 3/3, `v10386_9_7_1_dualViewAndPypHide` 5/5, `v10386_9_7_tre4ExpertTracks` 3/3, `v10384BundlesOnboardingSwipe`, `preparedMockExamRunner` 6/6, `preparedMockScoringReview`, `v10386_9_7_7_languageExportOnboarding` 11/11, `paidCoursesAndCbtUX` 18/18, `questionStandardsAndExplanation` 14/14, `roadmapLockView` 5/5, `SwipeableTabViewport` 8/8)
-  - Compiled CSS verified: `.mf-touch-pan-both`, `.mf-table-scroll`, `.katex-display` emit `touch-action: pan-x pan-y`; `mf-weekend-*` keyframes compiled inside `@media (prefers-reduced-motion: no-preference)`.
-- **Previous Dossier:** [`docs/versions/v1.0.386.9.7.8.md`](../versions/v1.0.386.9.7.8.md)
+> **Cold-Start Budget:** Strictly `< 10 KB`. Overwritten at the close of every version chat per `version-ritual`.
 
 ---
 
-## 2. Workstation Checkout & Dev Port Rules
-| Mode | Workspace Directory | Branch Rule | Dev Port | Preview URL |
-| :--- | :--- | :--- | :---: | :--- |
-| **Local Host (Single Repo)** | Repo root (`main` host) | Single local checkout; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` (never commit directly to `main`) | `3000` | `http://localhost:3000/` |
+## 1. Current Verified Baseline Snapshot
 
-- Persistent `worker-1` / `worker-2` worktrees are retired (one feature at a time). Open Antigravity sessions in **Local** workspace mode, verify branch/port on startup, and inspect Vite startup output before reporting URLs.
-- Preserve pre-existing unrelated working tree file `docs/prompts/mock_series_cover_template.md` untouched (never stage or discard it). Never stage `supabase/.temp/`.
-
----
-
-## 3. Critical Active Invariants (Quick Reference)
-- `DEC-0005` / `DEC-0006`: Never remove `<HashRouter>` (`src/App.tsx`) or OAuth hash token interception (`useAppBootstrap.ts`). Zero Guest Mode.
-- `DEC-0007` / `DEC-0008`: Native Android APK feel (`>=44x44px` `type="button"` controls, `<KeyboardAwareBottomBar>`, `0px` horizontal overflow), HTML `<dialog>` / `popover="auto"` Top-Layer UI, `<16ms` INP.
-- `DEC-0034`: Keep `<TestLeaderboardCard />` exclusive to Result Hub Leaderboard tab.
-- `DEC-0060`: Zero `window.alert()` popups in mocks/quizzes (silent `useAntiCheat({ telemetryOnly: true })` / `useNotification()` toasts).
-- `DEC-0063`: Offline queue coalescing & locked payload isolation without deleting `mock_active_attempt_*`.
-- `DEC-0081`: Never reintroduce mobile `< lg` `max-h-[*dvh]`, `overflow-y-auto`, or `overscroll-contain` inside `PassageReaderPanel.tsx`.
-- `DEC-0083` / `DEC-0085`: Never run `DOMPurify.sanitize()` before `<ReactMarkdown>`; keep `isHindiDominantLine()` and bidirectional `LearningSession` swipe.
-- `DEC-0087` / `DEC-0089`: Keep `PYQ Papers` hidden when count is `0`; keep `TestsListPage` `#E8ECF2` canvas, `Day-Wise` default, `SeriesViewSettingsSheet`, auto-hiding bottom nav, and mode-pill-free `MockTestListCard` with `bg-amber-500 text-black` index pills.
-- `DEC-0090` / `DEC-0091`: Mutually exclusive CBT Submit counts; `QuizNavigationPanel` `Finish Session`; wall-clock `useLearningTimer`; IDB-only LRU question banks (`MAX_CACHED_QUESTION_BANKS = 10`); external `<ExamCountdownClock />`; dynamic `html2canvas`; `data-pace-status="neutral"`.
-- `DEC-0092`: Never expose `correct`/`explanation*`/`ask_ai_explanation`/`ai_metadata` inside `get_exam_questions_for_attempt`; never fall back to `public.questions` on hard security/lock RPC errors; keep `enforce_mock_attempt_write_guard()` strictly **`SECURITY INVOKER`**; keep `submit_mock_test_attempt` idempotent for offline `syncService.ts` replay; keep `mock_tests` RLS enforcing `is_free_demo = true OR has_mock_series_access(series_id)`; keep `integrity_flagged = false` on leaderboard & peer stats.
-- `DEC-0093`: Route all question/passage/option/TTS/Copy language display through `questionLanguagePolicy.ts` (`subject='English'` stems/passages/options strictly English while Explanations stay switchable, missing Hindi falls back to English); keep `resultAiExport.ts` strictly zero-PII with Capacitor Share + Copy fallback; keep `MockOnboardingOverlay` `Start Test` tappable when only declaration is unchecked (`aria-disabled` + smooth scroll/shake/alert/toast).
-- `DEC-0094`: Route all table/math/code horizontal-overflow checks and dual-axis `touch-action: pan-x pan-y` tagging through `src/lib/touchScrollGuard.ts` (never apply `touch-pan-x` to tables/rails); keep `buildExpertMockDaySchedule` defaulting to `skipWeekends: true` with IST-immune `getIsoDayOfWeekIst()`, `?off=YYYY-MM-DD`, weekend auto-landing, WCAG 2.2.2 Pause/Play SVG toggle, and real backlog counts in `WeekendRevisionCard.tsx`.
-- Zero-Shortcut Rule: No dummy stubs/mocks/placeholders. Never commit secrets, personal emails, tokens, or local OS paths.
+- **Live Version:** `v1.0.386.9.7.8.1` (`package.json`: `1.0.386.9.7.8.1`, `android/app/build.gradle`: `versionCode 45`, `versionName "1.45"`)
+- **Completed Release:** `v1.0.386.9.7.8.1` — Dashboard Mindy → Footer AI Orb curved flight & merge animation, 3D Mindy Sunrise Nature Valley + pinch/wheel zoom + natural 360° orbit + sculpted oval-heart jawline + 4-option AI Voice Model selector, 100% Hands-Free 3D Mindy Live Viva Quiz Master (`/quiz/live/:id` with 1-by-1 streaming + `advance_viva_question` client tool relay + Wake Lock + Non-Destructive Viva Scorecard), centralized `<MindFlowAiIcon />` SSOT, Mock Test Series `.no-scrollbar` + parallel tab auto-scroll + vertical single-category grid, Saved Questions `<DedicatedPageHeader>`, Profile default Email/Phone masking with Eye toggles, and `AIHome` deduplication (`DEC-0095`, `OLD-074`).
+- **Cloudflare Live Proxy:** `mindflow-live-proxy` deployed live (`version: "1.0.386.9.7.8.1"`, `hasSecrets: true`).
+- **Verification Proof:**
+  - `npx.cmd tsc --noEmit`: `0` errors
+  - Vitest (`v10386_9_7_8_1_mindyVivaAndCentralUi`, `liveTalkProxyAndAudio`, `v10386_7_mindyStageAndOnboarding`): `22 / 22` passed
+  - `npx.cmd vite build`: Built cleanly (`225` PWA precache entries)
+  - Live Chrome DevTools QA (Mobile `390x844`): Verified across Dashboard Mindy flight, `#/ai`, `#/ai/talk`, `#/mcqs/test-series`, `#/quiz/bookmarks`, `#/profile`, `#/quiz/library?tab=created`, and `#/quiz/live/:id` (`0px` horizontal overflow).
+- **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
 
-## 4. Next Planned Release — Blueprint Step 7 (`v1.0.387`): Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification
+## 2. Workstation & Runtime Testing Rules
 
-- **1. Admin Course/Pricing & Enrollment Diagnostic Tools (`src/features/admin/test-series/`, `src/features/admin/financials/`):**
-  - Upgrade Admin CMS and Financials views with bulk course/demo controls, Admin `MIND-*` Student-ID enrollment diagnostic lookup (`LOOKUP_STUDENT_FOR_ENROLLMENT`), revoke/extend entitlement diagnostics, and `invalidateAdminCmsCatalogCaches()` propagation.
-- **2. Hardened RLS & Locked Question Verification (`supabase/migrations/*`, `PreparedMockExamPage.tsx`, `examQuestionsAndAttempts.ts`):**
-  - Stress-test Postgres RLS/RPC policies (`user_course_entitlements`, `payments`, `questions`, `mock_tests`, `mock_test_attempts`) under expired/revoked entitlements so unauthorized question fetches and attempt starts fail closed at both DB and client layers (note: test paid entitlement enforcement via rollback-wrapped SQL!).
-  - Optional housekeeping check: verify whether to record `20261224080000` in `supabase_migrations.schema_migrations` or remove harmless dead policy `"Block all client-side mutations on questions"` if user approves (`CB#3`).
-- **3. Idempotent Payment Retry & Receipt Recovery (`CourseCheckoutDialog.tsx`, `PurchasedCoursesPage.tsx`, `entitlementsAndPayments.ts`):**
-  - Harden interrupted mobile UPI / Razorpay verification retry UX so flaky reconnects reconcile cleanly without double-charging or duplicating `My Purchase` receipt records.
-
-*(Check `CB#1` `>10` files, `CB#3` if any DDL/RLS migration is needed, and `CB#5` entitlement/payment flows upfront before editing.)*
+- **Single Local Checkout (Solo Standard):** Always work in **Local** workspace mode on the repository root (`port 3000`: `npm run dev` → `http://localhost:3000/`). Never create persistent `worker-*` worktrees.
+- **Windows Shell:** PowerShell 5.1 (`;` instead of `&&`, `npx.cmd tsc --noEmit`, `npx.cmd vitest --run --pool=forks --maxWorkers=1`, `npx.cmd vite build`). GitHub CLI at `C:\Program Files\GitHub CLI\gh.exe` (run `gh auth setup-git` before pushing).
+- **Android Build Policy:** `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only; never trigger it automatically unless explicitly requested.
+- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95` touch targets, `0px` horizontal overflow, zero `window.alert`/`window.confirm`, never combine `thinkingLevel` + `functionDeclarations` on `gemini-4-live` (`DEC-0088`), and strict Zero-Leak privacy (no secrets, personal emails, or local workstation paths).
 
 ---
 
-## 5. Starter Prompt for Next Chat
+## 3. Pre-Planned Execution Brief for Next Version (`v1.0.386.9.7.8.2`)
+
+### Target: `v1.0.386.9.7.8.2` — `Chat with AI` PDF Attachment, Voice Recording & Multimodal Overhaul
+*(Followed by `v1.0.386.9.7.8.3`: Dedicated `"Your Progress"` lifetime analytics page + `"Saved Questions"` rich Markdown/KaTeX/Explanation/Practice upgrade; and `v1.0.386.9.7.8.4`: App-wide centralization sweep for raw clipboard/legacy dialogs/headers).*
+
+**Root Causes Already Identified (Inspect Before Editing):**
+1. **PDF Uploads Fail Silently / Rejected:**
+   - `src/features/ai/chat/useAIChat.ts` drops binary `inlineData` attachments when serializing payloads to the `chat-ai` Edge Function.
+   - `supabase/functions/chat-ai/index.ts` enforces a tight `100 KB` payload cap and maps history/parts as text-only instead of forwarding multimodal `inlineData` (PDF `application/pdf` & images `image/*`) to Gemini.
+   - `src/features/ai/chat/ChatInput.tsx` disables the `<Send />` button unless text/image is present (missing `attachedDocs.length > 0`), so PDF-only messages cannot even be submitted!
+   - `src/features/ai/chat/utils/fileProcessing.ts`: verify PDF base64 extraction, page/size validation (e.g., safe multi-MB cap or client text-extraction fallback + clear toast feedback), and clean attachment preview chips.
+2. **Voice Recording Broken in `ChatInput.tsx`:**
+   - Audit `MediaRecorder` / `SpeechRecognition` voice input flow in `src/features/ai/chat/ChatInput.tsx` (microphone permission handling, Android Capacitor WebView `audio/webm` vs `audio/mp4` MIME fallback, real audio waveform/timer feedback, transcription or multimodal audio `inlineData` send to `chat-ai`, and clean cancel/retry states).
+3. **Additional Chat Polish:**
+   - Audit `AIChatPage.tsx` & `ChatMessage.tsx` for any mobile overflow, dark-mode contrast glitches (e.g., hard-coded `text-gray-900` / `bg-white` on dark backgrounds), keyboard avoidance (`<KeyboardAwareBottomBar>`), attachment rendering in sent bubbles, and error recovery toasts.
+4. **Edge Function Deployment:**
+   - Update & deploy `supabase/functions/chat-ai/index.ts` via `supabase_mcp.deploy_edge_function` and verify end-to-end PDF + image + voice recording live in Chrome DevTools MCP.
+
+---
+
+## 4. Mandatory 7-Step Closeout Checklist (`version-ritual`)
+
+- [ ] Bump `package.json` (`1.0.386.9.7.8.2`) and `android/app/build.gradle` (`versionCode 46`, `versionName "1.46"`).
+- [ ] Run `npx.cmd tsc --noEmit`, targeted Vitest suites, `npx.cmd vite build`, and live Chrome DevTools QA (Desktop + Mobile, `0` console errors, `0px` overflow).
+- [ ] Create `docs/versions/v1.0.386.9.7.8.2.md`.
+- [ ] Append `DEC-0096` (and any `OLD-075`) to `docs/DECISIONS_MASTER.md`.
+- [ ] Prepend IST release entry to `docs/APP_JOURNEY_LOG.md`.
+- [ ] Update `docs/blueprint/v2.0_blueprint.md`.
+- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), run Zero-Leak scan, commit scoped files, open PR, watch CI checks, squash-merge (`--delete-branch`), watch `deploy.yml` on `main` to `success`, and run local post-merge sync/cleanup.
+
+---
+
+## 5. Exact Copy-Paste Starter Prompt for Next Fresh Chat
+
 ```text
-Execute MindFlow Blueprint Step 7: v1.0.387 (Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification).
-
-First follow GEMINI.md cold-start order cleanly (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v2.0_blueprint.md), verify workspace slot & clean origin/main sync (confirm v1.0.386.9.7.8 PR is merged). Check CB#1 (>10 files), CB#3 (DB/RLS migrations if any), and CB#5 (payment/entitlement flows) upfront before modifying code or remote Supabase DDL. Deliver: (1) Admin Course/Pricing & MIND-* Student-ID enrollment diagnostics (bulk demo/paid toggles, LOOKUP_STUDENT_FOR_ENROLLMENT, extend/revoke diagnostics, invalidateAdminCmsCatalogCaches propagation), (2) end-to-end hardened RLS verification under expired/revoked paid entitlements across mock_tests, questions, user_course_entitlements, payments, and mock_test_attempts (rollback-wrapped SQL), and (3) idempotent mobile UPI / Razorpay verification retry & receipt recovery UX on CourseCheckoutDialog, PurchasedCoursesPage, and entitlementsAndPayments.ts. Strictly preserve all active invariants (DEC-0031, DEC-0034, DEC-0060, DEC-0063, DEC-0081, DEC-0083, DEC-0089, DEC-0090, DEC-0091, DEC-0092, DEC-0093, DEC-0094) and keep docs/prompts/mock_series_cover_template.md untouched. Verify with tsc + vitest + vite build + Supabase Advisors (0 ERRORs) + Chrome DevTools MCP (390x844 & 1280x800), then execute the full 7-step closeout ritual advancing to Blueprint Step 8 (v1.0.388).
+Start MindFlow v1.0.386.9.7.8.2 following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> active v2.0_blueprint.md). Implement the pre-planned Chat with AI PDF attachment, Voice Recording & Multimodal overhaul (useAIChat.ts, ChatInput.tsx, fileProcessing.ts, AIChatPage.tsx, ChatMessage.tsx, and supabase/functions/chat-ai/index.ts), verify with tsc, vitest, vite build, live Edge Function deploy, and Chrome DevTools QA, then complete the full 7-step version-ritual closeout, PR merge, and GitHub Pages deploy check.
 ```

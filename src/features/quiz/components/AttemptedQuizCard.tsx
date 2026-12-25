@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Trash2, Clock, BookOpen, Edit2, Check, X, CheckCircle, Loader2, Award, Link, ChevronDown, RotateCcw } from 'lucide-react';
 import { motion, AnimatePresence } from "framer-motion";
 import { useNotification } from '@/stores/useNotificationStore';
+import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { SavedQuiz } from '../types';
 import { CANONICAL_EXAMS } from '@/features/dashboard';
 import { useQuizCardLongPressDelete } from '../hooks/useQuizCardLongPressDelete';
@@ -252,6 +253,23 @@ export const AttemptedQuizCard: React.FC<AttemptedQuizCardProps> = ({ quiz, inde
                                 aria-label="Share Quiz Link"
                             >
                                 <motion.div whileHover={{ scale: 1.1, y: -2 }} transition={{ type: "spring", stiffness: 300 }}><Link className="w-4 h-4" aria-hidden="true" /></motion.div>
+                            </button>
+
+                            {/* Live Viva with Mindy Button (Synchronized SSOT AI Icon) */}
+                            <button
+                                type="button"
+                                data-testid={`attempted-quiz-viva-btn-${quiz.id}`}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/quiz/live/${quiz.id}`, {
+                                        state: { returnTo: '/quiz/library?tab=attempted' },
+                                    });
+                                }}
+                                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-gradient-to-br from-indigo-50 via-purple-50 to-amber-50 dark:from-indigo-950/70 dark:via-purple-950/60 dark:to-amber-950/50 hover:from-indigo-100 hover:to-amber-100 dark:hover:from-indigo-900/70 dark:hover:to-amber-900/50 border border-indigo-200/80 dark:border-indigo-700/70 rounded-full transition-all active:scale-95 touch-manipulation scroll-mb-28 shadow-sm backdrop-blur-sm shrink-0 cursor-pointer"
+                                title="Oral Revision Viva with Mindy"
+                                aria-label={`Start live voice viva with Mindy for ${quiz.name || 'quiz'}`}
+                            >
+                                <MindFlowAiIcon variant="viva" size="sm" />
                             </button>
 
                             {/* Retake Button */}

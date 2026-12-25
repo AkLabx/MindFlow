@@ -9,6 +9,7 @@ import { db } from '@/lib/db';
 import { Question } from '@/features/quiz';
 import { Card } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { cn } from '@/utils/cn';
 import { SynapticLoader } from '@/components/ui/SynapticLoader';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -189,75 +190,94 @@ export const BookmarksPage: React.FC = () => {
         });
     }, [bookmarks, selectedSubject, selectedExam]);
 
+    const resetAllButton = bookmarks.length > 0 ? (
+        <button
+            type="button"
+            onClick={() => {
+                triggerHaptic('light');
+                setIsResetDialogOpen(true);
+            }}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 py-2 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded-xl transition-all text-xs sm:text-sm font-semibold border border-rose-200 dark:border-rose-800/60 active:scale-95 touch-manipulation cursor-pointer shrink-0"
+            title="Reset All"
+            aria-label="Reset All Saved Questions"
+        >
+            <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Reset All</span>
+        </button>
+    ) : undefined;
+
     if (isError) {
         return (
-            <div className="min-h-[100dvh] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-slate-50 dark:bg-slate-900">
-                <ErrorState message={(error as Error)?.message || "Failed to load saved questions"} onRetry={() => refetch()} />
+            <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 flex flex-col">
+                <DedicatedPageHeader
+                    title="Saved Questions"
+                    subtitle="Your bookmarked questions"
+                    onBack={handleBack}
+                    backLabel="Back to Dashboard"
+                />
+                <div className="flex-1 pt-6 pb-[env(safe-area-inset-bottom)]">
+                    <ErrorState message={(error as Error)?.message || "Failed to load saved questions"} onRetry={() => refetch()} />
+                </div>
             </div>
         );
     }
 
     if (isLoading) {
         return (
-            <div className="flex justify-center items-center h-full min-h-[50vh]">
-                <SynapticLoader size="lg" />
+            <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 flex flex-col">
+                <DedicatedPageHeader
+                    title="Saved Questions"
+                    subtitle="Loading bookmarks..."
+                    onBack={handleBack}
+                    backLabel="Back to Dashboard"
+                />
+                <div className="flex-1 flex justify-center items-center min-h-[50vh]">
+                    <SynapticLoader size="lg" />
+                </div>
             </div>
         );
     }
 
     if (bookmarks.length === 0) {
         return (
-            <div className="max-w-4xl mx-auto p-4 sm:p-6 pb-28 scroll-mb-28 min-h-[75dvh] flex flex-col justify-center items-center text-center">
-                <div className="w-24 h-24 bg-amber-50 dark:bg-amber-900/20 rounded-full flex items-center justify-center mb-6">
-                    <Star className="w-12 h-12 text-amber-400" />
+            <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 flex flex-col">
+                <DedicatedPageHeader
+                    title="Saved Questions"
+                    subtitle="0 bookmarked questions"
+                    onBack={handleBack}
+                    backLabel="Back to Dashboard"
+                />
+                <div className="max-w-4xl mx-auto p-4 sm:p-6 pb-28 scroll-mb-28 flex-1 flex flex-col justify-center items-center text-center">
+                    <div className="w-24 h-24 bg-amber-50 dark:bg-amber-900/20 rounded-full flex items-center justify-center mb-6">
+                        <Star className="w-12 h-12 text-amber-400" />
+                    </div>
+                    <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">No Saved Questions Yet</h2>
+                    <p className="text-gray-500 dark:text-gray-400 max-w-md mb-8">
+                        Tap the star icon during a quiz to save questions here for later review.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={handleBack}
+                        className="min-h-[44px] min-w-[44px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm"
+                    >
+                        <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Back to Dashboard</span>
+                    </button>
                 </div>
-                <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">No Saved Questions Yet</h2>
-                <p className="text-gray-500 dark:text-gray-400 max-w-md mb-8">
-                    Tap the star icon during a quiz to save questions here for later review.
-                </p>
-                <button
-                    type="button"
-                    onClick={handleBack}
-                    className="min-h-[44px] min-w-[44px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm"
-                >
-                    <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>Back to Dashboard</span>
-                </button>
             </div>
         );
     }
 
     return (
-        <div className="max-w-4xl mx-auto px-3 sm:px-6 pt-3 sm:pt-5 pb-28 scroll-mb-28 space-y-5 animate-fade-in">
-            <button
-                type="button"
-                onClick={handleBack}
-                className="min-h-[44px] min-w-[44px] px-3 py-2 -ml-1 rounded-xl text-gray-600 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white/70 dark:hover:bg-slate-800/70 inline-flex items-center gap-2 transition-all font-bold uppercase tracking-wider text-xs w-fit active:scale-95 touch-manipulation cursor-pointer"
-            >
-                <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Back to Dashboard</span>
-            </button>
-
-            {/* Header */}
-            <div className="flex items-center justify-between gap-3">
-                <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">Saved Questions</h1>
-                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Review saved questions sorted by subject.</p>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => {
-                        triggerHaptic('light');
-                        setIsResetDialogOpen(true);
-                    }}
-                    className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3.5 py-2 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 rounded-xl transition-all text-sm font-semibold border border-rose-200 dark:border-rose-800/60 active:scale-95 touch-manipulation cursor-pointer shrink-0"
-                    title="Reset All"
-                    aria-label="Reset All Saved Questions"
-                >
-                    <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Reset All</span>
-                </button>
-            </div>
+        <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 overflow-x-clip">
+            <DedicatedPageHeader
+                title="Saved Questions"
+                subtitle={`${bookmarks.length} bookmarked ${bookmarks.length === 1 ? 'question' : 'questions'}`}
+                onBack={handleBack}
+                backLabel="Back to Dashboard"
+                rightActions={resetAllButton}
+            />
+            <div className="max-w-4xl mx-auto px-3 sm:px-6 pt-4 pb-28 scroll-mb-28 space-y-5 animate-fade-in">
 
             {/* Exam Filters (Capsule Type) */}
             {availableExams.length > 0 && (
@@ -464,6 +484,7 @@ export const BookmarksPage: React.FC = () => {
                 confirmStyle="danger"
                 isLoading={isResetting}
             />
+            </div>
         </div>
     );
 };
