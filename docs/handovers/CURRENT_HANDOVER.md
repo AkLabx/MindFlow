@@ -19,14 +19,12 @@
 
 ---
 
-## 2. Workstation Slot & Dev Port Rules
-| Slot | Workspace Directory | Branch Rule | Dev Port | Preview URL |
+## 2. Workstation Checkout & Dev Port Rules
+| Mode | Workspace Directory | Branch Rule | Dev Port | Preview URL |
 | :--- | :--- | :--- | :---: | :--- |
-| **Slot 1 (Host)** | Repo root (`main` host) | Sole owner of `main`; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` | `3000` | `http://localhost:3000/` |
-| **Slot 2 (Worker 1)** | `worktrees/.../supabase_user_profiles_count` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3001` | `http://localhost:3001/` |
-| **Slot 3 (Worker 2)** | `worktrees/.../update_main_feature_branch` | Never checkout `main`; `git checkout -B feat/vX.Y.Z-<slug> origin/main` | `3002` | `http://localhost:3002/` |
+| **Local Host (Single Repo)** | Repo root (`main` host) | Single local checkout; pull `origin/main` first; branch `feat/vX.Y.Z-<slug>` (never commit directly to `main`) | `3000` | `http://localhost:3000/` |
 
-- Always check `pwd` and branch on startup. Verify Vite startup output before reporting URLs.
+- Persistent `worker-1` / `worker-2` worktrees are retired (one feature at a time). Open Antigravity sessions in **Local** workspace mode, verify branch/port on startup, and inspect Vite startup output before reporting URLs.
 - Preserve pre-existing unrelated working tree file `docs/prompts/mock_series_cover_template.md` untouched (never stage or discard it). Never stage `supabase/.temp/`.
 
 ---
