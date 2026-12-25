@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.2] - 26 December 2026, 12:12 AM IST
+
+Overhauled **Chat with AI** (`/ai/chat`) and deployed live Edge Function `chat-ai` (`v36`) to restore end-to-end PDF, DOCX/TXT, image, and voice-recording multimodal conversations with strict security guards, full dark-mode polish, buffered SSE streaming, and Android WebView ergonomics.
+
+### ✨ Features Added
+- **Multimodal `chat-ai` Edge Function (`v36`, `supabase/functions/chat-ai/index.ts`):** Raised payload cap to `12 MB` (with `60K`/msg text, `40` messages, `5` attachments/msg, and `6.5 MB`/`9 MB` decoded binary caps), added full Gemini `inlineData` forwarding (`application/pdf`, `image/*`, codec-stripped `audio/*`) while keeping `{ role, content }` callers backwards-compatible, composed trusted server-side `systemInstruction` from sanitized `examContext`/`studentContext`, skipped text-only `gemma-*` models for PDF/audio, extended timeouts (`35s` multimodal / `12s` text), and deployed bundled `_shared/securityGuard.ts` (strict origin-allowlisted CORS, burst limiter, prompt-injection scan across all latest-turn text parts).
+- **Buffered Multimodal Client Pipeline (`useAIChat.ts`, `fileProcessing.ts`, `vocabAndChatStores.ts`, `db.ts`):** Replaced flattened `parts[0].text` serialization with byte-budgeted `buildChatRequestMessages()` (`7.5 MB` history budget with placeholder degradation for older binaries), added buffered cross-chunk SSE parsing, persisted `AIChatAudioAttachment` in IndexedDB, added attachment-preserving `regenerateLastResponse()`, and hardened PDF/image/audio validation with empty-MIME Android PDF fallback and codec normalization.
+- **Voice Recording Bar & MWG Model Picker (`ChatInput.tsx`):** Added MIME-negotiated `MediaRecorder` (`audio/webm;codecs=opus` -> `audio/webm` -> `audio/ogg;codecs=opus` -> `audio/mp4` -> `audio/aac` -> `audio/wav` -> default) with live elapsed timer (`00:00 / 02:00`), waveform animation, Cancel (`Trash2`) & Send controls, `>=350ms` / `<=4.5 MB` checks, unmount mic-track release, PDF/DOCX/TXT badge+size preview chips, zero `window.alert()` calls, and `<NativeDialog variant="bottom-sheet">` model switcher.
+
+### 🐛 Bug Fixes
+- **PDF-Only Send Button, Code Highlighting & Dark Mode (`ChatInput.tsx`, `ChatMessage.tsx`, `AIChatPage.tsx`):** Showed `<Send />` whenever PDF/DOCX/TXT docs are attached (even with blank text); fixed `/language-(w+)/` -> `/language-(\w+)/` code syntax highlighting; added `<audio controls>` voice-note playback, KaTeX currency escaping, dual-axis `.mf-table-scroll` tables, Devanagari `lang="hi"` + `hi-IN` TTS, Capacitor clipboard fallback, `"Older"` chat history group, `visualViewport` + `<KeyboardAwareBottomBar position="relative">` keyboard handling, full `dark:` class fixes, and `>=44x44px` `type="button"` controls (`0` console errors, `0px` overflow).
+
+### 🧪 Impacted Scope
+- `src/features/ai/chat/{useAIChat.ts,ChatInput.tsx,ChatMessage.tsx,AIChatPage.tsx,useAIChat.test.ts,utils/fileProcessing.ts}`, `src/lib/db.ts`, `src/lib/db/vocabAndChatStores.ts`, `supabase/functions/chat-ai/index.ts`, `package.json`, `android/app/build.gradle`.
+
+---
+
 ## [v1.0.386.9.7.8.1] - 25 December 2026, 11:16 PM IST
 
 Upgraded 3D Mindy with a full 360° Sunrise Nature Valley, pinch/wheel zoom, natural 360° orbit, sculpted jawline, and AI Voice Model selector; rebuilt Custom Quiz Live Viva into a 100% hands-free 1-by-1 3D Mindy Quiz Master; shipped the Dashboard Mindy → Footer AI Orb curved flight animation & centralized `MindFlowAiIcon` SSOT; and polished Mock Test Series, Saved Questions, Profile privacy masking, and `AIHome`.

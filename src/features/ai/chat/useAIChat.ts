@@ -1,13 +1,19 @@
-import { ProcessedDocument } from './utils/fileProcessing';
-import { useQuota, MODEL_CONFIGS, ModelId } from './useQuota';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import {
+    ProcessedDocument,
+    estimateBase64Bytes,
+    normalizeAudioMimeType,
+} from './utils/fileProcessing';
+import { useQuota, ModelId } from './useQuota';
 import { useProfileStats } from '../../auth/hooks/useProfileStats';
 import { useExamContextStore } from '../../../stores/useExamContextStore';
+import { useNotification } from '../../../stores/useNotificationStore';
 import { CANONICAL_EXAMS } from '../../dashboard/constants/examRegistry';
-import { v4 as uuidv4 } from 'uuid';
-import { supabase, SUPABASE_URL } from '../../../lib/supabase';
+import { supabase } from '../../../lib/supabase';
 import { RUNTIME_CONFIG } from '../../../lib/runtimeConfig';
 import {
+    AIChatAudioAttachment,
     AIChatConversation,
     AIChatMessage,
     getChatConversations,
@@ -15,19 +21,176 @@ import {
     saveChatConversation,
     saveChatMessage,
     deleteChatConversation as dbDeleteConversation,
-    deleteChatMessagesAfter
+    deleteChatMessagesAfter,
 } from '../../../lib/db';
 
-const SYSTEM_PROMPT = `You are MindFlow AI, a highly adaptive, knowledgeable, and helpful assistant.
-Your goal is to assist the user by automatically adapting your tone, expertise, and teaching style based on their query and the conversation history.
-If they ask about grammar, act as a strict grammar coach.
-If they want to practice for an interview, act as a tough but fair interviewer.
-If they ask about general topics, be an encouraging educational assistant.
-- Keep answers concise but informative.
-- Use markdown formatting for readability.
-- Maintain context of the conversation to provide the best possible response.`;
+const MAX_HISTORY_MESSAGES_SENT = 36;
+const MAX_REQUEST_INLINE_BYTES = 7_500_000; // Fits safely inside chat-ai MAX_TOTAL_INLINE_BYTES (9 MB) & 12 MB JSON cap
+const MAX_SINGLE_DOC_TEXT_CHARS = 55_000;
 
 export type GroundingState = 'auto' | 'always' | 'off';
+
+export interface OutgoingChatPart {
+    text?: string;
+    inlineData?: {
+        mimeType: string;
+        data: string;
+    };
+}
+
+export interface OutgoingChatMessage {
+    role: 'user' | 'model';
+    parts: OutgoingChatPart[];
+}
+
+export function parseChatSseLine(rawLine: string): string {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return '';
+    const dataStr = line.slice(5).trim();
+    if (!dataStr || dataStr === '[DONE]') return '';
+    try {
+        const parsed = JSON.parse(dataStr);
+        return parsed?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    } catch {
+        return '';
+    }
+}
+
+function parseDataUrlToInlineData(dataUrl?: string): { mimeType: string; data: string } | null {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl.trim());
+    if (!match) return null;
+    const mimeType = match[1].trim().toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].trim().toLowerCase();
+    const data = match[2].trim();
+    if (!data) return null;
+    return { mimeType, data };
+}
+
+function buildConversationTitleFallback(
+    content: string,
+    documents?: ProcessedDocument[],
+    audio?: AIChatAudioAttachment,
+    image?: string
+): string {
+    const trimmed = content.trim();
+    if (trimmed) {
+        return trimmed.slice(0, 36) + (trimmed.length > 36 ? '...' : '');
+    }
+    if (documents && documents.length > 0) {
+        return `PDF: ${documents[0].name}`.slice(0, 36);
+    }
+    if (audio) return 'Voice Question';
+    if (image) return 'Image Question';
+    return 'New Chat';
+}
+
+/**
+ * Pure serializer converting local chat history + current turn into Gemini-compatible
+ * multimodal `{ role, parts }` messages while enforcing an inline-data byte budget.
+ * Current turn attachments are prioritized first; older binary files degrade gracefully
+ * to lightweight placeholder notes so multi-turn PDF/voice chats never exceed Edge limits.
+ */
+export function buildChatRequestMessages(
+    history: AIChatMessage[],
+    currentUserMessage: AIChatMessage
+): OutgoingChatMessage[] {
+    const boundedHistory = history
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .slice(-MAX_HISTORY_MESSAGES_SENT);
+
+    const allTurns = [...boundedHistory, currentUserMessage];
+    const resolvedReverse: OutgoingChatMessage[] = [];
+    let usedInlineBytes = 0;
+
+    // Walk newest-to-oldest so the current turn's PDF/image/audio always stays attached
+    for (let i = allTurns.length - 1; i >= 0; i--) {
+        const msg = allTurns[i];
+        const isCurrentTurn = i === allTurns.length - 1;
+        const role: 'user' | 'model' = msg.role === 'user' ? 'user' : 'model';
+        const parts: OutgoingChatPart[] = [];
+
+        if (msg.content && msg.content.trim().length > 0) {
+            parts.push({ text: msg.content });
+        }
+
+        if (msg.documents && msg.documents.length > 0) {
+            for (const doc of msg.documents) {
+                if (doc.isText) {
+                    const snippet =
+                        doc.data.length > MAX_SINGLE_DOC_TEXT_CHARS
+                            ? `${doc.data.slice(0, MAX_SINGLE_DOC_TEXT_CHARS)}\n[Truncated]`
+                            : doc.data;
+                    parts.push({
+                        text: `[Document: ${doc.name}]\n${snippet}`,
+                    });
+                } else if (doc.mimeType === 'application/pdf' && doc.data) {
+                    const docBytes = doc.sizeBytes || estimateBase64Bytes(doc.data);
+                    if (isCurrentTurn || usedInlineBytes + docBytes <= MAX_REQUEST_INLINE_BYTES) {
+                        parts.push({
+                            inlineData: {
+                                mimeType: 'application/pdf',
+                                data: doc.data,
+                            },
+                        });
+                        usedInlineBytes += docBytes;
+                    } else {
+                        parts.push({
+                            text: `[Previously attached PDF: ${doc.name}]`,
+                        });
+                    }
+                }
+            }
+        }
+
+        if (msg.image) {
+            const parsedImage = parseDataUrlToInlineData(msg.image);
+            if (parsedImage) {
+                const imgBytes = estimateBase64Bytes(parsedImage.data);
+                if (isCurrentTurn || usedInlineBytes + imgBytes <= MAX_REQUEST_INLINE_BYTES) {
+                    parts.push({ inlineData: parsedImage });
+                    usedInlineBytes += imgBytes;
+                } else {
+                    parts.push({ text: '[Previously attached image]' });
+                }
+            }
+        }
+
+        if (msg.audio && msg.audio.data) {
+            const audioMime = normalizeAudioMimeType(msg.audio.mimeType);
+            const audioBytes = msg.audio.sizeBytes || estimateBase64Bytes(msg.audio.data);
+            if (isCurrentTurn || usedInlineBytes + audioBytes <= MAX_REQUEST_INLINE_BYTES) {
+                parts.push({
+                    inlineData: {
+                        mimeType: audioMime,
+                        data: msg.audio.data,
+                    },
+                });
+                usedInlineBytes += audioBytes;
+            } else {
+                parts.push({ text: '[Previously attached voice recording]' });
+            }
+        }
+
+        if (parts.length === 0) {
+            continue;
+        }
+
+        if (role === 'user' && !parts.some((p) => typeof p.text === 'string' && p.text.trim().length > 0)) {
+            const fallbackText = msg.audio
+                ? 'Please listen to this voice recording and answer helpfully.'
+                : msg.documents?.some((d) => d.mimeType === 'application/pdf')
+                    ? 'Please analyze the attached PDF document and explain its key points.'
+                    : msg.image
+                        ? 'Please analyze the attached image and explain what is shown.'
+                        : 'Please help me with the attached file.';
+            parts.unshift({ text: fallbackText });
+        }
+
+        resolvedReverse.push({ role, parts });
+    }
+
+    return resolvedReverse.reverse();
+}
 
 export const useAIChat = () => {
     const [messages, setMessages] = useState<AIChatMessage[]>([]);
@@ -36,18 +199,17 @@ export const useAIChat = () => {
     const quota = useQuota(activeModel);
     const [includeAppData, setIncludeAppData] = useState(false);
     const { stats } = useProfileStats();
+    const { showToast } = useNotification();
     const activeExamId = useExamContextStore((s) => s.activeExamId);
     const activeExam = useMemo(() => {
-        return CANONICAL_EXAMS.find(e => e.id === activeExamId) || CANONICAL_EXAMS[0];
+        return CANONICAL_EXAMS.find((e) => e.id === activeExamId) || CANONICAL_EXAMS[0];
     }, [activeExamId]);
     const [conversations, setConversations] = useState<AIChatConversation[]>([]);
     const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
     const [isLoading, setIsLoading] = useState(false);
 
-    // To handle abortion of streams
     const abortControllerRef = useRef<AbortController | null>(null);
 
-    // Load initial data
     useEffect(() => {
         loadConversations();
         return () => {
@@ -62,77 +224,82 @@ export const useAIChat = () => {
             const history = await getChatConversations();
             setConversations(history);
         } catch (error) {
-            console.error("Failed to load conversations:", error);
+            console.error('Failed to load conversations:', error);
         }
     };
 
     const loadConversation = async (id: string) => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
+            abortControllerRef.current = null;
         }
+        setIsLoading(false);
         try {
             const msgs = await getChatMessages(id);
             setMessages(msgs);
             setCurrentConversationId(id);
         } catch (error) {
-            console.error("Failed to load messages:", error);
+            console.error('Failed to load messages:', error);
+            showToast({ variant: 'error', message: 'Could not load conversation history.' });
         }
     };
 
     const startNewConversation = () => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
+            abortControllerRef.current = null;
         }
+        setIsLoading(false);
         setCurrentConversationId(null);
         setMessages([]);
     };
 
-    const appendTranscript = async (transcriptItems: { role: 'user' | 'model', text: string }[]) => {
+    const appendTranscript = async (transcriptItems: { role: 'user' | 'model'; text: string }[]) => {
         if (!transcriptItems.length) return;
 
         let activeConvId = currentConversationId;
         const now = new Date().toISOString();
-        let isNewConv = false;
 
-        // Ensure we have a conversation to append to
         if (!activeConvId) {
             activeConvId = uuidv4();
-            isNewConv = true;
             const newConv: AIChatConversation = {
                 id: activeConvId,
-                title: "Live Talk Session",
+                title: 'Live Talk Session',
                 created_at: now,
-                updated_at: now
+                updated_at: now,
             };
             await saveChatConversation(newConv);
             setCurrentConversationId(activeConvId);
-            setConversations(prev => [newConv, ...prev]);
+            setConversations((prev) => [newConv, ...prev]);
         } else {
-            const existingConv = conversations.find(c => c.id === activeConvId);
+            const existingConv = conversations.find((c) => c.id === activeConvId);
             if (existingConv) {
                 const updatedConv = { ...existingConv, updated_at: now };
                 await saveChatConversation(updatedConv);
-                setConversations(prev => prev.map(c => c.id === activeConvId ? updatedConv : c).sort((a,b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()));
+                setConversations((prev) =>
+                    prev
+                        .map((c) => (c.id === activeConvId ? updatedConv : c))
+                        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+                );
             }
         }
 
         const newMessages: AIChatMessage[] = [];
         for (const item of transcriptItems) {
             if (!item.text.trim()) continue;
-
             const msg: AIChatMessage = {
                 id: uuidv4(),
                 conversation_id: activeConvId,
                 role: item.role === 'model' ? 'assistant' : 'user',
                 content: item.text,
-                created_at: new Date().toISOString()
+                created_at: new Date().toISOString(),
             };
             newMessages.push(msg);
             await saveChatMessage(msg);
         }
 
         if (newMessages.length > 0) {
-            setMessages(prev => [...prev, ...newMessages]);
+            setMessages((prev) => [...prev, ...newMessages]);
         }
     };
 
@@ -142,66 +309,65 @@ export const useAIChat = () => {
         }
     };
 
-
     const generateTitle = async (convId: string, firstMessage: string) => {
-        // @ts-ignore
-
-
-
-try {
+        try {
             const { data, error } = await supabase.auth.getSession();
             if (error || !data.session) return;
-            console.log("chat endpoint", RUNTIME_CONFIG.CHAT_AI_URL);
 
             const response = await fetch(RUNTIME_CONFIG.CHAT_AI_URL, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${data.session.access_token}`
+                    Authorization: `Bearer ${data.session.access_token}`,
                 },
                 body: JSON.stringify({
-                    messages: [{ role: 'user', content: `Generate a short 3-5 word title for a conversation that starts with: "${firstMessage}". Do not use quotes in the response.` }],
-                    requestedModel: 'gemini-3.1-flash-lite'
-                })
+                    messages: [
+                        {
+                            role: 'user',
+                            content: `Generate a short 3-5 word title for a conversation that starts with: "${firstMessage.slice(0, 120)}". Do not use quotes in the response.`,
+                        },
+                    ],
+                    requestedModel: 'gemini-3.1-flash-lite',
+                }),
             });
 
-            if (!response.ok) return;
+            if (!response.ok || !response.body) return;
 
-            const reader = response.body?.getReader();
-            const decoder = new TextDecoder("utf-8");
-            let fullTitle = "";
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let sseBuffer = '';
+            let fullTitle = '';
 
-            if (reader) {
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    const chunk = decoder.decode(value, { stream: true });
-                    const lines = chunk.split('\n');
-                    for (const line of lines) {
-                        if (line.startsWith('data: ')) {
-                            const dataStr = line.slice(6);
-                            if (dataStr === '[DONE]') continue;
-                            try {
-                                const parsed = JSON.parse(dataStr);
-                                const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-                                if (text) fullTitle += text;
-                            } catch (e) { }
-                        }
-                    }
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                sseBuffer += decoder.decode(value, { stream: true });
+                const lines = sseBuffer.split('\n');
+                sseBuffer = lines.pop() ?? '';
+                for (const line of lines) {
+                    const text = parseChatSseLine(line);
+                    if (text) fullTitle += text;
+                }
+            }
+            sseBuffer += decoder.decode();
+            if (sseBuffer.trim()) {
+                for (const line of sseBuffer.split('\n')) {
+                    const text = parseChatSseLine(line);
+                    if (text) fullTitle += text;
                 }
             }
 
-            let title = fullTitle.trim().replace(/^["']|["']$/g, '');
+            const title = fullTitle.trim().replace(/^["']|["']$/g, '').slice(0, 60);
             if (title) {
-                setConversations(prev => {
-                    const updated = prev.map(c => c.id === convId ? { ...c, title } : c);
-                    const convToSave = updated.find(c => c.id === convId);
-                    if (convToSave) saveChatConversation(convToSave);
+                setConversations((prev) => {
+                    const updated = prev.map((c) => (c.id === convId ? { ...c, title } : c));
+                    const convToSave = updated.find((c) => c.id === convId);
+                    if (convToSave) void saveChatConversation(convToSave);
                     return updated;
                 });
             }
         } catch (error) {
-            console.error("Error generating title:", error);
+            console.error('Error generating title:', error);
         }
     };
 
@@ -213,307 +379,356 @@ try {
             }
             await loadConversations();
         } catch (error) {
-            console.error("Failed to delete conversation:", error);
+            console.error('Failed to delete conversation:', error);
+            showToast({ variant: 'error', message: 'Failed to delete conversation.' });
         }
     };
 
-    const sendMessage = useCallback(async (content: string, imageBase64?: string, audioData?: { data: string, mimeType: string }, documents?: ProcessedDocument[], customHistory?: AIChatMessage[]) => {
-        if (!content.trim() && !imageBase64 && !audioData && (!documents || documents.length === 0)) return;
+    const executeCompletion = useCallback(
+        async (
+            activeConvId: string,
+            baseMessages: AIChatMessage[],
+            userMessage: AIChatMessage
+        ) => {
+            if (abortControllerRef.current) {
+                abortControllerRef.current.abort();
+            }
+            const controller = new AbortController();
+            abortControllerRef.current = controller;
+
+            setIsLoading(true);
+            const aiMessageId = uuidv4();
+            const emptyAiMessage: AIChatMessage = {
+                id: aiMessageId,
+                conversation_id: activeConvId,
+                role: 'assistant',
+                content: '',
+                created_at: new Date(
+                    Math.max(Date.now(), new Date(userMessage.created_at).getTime() + 1)
+                ).toISOString(),
+            };
+            setMessages((prev) => [...prev, emptyAiMessage]);
+
+            let fullText = '';
+
+            try {
+                const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+                if (sessionError || !sessionData.session) {
+                    throw new Error('Please log in to use AI Chat.');
+                }
+
+                const serializedMessages = buildChatRequestMessages(baseMessages, userMessage);
+                const studentContext =
+                    includeAppData && stats
+                        ? `Completed quizzes: ${stats.quizzesCompleted}, Total correct: ${stats.correctAnswers}, Average score: ${Math.round(stats.averageScore)}%, Weak topics: ${stats.weakTopics.join(', ')}.`
+                        : undefined;
+
+                const requestBody = {
+                    messages: serializedMessages,
+                    sessionId: activeConvId,
+                    requestedModel: activeModel,
+                    examContext: {
+                        displayName: activeExam.displayName,
+                        shortCode: activeExam.shortCode,
+                    },
+                    ...(studentContext ? { studentContext } : {}),
+                };
+
+                const response = await fetch(RUNTIME_CONFIG.CHAT_AI_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${sessionData.session.access_token}`,
+                    },
+                    body: JSON.stringify(requestBody),
+                    signal: controller.signal,
+                });
+
+                if (!response.ok) {
+                    const errBody = await response.json().catch(() => ({}));
+                    const serverMessage =
+                        typeof errBody?.message === 'string' && errBody.message.trim()
+                            ? errBody.message
+                            : typeof errBody?.error === 'string' && errBody.error.trim()
+                                ? errBody.error
+                                : '';
+
+                    if (response.status === 413) {
+                        throw new Error(
+                            serverMessage ||
+                                'Attached file is too large for this request. Please use a file under 5 MB or start a new chat.'
+                        );
+                    }
+                    if (response.status === 429) {
+                        throw new Error(serverMessage || 'You have reached your AI Chat limit. Please try again later.');
+                    }
+                    if (response.status === 503) {
+                        throw new Error(serverMessage || 'AI Chat is currently disabled for maintenance.');
+                    }
+                    if (response.status === 504) {
+                        throw new Error(
+                            serverMessage ||
+                                'The AI took too long to process your attachment. Please try a smaller file or retry.'
+                        );
+                    }
+                    throw new Error(serverMessage || `AI Error (${response.status}). Please try again.`);
+                }
+
+                if (!response.body) {
+                    throw new Error('No response stream received from AI service.');
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+                let sseBuffer = '';
+
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    if (controller.signal.aborted) break;
+
+                    sseBuffer += decoder.decode(value, { stream: true });
+                    const lines = sseBuffer.split('\n');
+                    sseBuffer = lines.pop() ?? '';
+
+                    let chunkAppended = false;
+                    for (const line of lines) {
+                        const text = parseChatSseLine(line);
+                        if (text) {
+                            fullText += text;
+                            chunkAppended = true;
+                        }
+                    }
+                    if (chunkAppended) {
+                        const snapshot = fullText;
+                        setMessages((prev) =>
+                            prev.map((m) => (m.id === aiMessageId ? { ...m, content: snapshot } : m))
+                        );
+                    }
+                }
+
+                // Flush remaining decoder bytes and any trailing SSE line without trailing newline
+                sseBuffer += decoder.decode();
+                if (!controller.signal.aborted && sseBuffer.trim()) {
+                    for (const line of sseBuffer.split('\n')) {
+                        const text = parseChatSseLine(line);
+                        if (text) fullText += text;
+                    }
+                }
+
+                if (controller.signal.aborted) {
+                    if (fullText.trim()) {
+                        await saveChatMessage({ ...emptyAiMessage, content: fullText });
+                    } else {
+                        setMessages((prev) => prev.filter((m) => m.id !== aiMessageId));
+                    }
+                    return;
+                }
+
+                if (!fullText.trim()) {
+                    throw new Error('MindFlow AI returned an empty response. Please try again.');
+                }
+
+                const finalAiMessage: AIChatMessage = { ...emptyAiMessage, content: fullText };
+                setMessages((prev) =>
+                    prev.map((m) => (m.id === aiMessageId ? finalAiMessage : m))
+                );
+                await saveChatMessage(finalAiMessage);
+            } catch (error: any) {
+                if (error?.name === 'AbortError' || controller.signal.aborted) {
+                    if (fullText.trim()) {
+                        await saveChatMessage({ ...emptyAiMessage, content: fullText });
+                    } else {
+                        setMessages((prev) => prev.filter((m) => m.id !== aiMessageId));
+                    }
+                    return;
+                }
+                const messageText = error?.message || 'An unexpected error occurred.';
+                const errorContent = `**Error:** ${messageText}`;
+                setMessages((prev) =>
+                    prev.map((m) => (m.id === aiMessageId ? { ...m, content: errorContent } : m))
+                );
+                await saveChatMessage({ ...emptyAiMessage, content: errorContent });
+                showToast({ variant: 'error', message: messageText });
+            } finally {
+                if (abortControllerRef.current === controller) {
+                    abortControllerRef.current = null;
+                }
+                setIsLoading(false);
+            }
+        },
+        [activeModel, includeAppData, stats, activeExam, showToast]
+    );
+
+    const sendMessage = useCallback(
+        async (
+            content: string,
+            imageBase64?: string,
+            audioData?: AIChatAudioAttachment,
+            documents?: ProcessedDocument[],
+            customHistory?: AIChatMessage[]
+        ) => {
+            if (!content.trim() && !imageBase64 && !audioData && (!documents || documents.length === 0)) {
+                return;
+            }
+
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                showToast({
+                    variant: 'offline',
+                    message: 'You are offline. Reconnect to send messages to MindFlow AI.',
+                });
+                return;
+            }
+
+            const quotaCheck = quota.checkCanRequest();
+            if (!quotaCheck.allowed) {
+                showToast({ variant: 'warning', message: quotaCheck.reason || 'Daily limit reached.' });
+                setMessages((prev) => [
+                    ...prev,
+                    {
+                        id: uuidv4(),
+                        conversation_id: currentConversationId || uuidv4(),
+                        role: 'assistant',
+                        content: `**Quota Alert:** ${quotaCheck.reason}`,
+                        created_at: new Date().toISOString(),
+                    },
+                ]);
+                return;
+            }
+
+            let activeConvId = currentConversationId;
+            const now = new Date().toISOString();
+            let isNewConv = false;
+
+            if (!activeConvId) {
+                activeConvId = uuidv4();
+                isNewConv = true;
+                const newConv: AIChatConversation = {
+                    id: activeConvId,
+                    title: buildConversationTitleFallback(content, documents, audioData, imageBase64),
+                    created_at: now,
+                    updated_at: now,
+                };
+                await saveChatConversation(newConv);
+                setCurrentConversationId(activeConvId);
+                setConversations((prev) => [newConv, ...prev]);
+            } else {
+                const existingConv = conversations.find((c) => c.id === activeConvId);
+                if (existingConv) {
+                    const updatedConv = { ...existingConv, updated_at: now };
+                    await saveChatConversation(updatedConv);
+                    setConversations((prev) =>
+                        prev
+                            .map((c) => (c.id === activeConvId ? updatedConv : c))
+                            .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+                    );
+                }
+            }
+
+            const normalizedAudio = audioData
+                ? {
+                      ...audioData,
+                      mimeType: normalizeAudioMimeType(audioData.mimeType),
+                  }
+                : undefined;
+
+            const userMessage: AIChatMessage = {
+                id: uuidv4(),
+                conversation_id: activeConvId,
+                role: 'user',
+                content,
+                ...(imageBase64 ? { image: imageBase64 } : {}),
+                ...(normalizedAudio ? { audio: normalizedAudio } : {}),
+                ...(documents && documents.length > 0 ? { documents } : {}),
+                created_at: new Date().toISOString(),
+            };
+
+            const baseMessages = customHistory || messages;
+            setMessages((prev) => [...prev, userMessage]);
+            await saveChatMessage(userMessage);
+            quota.trackRequest();
+
+            if (isNewConv) {
+                void generateTitle(
+                    activeConvId,
+                    buildConversationTitleFallback(content, documents, normalizedAudio, imageBase64)
+                );
+            }
+
+            await executeCompletion(activeConvId, baseMessages, userMessage);
+        },
+        [messages, currentConversationId, conversations, quota, showToast, executeCompletion]
+    );
+
+    const regenerateLastResponse = useCallback(async () => {
+        if (isLoading || messages.length === 0) return;
+
+        let lastUserIdx = -1;
+        for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === 'user') {
+                lastUserIdx = i;
+                break;
+            }
+        }
+        if (lastUserIdx === -1) return;
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            showToast({
+                variant: 'offline',
+                message: 'You are offline. Reconnect to regenerate the response.',
+            });
+            return;
+        }
 
         const quotaCheck = quota.checkCanRequest();
         if (!quotaCheck.allowed) {
-            setMessages(prev => [...prev, {
-                id: uuidv4(),
-                conversation_id: currentConversationId || uuidv4(),
-                role: 'assistant',
-                content: `**Quota Alert:** ${quotaCheck.reason}`,
-                created_at: new Date().toISOString()
-            }]);
+            showToast({ variant: 'warning', message: quotaCheck.reason || 'Daily limit reached.' });
             return;
         }
+
+        const lastUserMessage = messages[lastUserIdx];
+        const historyBeforeUser = messages.slice(0, lastUserIdx);
+        const firstAfterUser = messages[lastUserIdx + 1];
+
+        if (firstAfterUser) {
+            await deleteChatMessagesAfter(lastUserMessage.conversation_id, firstAfterUser.created_at);
+        }
+
+        setMessages([...historyBeforeUser, lastUserMessage]);
         quota.trackRequest();
+        await executeCompletion(lastUserMessage.conversation_id, historyBeforeUser, lastUserMessage);
+    }, [isLoading, messages, quota, showToast, executeCompletion]);
 
-        // Cancel previous request if any
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort();
-        }
-        abortControllerRef.current = new AbortController();
-
-        let activeConvId = currentConversationId;
-        const now = new Date().toISOString();
-
-        // 1. Create a new conversation if one doesn't exist
-        let isNewConv = false;
-        if (!activeConvId) {
-            activeConvId = uuidv4();
-            isNewConv = true;
-            const newConv: AIChatConversation = {
-                id: activeConvId,
-                title: content.slice(0, 30) + (content.length > 30 ? '...' : ''),
-                created_at: now,
-                updated_at: now
-            };
-            await saveChatConversation(newConv);
-            setCurrentConversationId(activeConvId);
-            setConversations(prev => [newConv, ...prev]);
-        } else {
-            // Update timestamp of existing conversation
-            const existingConv = conversations.find(c => c.id === activeConvId);
-            if (existingConv) {
-                const updatedConv = { ...existingConv, updated_at: now };
-                await saveChatConversation(updatedConv);
-                setConversations(prev => prev.map(c => c.id === activeConvId ? updatedConv : c).sort((a,b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()));
-            }
-        }
-
-        // 2. Add User Message
-        const userMessage: AIChatMessage = {
-            id: uuidv4(),
-            conversation_id: activeConvId,
-            role: 'user',
-            content: content,
-            ...(imageBase64 && { image: imageBase64 }),
-            ...(documents && documents.length > 0 && { documents: documents }),
-            created_at: new Date().toISOString()
-        };
-
-        setMessages(prev => [...prev, userMessage]);
-        await saveChatMessage(userMessage);
-
-        if (isNewConv) {
-            // Fire and forget auto-titling in background
-            generateTitle(activeConvId, content || 'Document Chat');
-        }
-
-        // 3. Prepare AI request (Streaming)
-        setIsLoading(true);
-
-        // @ts-ignore
-
-
-        const aiMessageId = uuidv4();
-        // Insert empty AI message to be streamed into
-        const emptyAiMessage: AIChatMessage = {
-            id: aiMessageId,
-            conversation_id: activeConvId,
-            role: 'assistant',
-            content: "",
-            created_at: new Date().toISOString()
-        };
-        setMessages(prev => [...prev, emptyAiMessage]);
-
-        try {
-            // Format history for Gemini (Exclude the empty one we just pushed)
-            const baseMessages = customHistory || messages;
-            const historyToSent = baseMessages.map(m => {
-                const parts: any[] = [{ text: m.content || "Attached media" }];
-
-                // Reconstruct history with historical documents
-                if (m.documents && m.documents.length > 0) {
-                    m.documents.forEach(doc => {
-                        if (doc.isText) {
-                            parts.push({ text: `\n[Document Content: ${doc.name}]\n${doc.data}\n` });
-                        } else if (doc.mimeType === 'application/pdf') {
-                            parts.push({
-                                inlineData: {
-                                    mimeType: doc.mimeType,
-                                    data: doc.data
-                                }
-                            });
-                        }
-                    });
-                }
-
-                return {
-                    role: m.role === 'user' ? 'user' : 'model',
-                    parts
-                };
-            });
-
-            // Add the new user message
-            const userParts: any[] = [{ text: content || "Can you analyze this file?" }];
-
-            // Handle current documents
-            if (documents && documents.length > 0) {
-                documents.forEach(doc => {
-                    if (doc.isText) {
-                        userParts.push({ text: `\n[Document Content: ${doc.name}]\n${doc.data}\n` });
-                    } else if (doc.mimeType === 'application/pdf') {
-                        userParts.push({
-                            inlineData: {
-                                mimeType: doc.mimeType,
-                                data: doc.data
-                            }
-                        });
-                    }
-                });
-            }
-
-            if (imageBase64) {
-                const base64Data = imageBase64.split(',')[1];
-                const mimeType = imageBase64.split(';')[0].split(':')[1];
-                userParts.push({
-                    inlineData: {
-                        mimeType,
-                        data: base64Data
-                    }
-                });
-            }
-            if (audioData) {
-                userParts.push({
-                    inlineData: {
-                        mimeType: audioData.mimeType,
-                        data: audioData.data
-                    }
-                });
-            }
-            historyToSent.push({
-                role: 'user',
-                parts: userParts
-            });
-
-
-            let shouldUseGrounding = false;
-            if (groundingState === 'always') { shouldUseGrounding = true; }
-
-            let finalSystemPrompt = SYSTEM_PROMPT;
-
-            // Ingest target exam context (Constitution Section 10)
-            const examContextStr = `\n\nTARGET EXAM CONTEXT:\nThe student is preparing for ${activeExam.displayName} (${activeExam.shortCode} - ${activeExam.subtitle}). Automatically tailor your explanations, difficulty level, syllabus focus, and mnemonics to ${activeExam.displayName} and its previous years questions (PYQs). Never ask the student what exam they are preparing for, as this context is already established.`;
-            finalSystemPrompt += examContextStr;
-
-            if (includeAppData && stats) {
-                const contextStr = `\n\nUSER PROFILE CONTEXT:\nThe user has completed ${stats.quizzesCompleted} quizzes.\nTotal Correct: ${stats.correctAnswers}\nAverage Score: ${Math.round(stats.averageScore)}%\nWeak Topics: ${stats.weakTopics.join(', ')}\nUse this context to personalize your advice and point out areas of improvement if relevant.`;
-                finalSystemPrompt += contextStr;
-            }
-
-            const requestBody: any = {
-                messages: historyToSent.map((h, idx) => {
-                    if (idx === 0 && h.role === 'user' && !h.parts[0].text.includes('[TARGET EXAM:')) {
-                        return {
-                            role: h.role,
-                            content: `[TARGET EXAM: ${activeExam.displayName} (${activeExam.shortCode})]\n${h.parts[0].text}`
-                        };
-                    }
-                    return { role: h.role, content: h.parts[0].text };
-                }),
-                sessionId: activeConvId,
-                requestedModel: activeModel,
-                systemInstruction: finalSystemPrompt
-            };
-
-            const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-            if (sessionError || !sessionData.session) {
-                throw new Error("Please log in to use AI Chat.");
-            }
-            console.log("chat endpoint", RUNTIME_CONFIG.CHAT_AI_URL);
-
-            const response = await fetch(RUNTIME_CONFIG.CHAT_AI_URL, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${sessionData.session.access_token}`
-                },
-                body: JSON.stringify(requestBody),
-                signal: abortControllerRef.current.signal
-            });
-
-            if (!response.ok) {
-                 const errBody = await response.json().catch(() => ({}));
-                 if (response.status === 429) {
-                     throw new Error("You have reached your daily AI Chat limit.");
-                 } else if (response.status === 503) {
-                     throw new Error("AI Chat is currently disabled for maintenance.");
-                 }
-                 throw new Error(errBody?.error || `AI Error: ${response.status}`);
-            }
-
-            if (!response.body) throw new Error("No response body");
-
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder("utf-8");
-            let fullText = "";
-
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-
-                const chunk = decoder.decode(value, { stream: true });
-
-                const lines = chunk.split('\n');
-                for (const line of lines) {
-                    if (line.startsWith('data: ')) {
-                        const dataStr = line.substring(6).trim();
-                        if (dataStr === '[DONE]' || dataStr === '') continue;
-                        try {
-                            const data = JSON.parse(dataStr);
-                            const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-                            if (text) {
-                                fullText += text;
-                                setMessages(prev => prev.map(m =>
-                                    m.id === aiMessageId ? { ...m, content: fullText } : m
-                                ));
-                            }
-                        } catch (e) {
-                            // Ignore JSON parse errors for incomplete chunks
-                        }
-                    }
-                }
-            }
-
-            // Once streaming is completely done, save the finalized message to DB
-            const finalAiMessage = { ...emptyAiMessage, content: fullText };
-            await saveChatMessage(finalAiMessage);
-
-        } catch (error: any) {
-            if (error.name === 'AbortError') {
-                console.log('AI Request aborted');
-                return;
-            }
-            console.error("AI Error:", error);
-
-            setMessages(prev => prev.map(m =>
-                m.id === aiMessageId ? { ...m, content: `**Error:** ${error.message || "An unexpected error occurred."}` } : m
-            ));
-
-            // Save the error state to DB so it doesn't get lost
-            const errorAiMessage = { ...emptyAiMessage, content: `**Error:** ${error.message || "An unexpected error occurred."}` };
-            await saveChatMessage(errorAiMessage);
-
-        } finally {
-            setIsLoading(false);
-            abortControllerRef.current = null;
-        }
-
-    }, [messages, currentConversationId, conversations, activeModel, includeAppData, stats, quota, groundingState]);
     const editMessage = async (messageId: string, newContent: string) => {
-        const messageIndex = messages.findIndex(m => m.id === messageId);
+        const messageIndex = messages.findIndex((m) => m.id === messageId);
         if (messageIndex === -1) return;
 
         const originalMessage = messages[messageIndex];
 
-        // Stop current generation if any
         if (abortControllerRef.current) {
             abortControllerRef.current.abort();
+            abortControllerRef.current = null;
             setIsLoading(false);
         }
 
-        // Delete all messages after the edited message from the database
         await deleteChatMessagesAfter(originalMessage.conversation_id, originalMessage.created_at);
 
-        // Keep messages up to the edited message, but excluding the edited message itself
-        // because we will resend it
         const preservedMessages = messages.slice(0, messageIndex);
         setMessages(preservedMessages);
 
-        // Use the original message's properties, but update the text. We will resend this.
-        // Pass preservedMessages so sendMessage doesn't use the stale messages array.
-        await sendMessage(newContent, originalMessage.image, undefined, originalMessage.documents, preservedMessages);
+        await sendMessage(
+            newContent,
+            originalMessage.image,
+            originalMessage.audio,
+            originalMessage.documents,
+            preservedMessages
+        );
     };
 
     return {
         messages,
         editMessage,
+        regenerateLastResponse,
         conversations,
         currentConversationId,
         isLoading,
@@ -530,6 +745,6 @@ try {
         setActiveModel,
         quota,
         appendTranscript,
-        activeExam
+        activeExam,
     };
 };
