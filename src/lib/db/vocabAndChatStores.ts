@@ -51,6 +51,14 @@ export interface AIChatDocument {
     mimeType: string;
     data: string;
     isText: boolean;
+    sizeBytes?: number;
+}
+
+export interface AIChatAudioAttachment {
+    data: string;
+    mimeType: string;
+    durationSec?: number;
+    sizeBytes?: number;
 }
 
 export interface AIChatMessage {
@@ -59,6 +67,7 @@ export interface AIChatMessage {
     role: 'user' | 'assistant' | 'system';
     content: string;
     image?: string;
+    audio?: AIChatAudioAttachment;
     documents?: AIChatDocument[];
     created_at: string;
 }

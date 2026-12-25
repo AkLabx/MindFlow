@@ -8,6 +8,7 @@ export type {
     SynonymInteraction,
     IdiomInteraction,
     OWSInteraction,
+    AIChatAudioAttachment,
     AIChatConversation,
     AIChatDocument,
     AIChatMessage,
