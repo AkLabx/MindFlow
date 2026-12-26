@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { ArrowLeft, Home, CheckCircle2, XCircle, Bookmark, Filter, CircleDashed, Menu, Maximize2, Minimize2 } from 'lucide-react';
 import { Question } from '../types';
 import { Button } from '../../../components/Button/Button';
+import { KeyboardAwareBottomBar } from '../../../components/ui/KeyboardAwareBottomBar';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { QuizQuestionDisplay } from './QuizQuestionDisplay';
 import { QuizExplanation } from './QuizExplanation';
@@ -148,7 +149,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       <div className={cn("bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-4 mb-6 sticky top-0 z-50 transition-all duration-300", !isHeaderVisible && "-translate-y-full opacity-0 pointer-events-none")}>
         <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3 w-full md:w-auto">
-                <Button variant="ghost" size="sm" onClick={onBackToScore} className="text-gray-500 dark:text-gray-400">
+                <Button type="button" variant="ghost" size="sm" onClick={onBackToScore} className="min-h-[44px] min-w-[44px] active:scale-95 touch-manipulation text-gray-500 dark:text-gray-400">
                     <ArrowLeft className="w-4 h-4 mr-1" /> Score
                 </Button>
                 <div className="h-6 w-px bg-gray-200 dark:bg-gray-700"></div>
@@ -165,24 +166,28 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 w-full md:w-auto justify-end">
-                <Button variant="outline" size="sm" onClick={onGoHome} className="flex-none px-2 justify-center text-gray-500 dark:text-gray-400 hover:text-indigo-600" title="Go Home">
+                <Button type="button" variant="outline" size="sm" onClick={onGoHome} className="flex-none min-h-[44px] min-w-[44px] px-2 justify-center active:scale-95 touch-manipulation text-gray-500 dark:text-gray-400 hover:text-indigo-600" title="Go Home" aria-label="Go Home">
                     <Home className="w-5 h-5" />
                 </Button>
                 <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     onClick={toggleFullScreen}
-                    className="flex-none px-2 text-gray-500 dark:text-gray-400 hover:text-indigo-600"
+                    className="flex-none min-h-[44px] min-w-[44px] px-2 justify-center active:scale-95 touch-manipulation text-gray-500 dark:text-gray-400 hover:text-indigo-600"
                     title={isFullScreen ? "Exit Full Screen" : "Enter Full Screen"}
+                    aria-label={isFullScreen ? "Exit Full Screen" : "Enter Full Screen"}
                 >
                     {isFullScreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
                 </Button>
                 <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => setIsNavOpen(true)}
-                    className="flex-none px-2 text-gray-500 dark:text-gray-400 hover:text-indigo-600"
+                    className="flex-none min-h-[44px] min-w-[44px] px-2 justify-center active:scale-95 touch-manipulation text-gray-500 dark:text-gray-400 hover:text-indigo-600"
                     title="Open Question Map"
+                    aria-label="Open Question Map"
                 >
                     <Menu className="w-5 h-5" />
                 </Button>
@@ -213,8 +218,9 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       {isFullScreen && (
           <div className="fixed top-4 right-4 z-[60] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]">
               <button
+                  type="button"
                   onClick={toggleFullScreen}
-                  className="bg-black/50 hover:bg-black/70 text-white px-4 py-2 rounded-full text-sm font-bold backdrop-blur-sm flex items-center gap-2 transition-all shadow-lg"
+                  className="min-h-[44px] min-w-[44px] bg-black/50 hover:bg-black/70 text-white px-4 py-2 rounded-full text-sm font-bold backdrop-blur-sm flex items-center gap-2 transition-colors active:scale-95 touch-manipulation shadow-lg"
               >
                   <Minimize2 className="w-4 h-4" /> Exit Full Screen
               </button>
@@ -223,7 +229,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
 
       {/* Main Review Content */}
       {currentQuestion ? (
-        <div id="quiz-card-container" className="space-y-6 pb-20">
+        <div id="quiz-card-container" className="space-y-6 pb-28 scroll-mb-28">
             {/* Question Card */}
             <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 p-6 md:p-8 relative overflow-hidden">
                 
@@ -272,26 +278,34 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
             <QuizExplanation explanation={currentQuestion.explanation} questionId={currentQuestion.id} imageUrl={currentQuestion.explanation_image_url} />
 
             {/* Fixed Navigation Footer (Global tab bar is hidden in Review Mode) */}
-            <div className="fixed bottom-0 left-0 w-full bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 p-3 sm:p-4 shadow-[0_-4px_10px_rgba(0,0,0,0.05)] z-40">
-                <div className="max-w-4xl mx-auto flex justify-between items-center">
-                    <Button 
+            <KeyboardAwareBottomBar
+                hasGlobalFooter={false}
+                fullWidth
+                className="!z-40 bg-white dark:!bg-gray-800 border-t border-gray-200 dark:!border-gray-700 !px-3 !pt-3 sm:!px-4 sm:!pt-3.5 !pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] shadow-[0_-4px_10px_rgba(0,0,0,0.05)]"
+            >
+                <div className="max-w-4xl mx-auto flex justify-between items-center gap-3">
+                    <Button
+                        type="button"
                         onClick={() => setReviewIndex(i => Math.max(0, i - 1))}
                         disabled={reviewIndex === 0}
                         variant="outline"
+                        className="min-h-[44px] min-w-[44px] active:scale-95 touch-manipulation"
                     >
                         Previous
                     </Button>
-                    <span className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                    <span className="text-sm font-medium text-gray-500 dark:text-gray-400 tabular-nums">
                         {reviewIndex + 1} of {filteredQuestions.length}
                     </span>
-                    <Button 
+                    <Button
+                        type="button"
                         onClick={() => setReviewIndex(i => Math.min(filteredQuestions.length - 1, i + 1))}
                         disabled={reviewIndex === filteredQuestions.length - 1}
+                        className="min-h-[44px] min-w-[44px] active:scale-95 touch-manipulation"
                     >
                         Next
                     </Button>
                 </div>
-            </div>
+            </KeyboardAwareBottomBar>
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -300,7 +314,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
             </div>
             <h3 className="text-xl font-bold text-gray-900 dark:text-white dark:text-white mb-2">No questions found</h3>
             <p className="text-gray-500 dark:text-gray-400">There are no questions in the "{filter}" category.</p>
-            <Button variant="outline" className="mt-6" onClick={() => setFilter('All')}>
+            <Button type="button" variant="outline" className="mt-6 min-h-[44px] min-w-[44px] active:scale-95 touch-manipulation" onClick={() => setFilter('All')}>
                 View All Questions
             </Button>
         </div>

@@ -4,7 +4,6 @@ import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { useNotification } from '../../../stores/useNotificationStore';
 import { copyTextToClipboard } from '@/utils/clipboard';
-import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { Question } from '../types';
 import { supabase } from '../../../lib/supabase';

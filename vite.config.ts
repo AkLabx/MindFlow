@@ -83,7 +83,7 @@ export default defineConfig(({ mode }) => {
         react(),
         VitePWA({
           registerType: 'prompt',
-          includeAssets: ['mindflow-icon.svg', 'sitemap.xml', 'robots.txt', 'googlef2cc72f43f58845a.html'],
+          includeAssets: ['mindflow-icon.svg', 'sitemap.xml', 'robots.txt'],
           manifest: {
             name: 'MindFlow Quiz',
             short_name: 'MindFlow',
@@ -150,9 +150,14 @@ export default defineConfig(({ mode }) => {
           workbox: {
             maximumFileSizeToCacheInBytes: 15000000,
             importScripts: ['sw-custom.js'],
+            globPatterns: ['**/*.{js,css,html}', 'assets/KaTeX_*.woff2'],
             globIgnores: [
               '**/vendor-export-*.js',
               '**/vendor-syntax-*.js',
+              '**/vendor-capture-*.js',
+              '**/CrewAvatar3D-*.js',
+              '**/ActiveChatRoom-*.js',
+              '**/index.es-*.js',
               '**/AIChatPage-*.js',
               '**/AdminLayout-*.js',
               '**/AdminAnalyticsPage-*.js',
@@ -165,6 +170,13 @@ export default defineConfig(({ mode }) => {
               '**/AdminTestSeriesDashboard-*.js',
               '**/AdminUsersPage-*.js',
               '**/AdminVocabPage-*.js',
+              '**/AdminEditQuestionModal-*.js',
+              '**/AdminNotifications-*.js',
+              '**/AdminManageMaterials-*.js',
+              '**/AdminOverviewPage-*.js',
+              '**/adminSecurityUtils-*.js',
+              '**/AdminHomePage-*.js',
+              '**/AdminUpload*.js',
               '**/AppConfigHub-*.js',
               '**/QuestionPreviewDrawer-*.js',
               '**/QuestionInspectorDrawer-*.js',

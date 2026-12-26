@@ -14,7 +14,7 @@ import { useAuth } from '../features/auth/context/AuthContext';
 import { useQuizContext } from '../features/quiz/context/QuizContext';
 import { useSettingsStore } from '../stores/useSettingsStore';
 import { useLayoutStore } from '../stores/useLayoutStore';
-import { useSocialStore } from '@/features/community';
+import { useSocialStore } from '@/features/community/stores/useSocialStore';
 import { ShareToChatSheet } from '@/features/community/components/chat/ShareToChatSheet';
 import {
   attachNativeShareListener,

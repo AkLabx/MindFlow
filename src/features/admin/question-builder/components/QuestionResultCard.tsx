@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { QuestionLightweight } from '../types/questionBuilder.types';
 import { Eye, Check, ChevronDown, Image as ImageIcon, Layers } from 'lucide-react';
-import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import type { QuestionBilingualExtra, QuestionTestUsageRef } from '../api/questionBuilderApi';
 import {

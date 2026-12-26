@@ -54,8 +54,8 @@ export const KeyboardAwareBottomBar: React.FC<KeyboardAwareBottomBarProps> = ({
               !fullWidth && "max-w-3xl mx-auto"
             )
           : "relative w-full",
-        "bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 transition-all duration-200 ease-out shrink-0",
-        position === 'fixed' && keyboardHeight === 0 && hasGlobalFooter ? "bottom-[calc(56px_+_env(safe-area-inset-bottom))] md:bottom-0" : "",
+        "bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 transition-colors duration-200 ease-out shrink-0",
+        position === 'fixed' && keyboardHeight === 0 && hasGlobalFooter ? "bottom-[calc(68px_+_env(safe-area-inset-bottom))] md:bottom-0" : "",
         position === 'fixed' && keyboardHeight === 0 && !hasGlobalFooter ? "bottom-0" : "",
         "pb-[calc(0.5rem_+_env(safe-area-inset-bottom))] pt-3 px-4",
         className

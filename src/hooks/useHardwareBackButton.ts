@@ -14,17 +14,26 @@ interface QuizConfigBackState {
     };
 }
 
+function isSafeInternalPath(raw: unknown): raw is string {
+    return (
+        typeof raw === 'string' &&
+        raw.startsWith('/') &&
+        !raw.startsWith('//') &&
+        !raw.startsWith('/\\') &&
+        !/[\u0000-\u001f\u007f]/.test(raw)
+    );
+}
+
 /**
  * Extracts a validated internal route path from location state (`returnTo` > `from`)
- * while rejecting open-redirect protocol-relative (`//`) or external strings.
+ * while rejecting open-redirect protocol-relative (`//`), backslash-relative (`/\`),
+ * control characters, or external strings.
  */
 export function resolveSafeReturnPath(locationState?: unknown): string | null {
     const st = locationState as { returnTo?: unknown; from?: unknown } | null | undefined;
-    const candidate = st?.returnTo ?? st?.from;
-    if (typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//')) {
-        return candidate;
-    }
-    return null;
+    const hasNonEmptyReturnTo = typeof st?.returnTo === 'string' && st.returnTo.length > 0;
+    const candidate = hasNonEmptyReturnTo ? st.returnTo : st?.from;
+    return isSafeInternalPath(candidate) ? candidate : null;
 }
 
 /**
@@ -40,12 +49,7 @@ export function resolveHardwareBackNavigationState(
 
     if (/^\/mcqs\/test-series\/test\/[^/]+\/result\/[^/]+\/solution$/.test(normalized)) {
         const resultReturnRaw = (locationState as { resultReturnTo?: unknown } | null)?.resultReturnTo;
-        const safeResultReturnTo =
-            typeof resultReturnRaw === 'string' &&
-            resultReturnRaw.startsWith('/') &&
-            !resultReturnRaw.startsWith('//')
-                ? resultReturnRaw
-                : undefined;
+        const safeResultReturnTo = isSafeInternalPath(resultReturnRaw) ? resultReturnRaw : undefined;
 
         return {
             initialTab: 'solutions',
@@ -55,12 +59,7 @@ export function resolveHardwareBackNavigationState(
 
     if (/^\/result\/[^/]+\/solution$/.test(normalized)) {
         const resultReturnRaw = (locationState as { resultReturnTo?: unknown } | null)?.resultReturnTo;
-        const safeResultReturnTo =
-            typeof resultReturnRaw === 'string' &&
-            resultReturnRaw.startsWith('/') &&
-            !resultReturnRaw.startsWith('//')
-                ? resultReturnRaw
-                : undefined;
+        const safeResultReturnTo = isSafeInternalPath(resultReturnRaw) ? resultReturnRaw : undefined;
 
         return {
             initialTab: 'solutions',
@@ -71,9 +70,7 @@ export function resolveHardwareBackNavigationState(
     const inboxReturnCandidate = (locationState as { inboxReturnTo?: unknown } | null)?.inboxReturnTo;
     if (
         (normalized.startsWith('/messages/') || normalized.startsWith('/u/')) &&
-        typeof inboxReturnCandidate === 'string' &&
-        inboxReturnCandidate.startsWith('/') &&
-        !inboxReturnCandidate.startsWith('//')
+        isSafeInternalPath(inboxReturnCandidate)
     ) {
         return normalized.startsWith('/u/')
             ? { inboxReturnTo: inboxReturnCandidate }
@@ -91,13 +88,11 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     const normalized = currentPath.length > 1 ? currentPath.replace(/\/+$/, '') : currentPath;
 
     if (normalized === '/quiz/config') {
+        const safeReturn = resolveSafeReturnPath(locationState);
+        if (safeReturn) {
+            return safeReturn;
+        }
         const st = locationState as QuizConfigBackState | null | undefined;
-        if (typeof st?.returnTo === 'string' && st.returnTo.length > 0) {
-            return st.returnTo;
-        }
-        if (typeof st?.from === 'string' && st.from.length > 0) {
-            return st.from;
-        }
         const fixedSubject =
             st?.fixedSubjectContext === true ? st?.initialFilters?.subject?.[0] : undefined;
         if (typeof fixedSubject === 'string' && fixedSubject.length > 0) {
@@ -296,9 +291,14 @@ export const useHardwareBackButton = () => {
     const location = useLocation();
 
     const lastBackPress = useRef<number>(0);
+    const lastExitPress = useRef<number>(0);
     const isNavigating = useRef<boolean>(false);
 
     useEffect(() => {
+        if (!['/', '/dashboard'].includes(location.pathname)) {
+            lastExitPress.current = 0;
+        }
+
         const handleBackButton = async () => {
             const currentTime = new Date().getTime();
 
@@ -356,6 +356,8 @@ export const useHardwareBackButton = () => {
 
                 if (currentPath.startsWith('/quiz/session/')) {
                     if (quizStore.status === 'quiz' && !quizStore.isPaused) {
+                        lastBackPress.current = currentTime;
+                        lastExitPress.current = 0;
                         void quizStore.pauseQuizLocalDurable();
                         useNotificationStore.getState().showToast({
                             title: 'Quiz Paused',
@@ -366,6 +368,11 @@ export const useHardwareBackButton = () => {
                     }
                     if (quizStore.isPaused) {
                         await quizStore.goHome();
+                        lastBackPress.current = currentTime;
+                        lastExitPress.current = 0;
+                        const pausedExitTarget = resolveHardwareBackTarget(currentPath, location.state);
+                        navigate(pausedExitTarget, { replace: true });
+                        return;
                     }
                 }
 
@@ -373,10 +380,11 @@ export const useHardwareBackButton = () => {
                 const exitRoots = ['/', '/dashboard'];
 
                 if (exitRoots.includes(currentPath)) {
-                    if (currentTime - lastBackPress.current < 2000) {
+                    lastBackPress.current = currentTime;
+                    if (lastExitPress.current > 0 && currentTime - lastExitPress.current < 2000) {
                         App.exitApp();
                     } else {
-                        lastBackPress.current = currentTime;
+                        lastExitPress.current = currentTime;
                         useNotificationStore.getState().showToast({
                             title: 'Exit App',
                             message: 'Press back again to exit',
@@ -390,8 +398,9 @@ export const useHardwareBackButton = () => {
                 // --- 6. DETERMINISTIC HIERARCHICAL MAPPING ---
                 const targetPath = resolveHardwareBackTarget(currentPath, location.state);
 
-                // Record time for dashboard exit timeout logic and debounce
+                // Record debounce time independently from exit double-press window
                 lastBackPress.current = currentTime;
+                lastExitPress.current = 0;
 
                 // Preserve Solution Viewer -> Result Hub & Chat/Profile Inbox returnTo context
                 const preservedState = resolveHardwareBackNavigationState(currentPath, location.state);
