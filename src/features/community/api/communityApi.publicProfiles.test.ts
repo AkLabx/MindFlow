@@ -1,5 +1,5 @@
 /**
- * @vitest-environment jsdom
+ * @vitest-environment node
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DB_TABLES } from '@/config/dbTables';

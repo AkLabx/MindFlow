@@ -13,7 +13,8 @@ export interface SyncEvent {
     | 'quiz_submitted'
     | 'quiz_progress_saved'
     | 'mock_test_attempt_submit'
-    | 'mock_test_attempt_progress';
+    | 'mock_test_attempt_progress'
+    | 'mastery_interactions_recorded';
   payload: any;
   timestamp: number;
 }

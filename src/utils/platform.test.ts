@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { Capacitor } from '@capacitor/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { isNativeApp, getPlatform } from './platform';
