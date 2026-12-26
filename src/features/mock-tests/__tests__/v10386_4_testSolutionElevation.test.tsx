@@ -129,15 +129,20 @@ vi.mock('@/lib/telemetry/telemetryService', () => ({
     },
 }));
 
-vi.mock('@/features/quiz/services/masteryService', () => ({
-    masteryService: {
-        getMasterySummary: getMasterySummaryMock,
-        getMasteryQuestions: getMasteryQuestionsMock,
-        updateStickyNote: vi.fn().mockResolvedValue(true),
-        markAsMastered: vi.fn().mockResolvedValue(true),
-        startMasteryRevisionDrill: vi.fn().mockResolvedValue({ quizId: 'drill-1', error: null }),
-    },
-}));
+vi.mock('@/features/quiz/services/masteryService', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/features/quiz/services/masteryService')>();
+    return {
+        ...actual,
+        masteryService: {
+            ...actual.masteryService,
+            getMasterySummary: getMasterySummaryMock,
+            getMasteryQuestions: getMasteryQuestionsMock,
+            updateStickyNote: vi.fn().mockResolvedValue(true),
+            markAsMastered: vi.fn().mockResolvedValue(true),
+            startMasteryRevisionDrill: vi.fn().mockResolvedValue({ quizId: 'drill-1', error: null, mode: 'learning' }),
+        },
+    };
+});
 
 vi.mock('@/features/quiz/components/AiExplanationButton', () => ({
     AiExplanationButton: () => <button type="button">Ask AI</button>,

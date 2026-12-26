@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   usePerformanceAnalytics,
   type LifetimeSessionEntry,
@@ -33,6 +33,14 @@ import { cn } from '../../../utils/cn';
 import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { CreateQuizModeSheet } from './ui/CreateQuizModeSheet';
+import {
+  isStrictCanonicalPracticeSubject,
+  masteryService,
+} from '../services/masteryService';
+import type { Question } from '../types';
+import type { CustomQuizTimerConfig } from '../utils/customQuizTimer';
+import { useAuth } from '@/features/auth';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { ROUTES } from '@/config/routes';
@@ -42,6 +50,18 @@ import { CANONICAL_EXAMS } from '@/features/dashboard';
 import { telemetry } from '@/lib/telemetry';
 
 const INITIAL_RECENT_SESSIONS = 8;
+const ADAPTIVE_DRILL_SIZES = [10, 15, 25] as const;
+type AdaptiveDrillSize = (typeof ADAPTIVE_DRILL_SIZES)[number];
+
+interface PendingWeakDrillState {
+  subject: string;
+  topic?: string;
+  questions: Question[];
+  mistakeCount: number;
+  topUpCount: number;
+  isOfflineFallback: boolean;
+  isLoadingPool: boolean;
+}
 
 const MODE_TABS: Array<{ id: ProgressModeFilter; label: string }> = [
   { id: 'all', label: 'All' },
@@ -49,19 +69,8 @@ const MODE_TABS: Array<{ id: ProgressModeFilter; label: string }> = [
   { id: 'learning', label: 'Learning' },
 ];
 
-const NON_PRACTICEABLE_SUBJECT_SET = new Set([
-  'unknown',
-  'unclassified',
-  'uncategorized',
-  'none',
-  'n/a',
-  'na',
-  'general',
-]);
-
 function canPracticeSubject(subject?: string | null): boolean {
-  const clean = String(subject ?? '').trim().toLowerCase();
-  return Boolean(clean) && !NON_PRACTICEABLE_SUBJECT_SET.has(clean);
+  return Boolean(isStrictCanonicalPracticeSubject(subject));
 }
 
 function formatDurationDisplay(seconds: number): string {
@@ -78,6 +87,7 @@ function formatDurationDisplay(seconds: number): string {
 export const PerformanceAnalytics: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   const { showToast } = useNotificationStore();
   const activeExamId = useExamContextStore((s) => s.activeExamId);
   const activeExam = useMemo(
@@ -89,6 +99,12 @@ export const PerformanceAnalytics: React.FC = () => {
   const [visibleSessionsCount, setVisibleSessionsCount] = useState<number>(INITIAL_RECENT_SESSIONS);
   const [selectedTrendIdx, setSelectedTrendIdx] = useState<number | null>(null);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+
+  const [drillSize, setDrillSize] = useState<AdaptiveDrillSize>(15);
+  const [pendingWeakDrill, setPendingWeakDrill] = useState<PendingWeakDrillState | null>(null);
+  const [draftDrillName, setDraftDrillName] = useState('');
+  const [isStartingWeakDrill, setIsStartingWeakDrill] = useState(false);
+  const drillPrepSeqRef = useRef(0);
 
   const {
     data: metrics,
@@ -206,6 +222,11 @@ export const PerformanceAnalytics: React.FC = () => {
     [activeSlice.subject_stats]
   );
 
+  const practiceableWeakTopics = useMemo(
+    () => activeSlice.weak_topics.filter((w) => canPracticeSubject(w.subject)),
+    [activeSlice.weak_topics]
+  );
+
   // Accuracy Trend Delta (recent half vs earlier half when >= 4 sessions)
   const trendDelta = useMemo(() => {
     const pts = activeSlice.accuracy_trend;
@@ -217,32 +238,182 @@ export const PerformanceAnalytics: React.FC = () => {
     return Math.round(recentAvg - earlierAvg);
   }, [activeSlice.accuracy_trend]);
 
-  const handlePracticeWeakTarget = (subject: string, topic?: string) => {
+  const handlePracticeWeakTarget = async (rawSubject: string, topic?: string) => {
+    const canonicalSubject = isStrictCanonicalPracticeSubject(rawSubject);
+    if (!canonicalSubject) {
+      showToast({
+        variant: 'info',
+        title: 'Mixed Subject Bucket',
+        message: 'Practice individual subjects below to launch a canonical adaptive drill.',
+      });
+      return;
+    }
+
+    const seq = ++drillPrepSeqRef.current;
     triggerHaptic('medium');
-    telemetry.emit('ai_drill_launched', {
-      examId: activeExam.id,
-      topic: topic ? `${subject}: ${topic}` : subject,
-      mode: 'learning',
-      isDiagnostic: false,
+
+    const label = topic ? `${topic} (${canonicalSubject})` : canonicalSubject;
+    const baseName = `${activeExam.shortCode} Drill: ${label}`;
+    setDraftDrillName(`${baseName} (${drillSize} Qs)`);
+
+    // 1. 0ms offline-first cached mistake pool so the sheet opens instantaneously
+    const cachedMistakes = await masteryService
+      .getCachedMasteryWithLocalQuestions?.(user?.id ?? null, {
+        tier: 'all_mistakes',
+        subject: canonicalSubject,
+        limit: 200,
+      })
+      ?.catch(() => []) ?? [];
+    if (drillPrepSeqRef.current !== seq) return;
+
+    const topicLower = topic?.trim().toLowerCase() || '';
+    const immediateQuestions: Question[] = [];
+    const seen = new Set<string>();
+    for (const rec of cachedMistakes) {
+      if (immediateQuestions.length >= drillSize) break;
+      const q = rec.question;
+      if (!q?.id || !Array.isArray(q.options) || q.options.length === 0 || seen.has(q.id)) continue;
+      if (topicLower) {
+        const recTopic = (rec.topic || q.topic || q.classification?.topic || '').trim().toLowerCase();
+        if (recTopic !== topicLower) continue;
+      }
+      seen.add(q.id);
+      immediateQuestions.push(q);
+    }
+
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    setPendingWeakDrill({
+      subject: canonicalSubject,
+      topic,
+      questions: immediateQuestions,
+      mistakeCount: immediateQuestions.length,
+      topUpCount: 0,
+      isOfflineFallback: !isOnline,
+      isLoadingPool: isOnline && immediateQuestions.length < drillSize,
     });
-    navigate(ROUTES.QUIZ.CONFIG, {
-      state: {
-        initialFilters: {
-          subject: [subject],
-          topic: topic ? [topic] : [],
-          subTopic: [],
-          difficulty: [],
-          questionType: [],
-          examName: [],
-          examYear: [],
-          examDateShift: [],
-          tags: [],
-        },
-        initialMode: 'learning',
-        returnTo: currentRoutePath,
-        from: currentRoutePath,
-      },
-    });
+
+    // 2. If online and mistake pool < drillSize, top up strictly with exam-scoped canonical DB questions
+    if (isOnline && immediateQuestions.length < drillSize) {
+      const adaptive = await masteryService
+        .fetchAdaptiveDrillQuestions({
+          userId: user?.id ?? null,
+          activeExamDbNames: activeExam.dbExamNames,
+          subject: canonicalSubject,
+          topic,
+          count: drillSize,
+          existingMistakeRecords: cachedMistakes,
+        })
+        .catch(() => ({
+          questions: immediateQuestions,
+          mistakeCount: immediateQuestions.length,
+          topUpCount: 0,
+          isOfflineFallback: true,
+        }));
+
+      if (drillPrepSeqRef.current !== seq) return;
+
+      if (adaptive.questions.length === 0) {
+        setPendingWeakDrill(null);
+        showToast({
+          variant: 'info',
+          title: 'No Questions Found',
+          message: `No playable ${canonicalSubject} questions are available yet for ${activeExam.shortCode}.`,
+        });
+        return;
+      }
+
+      const mixTag =
+        adaptive.mistakeCount > 0 && adaptive.topUpCount > 0
+          ? `${adaptive.mistakeCount} Mistakes + ${adaptive.topUpCount} Exam Qs`
+          : adaptive.mistakeCount > 0
+            ? `${adaptive.mistakeCount} Mistakes`
+            : `${adaptive.questions.length} Exam Qs`;
+
+      setDraftDrillName(`${baseName} (${mixTag})`);
+      setPendingWeakDrill({
+        subject: canonicalSubject,
+        topic,
+        questions: adaptive.questions,
+        mistakeCount: adaptive.mistakeCount,
+        topUpCount: adaptive.topUpCount,
+        isOfflineFallback: adaptive.isOfflineFallback,
+        isLoadingPool: false,
+      });
+    } else if (!isOnline && immediateQuestions.length === 0) {
+      setPendingWeakDrill(null);
+      showToast({
+        variant: 'error',
+        title: 'Not Cached Offline',
+        message: `${label} questions are not cached locally yet. Connect to the internet to launch this drill.`,
+      });
+    }
+  };
+
+  const handleLaunchWeakDrill = async (
+    selectedMode: 'learning' | 'mock',
+    customQuizName: string,
+    _preservePaperOrder?: boolean,
+    timerConfig?: CustomQuizTimerConfig
+  ) => {
+    if (!pendingWeakDrill || isStartingWeakDrill) return;
+    if (pendingWeakDrill.questions.length === 0) {
+      showToast({
+        variant: 'info',
+        message: 'Still loading questions for this drill. Please wait a moment.',
+      });
+      return;
+    }
+
+    setIsStartingWeakDrill(true);
+    try {
+      const finalTitle =
+        customQuizName.trim() ||
+        `${activeExam.shortCode} Drill: ${pendingWeakDrill.topic || pendingWeakDrill.subject} (${pendingWeakDrill.questions.length} Qs)`;
+
+      const { quizId, error } = await masteryService.startMasteryRevisionDrill(
+        pendingWeakDrill.questions,
+        finalTitle,
+        {
+          mode: selectedMode,
+          timerConfig,
+          examNames: activeExam.dbExamNames,
+          topics: pendingWeakDrill.topic ? [pendingWeakDrill.topic] : undefined,
+        }
+      );
+
+      if (error || !quizId) {
+        showToast({
+          variant: 'error',
+          title: 'Could Not Start Drill',
+          message: error || 'Failed to create adaptive drill session.',
+        });
+        return;
+      }
+
+      telemetry.emit('ai_drill_launched', {
+        examId: activeExam.id,
+        topic: pendingWeakDrill.topic
+          ? `${pendingWeakDrill.subject}: ${pendingWeakDrill.topic}`
+          : pendingWeakDrill.subject,
+        mode: selectedMode,
+        isDiagnostic: pendingWeakDrill.mistakeCount === 0,
+      });
+
+      setPendingWeakDrill(null);
+      navigate(
+        selectedMode === 'mock'
+          ? ROUTES.QUIZ.SESSION.mock(quizId)
+          : ROUTES.QUIZ.SESSION.learning(quizId)
+      );
+    } catch (err: any) {
+      showToast({
+        variant: 'error',
+        title: 'Launch Error',
+        message: err?.message || 'Could not start adaptive drill.',
+      });
+    } finally {
+      setIsStartingWeakDrill(false);
+    }
   };
 
   const handleOpenSessionResult = (session: LifetimeSessionEntry) => {
@@ -737,26 +908,58 @@ export const PerformanceAnalytics: React.FC = () => {
                 )}
 
                 {/* Focus Areas / Weak Topics 1-Tap Practice Launchers */}
-                {activeSlice.weak_topics.length > 0 && (
+                {practiceableWeakTopics.length > 0 && (
                   <section aria-labelledby="progress-weak-topics-heading" className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2
-                        id="progress-weak-topics-heading"
-                        className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2"
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2
+                          id="progress-weak-topics-heading"
+                          className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2"
+                        >
+                          <Sparkles className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                          <span>Focus Areas — 1-Tap Practice</span>
+                        </h2>
+                        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          Weakest accuracy first · Mistakes + {activeExam.shortCode} top-up
+                        </p>
+                      </div>
+
+                      <div
+                        role="group"
+                        aria-label="Adaptive weak-topic drill length"
+                        className="inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs"
                       >
-                        <Sparkles className="w-5 h-5 text-amber-500" aria-hidden="true" />
-                        <span>Focus Areas — 1-Tap Practice</span>
-                      </h2>
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        Weakest accuracy first
-                      </span>
+                        {ADAPTIVE_DRILL_SIZES.map((size) => {
+                          const isSelected = drillSize === size;
+                          return (
+                            <button
+                              key={size}
+                              type="button"
+                              data-testid={`progress-drill-size-${size}`}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                triggerHaptic('selection');
+                                setDrillSize(size);
+                              }}
+                              className={cn(
+                                'min-h-[44px] min-w-[44px] px-2.5 rounded-lg text-xs font-extrabold transition-all active:scale-95 touch-manipulation cursor-pointer tabular-nums',
+                                isSelected
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              )}
+                            >
+                              {size}Q
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div
                       data-testid="progress-weak-topics-grid"
                       className="grid grid-cols-1 sm:grid-cols-2 gap-3"
                     >
-                      {activeSlice.weak_topics.slice(0, 4).map((item) => (
+                      {practiceableWeakTopics.slice(0, 4).map((item) => (
                         <Card
                           key={item.key}
                           className="p-4 bg-white dark:bg-slate-900 border-amber-200/80 dark:border-amber-900/50 flex items-center justify-between gap-3"
@@ -1030,6 +1233,23 @@ export const PerformanceAnalytics: React.FC = () => {
         confirmText="Reset Data"
         confirmStyle="danger"
         isLoading={resetMutation.isPending}
+      />
+
+      <CreateQuizModeSheet
+        isOpen={Boolean(pendingWeakDrill)}
+        onClose={() => {
+          if (!isStartingWeakDrill) {
+            drillPrepSeqRef.current += 1;
+            setPendingWeakDrill(null);
+          }
+        }}
+        initialMode="learning"
+        questionCount={pendingWeakDrill?.questions.length ?? 0}
+        totalMatchingCount={pendingWeakDrill?.questions.length ?? 0}
+        quizName={draftDrillName}
+        onQuizNameChange={setDraftDrillName}
+        isStarting={isStartingWeakDrill || Boolean(pendingWeakDrill?.isLoadingPool)}
+        onLaunch={handleLaunchWeakDrill}
       />
     </div>
   );

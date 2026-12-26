@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393] - 27 December 2026, 01:37 AM IST
+
+Gen 3 Step 2 — **Smart Weak-Topic & Mistake Mastery Drills**. Upgraded `useVulnerabilityEngine`, `masteryService`, `MasteryDrillBar`, `MistakeNotebookPage`, `CognitiveSummaryDeck`, `/progress` (`PerformanceAnalytics`), and `AIAdaptiveQuizModal` to run `0ms` offline-first `10 / 15 / 25 Q` adaptive micro-drills ranked by FSRS v5 retrievability and mistake urgency, unified through `<CreateQuizModeSheet />` (`Learning Mode` vs `Mock Exam Mode` with custom timers) under strict canonical 15-subject taxonomy (`DEC-0078`) with zero `"Unknown"` launchers (`DEC-0097`).
+
+### ✨ Features Added
+- **0ms Offline-First Mastery Hydration & FSRS Ranking (`src/features/quiz/services/masteryService.ts`, `src/features/ai/hooks/useVulnerabilityEngine.ts`):** Added `isStrictCanonicalPracticeSubject()`, `getMasteryRecordRetrievability()`, `rankMasteryRecordsForDrill()`, local `MindFlowDB` hydration (`saved_quizzes` + `bookmarks` + `quiz_metadata_cache`), `fetchAdaptiveDrillQuestions()` (cached mistakes + `activeExamId`-scoped DB top-up), and additive `{ mode, timerConfig, examNames, topics }` support on `startMasteryRevisionDrill()`.
+- **10/15/25-Q `MasteryDrillBar` & Mode Sheet (`src/features/mistakes/components/MasteryDrillBar.tsx`, `MistakeNotebookPage.tsx`):** Scoped drills to `selectedExam` + `selectedSubject` (remaining active on `Mastered` tab), kept mistake drills strictly pure (`"6 of 15 Qs"` / `"1 uncached"`), surfaced honest uncached/sync-needed notices, raised notebook load limit to `300` with `Offline Snapshot` pill, and sorted canonical subject chips by syllabus `question_taxonomy.sort_order`.
+- **`/progress` Adaptive Weak-Topic Launchers (`src/features/quiz/components/PerformanceAnalytics.tsx`):** Wired `10 / 15 / 25 Q` sizing + `<CreateQuizModeSheet />` launching straight via `masteryService.startMasteryRevisionDrill()`, keeping combined `"Science"` / `"General Studies"` buckets display-only with zero broken Practice buttons.
+
+### 🐛 Bug Fixes
+- **`AIAdaptiveQuizModal` Hardcoded `15`-Q Bug (`src/features/ai/components/AIAdaptiveQuizModal.tsx`):** Forwarded the user-selected `10 / 15 / 25` question count, enforced canonical subjects, and upgraded strategy cards to semantic `>=44px` `type="button"` controls.
+- **Tactile & Mobile Layout Polish (`src/features/mistakes/components/CognitiveSummaryDeck.tsx`):** Added `type="button"`, `min-h-[44px]`, `aria-pressed`, `active:scale-95`, and fixed `"PANACEA CMME"` badge wrapping on `390x844`.
+
+---
+
 ## [v1.0.392.2] - 27 December 2026, 12:40 AM IST
 
 Mobile QA polish and reliability release for MindFlow Live Voice & Viva modes plus deferred database cleanups. Hardened Live Viva against humming/noise false-"correct" grading, replaced the fullscreen **Ask Live** doubt overlay with a non-blocking floating mini-pill and inline animated wave button, removed the post-merge `/ai` launch delay, slowed the Quiz Library butterfly shatter reveal, decluttered Live Viva's bottom controls with a single shimmering `Start Hands-Free Viva` button and Customization-sheet quota bar, hid proxy provider names from non-admins, and fixed `pg_cron` job #3 + disabled broken `enrich-ques-api_v1` runtime rows.
