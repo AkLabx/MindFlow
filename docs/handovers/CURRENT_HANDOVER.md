@@ -6,63 +6,73 @@
 
 ## 1. Current Verified Baseline Snapshot
 
-- **Live Version:** `v1.0.393` (`package.json`: `1.0.393`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"`)
-- **Completed Release:** `v1.0.393` — **Gen 3 Step 2: Smart Weak-Topic & Mistake Mastery Drills** (`DEC-0108`, `OLD-087`).
-  - Added 2-phase `0ms` offline-first mastery hydration (`getLocalQuestionIndex`, `hydrateMasteryRecordsLocally`, `getCachedMasteryWithLocalQuestions`), FSRS v5 drill ranking (`rankMasteryRecordsForDrill`), strict canonical 15-subject guard (`isStrictCanonicalPracticeSubject` — accepts 15 canonical + `Economy` -> `Economics`; combined `Science`/`General Studies`/`General`/`Unknown` display-only), exam-scoped DB top-up (`fetchAdaptiveDrillQuestions`), and additive `{ mode, timerConfig, examNames, topics }` on `startMasteryRevisionDrill()` in `masteryService.ts`.
-  - Upgraded `useVulnerabilityEngine.ts` to 2-phase `0ms` local-first hydration with `loadSeqRef` race guard, `MASTERY_CACHE_UPDATED_EVENT` refresh, real `accuracyPct`/`dueCount`/`retrievabilityPct`, zero `'General'`/`'Mixed Subject Drill'` defaults, and `launchTargetedDrill(target, { count, mode })`.
-  - Upgraded `MasteryDrillBar.tsx` + `MistakeNotebookPage.tsx` (`limit: 300`, `Offline Snapshot` pill, syllabus-ordered canonical subject chips) with `10 / 15 / 25 Q` sizing, Exam+Subject pool scoping (active on `Mastered` tab), pure mistake count badges (`"6 of 15 Qs"` / `"1 uncached"`), explicit uncached notice, and `<CreateQuizModeSheet />` (`Learning Mode` vs `Mock Exam Mode` + custom timers).
-  - Wired `/progress` weak-topic action cards (`PerformanceAnalytics.tsx`) to `10 / 15 / 25 Q` + `<CreateQuizModeSheet />` + `masteryService.startMasteryRevisionDrill()`, fixed `AIAdaptiveQuizModal.tsx` hardcoded `questionCount: 15` bug + a11y buttons, and upgraded `CognitiveSummaryDeck.tsx` (`type="button"`, `min-h-[44px]`, `aria-pressed`, `active:scale-95`, nowrap `PANACEA CMME` badge).
-- **Live Edge / Worker / DB Infrastructure (unchanged in `v1.0.393`):**
-  - Supabase `chat-ai`: **`version 36`** (`ACTIVE`, `verify_jwt: false`, self-authenticated, strict CORS).
-  - Supabase Migration: **`v1_0_392_1_unified_ai_quota_engine`** active (`0` ERRORs, `duplicate_index: 0`); `pg_cron` job #3 targeting `public.quiz_sessions`; broken `enrich-ques-api_v1` rows `enabled: false` (remind user optionally to rotate that secret key in Supabase Dashboard when ready).
+- **Live Version:** `v1.0.393.1` (`package.json`: `1.0.393.1`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"` — unchanged).
+- **Completed Release:** `v1.0.393.1` — **Remote App Config 3-Tier Least-Privilege Foundation, Realtime Sync Engine & `BrandSpinner` Fix** (`DEC-0109`, `OLD-088`).
+  - **Active Side-Track:** `v1.0.393.1` → `v1.0.393.9` (Remote App Admin & Config Overhaul), paused cleanly ahead of **Gen 3 Step 3 (`v1.0.394` — Mindy Voice Coach)** (brief preserved in Section 3B below).
+  - **Supabase Live (`sjcfagpjstbfxuiwhlps`):** Applied non-destructive migration `20261227022000_v1_0_393_1_remote_config_three_tier.sql`:
+    - Tier 1 `public.app_ui_config`: `anon` writes revoked (`SELECT` only for pre-auth Intro/Branding/Maintenance), added `system_ops` & `announcements` JSONB columns.
+    - Tier 2 `public.app_runtime_config` (backfilled `onboarding` & `live_talk` idempotently) & `public.app_feature_flags` (seeded 6 flags): strictly `authenticated`-only `SELECT`, `is_admin()` writes, `REVOKE ALL FROM PUBLIC, anon`.
+    - Tier 3 `public.app_config_revisions`: append-only `is_admin()`-only audit & rollback table with `(scope, section, created_at DESC)` index.
+    - `storage.buckets` (`branding`): `1 MB` limit + PNG/WebP/JPEG/SVG allowlist.
+    - `supabase_realtime`: added `app_ui_config`, `app_runtime_config`, `app_feature_flags`.
+  - **Code:** Added `DB_TABLES.CONFIG`, pure-TS `src/config/remoteConfigSchema.ts` (zero new deps — `zod` not installed), upgraded `src/stores/useAppConfigStore.ts` (3-tier + dual-read legacy fallback + Realtime + optimistic `version` lock + revision snapshots + `rollbackRevision()` + sign-out cleanup), fixed `src/components/brand/BrandSpinner.tsx` (`variant` default bug + `useId()` + `prefers-reduced-motion`), fixed `ThemeConfigPanel.tsx` `normalizeFontFamily()`.
+  - **Recorded `v1.0.393.3` Intro Decisions:** **Approved (5):** `liquid`, `glass`, `logo-explosion`, `circular-mask`, `premium-dark`. **Tweak (2 — refined in session artifact `intro_previews.html`, awaiting final sign-off):** `ripple` (golden-ratio harmonic wavefront Canvas), `gradient` (5-layer Fourier silk ribbon Canvas). **Skip (0):** None.
+- **Live Edge / Worker / DB Infrastructure:**
+  - Supabase `chat-ai`: **`version 36`** (`ACTIVE`, `verify_jwt: false`).
   - Cloudflare `mindflow-live-proxy`: **`1.0.392.2` LIVE** (`edge: SIN`, Version ID `e920486a-f84b-43df-be1d-ccf970892f7e`).
-- **Verification Proof (`v1.0.393`):**
+  - Reminder: rotate `enrich-ques-api_v1` secret key in Supabase Dashboard when ready (currently `enabled: false`).
+- **Verification Proof (`v1.0.393.1`):**
   - `npx.cmd tsc --noEmit`: **`0` errors**.
-  - Targeted Vitest (`--pool=forks --maxWorkers=2`): **`4/4` files, `29/29` tests passed** (`useVulnerabilityEngine.test.ts`, `v10393_smartMasteryDrills.test.tsx`, `v10386_9_7_8_3_progressAndBookmarks.test.tsx`, `v10386_4_testSolutionElevation.test.tsx`).
-  - `npx.cmd vite build`: `5,601` modules, **`251` JS chunks, `0` ESM cycles, `0` static importers on `vendor-export`/`vendor-syntax`**, `19` `KaTeX_*.woff2` precached (`dist/sw.js`: `243` entries, `5,311.17 KiB`).
-  - Chrome DevTools MCP QA (`dist/` via `vite preview`): `0px` overflow & `0` sub-44px buttons across `/mistake-notebook` `390x844` Light/Dark & `1280x800` Dark and `/progress` `1280x800`; `PANACEA CMME` single-line `19px`; honest `1 uncached`/`2 uncached` + `mastery-uncached-notice` verified; canonical syllabus subject chips `History | Geography | Polity` (`0` `"Unknown"`).
+  - Targeted Vitest (`--pool=forks --maxWorkers=2`): **`4/4` files, `38/38` tests passed** (`remoteConfigFoundation.test.tsx` `8/8`, `liveTalkProxyAndAudio.test.ts` `8/8`, `IntroEngine.test.tsx` `4/4`, `paidCoursesAndCbtUX.test.tsx` `18/18`).
+  - `npx.cmd vite build`: `5,602` modules, **`251` JS chunks, `0` ESM cycles, `0` static importers on `vendor-export`/`vendor-syntax`**, `19` `KaTeX_*.woff2` precached (`dist/sw.js`: `243` entries, `5,325.18 KiB`).
+  - Chrome DevTools MCP QA (`http://localhost:4173/MindFlow/`, `index-D2CGY0XR.js`): `overflowX: 0`, `0` console errors, `uiVersion: 9`, `loadingVariant: "morphing"`, `hasSystemOps: true`, `hasAnnouncementsArray: true`, `hasRuntimeCacheBeforeAuth: false`.
+  - Supabase Security Advisors: `0` ERRORs, `0` findings on new/modified tables or `branding` bucket.
 - **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
 
 ## 2. Workstation & Runtime Testing Rules
 
-- **Single Local Checkout (Solo Standard):** Local workspace mode on repository root (`port 3000`: `npm.cmd run dev`). Never create persistent `worker-*` worktrees.
-- **Windows Shell & Sequential Verification (CRITICAL):** PowerShell 5.1 (`;` instead of `&&`). Always run **strictly sequentially** — **NEVER overlap Vitest and `vite build`** (2-core / 4-thread workstation):
-  1. **Local Fast Gate (~2–3 min):** `npx.cmd tsc --noEmit` -> targeted Vitest (`--pool=forks --maxWorkers=2`) -> `npx.cmd vite build` (`0` ESM cycles) -> real browser QA (Chrome DevTools MCP).
-  2. **Cloud Full Regression Gate (~2.5–3 min):** Open PR and watch `gh pr checks <PR_NUM> --watch` before merge.
-  - GitHub CLI at `C:\Program Files\GitHub CLI\gh.exe` (run `gh auth setup-git` before pushing).
-- **Android Build Policy:** `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only; never trigger automatically unless explicitly requested.
-- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, `0px` overflow, zero `window.alert`/`window.confirm`/`window.prompt` (`DEC-0098`), `0` ESM cycles, `0` static importers on `vendor-export`/`vendor-syntax`, `KaTeX_*.woff2` precached (`DEC-0102`), non-blocking `Inter` font + `font-size-adjust: from-font` (`DEC-0104`), `DEC-0105` offline `user_mastery_cache_v1_` + `mastery_interactions_recorded` queue replay, `DEC-0106` IST exact-seconds AI quota + `is_super_admin()` Reset-All, `DEC-0107` anti-humming Viva grading + withheld MCQ keys + floating Ask-Live pill + admin-only backend label, `DEC-0108` pure `10/15/25 Q` mistake drills + `isStrictCanonicalPracticeSubject()` + `<CreateQuizModeSheet />` + `N uncached` honesty, and strict Zero-Leak privacy.
+- **Single Local Checkout:** Local workspace mode on repository root (`port 3000`: `npm.cmd run dev`). Never create persistent `worker-*` worktrees.
+- **Windows Shell & Sequential Verification:** PowerShell 5.1 (`;` instead of `&&`). **NEVER overlap Vitest and `vite build`**:
+  1. Local Fast Gate: `npx.cmd tsc --noEmit` -> targeted Vitest (`--pool=forks --maxWorkers=2`) -> `npx.cmd vite build` (`0` ESM cycles) -> Chrome DevTools MCP QA.
+  2. Cloud Full Regression Gate: Watch `gh pr checks <PR_NUM> --watch` before squash-merge; watch `deploy.yml` on `main` to `success`.
+- **Android Build Policy:** `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only.
+- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, `0px` overflow, zero `window.alert`/`confirm`/`prompt` (`DEC-0098`), `0` ESM cycles, `DEC-0105`–`DEC-0108`, `DEC-0109` (3-tier Remote Config, `anon` strictly `SELECT`-only on `app_ui_config`, Tier 2 `authenticated`-only, Tier 3 `is_admin()`-only, `BrandSpinner` optional `variant` + `useId()`), and strict Zero-Leak privacy.
 
 ---
 
-## 3. Pre-Planned Execution Brief for Next Version (`v1.0.394` — Gen 3 Step 3)
+## 3. Execution Briefs
 
-### Target: Gen 3 `Step 3` (`v1.0.394`) — Mindy Voice Coach `AudioWorklet`, Mobile Audio-Focus & Low-Bandwidth Reconnect Hardening
-*(Active step in `docs/blueprint/v3.0_blueprint.md` — Adaptive Learning & AI Mastery Engine. Remind user optionally to rotate `enrich-ques-api_v1` API key secret in Supabase Dashboard whenever ready.)*
+### 3A. Immediate Next Version (`v1.0.393.2` — Remote Config Side-Track Step 2)
+**Target:** **Hub Shell Overhaul, 13 Grouped Sections Navigation, Preview Banner & Config History/Rollback**
+1. Redesign `src/features/admin/app-config/pages/AppConfigHub.tsx` into 4 clean groups (`Experience`: Intro, Onboarding, Theme, Loading, Branding | `Layout & Comms`: Dashboard, Announcements | `Platform & Ops`: System Ops, Feature Flags, Payments/UPI, Support/Legal, Live AI | `Governance`: History & Rollback) with `?section=` URL sync, `>=44x44px` `type="button"` `active:scale-95`, and dirty-edit confirmation guard.
+2. Add `useEffect` hydration sync across `IntroConfigPanel`, `ThemeConfigPanel`, `BrandingConfigPanel`, and `LoadingConfigPanel` so edits never overwrite freshly hydrated remote values.
+3. Add global `RemoteConfigPreviewBanner` (`Exit Preview`, visible whenever `isPreviewing === true`) in `App.tsx` (or `MainLayout.tsx`).
+4. Build `ConfigHistoryPanel.tsx` backed by `useAppConfigStore.fetchRevisions()` + `rollbackRevision()` with JSON diff preview, 1-click rollback (`<ConfirmDialog>`), and JSON Export/Import.
+5. Keep placeholder stubs clean for upcoming `v1.0.393.4`–`.8` panels (`System Ops`, `Feature Flags`, `Announcements`, `Dashboard`, `Payments/UPI`, `Support/Legal`). Keep `<=10` files!
 
-**Deliverables:**
-1. **Audio Capture & WebView Focus Recovery (`src/features/ai/talk/audio-helpers.ts`, `src/features/ai/live/LiveConnection.ts`):** Harden `AudioContext` resume on `visibilitychange`/`statechange`, clean mic track & object URL teardown, and adaptive VAD / echo-suppression guards keeping `16kHz` input / `24kHz` output contracts.
-2. **Session Resumption & Backoff (`src/features/ai/live/useLiveSession.ts`):** Track `sessionResumption` handle across transient WebSocket drops with bounded exponential backoff, exposing clear `reconnecting`/`networkQuality` states while preserving `DEC-0107` anti-humming gates and `DEC-0106` IST exact-seconds quota billing.
-3. **Accessible Recovery UX (`AITalkPage.tsx`, `LiveQuizRoom.tsx`, `QuestionLiveDoubtDialog.tsx`):** Surface clean reconnect indicators and `>=44x44px` `type="button"` `active:scale-95` **Retry Voice** / **Switch to Text Chat** fallbacks without exposing proxy provider names to non-admins (`DEC-0107`). Watch `CB#4` if Cloudflare Worker protocol changes are needed (`workerCore.js` & `live-proxy-server/src/index.js` parity).
+*(Remaining Side-Track Sequence: `v1.0.393.3` Approved Intros → `v1.0.393.4` System Ops & Maintenance/Force-Update Wiring → `v1.0.393.5` Feature Flags → `v1.0.393.6` Announcements & Campaigns → `v1.0.393.7` Guarded 4-Section Dashboard Config & Loading Polish → `v1.0.393.8` Branding/Theme/Payments/Support Live Wiring → `v1.0.393.9` Legacy Parity Cleanup & Sign-Off.)*
+
+### 3B. Preserved Main-Track Brief (`v1.0.394` — Gen 3 Step 3, resumes after `v1.0.393.9`)
+**Mindy Voice Coach `AudioWorklet`, Mobile Audio-Focus & Low-Bandwidth Reconnect Hardening** (`docs/blueprint/v3.0_blueprint.md`): Audit `audio-helpers.ts`, `LiveConnection.ts`, `useLiveSession.ts`, `AITalkPage.tsx`, `LiveQuizRoom.tsx`, `QuestionLiveDoubtDialog.tsx` preserving `DEC-0088`, `DEC-0106`, and `DEC-0107`.
 
 ---
 
 ## 4. Mandatory 7-Step Closeout Checklist (`version-ritual`)
 
-- [ ] Bump `package.json` (`1.0.394`) and `android/app/build.gradle` (`versionCode 59`, `versionName "1.57"`).
-- [ ] Run **sequentially**: local fast gate (`npx.cmd tsc --noEmit`, targeted Vitest `--maxWorkers=2`, `npx.cmd vite build` `0` ESM cycles), Chrome DevTools MCP QA (`390x844` + `1280x800` Light/Dark), and full GitHub Actions PR CI before merge.
-- [ ] Create `docs/versions/v1.0.394.md`.
-- [ ] Append `DEC-0109` (and any `OLD-088`) to `docs/DECISIONS_MASTER.md`.
+- [ ] Bump `package.json` (`1.0.393.2`).
+- [ ] Run sequentially: `npx.cmd tsc --noEmit`, targeted Vitest (`--pool=forks --maxWorkers=2`), `npx.cmd vite build` (`0` ESM cycles), Chrome DevTools MCP QA (`390x844` + `1280x800` Light/Dark), and full PR CI.
+- [ ] Create `docs/versions/v1.0.393.2.md`.
+- [ ] Append `DEC-0110` (and any `OLD-089`) to `docs/DECISIONS_MASTER.md`.
 - [ ] Prepend IST release entry to `docs/APP_JOURNEY_LOG.md`.
-- [ ] Update `docs/blueprint/v3.0_blueprint.md` (mark `Step 3` `[x] DONE`, promote `Step 4` to High-Def, refine `Step 8` to Medium) and update Gen 3 progress in `docs/blueprint/main_blueprint.md` (`3/10 Done`).
-- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), run Zero-Leak scan, commit scoped files, open PR, watch CI checks, squash-merge (`--delete-branch`), watch `deploy.yml` on `main` to `success`, and run local post-merge sync/cleanup.
+- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), preserving Section 3B (`v1.0.394`).
+- [ ] Run Zero-Leak scan, commit scoped files, open PR, watch CI checks, squash-merge (`--delete-branch`), watch `deploy.yml` on `main` to `success`, and clean local branch.
 
 ---
 
 ## 5. Exact Copy-Paste Starter Prompt for Next Fresh Chat
 
 ```text
-Start MindFlow Gen 3 Step 3 (v1.0.394 — Mindy Voice Coach AudioWorklet, Mobile Audio-Focus & Low-Bandwidth Reconnect Hardening) following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> active v3.0_blueprint.md). Audit src/features/ai/talk/audio-helpers.ts, src/features/ai/live/LiveConnection.ts, src/features/ai/live/useLiveSession.ts, src/features/ai/talk/AITalkPage.tsx, src/features/quiz/live/LiveQuizRoom.tsx, and src/features/ai/components/QuestionLiveDoubtDialog.tsx to harden AudioContext focus resume, clean teardown, bounded exponential-backoff session resumption, and accessible >=44px Retry/Text-Chat recovery UX while preserving DEC-0088, DEC-0106 IST quota billing, and DEC-0107 anti-humming/admin-only-provider invariants; run sequential local fast gate (warm tsc -> targeted Vitest -> vite build -> Chrome DevTools MCP QA 390x844 & 1280x800 Light/Dark) + full GitHub Actions PR CI; and complete the full 7-step version-ritual closeout, PR merge, and GitHub Pages deploy check.
+Start MindFlow Remote Config Side-Track v1.0.393.2 (Hub Shell Overhaul, 13 Grouped Sections Navigation, Preview Banner & Config History/Rollback) following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> active blueprint). Redesign src/features/admin/app-config/pages/AppConfigHub.tsx into 4 clean groups (Experience, Layout & Comms, Platform & Ops, Governance) with ?section= URL sync, >=44px type="button" active:scale-95 controls, unsaved-changes dirty guard, useEffect hydration sync in existing panels, global RemoteConfigPreviewBanner (Exit Preview), and ConfigHistoryPanel.tsx wired to useAppConfigStore.fetchRevisions() / rollbackRevision() + JSON diff/export/import while strictly honoring DEC-0109 (3-Tier least-privilege DB split) and preserving Section 3B (v1.0.394). Stay <=10 code files, run sequential local fast gate (tsc -> targeted Vitest -> vite build -> Chrome DevTools MCP QA 390x844 & 1280x800 Light/Dark) + full GitHub Actions PR CI, complete the 7-step version-ritual closeout, squash-merge PR, and verify deploy.yml on main.
 ```
