@@ -261,7 +261,7 @@ describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge
     expect(healthRes.status).toBe(200);
     const json = await healthRes.json();
     expect(json.provider).toBe('cloudflare-worker');
-    expect(json.version).toBe('1.0.386.9.7.8.1');
+    expect(json.version).toBe('1.0.390.1');
     expect(json.hasSecrets).toBe(true);
     expect(json.defaultModels).toEqual([
       'gemini-4-live',

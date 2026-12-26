@@ -84,7 +84,7 @@ describe('v1.0.386.9.7.8.1 Mindy Stage, Model Picker, Hands-Free Viva & Centrali
   });
 
   it('reorders preferredModel to index 0 while preserving full automatic failover chain', () => {
-    expect(WORKER_VERSION).toBe('1.0.386.9.7.8.1');
+    expect(WORKER_VERSION).toBe('1.0.390.1');
     expect(resolveEffectiveModelChain(DEFAULT_LIVE_MODEL_CHAIN, 'auto')).toEqual(DEFAULT_LIVE_MODEL_CHAIN);
     expect(resolveEffectiveModelChain(DEFAULT_LIVE_MODEL_CHAIN, 'unknown-model')).toEqual(DEFAULT_LIVE_MODEL_CHAIN);
 

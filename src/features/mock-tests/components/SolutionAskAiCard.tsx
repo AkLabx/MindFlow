@@ -1,11 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Loader2, Square } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Loader2, Mic, Square } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
 import { sanitizeOutboundAiPrompt } from '@/lib/security/piiScrubber';
 import type { Question } from '@/types/models';
+
+const LazyQuestionLiveDoubtDialog = lazy(() =>
+    import('@/features/ai/components/QuestionLiveDoubtDialog').then((m) => ({
+        default: m.QuestionLiveDoubtDialog,
+    }))
+);
 
 const parseSseLine = (rawLine: string): string => {
     const line = rawLine.trim();
@@ -29,6 +35,10 @@ interface SolutionAskAiCardProps {
     question: Question;
     correctOptionNumber: number | null;
     languageMode: 'bilingual' | 'english' | 'hindi';
+    /** Optional user-selected answer for single-question Live Voice Doubt grounding. */
+    userSelectedAnswer?: string | null;
+    /** Notifies parent runners (e.g. LearningSession) to pause timers/shortcuts while Live Doubt dialog is open. */
+    onLiveDoubtOpenChange?: (isOpen: boolean) => void;
 }
 
 const buildQuestionGroundContext = (
@@ -78,14 +88,24 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
     question,
     correctOptionNumber,
     languageMode,
+    userSelectedAnswer = null,
+    onLiveDoubtOpenChange,
 }) => {
     const [customDoubt, setCustomDoubt] = useState('');
     const [activePromptLabel, setActivePromptLabel] = useState<string | null>(null);
     const [responseText, setResponseText] = useState('');
     const [isStreaming, setIsStreaming] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [isLiveDoubtOpen, setIsLiveDoubtOpen] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     const streamRafRef = useRef<number | null>(null);
+    const onLiveDoubtOpenChangeRef = useRef(onLiveDoubtOpenChange);
+    onLiveDoubtOpenChangeRef.current = onLiveDoubtOpenChange;
+
+    const setLiveDoubtOpenSynced = (next: boolean) => {
+        setIsLiveDoubtOpen(next);
+        onLiveDoubtOpenChangeRef.current?.(next);
+    };
 
     const cancelPendingStreamRaf = () => {
         if (streamRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -122,6 +142,8 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
         setResponseText('');
         setIsStreaming(false);
         setErrorMessage(null);
+        setIsLiveDoubtOpen(false);
+        onLiveDoubtOpenChangeRef.current?.(false);
     }, [question.id]);
 
     // Cleanup on unmount
@@ -129,6 +151,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
         return () => {
             abortRef.current?.abort();
             cancelPendingStreamRaf();
+            onLiveDoubtOpenChangeRef.current?.(false);
         };
     }, []);
 
@@ -298,15 +321,33 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
             aria-label="Ask MindFlow AI"
             className="rounded-2xl bg-indigo-50/75 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 p-4 space-y-3.5"
         >
-            <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                    <MindFlowAiIcon variant="tutor" size="sm" state="waving" />
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Still confused? Ask MindFlow AI
-                    </h3>
+            <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                        <MindFlowAiIcon variant="tutor" size="sm" state="waving" />
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                            Still confused? Ask MindFlow AI
+                        </h3>
+                    </div>
+                    <button
+                        type="button"
+                        data-testid="solution-ask-live-btn"
+                        onClick={() => {
+                            triggerHaptic('medium');
+                            setLiveDoubtOpenSynced(true);
+                        }}
+                        aria-label="Ask MindFlow AI live by voice about this question"
+                        className="min-h-[44px] px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 hover:from-indigo-500 hover:to-fuchsia-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-all touch-manipulation shrink-0 cursor-pointer"
+                    >
+                        <span className="relative inline-flex items-center justify-center">
+                            <Mic className="w-3.5 h-3.5 stroke-[2.4]" aria-hidden="true" />
+                            <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                        </span>
+                        <span>Ask Live</span>
+                    </button>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Spot distractor traps, get 5-second memory tricks, or ask a follow-up
+                    Spot distractor traps, get 5-second memory tricks, type a doubt, or talk live
                 </p>
             </div>
 
@@ -414,6 +455,18 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                         </div>
                     )}
                 </div>
+            )}
+            {isLiveDoubtOpen && (
+                <Suspense fallback={null}>
+                    <LazyQuestionLiveDoubtDialog
+                        isOpen={isLiveDoubtOpen}
+                        onClose={() => setLiveDoubtOpenSynced(false)}
+                        question={question}
+                        userSelectedAnswer={userSelectedAnswer}
+                        correctOptionNumber={correctOptionNumber}
+                        languageMode={languageMode}
+                    />
+                </Suspense>
             )}
         </section>
     );

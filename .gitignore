@@ -14,6 +14,7 @@ android-builds
 test-results
 playwright-report
 *.local
+*.tsbuildinfo
 
 # Editor directories and files
 .vscode/*

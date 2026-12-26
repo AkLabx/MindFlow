@@ -70,12 +70,15 @@ const SEARCH_TOOL_DECLARATION = {
 };
 const VIVA_TOOL_DECLARATION = {
     name: 'advance_viva_question',
-    description: 'Record the student answer verdict for the current live quiz question and receive the next question payload (or repeat, jump, or end viva).',
+    description: 'Verify the student answer for the current live quiz question against ground truth and receive verified_verdict + next question payload (or clarify, repeat, jump, or end). Call FIRST before speaking full feedback.',
     parameters: {
         type: 'OBJECT',
         properties: {
-            verdict: { type: 'STRING', description: 'Outcome: correct, wrong, skipped, or repeat' },
-            action: { type: 'STRING', description: 'Navigation: next, repeat, jump, or end' },
+            question_number: { type: 'INTEGER', description: '1-based current question number' },
+            student_choice_letter: { type: 'STRING', description: 'Option letter A-F chosen by student, or NONE' },
+            student_answer_summary: { type: 'STRING', description: 'Short verbatim summary (<=120 chars) of what student said' },
+            verdict: { type: 'STRING', description: 'Strict verdict: correct, wrong, skipped, unclear, or repeat' },
+            action: { type: 'STRING', description: 'Navigation: next, repeat, jump, end, or clarify' },
             target_question_number: { type: 'INTEGER', description: '1-based question number when action is jump' }
         },
         required: ['verdict', 'action']

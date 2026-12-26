@@ -1371,6 +1371,9 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                             question={q}
                                             correctOptionNumber={correctOptionNumber}
                                             languageMode={languageMode}
+                                            userSelectedAnswer={
+                                                isReattemptMode ? (tempAns ?? realAns ?? null) : (realAns ?? null)
+                                            }
                                         />
                                     </div>
                                 )}

@@ -46,7 +46,10 @@
     // Allow importing files with TypeScript extensions
     "allowImportingTsExtensions": true,
     // Do not emit output (Vite handles the build)
-    "noEmit": true
+    "noEmit": true,
+    // Cache type-check graph across runs for fast repeat verification
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tsbuildinfo"
   },
   // Files/directories to include in the compilation
   "include": [

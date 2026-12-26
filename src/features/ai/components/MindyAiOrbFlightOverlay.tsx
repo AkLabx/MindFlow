@@ -20,8 +20,8 @@ export interface MindyOrbFlightRequest {
 export const MINDY_ORB_FLIGHT_EVENT = 'mindflow:mindy-orb-flight';
 export const MINDY_ORB_MERGE_EVENT = 'mindflow:mindy-orb-merge';
 
-const FLIGHT_DURATION_MS = 420;
-const MERGE_PULSE_DURATION_MS = 220;
+export const FLIGHT_DURATION_MS = 840;
+export const MERGE_PULSE_DURATION_MS = 360;
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;

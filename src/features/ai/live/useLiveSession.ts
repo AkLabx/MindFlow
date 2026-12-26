@@ -126,6 +126,7 @@ export function useLiveSession() {
     const subtitleFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pendingUserTurnTextRef = useRef<string>('');
     const pendingModelTurnTextRef = useRef<string>('');
+    const hasOutputTranscriptionForTurnRef = useRef<boolean>(false);
     const onClientToolCallRef = useRef<((call: LiveClientToolCall) => void) | undefined>(undefined);
     const onTurnCompleteRef = useRef<((payload: { userText: string; modelText: string }) => void) | undefined>(undefined);
 
@@ -382,6 +383,7 @@ export function useLiveSession() {
             onTurnCompleteRef.current = options.onTurnComplete;
             pendingUserTurnTextRef.current = '';
             pendingModelTurnTextRef.current = '';
+            hasOutputTranscriptionForTurnRef.current = false;
             turnCompleteReceivedRef.current = false;
 
             setTranscript([]);
@@ -515,6 +517,7 @@ export function useLiveSession() {
                         if (msg?.serverContent?.interrupted) {
                             clearPlaybackQueue();
                             pendingModelTurnTextRef.current = '';
+                            hasOutputTranscriptionForTurnRef.current = false;
                             scheduleSubtitleFlush(true);
                         }
 
@@ -529,7 +532,9 @@ export function useLiveSession() {
                                     chunkText += part.text;
                                 }
                             }
-                            if (chunkText.trim()) {
+                            // Only fall back to modelTurn text when spoken outputTranscription hasn't started
+                            // for this turn, preventing duplicated subtitles on Gemini Live audio models.
+                            if (chunkText.trim() && !hasOutputTranscriptionForTurnRef.current) {
                                 pendingModelTurnTextRef.current += chunkText;
                                 scheduleSubtitleFlush(false);
                             }
@@ -537,9 +542,13 @@ export function useLiveSession() {
 
                         const outTranscription = msg?.serverContent?.outputTranscription?.text;
                         if (typeof outTranscription === 'string' && outTranscription.trim()) {
-                            pendingModelTurnTextRef.current = pendingModelTurnTextRef.current
-                                ? `${pendingModelTurnTextRef.current}${outTranscription}`
-                                : outTranscription;
+                            if (!hasOutputTranscriptionForTurnRef.current) {
+                                // Promote authoritative spoken audio transcript cleanly over any pre-speech part text
+                                hasOutputTranscriptionForTurnRef.current = true;
+                                pendingModelTurnTextRef.current = outTranscription;
+                            } else if (!pendingModelTurnTextRef.current.endsWith(outTranscription)) {
+                                pendingModelTurnTextRef.current = `${pendingModelTurnTextRef.current}${outTranscription}`;
+                            }
                             scheduleSubtitleFlush(false);
                         }
 
@@ -559,6 +568,7 @@ export function useLiveSession() {
                             flushTurnTranscript('model', completedModelText);
                             pendingUserTurnTextRef.current = '';
                             pendingModelTurnTextRef.current = '';
+                            hasOutputTranscriptionForTurnRef.current = false;
                             onTurnCompleteRef.current?.({
                                 userText: completedUserText,
                                 modelText: completedModelText,
