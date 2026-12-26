@@ -3,6 +3,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { create } from 'zustand';
 import { stripImageExif } from '../utils/mediaCompression';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 const { Capacitor } = CapacitorCore;
 
@@ -319,8 +320,7 @@ export async function shareChatMediaOut(options: {
   }
 
   const fallbackText = [text, url].filter(Boolean).join('\n');
-  if (fallbackText && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(fallbackText).catch(() => {});
+  if (fallbackText && (await copyTextToClipboard(fallbackText))) {
     return 'copied';
   }
 

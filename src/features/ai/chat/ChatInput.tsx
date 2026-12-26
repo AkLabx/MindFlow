@@ -558,7 +558,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                         <span className="text-red-700 dark:text-red-200 font-semibold text-xs sm:text-sm font-mono tabular-nums shrink-0">
                             {formatDuration(recordingSeconds)} / {formatDuration(MAX_AUDIO_DURATION_SEC)}
                         </span>
-                        <div className="hidden xs:flex gap-1 items-end h-4 shrink-0" aria-hidden="true">
+                        <div className="hidden sm:flex gap-1 items-end h-4 shrink-0" aria-hidden="true">
                             {[0, 0.2, 0.4, 0.1, 0.3].map((delay, i) => (
                                 <motion.div
                                     key={i}
@@ -585,6 +585,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
             <div className="relative flex w-full flex-col gap-1 rounded-[24px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 py-2 ring-1 ring-gray-200 dark:ring-slate-700/80 focus-within:ring-2 focus-within:ring-indigo-500/60 shadow-sm transition-shadow">
                 <textarea
+                    id="ai-chat-composer-input"
+                    name="chatMessage"
                     ref={textareaRef}
                     value={value}
                     onChange={(e) => onChange(e.target.value)}
@@ -611,6 +613,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     {/* Left: Document & Image Upload */}
                     <div className="flex items-center gap-0.5 text-gray-500 dark:text-slate-400">
                         <label
+                            htmlFor="ai-chat-doc-upload"
                             className={cn(
                                 'min-w-[44px] min-h-[44px] flex items-center justify-center hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer rounded-full transition-colors active:scale-95',
                                 (isLoading || disabled || isProcessingFile || isListening) && 'opacity-50 pointer-events-none'
@@ -619,6 +622,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                             aria-label="Attach document"
                         >
                             <input
+                                id="ai-chat-doc-upload"
+                                name="chatDocuments"
                                 type="file"
                                 accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
                                 multiple
@@ -634,6 +639,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                         </label>
 
                         <label
+                            htmlFor="ai-chat-image-upload"
                             className={cn(
                                 'min-w-[44px] min-h-[44px] flex items-center justify-center hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-100 dark:hover:bg-slate-800 cursor-pointer rounded-full transition-colors active:scale-95',
                                 (isLoading || disabled || isProcessingFile || isListening) && 'opacity-50 pointer-events-none'
@@ -642,6 +648,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                             aria-label="Attach image"
                         >
                             <input
+                                id="ai-chat-image-upload"
+                                name="chatImage"
                                 type="file"
                                 accept="image/jpeg,image/png,image/webp,image/gif,image/*"
                                 className="hidden"

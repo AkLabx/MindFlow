@@ -6,6 +6,7 @@ import { Copy, Check, Volume2, RotateCcw, Edit2, FileText, Mic } from 'lucide-re
 import { MindFlowAiIcon } from '../components/MindFlowAiIcon';
 import { cn } from '../../../utils/cn';
 import { useNotification } from '../../../stores/useNotificationStore';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
     MARKDOWN_REHYPE_PLUGINS,
     MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
@@ -73,16 +74,11 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     const handleCopy = async () => {
         const text = message.content || '';
         if (!text) return;
-        try {
-            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-                await navigator.clipboard.writeText(text);
-            } else {
-                const { Clipboard } = await import('@capacitor/clipboard');
-                await Clipboard.write({ string: text });
-            }
+        const copied = await copyTextToClipboard(text);
+        if (copied) {
             setIsCopied(true);
             setTimeout(() => setIsCopied(false), 2000);
-        } catch {
+        } else {
             showToast({ variant: 'error', message: 'Could not copy message to clipboard.' });
         }
     };

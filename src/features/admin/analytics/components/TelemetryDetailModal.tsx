@@ -2,6 +2,7 @@ import React, { useId } from 'react';
 import { X, Copy, Check, Clock, Smartphone, Globe, Shield } from 'lucide-react';
 import { TelemetryEventRecord } from '../services/adminAnalyticsService';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface TelemetryDetailModalProps {
   event: TelemetryEventRecord | null;
@@ -14,10 +15,12 @@ export const TelemetryDetailModal: React.FC<TelemetryDetailModalProps> = ({ even
 
   if (!event) return null;
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(JSON.stringify(event, null, 2));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    const ok = await copyTextToClipboard(JSON.stringify(event, null, 2));
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const platform = event.event_data?.platform || 'web';

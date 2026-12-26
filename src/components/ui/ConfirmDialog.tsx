@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { NativeDialog } from './NativeDialog';
 
@@ -12,6 +12,13 @@ export interface ConfirmDialogProps {
   cancelText?: string;
   confirmStyle?: 'danger' | 'warning' | 'primary';
   isLoading?: boolean;
+  /**
+   * Optional typed confirmation guard (replaces legacy `window.prompt()`).
+   * When set, the user must type this exact text before the Confirm button enables.
+   */
+  requiredInputText?: string;
+  inputLabel?: string;
+  inputPlaceholder?: string;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -24,7 +31,25 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelText = 'Cancel',
   confirmStyle = 'danger',
   isLoading = false,
+  requiredInputText,
+  inputLabel,
+  inputPlaceholder,
 }) => {
+  const reactId = useId();
+  const titleId = `confirm-dialog-title-${reactId}`;
+  const messageId = `confirm-dialog-message-${reactId}`;
+  const inputId = `confirm-dialog-input-${reactId}`;
+  const [typedConfirmation, setTypedConfirmation] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) {
+      setTypedConfirmation('');
+    }
+  }, [isOpen]);
+
+  const requiresTypedConfirmation = Boolean(requiredInputText && requiredInputText.length > 0);
+  const isConfirmationSatisfied = !requiresTypedConfirmation || typedConfirmation.trim() === requiredInputText;
+
   const getButtonStyle = () => {
     switch (confirmStyle) {
       case 'danger':
@@ -43,8 +68,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       onClose={onClose}
       role="alertdialog"
       dismissible={!isLoading}
-      ariaLabelledBy="confirm-dialog-title"
-      ariaDescribedBy="confirm-dialog-message"
+      ariaLabelledBy={titleId}
+      ariaDescribedBy={messageId}
       className="max-w-sm"
       panelClassName="bg-white dark:bg-slate-800 rounded-2xl p-6 w-full shadow-2xl border border-slate-200 dark:border-slate-700"
     >
@@ -58,29 +83,62 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
               : 'bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400'
           }`}
         >
-          <AlertTriangle className="w-6 h-6" />
+          <AlertTriangle className="w-6 h-6" aria-hidden="true" />
         </div>
-        <h3 id="confirm-dialog-title" className="text-lg font-bold text-slate-900 dark:text-white">
+        <h3 id={titleId} className="text-lg font-bold text-slate-900 dark:text-white">
           {title}
         </h3>
       </div>
-      <p id="confirm-dialog-message" className="text-sm text-slate-600 dark:text-slate-300 mb-6 leading-relaxed">
+      <p
+        id={messageId}
+        className="text-sm text-slate-600 dark:text-slate-300 mb-5 leading-relaxed whitespace-pre-line"
+      >
         {message}
       </p>
+
+      {requiresTypedConfirmation && (
+        <div className="mb-5">
+          <label
+            htmlFor={inputId}
+            className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
+          >
+            {inputLabel ?? `Type "${requiredInputText}" to confirm`}
+          </label>
+          <input
+            id={inputId}
+            name="confirmInput"
+            type="text"
+            value={typedConfirmation}
+            onChange={(e) => setTypedConfirmation(e.target.value)}
+            placeholder={inputPlaceholder ?? requiredInputText}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoFocus
+            className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+      )}
+
       <div className="flex justify-end gap-3">
         <button
           type="button"
           onClick={onClose}
           disabled={isLoading}
-          className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+          autoFocus={!requiresTypedConfirmation && confirmStyle === 'danger'}
+          className="min-h-[44px] min-w-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 active:scale-95 touch-manipulation cursor-pointer"
         >
           {cancelText}
         </button>
         <button
           type="button"
-          onClick={onConfirm}
-          disabled={isLoading}
-          className={`min-h-[44px] min-w-[44px] px-5 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-60 ${getButtonStyle()}`}
+          onClick={() => {
+            if (!isConfirmationSatisfied || isLoading) return;
+            onConfirm();
+          }}
+          disabled={isLoading || !isConfirmationSatisfied}
+          className={`min-h-[44px] min-w-[44px] px-5 py-2 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 touch-manipulation cursor-pointer ${getButtonStyle()}`}
         >
           {isLoading ? 'Processing...' : confirmText}
         </button>

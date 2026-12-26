@@ -1,7 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
-import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
 import { useNavigate } from 'react-router-dom';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { useQuery } from '@tanstack/react-query';
 import {
   LogOut,
@@ -171,12 +170,8 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
   const handleCopyStudentId = useCallback(async () => {
     const sid = profile?.student_id;
     if (!sid) return;
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Clipboard.write({ string: sid });
-      } else {
-        await navigator.clipboard.writeText(sid);
-      }
+    const copied = await copyTextToClipboard(sid);
+    if (copied) {
       triggerHaptic('light');
       setCopiedStudentId(true);
       if (copyResetTimerRef.current !== null) {
@@ -188,7 +183,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
         title: 'Student ID Copied',
         message: `${sid} copied to clipboard.`,
       });
-    } catch {
+    } else {
       showToast({
         variant: 'error',
         title: 'Copy Failed',
@@ -260,12 +255,8 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
   const handleCopyUsername = useCallback(async () => {
     if (!rawUsername) return;
     const handleText = `@${rawUsername}`;
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Clipboard.write({ string: handleText });
-      } else {
-        await navigator.clipboard.writeText(handleText);
-      }
+    const copied = await copyTextToClipboard(handleText);
+    if (copied) {
       triggerHaptic('light');
       setCopiedUsername(true);
       if (copyUsernameResetTimerRef.current !== null) {
@@ -277,7 +268,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
         title: 'Username Copied',
         message: `${handleText} copied to clipboard.`,
       });
-    } catch {
+    } else {
       showToast({
         variant: 'error',
         title: 'Copy Failed',

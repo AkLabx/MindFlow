@@ -206,7 +206,11 @@ export const QuizPdfPptGenerator: React.FC = () => {
         return sortQuestions(fullQuestions, sortCriteria);
     } catch (err) {
         console.error("Failed to fetch full questions:", err);
-        alert("Failed to fetch full questions. Please check connection.");
+        useNotificationStore.getState().showToast({
+          variant: 'error',
+          title: 'Fetch Failed',
+          message: 'Failed to fetch full questions. Please check connection.',
+        });
         return null;
     }
   };
@@ -248,7 +252,11 @@ export const QuizPdfPptGenerator: React.FC = () => {
         });
       } catch (err) {
          console.error(err);
-         alert("Error generating PDF.");
+         useNotificationStore.getState().showToast({
+           variant: 'error',
+           title: 'PDF Error',
+           message: 'Error generating PDF.',
+         });
       }
     }
     setIsGenerating(false);
@@ -312,7 +320,11 @@ export const QuizPdfPptGenerator: React.FC = () => {
         setGenDetails('Complete!');
       } catch (err) {
          console.error(err);
-         alert("Error generating JSON.");
+         useNotificationStore.getState().showToast({
+           variant: 'error',
+           title: 'JSON Error',
+           message: 'Error generating JSON.',
+         });
       }
     }
 
@@ -338,7 +350,11 @@ export const QuizPdfPptGenerator: React.FC = () => {
          });
        } catch (err) {
          console.error(err);
-         alert("Error generating PPT.");
+         useNotificationStore.getState().showToast({
+           variant: 'error',
+           title: 'PPT Error',
+           message: 'Error generating PPT.',
+         });
        }
     }
     setIsGenerating(false);

@@ -10,6 +10,7 @@ import { AuthPolicy } from '@/lib/navigation/policies/AuthPolicy';
 import { fetchAllReports, updateReportStatus, deleteContentByAdmin, restoreContentByAdmin } from '../../community/api/reportsApi';
 import { cn } from '../../../utils/cn';
 import { useNotification } from '../../../hooks/useNotification';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 type ReportStatus = 'pending' | 'being_reviewed' | 'resolved' | 'ignored';
 type QueueScope = 'community' | 'questions';
@@ -214,17 +215,15 @@ export const AdminReportsQueue: React.FC = () => {
     };
 
     const handleCopyQuestionId = async (questionId: string) => {
-        try {
-            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(questionId);
-            }
+        const copied = await copyTextToClipboard(questionId);
+        if (copied) {
             showToast({
                 title: 'Question ID Copied',
                 message: questionId,
                 variant: 'success',
                 duration: 2000,
             });
-        } catch {
+        } else {
             showToast({
                 title: 'Copy Failed',
                 message: 'Could not copy Question ID to clipboard.',

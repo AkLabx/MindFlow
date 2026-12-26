@@ -1,4 +1,5 @@
 import React, { useId, useState, useEffect } from 'react';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
   X,
   Copy,
@@ -96,11 +97,13 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
     }
   }, [isOpen, userId]);
 
-  const handleCopyId = () => {
+  const handleCopyId = async () => {
     if (!details?.id) return;
-    navigator.clipboard.writeText(details.id);
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
+    const copied = await copyTextToClipboard(details.id);
+    if (copied) {
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    }
   };
 
   const executeAssignRole = async (roleToGrant: AppRole) => {

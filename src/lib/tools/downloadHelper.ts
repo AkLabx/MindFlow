@@ -1,8 +1,8 @@
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
-import { Clipboard } from '@capacitor/clipboard';
 import { Capacitor } from '@capacitor/core';
 import { useNotificationStore } from '@/stores/useNotificationStore';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 const notifyToast = (variant: 'success' | 'error', title: string, message: string) => {
   useNotificationStore.getState().showToast({ variant, title, message });
@@ -94,18 +94,11 @@ export async function saveFile({
 }
 
 export async function copyText(text: string) {
-  const isNative = Capacitor.isNativePlatform();
-  try {
-    if (isNative) {
-      await Clipboard.write({ string: text });
-    } else {
-      await navigator.clipboard.writeText(text);
-    }
+  const copied = await copyTextToClipboard(text);
+  if (copied) {
     notifyToast('success', 'Copied', 'Text copied to clipboard!');
     return true;
-  } catch (e) {
-    console.error('Copy failed:', e);
-    notifyToast('error', 'Copy Failed', 'Could not copy to clipboard.');
-    return false;
   }
+  notifyToast('error', 'Copy Failed', 'Could not copy to clipboard.');
+  return false;
 }

@@ -12,6 +12,7 @@ import { supabase } from '../../../../lib/supabase';
 import { useNotification } from '../../../../hooks/useNotification';
 import { useAdminDeleteVocab } from '../../hooks/useAdminDeleteVocab';
 import { AdminEditVocabModal } from '../../../../features/admin/components/AdminEditVocabModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Edit } from 'lucide-react';
 
 /**
@@ -42,6 +43,7 @@ export const OWSCard: React.FC<OWSCardProps> = ({ data: initialData, serialNumbe
   const updateCardImage = useFlashcardStore((state) => state.updateCardImage);
   const isKnown = getKnownStatus(data);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'remove_image' | 'delete_card' | null>(null);
   const { user, isAdmin } = useAuth();
   const { showToast } = useNotification();
   const [isUploading, setIsUploading] = useState(false);
@@ -83,12 +85,14 @@ export const OWSCard: React.FC<OWSCardProps> = ({ data: initialData, serialNumbe
     }
   };
 
-  const handleImageRemove = async (e: React.MouseEvent) => {
+  const handleImageRemove = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAdmin) return;
+    setConfirmAction('remove_image');
+  };
 
-    if (!confirm("Are you sure you want to remove this image?")) return;
-
+  const executeImageRemove = async () => {
+    setConfirmAction(null);
     setIsUploading(true);
     try {
       const { error } = await supabase
@@ -118,9 +122,7 @@ export const OWSCard: React.FC<OWSCardProps> = ({ data: initialData, serialNumbe
   const handleDeleteCard = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAdmin) return;
-    if (window.confirm('Are you sure you want to permanently delete this ows?')) {
-      deleteVocab({ id: data.id, type: 'ows' });
-    }
+    setConfirmAction('delete_card');
   };
 
 
@@ -338,6 +340,28 @@ export const OWSCard: React.FC<OWSCardProps> = ({ data: initialData, serialNumbe
         onClose={() => setIsEditModalOpen(false)}
         type="ows"
         cardData={data}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (confirmAction === 'remove_image') {
+            void executeImageRemove();
+          } else if (confirmAction === 'delete_card') {
+            setConfirmAction(null);
+            deleteVocab({ id: data.id, type: 'ows' });
+          }
+        }}
+        title={confirmAction === 'remove_image' ? 'Remove Image?' : 'Delete OWS Entry?'}
+        message={
+          confirmAction === 'remove_image'
+            ? 'Are you sure you want to remove this image?'
+            : 'Are you sure you want to permanently delete this OWS entry?'
+        }
+        confirmText={confirmAction === 'remove_image' ? 'Remove' : 'Delete'}
+        confirmStyle="danger"
+        isLoading={isUploading || isDeleting}
       />
     </div>
   

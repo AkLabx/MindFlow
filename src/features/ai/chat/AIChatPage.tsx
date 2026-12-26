@@ -398,7 +398,10 @@ export const AIChatPage: React.FC = () => {
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" aria-hidden="true" />
                             <input
-                                type="text"
+                                id="ai-chat-history-search"
+                                name="chatHistorySearch"
+                                type="search"
+                                autoComplete="off"
                                 placeholder="Search history..."
                                 aria-label="Search chat history"
                                 value={searchQuery}
@@ -905,10 +908,10 @@ export const AIChatPage: React.FC = () => {
                         <div className="flex-1 overflow-y-auto p-4 space-y-6">
                             {/* Model Selector */}
                             <div className="space-y-3 relative">
-                                <label className="text-sm font-medium text-gray-700 dark:text-slate-200 flex items-center gap-2">
+                                <span id="ai-chat-model-label" className="text-sm font-medium text-gray-700 dark:text-slate-200 flex items-center gap-2">
                                     <Zap className="h-4 w-4 text-amber-500" aria-hidden="true" />
                                     AI Model
-                                </label>
+                                </span>
                                 <div className="relative">
                                     <button
                                         type="button"
@@ -992,10 +995,10 @@ export const AIChatPage: React.FC = () => {
 
                             {/* Grounding Toggle */}
                             <div className="space-y-3">
-                                <label className="text-sm font-medium text-gray-700 dark:text-slate-200 flex items-center gap-2">
+                                <span id="ai-chat-grounding-label" className="text-sm font-medium text-gray-700 dark:text-slate-200 flex items-center gap-2">
                                     <Globe className="h-4 w-4 text-blue-500" aria-hidden="true" />
                                     Grounding Preference
-                                </label>
+                                </span>
                                 <div className="flex rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800 p-1 gap-1">
                                     {(['auto', 'always', 'off'] as const).map((opt) => (
                                         <button

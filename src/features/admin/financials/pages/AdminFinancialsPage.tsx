@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
     CreditCard,
     TrendingUp,
@@ -100,21 +100,15 @@ export const AdminFinancialsPage: React.FC = () => {
 
     const handleCopy = async (text: string, id: string) => {
         if (!text) return;
-        try {
-            if (Capacitor.isNativePlatform()) {
-                await Clipboard.write({ string: text });
-            } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(text);
-            } else {
-                await Clipboard.write({ string: text });
-            }
+        const copied = await copyTextToClipboard(text);
+        if (copied) {
             setCopiedId(id);
             if (copyTimerRef.current !== null) {
                 window.clearTimeout(copyTimerRef.current);
             }
             copyTimerRef.current = window.setTimeout(() => setCopiedId(null), 2000);
             showToast({ title: 'Copied', message: 'ID copied to clipboard.', variant: 'info' });
-        } catch {
+        } else {
             showToast({ title: 'Copy Failed', message: 'Could not copy ID to clipboard.', variant: 'error' });
         }
     };

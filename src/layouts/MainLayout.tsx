@@ -139,6 +139,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
   const isHeaderHiddenRoute = [
     '/ai',
+    '/dashboard/subjects',
     '/todays-plan',
     '/daily-mission',
     '/progress',

@@ -16,6 +16,8 @@ import { useAuth } from '../../../features/auth/context/AuthContext';
 import { useIdiomQuestionIndex, useIdiomFilterCounts, IdiomMetadata } from './hooks/useIdiomFilterCounts';
 import { useIdiomProgress } from './hooks/useIdiomProgress';
 import { KeyboardAwareBottomBar } from '@/components/ui/KeyboardAwareBottomBar';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useNotification } from '@/stores/useNotificationStore';
 
 interface IdiomsConfigProps {
     onStart: (data: Idiom[], filters?: InitialFilters, mode?: 'basic' | 'review') => void;
@@ -39,6 +41,8 @@ const emptyFilters: InitialFilters = {
 
 export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) => {
     const { user, isAdmin } = useAuth();
+    const { showToast } = useNotification();
+    const [showResetConfirm, setShowResetConfirm] = useState(false);
     const setHideGlobalFooter = useLayoutStore(state => state.setHideGlobalFooter);
     useEffect(() => {
         setHideGlobalFooter(true);
@@ -105,11 +109,14 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
     const availableExamNames = Object.keys(index.examName || {}).sort();
     const availableExamYears = Object.keys(index.examYear || {}).sort();
 
-        const handleResetProgress = async () => {
-        if (window.confirm(`Are you sure you want to reset your ${sessionMode === 'basic' ? 'Basic Mode' : 'Review Mode'} progress? This action cannot be undone.`)) {
-            await clearProgress(sessionMode);
-            alert('Progress reset successfully.');
-        }
+    const handleResetProgress = () => {
+        setShowResetConfirm(true);
+    };
+
+    const confirmResetProgress = async () => {
+        setShowResetConfirm(false);
+        await clearProgress(sessionMode);
+        showToast({ variant: 'success', title: 'Progress Reset', message: 'Progress reset successfully.' });
     };
 
     const handleFilterChange = (key: keyof InitialFilters, selected: string[]) => {
@@ -154,11 +161,11 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
         setIsSaving(true);
         try {
             if (finalMatchingIds.length === 0) {
-                 alert("No data found matching current filters.");
+                 showToast({ variant: 'warning', message: 'No data found matching current filters.' });
                  return;
             }
             if (!deckName.trim()) {
-                 alert("Please enter a name for your deck.");
+                 showToast({ variant: 'warning', message: 'Please enter a name for your deck.' });
                  return;
             }
             const data = await getFilteredIdioms(filters, selectedAlphabets, sessionMode, finalMatchingIds);
@@ -179,12 +186,12 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
                          markedForReview: []
                      }
                  }, data.map(d => d.id));
-                 alert("Deck saved successfully!");
+                 showToast({ variant: 'success', title: 'Deck Saved', message: 'Deck saved successfully!' });
                  onBack();
             }
         } catch (error) {
             console.error("Error saving deck:", error);
-            alert("Failed to save deck.");
+            showToast({ variant: 'error', title: 'Save Failed', message: 'Failed to save deck.' });
         } finally {
             setIsSaving(false);
         }
@@ -194,7 +201,7 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
         setIsFetchingData(true);
         try {
             if (finalMatchingIds.length === 0) {
-                 alert("No Idioms found matching current filters.");
+                 showToast({ variant: 'warning', message: 'No Idioms found matching current filters.' });
                  return;
             }
 
@@ -211,11 +218,11 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
             if (data.length > 0) {
                 onStart(data, filters, sessionMode);
             } else {
-                alert("No Idioms found matching current filters.");
+                showToast({ variant: 'warning', message: 'No Idioms found matching current filters.' });
             }
         } catch (error) {
             console.error("Error fetching full Idiom data:", error);
-            alert("Failed to load Idiom data. Please try again.");
+            showToast({ variant: 'error', title: 'Load Failed', message: 'Failed to load Idiom data. Please try again.' });
         } finally {
             setIsFetchingData(false);
         }
@@ -496,6 +503,16 @@ export const IdiomsConfig: React.FC<IdiomsConfigProps> = ({ onStart, onBack }) =
                         </div>
                 </div>
             </KeyboardAwareBottomBar>
+
+            <ConfirmDialog
+                isOpen={showResetConfirm}
+                onClose={() => setShowResetConfirm(false)}
+                onConfirm={() => void confirmResetProgress()}
+                title="Reset Idioms Progress?"
+                message={`Are you sure you want to reset your ${sessionMode === 'basic' ? 'Basic Mode' : 'Review Mode'} progress? This action cannot be undone.`}
+                confirmText="Reset Progress"
+                confirmStyle="danger"
+            />
         </div>
     );
 };

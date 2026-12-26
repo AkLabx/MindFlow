@@ -1,4 +1,5 @@
 import React, { useId, useState, useEffect, useMemo, useRef } from 'react';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
   X,
   CheckCircle2,
@@ -163,15 +164,15 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
   if (!question || !formState) return null;
 
   const handleCopyId = async () => {
-    try {
-      await navigator.clipboard.writeText(question.id);
+    const copied = await copyTextToClipboard(question.id);
+    if (copied) {
       if (isMountedRef.current) {
         setCopiedId(true);
         setTimeout(() => {
           if (isMountedRef.current) setCopiedId(false);
         }, 2000);
       }
-    } catch {
+    } else {
       showToast({
         title: 'Copy Failed',
         message: 'Could not copy question UUID to clipboard.',

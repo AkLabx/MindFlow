@@ -3,6 +3,7 @@ import { X, AlertCircle, Copy, Download, ThumbsUp, ThumbsDown } from 'lucide-rea
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { useNotification } from '../../../stores/useNotificationStore';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { Question } from '../types';
@@ -117,8 +118,13 @@ ${data.interesting_facts?.map(f => '- ' + f).join('\n')}
 
 Fun Fact: ${data.fun_fact}
 `.trim();
-        navigator.clipboard.writeText(textToCopy);
-        showToast({ title: 'Copied!', message: 'Explanation copied to clipboard.', variant: 'success', duration: 2000 });
+        void copyTextToClipboard(textToCopy).then((copied) => {
+            showToast(
+                copied
+                    ? { title: 'Copied!', message: 'Explanation copied to clipboard.', variant: 'success', duration: 2000 }
+                    : { title: 'Copy Failed', message: 'Could not copy explanation.', variant: 'error', duration: 2000 }
+            );
+        });
     };
 
     const handleDownload = async () => {

@@ -12,6 +12,7 @@ import { useNotification } from '../../../../hooks/useNotification';
 import { ImagePlus, Trash2, Loader2 } from 'lucide-react';
 import { useAdminDeleteVocab } from '../../hooks/useAdminDeleteVocab';
 import { AdminEditVocabModal } from '../../../../features/admin/components/AdminEditVocabModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Edit } from 'lucide-react';
 
 interface SynonymCardProps {
@@ -30,6 +31,7 @@ export const SynonymCard: React.FC<SynonymCardProps> = ({ data: initialData, ser
   const { showToast } = useNotification();
   const [isUploading, setIsUploading] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'remove_image' | 'delete_card' | null>(null);
 
   useEffect(() => {
     setData(initialData);
@@ -65,12 +67,14 @@ export const SynonymCard: React.FC<SynonymCardProps> = ({ data: initialData, ser
     }
   };
 
-  const handleImageRemove = async (e: React.MouseEvent) => {
+  const handleImageRemove = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAdmin) return;
+    setConfirmAction('remove_image');
+  };
 
-    if (!confirm("Are you sure you want to remove this image?")) return;
-
+  const executeImageRemove = async () => {
+    setConfirmAction(null);
     setIsUploading(true);
     try {
       const { error } = await supabase
@@ -97,9 +101,7 @@ export const SynonymCard: React.FC<SynonymCardProps> = ({ data: initialData, ser
   const handleDeleteCard = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAdmin) return;
-    if (window.confirm('Are you sure you want to permanently delete this synonym?')) {
-      deleteVocab({ id: data.id, type: 'synonym' });
-    }
+    setConfirmAction('delete_card');
   };
 
 
@@ -293,6 +295,28 @@ export const SynonymCard: React.FC<SynonymCardProps> = ({ data: initialData, ser
         onClose={() => setIsEditModalOpen(false)}
         type="synonym"
         cardData={data}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmAction !== null}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (confirmAction === 'remove_image') {
+            void executeImageRemove();
+          } else if (confirmAction === 'delete_card') {
+            setConfirmAction(null);
+            deleteVocab({ id: data.id, type: 'synonym' });
+          }
+        }}
+        title={confirmAction === 'remove_image' ? 'Remove Image?' : 'Delete Synonym?'}
+        message={
+          confirmAction === 'remove_image'
+            ? 'Are you sure you want to remove this image?'
+            : 'Are you sure you want to permanently delete this synonym?'
+        }
+        confirmText={confirmAction === 'remove_image' ? 'Remove' : 'Delete'}
+        confirmStyle="danger"
+        isLoading={isUploading || isDeleting}
       />
 
       <style>{`

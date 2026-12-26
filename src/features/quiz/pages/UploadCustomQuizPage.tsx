@@ -5,6 +5,7 @@ import { db } from '../../../lib/db';
 import { Question } from '../types';
 import { ArrowLeft, Copy, UploadCloud, Play, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Button } from '../../../components/Button/Button';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 export interface CustomQuizBank {
   id: string;
@@ -60,10 +61,12 @@ export const UploadCustomQuizPage: React.FC = () => {
     }
   };
 
-  const handleCopyPrompt = () => {
-    navigator.clipboard.writeText(AI_PROMPT);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyPrompt = async () => {
+    const ok = await copyTextToClipboard(AI_PROMPT);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const validateAndImport = async () => {
