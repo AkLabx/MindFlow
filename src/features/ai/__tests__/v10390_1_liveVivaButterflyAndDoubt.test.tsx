@@ -244,7 +244,7 @@ describe('v1.0.390.1 — Live Viva Engine, Anti-Sycophancy Verifier, Butterfly T
     });
 
     it('3. Builds compact (<2200 chars) Call-Tool-First system prompt with profile name & updated Worker schema', () => {
-        expect(WORKER_VERSION).toBe('1.0.390.1');
+        expect(WORKER_VERSION).toBe('1.0.392.1');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('question_number');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_choice_letter');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_answer_summary');

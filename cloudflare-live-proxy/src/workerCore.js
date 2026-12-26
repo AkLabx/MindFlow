@@ -8,7 +8,7 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.390.1';
+export const WORKER_VERSION = '1.0.392.1';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
@@ -526,6 +526,61 @@ export function isInternalControlMessage(msg) {
   return msg.type === 'ping' || msg.type === 'pong' || msg.type === 'auth';
 }
 
+const UPSTREAM_ZERO_AUDIO_ERROR_REASONS = new Set([
+  'gemini_error',
+  'gemini_closed',
+  'gemini_handshake_failed',
+]);
+
+const PRE_GEMINI_REJECT_REASONS = new Set([
+  'quota_exceeded',
+  'weekly_quota_exceeded',
+  'feature_disabled',
+  'auth_timeout',
+  'missing_token',
+  'invalid_token',
+  'missing_worker_secrets',
+]);
+
+/**
+ * Exact cumulative-seconds billing with 5s short-drop grace and zero-audio upstream waiver.
+ * Legacy `minutesUsed` is kept only as a shadow column while `secondsUsed` is authoritative.
+ */
+export function computeLiveSessionBilling({
+  durationMs = 0,
+  audioOutputBytes = 0,
+  disconnectReason = 'client_closed',
+} = {}) {
+  const safeDurationMs = Math.max(0, Math.round(Number(durationMs) || 0));
+  const safeOutBytes = Math.max(0, Number(audioOutputBytes) || 0);
+  const cleanReason = String(disconnectReason || '');
+
+  if (safeDurationMs < 5000) {
+    return { secondsUsed: 0, minutesUsed: 0, waived: true, waiveReason: 'under_5s_grace' };
+  }
+
+  if (safeOutBytes === 0 && UPSTREAM_ZERO_AUDIO_ERROR_REASONS.has(cleanReason)) {
+    return { secondsUsed: 0, minutesUsed: 0, waived: true, waiveReason: 'upstream_zero_audio' };
+  }
+
+  const maxSec = Math.floor(MAX_SESSION_DURATION_MS / 1000);
+  const secondsUsed = Math.min(maxSec, Math.max(1, Math.round(safeDurationMs / 1000)));
+  const minutesUsed = Math.max(1, Math.ceil(secondsUsed / 60));
+
+  return { secondsUsed, minutesUsed, waived: false, waiveReason: null };
+}
+
+/**
+ * Caps live WebSocket session duration to the user's remaining daily/weekly quota seconds.
+ */
+export function computeEffectiveMaxDurationMs(remainingSeconds) {
+  if (typeof remainingSeconds !== 'number' || !Number.isFinite(remainingSeconds)) {
+    return MAX_SESSION_DURATION_MS;
+  }
+  const safeMs = Math.max(1000, Math.floor(remainingSeconds) * 1000);
+  return Math.min(MAX_SESSION_DURATION_MS, safeMs);
+}
+
 /**
  * Computes usage billing and ai_request_logs metrics, always ensuring non-negative `latencyMs`.
  */
@@ -536,6 +591,7 @@ export function calculateSessionMetrics({
   setupCompleteMs,
   audioInputBytes = 0,
   audioOutputBytes = 0,
+  disconnectReason = 'client_closed',
 }) {
   const durationMs = Math.max(0, Math.round((endedMs || Date.now()) - (sessionStartMs || Date.now())));
   const latencyBase =
@@ -543,14 +599,20 @@ export function calculateSessionMetrics({
       ? setupCompleteMs - connectStartMs
       : Math.min(durationMs, 60000);
   const latencyMs = Math.max(0, Math.round(latencyBase));
-  const minutesUsed = durationMs >= 5000 ? Math.max(1, Math.ceil(durationMs / 60000)) : 0;
+  const billing = computeLiveSessionBilling({
+    durationMs,
+    audioOutputBytes,
+    disconnectReason,
+  });
   const inputTokens = Math.max(0, Math.ceil(audioInputBytes / 1280));
   const outputTokens = Math.max(0, Math.ceil(audioOutputBytes / 1920));
 
   return {
     durationMs,
     latencyMs,
-    minutesUsed,
+    secondsUsed: billing.secondsUsed,
+    minutesUsed: billing.minutesUsed,
+    billingWaived: billing.waived,
     inputTokens,
     outputTokens,
   };
@@ -804,6 +866,9 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
       let flushed = false;
       let audioInputBytes = 0;
       let audioOutputBytes = 0;
+      let sessionUsageDateIst = null;
+      let lastErrorMessage = null;
+      let fallbackDepth = 0;
       let configuredFallbackChain = parseModelChain(env?.DEFAULT_MODEL_CHAIN);
 
       const scheduleBackground = (promise) => {
@@ -843,6 +908,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           setupCompleteMs,
           audioInputBytes,
           audioOutputBytes,
+          disconnectReason,
         });
 
         const baseHeaders = {
@@ -851,18 +917,33 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           'Content-Type': 'application/json',
         };
 
-        if (metrics.minutesUsed > 0 && activeModel) {
+        if (metrics.secondsUsed > 0 && activeModel) {
           await fetchFn(`${supabaseUrl}/rest/v1/rpc/flush_live_audio_usage`, {
             method: 'POST',
             headers: baseHeaders,
             body: JSON.stringify({
               p_user_id: authenticatedUserId,
               p_minutes_used: metrics.minutesUsed,
+              p_seconds_used: metrics.secondsUsed,
               p_input_tokens: metrics.inputTokens,
               p_output_tokens: metrics.outputTokens,
+              ...(sessionUsageDateIst ? { p_usage_date: sessionUsageDateIst } : {}),
             }),
           }).catch((err) => console.error('[MindFlow CF Proxy] flush_live_audio_usage failed:', err));
         }
+
+        const isPreGeminiReject = PRE_GEMINI_REJECT_REASONS.has(String(disconnectReason || ''));
+        const loggedModel = activeModel
+          ? activeModel
+          : isPreGeminiReject
+            ? 'none'
+            : configuredFallbackChain[0] || DEFAULT_LIVE_MODEL_CHAIN[0];
+        const loggedErrorType = activeModel ? null : String(disconnectReason || 'error');
+        const loggedErrorMessage = activeModel
+          ? null
+          : lastErrorMessage
+            ? String(lastErrorMessage).slice(0, 500)
+            : String(disconnectReason || 'Live session failed');
 
         await fetchFn(`${supabaseUrl}/rest/v1/ai_request_logs`, {
           method: 'POST',
@@ -873,8 +954,8 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           body: JSON.stringify({
             user_id: authenticatedUserId,
             feature: 'live_talk',
-            provider: 'google',
-            model: activeModel || configuredFallbackChain[0] || DEFAULT_LIVE_MODEL_CHAIN[0],
+            provider: isPreGeminiReject ? 'mindflow_quota' : 'google',
+            model: loggedModel,
             latency_ms: metrics.latencyMs,
             session_duration_ms: metrics.durationMs,
             audio_input_bytes: audioInputBytes,
@@ -882,6 +963,9 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             input_tokens: metrics.inputTokens,
             output_tokens: metrics.outputTokens,
             disconnect_reason: disconnectReason,
+            error_type: loggedErrorType,
+            error_message: loggedErrorMessage,
+            fallback_depth: fallbackDepth,
             reconnect_count: 0,
             session_success: Boolean(activeModel),
             request_type: 'live_audio',
@@ -892,12 +976,17 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
 
       let authTimeout = null;
       let maxDurationTimeout = null;
+      let quotaWarningTimeout = null;
 
       const teardownSession = (reason, notifyClient = false, code = 1000, detail = '') => {
         if (sessionClosed) return;
         sessionClosed = true;
         clearTimeout(authTimeout);
         clearTimeout(maxDurationTimeout);
+        clearTimeout(quotaWarningTimeout);
+        if (detail && !activeModel) {
+          lastErrorMessage = detail;
+        }
 
         if (notifyClient) {
           sendJson(serverSocket, {
@@ -998,36 +1087,68 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           ]);
           const cachedHeadlinesText = formatCachedHeadlinesBlock(prefetchedHeadlines, 5);
 
-          const remainingMinutes =
-            typeof quotaResp.json?.remaining_minutes === 'number'
-              ? quotaResp.json.remaining_minutes
-              : quotaResp.json?.allowed
-                ? 1
-                : 0;
+          const remainingSeconds =
+            typeof quotaResp.json?.remaining_seconds === 'number'
+              ? Math.max(0, Math.floor(quotaResp.json.remaining_seconds))
+              : typeof quotaResp.json?.remaining_minutes === 'number'
+                ? Math.max(0, Math.floor(quotaResp.json.remaining_minutes) * 60)
+                : quotaResp.json?.allowed
+                  ? 60
+                  : 0;
+          const remainingMinutes = Math.ceil(remainingSeconds / 60);
+          const dailyLimitSeconds =
+            typeof quotaResp.json?.daily_limit_seconds === 'number'
+              ? quotaResp.json.daily_limit_seconds
+              : null;
+          const usedSeconds =
+            typeof quotaResp.json?.used_seconds === 'number'
+              ? quotaResp.json.used_seconds
+              : null;
+          const resetAt =
+            typeof quotaResp.json?.reset_at === 'string' ? quotaResp.json.reset_at : null;
+          const quotaTier =
+            typeof quotaResp.json?.tier === 'string' ? quotaResp.json.tier : 'free';
+          const isStaffTier = Boolean(quotaResp.json?.is_staff_tier);
+          if (typeof quotaResp.json?.usage_date_ist === 'string') {
+            sessionUsageDateIst = quotaResp.json.usage_date_ist;
+          }
 
-          if (!quotaResp.ok || remainingMinutes <= 0) {
+          if (!quotaResp.ok || remainingSeconds <= 0) {
             const rpcMessage = String(quotaResp.json?.message || quotaResp.text || '');
-            const errorMsg = rpcMessage.includes('kill_switch_active')
+            const isKillSwitch = rpcMessage.includes('kill_switch_active');
+            const isWeeklyLimit = rpcMessage.includes('weekly_quota_exceeded');
+            const errorCode = isKillSwitch
+              ? 'feature_disabled'
+              : isWeeklyLimit
+                ? 'weekly_quota_exceeded'
+                : 'quota_exceeded';
+            const errorMsg = isKillSwitch
               ? 'Live AI Talk is currently disabled by administrator.'
-              : 'Daily voice chat limit reached.';
+              : isWeeklyLimit
+                ? 'Weekly voice chat limit reached.'
+                : 'Daily voice chat limit reached.';
+            lastErrorMessage = errorMsg;
             sendJson(serverSocket, {
               type: 'error',
+              code: errorCode,
               error: errorMsg,
+              remaining_seconds: 0,
+              reset_at: resetAt,
             });
-            teardownSession(
-              rpcMessage.includes('kill_switch_active') ? 'feature_disabled' : 'quota_exceeded',
-              false,
-              4003,
-              errorMsg
-            );
+            teardownSession(errorCode, false, 4003, errorMsg);
             return;
           }
 
           const featureRow = Array.isArray(featureResp.json) ? featureResp.json[0] : null;
           if (featureRow && featureRow.is_enabled === false) {
+            const errorMsg = 'Live AI Talk is currently disabled by administrator.';
+            lastErrorMessage = errorMsg;
             sendJson(serverSocket, {
               type: 'error',
-              error: 'Live AI Talk is currently disabled by administrator.',
+              code: 'feature_disabled',
+              error: errorMsg,
+              remaining_seconds: remainingSeconds,
+              reset_at: resetAt,
             });
             teardownSession('feature_disabled', false, 4003, 'Feature disabled');
             return;
@@ -1056,6 +1177,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
               failures.push(err instanceof Error ? err.message : String(err));
             }
           }
+          fallbackDepth = failures.length;
 
           if (sessionClosed) {
             if (connected?.socket) safeClose(connected.socket, 1000, 'client_closed');
@@ -1064,8 +1186,10 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
 
           if (!connected) {
             const detail = failures.join(' | ').slice(0, 320);
+            lastErrorMessage = detail || 'connection failed';
             sendJson(serverSocket, {
               type: 'error',
+              code: 'gemini_handshake_failed',
               error: `All configured Gemini Live models failed (${detail || 'connection failed'}).`,
             });
             teardownSession('gemini_handshake_failed', false, 1011, detail);
@@ -1078,6 +1202,41 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           geminiSocket = connected.socket;
           setupCompleteMs = Date.now();
           const latencyMs = Math.max(0, setupCompleteMs - connectStartMs);
+
+          // Cap active session duration precisely to remaining daily/weekly quota (<=20 min ceiling)
+          clearTimeout(maxDurationTimeout);
+          clearTimeout(quotaWarningTimeout);
+          const effectiveMaxDurationMs = computeEffectiveMaxDurationMs(remainingSeconds);
+          const cappedByQuota = remainingSeconds * 1000 < MAX_SESSION_DURATION_MS;
+          if (effectiveMaxDurationMs > 65000 && cappedByQuota) {
+            quotaWarningTimeout = setTimeout(() => {
+              if (!sessionClosed) {
+                sendJson(serverSocket, {
+                  type: 'system',
+                  status: 'quota_warning',
+                  remaining_seconds: 60,
+                  reset_at: resetAt,
+                });
+              }
+            }, effectiveMaxDurationMs - 60000);
+          }
+          maxDurationTimeout = setTimeout(() => {
+            if (cappedByQuota) {
+              teardownSession(
+                'quota_exceeded',
+                true,
+                4003,
+                'Daily voice chat limit reached.'
+              );
+            } else {
+              teardownSession(
+                'max_session_duration',
+                true,
+                1000,
+                'Maximum 20-minute live session reached.'
+              );
+            }
+          }, effectiveMaxDurationMs);
 
           const handleSearchToolCalls = async (functionCalls) => {
             for (const call of functionCalls) {
@@ -1218,6 +1377,12 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             backend: 'cloudflare',
             latencyMs,
             remaining_minutes: remainingMinutes,
+            remaining_seconds: remainingSeconds,
+            daily_limit_seconds: dailyLimitSeconds,
+            used_seconds: usedSeconds,
+            reset_at: resetAt,
+            tier: quotaTier,
+            is_staff_tier: isStaffTier,
             ...(failures.length > 0 ? { modelFailures: failures } : {}),
           });
 

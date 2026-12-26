@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.392.1] - 26 December 2026, 11:25 PM IST
+
+Root-cause investigation and complete overhaul of MindFlow's **AI Quota Engine** following a daily voice limit report (confirmed as per-user quota rather than Gemini API exhaustion). Upgraded all current and future AI features to exact cumulative seconds (`live_talk`), midnight **IST (`Asia/Kolkata`)** resets, non-destructive reset credits with audit logging, staff-gets-premium caps, a centralized `/profile/ai-usage` daily & weekly hub, in-context badges/recovery UX across Live Talk/Viva/Doubt/Chat, and Admin per-user + `super_admin` Reset-All controls.
+
+### ✨ Features Added
+- **Unified Config-Driven Quota Backend (`supabase/migrations/20261226233000_unified_ai_quota_engine.sql`, `src/config/dbTables.ts`):** Added metadata + nullable weekly limit columns on `ai_feature_config`, exact `seconds_used` + non-destructive `reset_credit_*` columns on `ai_user_usage_daily`, immutable `ai_quota_reset_events` audit table, `get_my_ai_quota_overview()`, `admin_get_user_ai_quota()`, `admin_reset_user_ai_quota()`, and `super_admin`-gated `admin_reset_all_ai_quotas()`. Future AI features appear automatically with a single `ai_feature_config` insert.
+- **Centralized Daily & Weekly AI Quota Hub (`src/features/ai/quota/`, `src/features/auth/components/ProfilePage.tsx`):** Shipped `/profile/ai-usage` with live IST reset countdown, `Last 7 Days` / `This Week (Mon–Sun)` switcher, dynamic feature cards, 7-day tap-to-inspect CSS bar charts, reset-credit badges, offline SWR caching, and a compact Style A entry row inside Profile.
+- **Admin Quota Management (`UserDetailsDrawer.tsx`, `AiFeatureQuotasManager.tsx`):** Added an `AI Quota` tab inside Admin Users Drawer (per-feature + all-AI reset with audit history) and Section C inside Admin App Config → `Live AI` (editable daily/weekly limits, visibility/enabled toggles, and `super_admin`-only `Reset All Users Today`).
+
+### 🐛 Bug Fixes & Resiliency
+- **Exact Cumulative-Seconds Billing & Proxy Hardening (`cloudflare-live-proxy/src/workerCore.js`, `live-proxy-server/src/index.js`):** Replaced per-session `Math.ceil` rounding (`+24%` to `+65%` overcharge) with exact cumulative seconds, `<5s` grace, zero-audio upstream error waiver, upsert-safe `p_usage_date` IST flushing, remaining-quota session cap with `60s` warning frame, structured `code`/`reset_at` payloads, and clean `ai_request_logs` attribution (`model: 'none'` on pre-Gemini quota blocks).
+- **In-Context Recovery UX (`LiveQuizRoom.tsx`, `AITalkPage.tsx`, `QuestionLiveDoubtDialog.tsx`, `AIChatPage.tsx`, `useAIChat.ts`, `useQuota.ts`):** Added `<AiQuotaBadge />` and `<AiQuotaExhaustedBanner />` with live IST countdown and disabled futile retry CTAs on exhaustion; moved `AIChatPage` daily limits solely to backend (`useQuota` kept RPM-only).
+
+### 🔒 Security & Architecture
+- **Staff Tier Without Unlimited Bypass:** `user_ai_quota_tier(p_user_id)` assigns `admin`/`super_admin` the `premium_daily_limit` without bypassing quota. All quota enforcement RPCs remain `service_role`-only (`anon: false`), while user/admin RPCs enforce strict `auth.uid()`, `is_admin()`, or `is_super_admin()` checks.
+
+---
+
 ## [v1.0.392] - 26 December 2026, 10:34 PM IST
 
 Completed **Gen 3 Step 1 (FSRS v5 Daily Plan Deep Wiring, Offline Due-Queue Sync & Gen 2 Maintenance Carry-Over)**, transforming `Today's Plan`, `Daily Mission`, and `FsrsMemoryCurveCard` into a 0ms offline-first FSRS v5 adaptive review engine with optimistic mastery caching and replayable offline sync, clearing pending `20261226170600` DB cleanup, and opting `17` verified pure-Node `.test.ts` suites into `// @vitest-environment node`.

@@ -196,7 +196,7 @@ export const useAIChat = () => {
     const [messages, setMessages] = useState<AIChatMessage[]>([]);
     const [activeModel, setActiveModel] = useState<ModelId>('gemini-3.1-flash-lite');
     const [groundingState, setGroundingState] = useState<GroundingState>('auto');
-    const quota = useQuota(activeModel);
+    const quota = useQuota(activeModel, { ignoreDailyLimit: true });
     const [includeAppData, setIncludeAppData] = useState(false);
     const { stats } = useProfileStats();
     const { showToast } = useNotification();
@@ -460,7 +460,10 @@ export const useAIChat = () => {
                         );
                     }
                     if (response.status === 429) {
-                        throw new Error(serverMessage || 'You have reached your AI Chat limit. Please try again later.');
+                        if (typeof window !== 'undefined') {
+                            window.dispatchEvent(new CustomEvent('mindflow:ai-quota-changed'));
+                        }
+                        throw new Error(serverMessage || 'You have reached your AI Chat limit. Resets at 12:00 AM IST.');
                     }
                     if (response.status === 503) {
                         throw new Error(serverMessage || 'AI Chat is currently disabled for maintenance.');
@@ -534,6 +537,9 @@ export const useAIChat = () => {
                     prev.map((m) => (m.id === aiMessageId ? finalAiMessage : m))
                 );
                 await saveChatMessage(finalAiMessage);
+                if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('mindflow:ai-quota-changed'));
+                }
             } catch (error: any) {
                 if (error?.name === 'AbortError' || controller.signal.aborted) {
                     if (fullText.trim()) {

@@ -37,6 +37,11 @@ import {
     buildSingleQuestionLiveDoubtPrompt,
     stripHtmlAndMarkdown,
 } from '@/features/quiz/live/vivaEngine';
+import {
+    AiQuotaBadge,
+    AiQuotaExhaustedBanner,
+    useAiQuotaOverview,
+} from '@/features/ai/quota';
 
 export interface QuestionLiveDoubtDialogProps {
     isOpen: boolean;
@@ -84,6 +89,9 @@ const QuestionLiveDoubtInner: React.FC<Omit<QuestionLiveDoubtDialogProps, 'isOpe
         agentState,
         isSpeaking,
         errorMsg,
+        errorCode,
+        errorResetAt,
+        quotaWarningSeconds,
         userAnalyser,
         aiAnalyser,
         audioVolumeRef,
@@ -103,6 +111,19 @@ const QuestionLiveDoubtInner: React.FC<Omit<QuestionLiveDoubtDialogProps, 'isOpe
         changeThinkingMode,
         changePreferredModel,
     } = useLiveAPI();
+
+    const { overview: quotaOverview, getFeature: getAiQuotaFeature } = useAiQuotaOverview();
+    const liveTalkQuota = getAiQuotaFeature('live_talk');
+    const isQuotaExhausted =
+        errorCode === 'quota_exceeded' ||
+        errorCode === 'weekly_quota_exceeded' ||
+        (liveTalkQuota !== null && liveTalkQuota.is_enabled && liveTalkQuota.daily_remaining <= 0) ||
+        (liveTalkQuota !== null &&
+            liveTalkQuota.weekly_limit !== null &&
+            liveTalkQuota.weekly_remaining === 0);
+    const isFeaturePaused =
+        errorCode === 'feature_disabled' || (liveTalkQuota !== null && !liveTalkQuota.is_enabled);
+    const resolvedResetAt = errorResetAt ?? quotaOverview?.reset_at ?? null;
 
     const [secondsElapsed, setSecondsElapsed] = useState(0);
     const [showSubtitles, setShowSubtitles] = useState(true);
@@ -322,12 +343,43 @@ const QuestionLiveDoubtInner: React.FC<Omit<QuestionLiveDoubtDialogProps, 'isOpe
             </div>
 
             {/* Status / Error */}
-            <div className="w-full max-w-md px-2 text-center z-20 mt-1 shrink-0" aria-live="polite">
-                {connectionState === 'error' && (
-                    <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm mb-1">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{errorMsg || 'Connection failed'}</span>
+            <div className="w-full max-w-md px-2 text-center z-20 mt-1 shrink-0 space-y-1.5" aria-live="polite">
+                {connectionState !== 'connected' && (
+                    <div className="flex justify-center">
+                        <AiQuotaBadge featureName="live_talk" />
                     </div>
+                )}
+                {connectionState === 'connected' && quotaWarningSeconds !== null && (
+                    <div
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-amber-900 bg-amber-50/95 border border-amber-300 px-3 py-1 rounded-full text-[11px] font-extrabold shadow-sm"
+                    >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Less than {quotaWarningSeconds}s of voice quota left today</span>
+                    </div>
+                )}
+                {(isQuotaExhausted || isFeaturePaused) && connectionState !== 'connected' ? (
+                    <AiQuotaExhaustedBanner
+                        featureLabel="Daily voice chat"
+                        message={
+                            isFeaturePaused
+                                ? errorMsg || 'Live AI Talk is currently paused by administrator.'
+                                : errorCode === 'weekly_quota_exceeded' ||
+                                    (liveTalkQuota?.weekly_limit !== null && liveTalkQuota?.weekly_remaining === 0)
+                                  ? 'Weekly voice chat limit reached.'
+                                  : errorMsg || 'Daily voice chat limit reached.'
+                        }
+                        resetAt={resolvedResetAt}
+                        isDisabled={isFeaturePaused}
+                        onBack={onClose}
+                    />
+                ) : (
+                    connectionState === 'error' && (
+                        <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm mb-1">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{errorMsg || 'Connection failed'}</span>
+                        </div>
+                    )
                 )}
                 <p className="text-xs sm:text-sm font-extrabold text-slate-800">
                     {connectionState === 'connecting'
@@ -472,14 +524,18 @@ const QuestionLiveDoubtInner: React.FC<Omit<QuestionLiveDoubtDialogProps, 'isOpe
                             type="button"
                             data-testid="question-live-doubt-start-btn"
                             onClick={handleToggleConnection}
-                            disabled={connectionState === 'connecting'}
-                            className="min-h-[52px] flex-1 px-6 rounded-full text-white font-extrabold text-sm sm:text-base shadow-lg active:scale-95 transition-transform disabled:opacity-60 bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
+                            disabled={connectionState === 'connecting' || isQuotaExhausted || isFeaturePaused}
+                            className="min-h-[52px] flex-1 px-6 rounded-full text-white font-extrabold text-sm sm:text-base shadow-lg active:scale-95 transition-transform disabled:opacity-60 disabled:bg-slate-400 disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
                         >
                             {connectionState === 'connecting'
                                 ? 'Connecting…'
-                                : connectionState === 'error'
-                                  ? 'Retry Live Tutor'
-                                  : `Talk Live with ${MINDY_NAME}`}
+                                : isFeaturePaused
+                                  ? 'Currently Paused'
+                                  : isQuotaExhausted
+                                    ? 'Limit Reached'
+                                    : connectionState === 'error'
+                                      ? 'Retry Live Tutor'
+                                      : `Talk Live with ${MINDY_NAME}`}
                         </button>
                     </div>
                 )}

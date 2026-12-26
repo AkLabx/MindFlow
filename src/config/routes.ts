@@ -45,6 +45,7 @@ export const ROUTES = {
   PROFILE: {
     ROOT: '/profile',
     SUBSCRIPTION: '/profile/subscription',
+    AI_USAGE: '/profile/ai-usage',
     PREFERENCES: '/profile/preferences',
     SUPPORT: '/profile/support',
   },

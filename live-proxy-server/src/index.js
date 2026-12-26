@@ -23,7 +23,7 @@ app.get('/health', (req, res) => {
     res.json({
         status: 'ok',
         provider: 'render',
-        version: '1.0.386.9.7.8.1',
+        version: '1.0.392.1',
         timestamp: new Date().toISOString()
     });
 });
@@ -154,6 +154,13 @@ class LiveSession {
         this.connectionState = 'connecting';
 
         this.remainingMinutes = 0;
+        this.remainingSeconds = MAX_SESSION_MINUTES * 60;
+        this.usageDateIst = null;
+        this.resetAt = null;
+        this.tier = 'free';
+        this.isStaffTier = false;
+        this.dailyLimitSeconds = null;
+        this.usedSeconds = null;
         this.usedMinutes = 0;
         this.inputTokens = 0;
         this.outputTokens = 0;
@@ -163,6 +170,8 @@ class LiveSession {
 
         this.idleTimeoutTimer = null;
         this.reconnectTimer = null;
+        this.quotaWarningTimer = null;
+        this.quotaHardStopTimer = null;
         this.pingTimer = null;
         this.isAlive = true;
 
@@ -586,6 +595,36 @@ class LiveSession {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
         }
+        if (this.quotaWarningTimer) {
+            clearTimeout(this.quotaWarningTimer);
+            this.quotaWarningTimer = null;
+        }
+        if (this.quotaHardStopTimer) {
+            clearTimeout(this.quotaHardStopTimer);
+            this.quotaHardStopTimer = null;
+        }
+    }
+
+    startQuotaTimers() {
+        if (this.quotaWarningTimer) clearTimeout(this.quotaWarningTimer);
+        if (this.quotaHardStopTimer) clearTimeout(this.quotaHardStopTimer);
+        const capMs = Math.min(MAX_SESSION_MINUTES * 60 * 1000, Math.max(1000, (this.remainingSeconds || MAX_SESSION_MINUTES * 60) * 1000));
+        const cappedByQuota = (this.remainingSeconds || MAX_SESSION_MINUTES * 60) * 1000 < MAX_SESSION_MINUTES * 60 * 1000;
+        if (cappedByQuota && capMs > 65000) {
+            this.quotaWarningTimer = setTimeout(() => {
+                if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN && this.connectionState !== 'closed') {
+                    this.clientSocket.send(JSON.stringify({
+                        type: 'system',
+                        status: 'quota_warning',
+                        remaining_seconds: 60,
+                        reset_at: this.resetAt
+                    }));
+                }
+            }, capMs - 60000);
+        }
+        this.quotaHardStopTimer = setTimeout(() => {
+            this.close(cappedByQuota ? 'quota_exceeded' : 'max_session_duration');
+        }, capMs);
     }
 
     async close(reason, options = {}) {
@@ -612,40 +651,54 @@ class LiveSession {
 
         sessionRegistry.delete(this.userId);
 
-        const durationMs = Date.now() - this.createdAt;
-        const minutesUsed = Math.ceil(durationMs / 60000);
-        const inTokens = Math.floor(this.audioInputBytes / 4);
-        const outTokens = Math.floor(this.audioOutputBytes / 4);
+        const durationMs = Math.max(0, Date.now() - this.createdAt);
+        const upstreamZeroAudioDrop =
+            this.audioOutputBytes === 0 &&
+            (reason === 'gemini_error' || reason === 'gemini_closed' || reason === 'gemini_handshake_failed');
+        const secondsUsed =
+            durationMs < 5000 || upstreamZeroAudioDrop || !this.activeModel
+                ? 0
+                : Math.min(MAX_SESSION_MINUTES * 60, Math.max(1, Math.round(durationMs / 1000)));
+        const minutesUsed = secondsUsed > 0 ? Math.max(1, Math.ceil(secondsUsed / 60)) : 0;
+        const inTokens = Math.max(0, Math.ceil(this.audioInputBytes / 1280));
+        const outTokens = Math.max(0, Math.ceil(this.audioOutputBytes / 1920));
         const latencyMs = Math.max(
             0,
             Math.round((this.setupCompletedAt || Date.now()) - (this.connectStartedAt || this.startTime))
         );
 
         try {
-            const { error: rpcErr } = await supabaseAdmin.rpc('flush_live_audio_usage', {
-                p_user_id: this.userId,
-                p_minutes_used: Math.min(minutesUsed, MAX_SESSION_MINUTES),
-                p_input_tokens: inTokens,
-                p_output_tokens: outTokens
-            });
-            if (rpcErr) {
-                logger.error({ err: rpcErr, userId: this.userId }, "Failed to flush live audio usage RPC");
+            if (secondsUsed > 0) {
+                const { error: rpcErr } = await supabaseAdmin.rpc('flush_live_audio_usage', {
+                    p_user_id: this.userId,
+                    p_minutes_used: minutesUsed,
+                    p_seconds_used: secondsUsed,
+                    p_input_tokens: inTokens,
+                    p_output_tokens: outTokens,
+                    ...(this.usageDateIst ? { p_usage_date: this.usageDateIst } : {})
+                });
+                if (rpcErr) {
+                    logger.error({ err: rpcErr, userId: this.userId }, "Failed to flush live audio usage RPC");
+                }
             }
 
             const { error: logErr } = await supabaseAdmin.from('ai_request_logs').insert({
                 user_id: this.userId,
                 feature: 'live_talk',
-                provider: 'google',
-                model: this.activeModel || 'gemini-4-live',
+                provider: this.activeModel ? 'google' : 'mindflow_quota',
+                model: this.activeModel || 'none',
                 latency_ms: latencyMs,
                 session_duration_ms: durationMs,
                 audio_input_bytes: this.audioInputBytes,
                 audio_output_bytes: this.audioOutputBytes,
+                input_tokens: inTokens,
+                output_tokens: outTokens,
                 disconnect_reason: reason,
+                error_type: this.activeModel ? null : String(reason || 'error'),
                 reconnect_count: this.reconnectCount,
                 session_success: Boolean(this.setupCompletedAt),
                 request_type: 'live_audio',
-                response_status: 'closed'
+                response_status: this.activeModel ? 'closed' : 'error'
             });
             if (logErr) {
                 logger.error({ err: logErr, userId: this.userId }, "Failed to insert ai_request_logs on close");
@@ -694,7 +747,20 @@ wss.on('connection', (ws, req) => {
 
                 const { data: quotaData, error: quotaErr } = await supabaseAdmin.rpc('check_live_audio_quota', { p_user_id: userId });
                 if (quotaErr) {
-                    throw new Error(quotaErr.message);
+                    const errStr = String(quotaErr.message || '');
+                    const isKill = errStr.includes('kill_switch_active');
+                    const isWeekly = errStr.includes('weekly_quota_exceeded');
+                    const code = isKill ? 'feature_disabled' : isWeekly ? 'weekly_quota_exceeded' : 'quota_exceeded';
+                    const message = isKill
+                        ? 'Live AI Talk is currently disabled by administrator.'
+                        : isWeekly
+                          ? 'Weekly voice chat limit reached.'
+                          : 'Daily voice chat limit reached.';
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.send(JSON.stringify({ type: 'error', code, error: message, remaining_seconds: 0 }));
+                        ws.close(4003, message);
+                    }
+                    return;
                 }
 
                 isHandshakeComplete = true;
@@ -712,10 +778,20 @@ wss.on('connection', (ws, req) => {
                 }
 
                 const session = new LiveSession(userId, ws, msg.setup);
-                session.remainingMinutes = quotaData?.remaining_minutes ?? 0;
+                session.remainingSeconds = typeof quotaData?.remaining_seconds === 'number'
+                    ? quotaData.remaining_seconds
+                    : (quotaData?.remaining_minutes ?? 0) * 60;
+                session.remainingMinutes = Math.ceil(session.remainingSeconds / 60);
+                session.usageDateIst = quotaData?.usage_date_ist || null;
+                session.resetAt = quotaData?.reset_at || null;
+                session.dailyLimitSeconds = quotaData?.daily_limit_seconds ?? null;
+                session.usedSeconds = quotaData?.used_seconds ?? null;
+                session.tier = quotaData?.tier || 'free';
+                session.isStaffTier = Boolean(quotaData?.is_staff_tier);
 
                 try {
                     const { model: activeModel, latencyMs } = await session.initGeminiConnection(liveTalkConfig.modelChain);
+                    session.startQuotaTimers();
                     sessionRegistry.set(userId, session);
                     if (ws.readyState === WebSocket.OPEN) {
                         ws.send(JSON.stringify({
@@ -724,7 +800,13 @@ wss.on('connection', (ws, req) => {
                             model: activeModel,
                             backend: 'render',
                             latencyMs,
-                            remaining_minutes: session.remainingMinutes
+                            remaining_minutes: session.remainingMinutes,
+                            remaining_seconds: session.remainingSeconds,
+                            daily_limit_seconds: session.dailyLimitSeconds,
+                            used_seconds: session.usedSeconds,
+                            reset_at: session.resetAt,
+                            tier: session.tier,
+                            is_staff_tier: session.isStaffTier
                         }));
                     }
                 } catch (e) {

@@ -54,7 +54,7 @@ const getInitialQuota = (modelId: string): QuotaState => {
   return { requestsToday: 0, requestsLastMinute: [], tokensLastMinute: [], lastResetDate: today };
 };
 
-export const useQuota = (modelId: ModelId) => {
+export const useQuota = (modelId: ModelId, options?: { ignoreDailyLimit?: boolean }) => {
   const [quota, setQuota] = useState<QuotaState>(() => getInitialQuota(modelId));
   const config = MODEL_CONFIGS[modelId] || MODEL_CONFIGS['gemini-3.1-flash-lite'];
 
@@ -93,7 +93,7 @@ export const useQuota = (modelId: ModelId) => {
     if (currentRpm >= (config.rpm - 1)) {
         return { allowed: false, reason: "You are speaking too fast. Please wait a minute." };
     }
-    if (quota.requestsToday >= (config.rpd - 1)) {
+    if (!options?.ignoreDailyLimit && quota.requestsToday >= (config.rpd - 1)) {
         return { allowed: false, reason: `Daily limit reached for ${config.displayName}. Please switch models.` };
     }
 

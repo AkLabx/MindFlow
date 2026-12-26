@@ -32,6 +32,7 @@ import {
   RENDER_LIVE_PROXY_URL,
 } from '@/config/environment';
 import { supabase } from '@/lib/supabase';
+import { AiFeatureQuotasManager } from './AiFeatureQuotasManager';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 
 interface AiFeatureConfigRow {
@@ -1157,6 +1158,9 @@ export const LiveTalkConfigPanel: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* SECTION C: All AI Feature Quotas & Global Reset */}
+      <AiFeatureQuotasManager />
     </div>
   );
 };
