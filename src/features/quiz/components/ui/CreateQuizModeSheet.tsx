@@ -478,6 +478,7 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
                     <input
                       ref={learningInputRef}
                       id={learningInputId}
+                      name="learningTimerDuration"
                       data-testid="learning-timer-custom-input"
                       type="text"
                       inputMode={learningUnit === 'minutes' ? 'decimal' : 'numeric'}
@@ -641,6 +642,7 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
                 <input
                   ref={mockInputRef}
                   id={mockInputId}
+                  name="mockTimerDuration"
                   data-testid="mock-timer-custom-input"
                   type="text"
                   inputMode="numeric"
@@ -754,6 +756,7 @@ export const CreateQuizModeSheet: React.FC<CreateQuizModeSheetProps> = ({
           </label>
           <input
             id="create-quiz-name-input"
+            name="quizName"
             type="text"
             inputMode="text"
             enterKeyHint="done"

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef, useId } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
 import { useLayoutStore } from '@/stores/useLayoutStore';
@@ -142,7 +142,8 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
 
   const isGodMode = mode === 'god' && isAdmin;
 
-  // Bottom sheets
+  // Bottom sheets & stable form field IDs
+  const customCountInputId = useId();
   const [isTagSheetOpen, setIsTagSheetOpen] = useState(false);
   const [isModeSheetOpen, setIsModeSheetOpen] = useState(false);
 
@@ -1398,11 +1399,18 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
                 );
               })}
 
+              <label htmlFor={customCountInputId} className="sr-only">
+                Custom question count
+              </label>
               <input
+                id={customCountInputId}
+                name="customQuestionCount"
                 type="number"
                 min={1}
                 max={MAX_QUIZ_QUESTIONS}
                 inputMode="numeric"
+                enterKeyHint="done"
+                autoComplete="off"
                 aria-label="Custom question count"
                 placeholder="Custom"
                 value={customCountDraft}
