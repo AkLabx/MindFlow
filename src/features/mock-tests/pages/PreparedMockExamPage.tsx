@@ -42,6 +42,7 @@ import {
     getCachedTestDetailsSnapshot,
     getCachedUserCourseEntitlementsSnapshot,
     isMockSeriesPaid,
+    isPurchaseRequiredError,
     normalizeMockTestAttemptMode,
     normalizeStudentAttemptMode,
     purgeLockedTestQuestionPayload,
@@ -809,6 +810,34 @@ export const PreparedMockExamPage: React.FC = () => {
                 );
             } catch (err: any) {
                 if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+                if (isPurchaseRequiredError(err)) {
+                    purgeLockedTestQuestionPayload(testId);
+                    allHydratedQuestionsRef.current = [];
+                    baseQuestionsRef.current = [];
+                    setQuestions([]);
+                    setAttemptState(null);
+                    setShowOnboarding(false);
+                    const lockedSeriesObj =
+                        resolvedTest?.[DB_TABLES.MOCK.SERIES] ??
+                        resolvedTest?.mock_series ??
+                        resolvedTest?.test_series ??
+                        null;
+                    setBlockedCourseSeries({
+                        id: String(lockedSeriesObj?.id ?? resolvedTest?.series_id ?? testId),
+                        name: String(lockedSeriesObj?.name ?? resolvedTest?.name ?? 'Paid Course'),
+                        price_inr: Math.max(0, Number(lockedSeriesObj?.price_inr ?? 0)),
+                        mrp_inr: lockedSeriesObj?.mrp_inr != null ? Number(lockedSeriesObj.mrp_inr) : null,
+                        validity_days: Math.max(1, Number(lockedSeriesObj?.validity_days ?? 365)),
+                        free_demo_count: Math.max(0, Number(lockedSeriesObj?.free_demo_count ?? 1)),
+                        category_name: String(
+                            lockedSeriesObj?.[DB_TABLES.MOCK.CATEGORIES]?.name ??
+                                lockedSeriesObj?.mock_categories?.name ??
+                                'Mock Series'
+                        ),
+                    });
+                    setLoading(false);
+                    return;
+                }
                 setShowOnboarding(false);
                 setLoading(false);
                 setLoadError(err?.message || 'Unable to load mock test questions.');
@@ -819,13 +848,53 @@ export const PreparedMockExamPage: React.FC = () => {
             (typeof navigator === 'undefined' || navigator.onLine !== false)
         ) {
             // Silent background refresh when cached questions already rendered
-            fetchPreparedMockTestQuestions(testId, expectedIds, qFetchOptions)
+            // Force server re-verification for paid non-demo tests so revoked/expired entitlements fail closed.
+            const bgSeriesObj =
+                resolvedTest?.[DB_TABLES.MOCK.SERIES] ??
+                resolvedTest?.mock_series ??
+                resolvedTest?.test_series ??
+                null;
+            const shouldForceVerifyPaid =
+                isTestFromPaidCourse(resolvedTest, bgSeriesObj) && !resolvedTest?.is_free_demo;
+            fetchPreparedMockTestQuestions(
+                testId,
+                expectedIds,
+                shouldForceVerifyPaid ? { ...qFetchOptions, forceRefresh: true } : qFetchOptions
+            )
                 .then((fresh) => {
                     if (isMountedRef.current && hydrationSeqRef.current === seq && fresh.length > 0) {
                         applyIncomingBaseQuestions(fresh);
                     }
                 })
-                .catch(() => {});
+                .catch((err: any) => {
+                    if (!isMountedRef.current || hydrationSeqRef.current !== seq) return;
+                    if (isPurchaseRequiredError(err)) {
+                        purgeLockedTestQuestionPayload(testId);
+                        allHydratedQuestionsRef.current = [];
+                        baseQuestionsRef.current = [];
+                        setQuestions([]);
+                        setAttemptState(null);
+                        setShowOnboarding(false);
+                        const lockedSeriesObj =
+                            resolvedTest?.[DB_TABLES.MOCK.SERIES] ??
+                            resolvedTest?.mock_series ??
+                            resolvedTest?.test_series ??
+                            null;
+                        setBlockedCourseSeries({
+                            id: String(lockedSeriesObj?.id ?? resolvedTest?.series_id ?? testId),
+                            name: String(lockedSeriesObj?.name ?? resolvedTest?.name ?? 'Paid Course'),
+                            price_inr: Math.max(0, Number(lockedSeriesObj?.price_inr ?? 0)),
+                            mrp_inr: lockedSeriesObj?.mrp_inr != null ? Number(lockedSeriesObj.mrp_inr) : null,
+                            validity_days: Math.max(1, Number(lockedSeriesObj?.validity_days ?? 365)),
+                            free_demo_count: Math.max(0, Number(lockedSeriesObj?.free_demo_count ?? 1)),
+                            category_name: String(
+                                lockedSeriesObj?.[DB_TABLES.MOCK.CATEGORIES]?.name ??
+                                    lockedSeriesObj?.mock_categories?.name ??
+                                    'Mock Series'
+                            ),
+                        });
+                    }
+                });
         }
 
         if (!resolvedQuestions || resolvedQuestions.length === 0) {

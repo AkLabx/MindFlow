@@ -216,6 +216,110 @@ export const useTests = (seriesId?: string) => {
         }
     }, [showToast]);
 
+    const toggleTestFreeDemo = useCallback(async (
+        id: string,
+        nextIsFreeDemo: boolean,
+        options?: { silent?: boolean }
+    ) => {
+        try {
+            const updated = await updateTest(id, { is_free_demo: nextIsFreeDemo });
+            if (isMountedRef.current) {
+                setTests((prev) => {
+                    const next = sortTestsDeterministically(prev.map((t) => (t.id === id ? updated : t)));
+                    testsRef.current = next;
+                    return next;
+                });
+            }
+            if (!options?.silent) {
+                showToast({
+                    variant: 'success',
+                    title: nextIsFreeDemo ? 'Marked Free Demo' : 'Paid Lock Enabled',
+                    message: `"${updated?.name || 'Mock test'}" is now ${nextIsFreeDemo ? 'unlocked as a free demo' : 'locked behind course purchase'}.`,
+                });
+            }
+            return updated;
+        } catch (error: any) {
+            console.error('Free demo toggle error:', error);
+            showToast({
+                variant: 'error',
+                title: 'Update Failed',
+                message: error?.message || 'Failed to update free demo status',
+            });
+            throw error;
+        }
+    }, [showToast]);
+
+    const bulkUpdateTests = useCallback(async (
+        targetIds: string[],
+        action: 'publish' | 'draft' | 'free_demo' | 'paid_lock'
+    ): Promise<{ updated: number; skipped: number; failed: number }> => {
+        const uniqueIds = Array.from(new Set(targetIds.map((id) => String(id).trim()).filter(Boolean)));
+        if (uniqueIds.length === 0) {
+            return { updated: 0, skipped: 0, failed: 0 };
+        }
+
+        const updatedMap = new Map<string, any>();
+        let skipped = 0;
+        let failed = 0;
+
+        const payload =
+            action === 'publish'
+                ? { is_published: true }
+                : action === 'draft'
+                  ? { is_published: false }
+                  : action === 'free_demo'
+                    ? { is_free_demo: true }
+                    : { is_free_demo: false };
+
+        for (const id of uniqueIds) {
+            const current = testsRef.current.find((t) => t.id === id);
+            if (!current) {
+                skipped += 1;
+                continue;
+            }
+            if (action === 'publish') {
+                const validation = validateTestForPublish(current);
+                if (!validation.canPublish) {
+                    skipped += 1;
+                    continue;
+                }
+            }
+            try {
+                const updated = await updateTest(id, payload);
+                updatedMap.set(id, updated);
+            } catch {
+                failed += 1;
+            }
+        }
+
+        if (updatedMap.size > 0 && isMountedRef.current) {
+            setTests((prev) => {
+                const next = sortTestsDeterministically(
+                    prev.map((t) => (updatedMap.has(t.id) ? updatedMap.get(t.id) : t))
+                );
+                testsRef.current = next;
+                return next;
+            });
+        }
+
+        const actionLabel =
+            action === 'publish'
+                ? 'published'
+                : action === 'draft'
+                  ? 'moved to Draft'
+                  : action === 'free_demo'
+                    ? 'marked Free Demo'
+                    : 'set to Paid Lock';
+
+        showToast({
+            variant: failed > 0 ? 'warning' : updatedMap.size > 0 ? 'success' : 'info',
+            title: 'Bulk Test Update Complete',
+            message: `${updatedMap.size} ${actionLabel}${skipped > 0 ? ` • ${skipped} skipped` : ''}${failed > 0 ? ` • ${failed} failed` : ''}.`,
+        });
+
+        return { updated: updatedMap.size, skipped, failed };
+    }, [showToast]);
+
     return {
         tests,
         loading,
@@ -224,6 +328,8 @@ export const useTests = (seriesId?: string) => {
         removeTest,
         duplicateTest,
         toggleTestPublish,
+        toggleTestFreeDemo,
+        bulkUpdateTests,
         refresh: loadTests,
     };
 };

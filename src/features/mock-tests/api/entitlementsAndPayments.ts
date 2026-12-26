@@ -761,11 +761,24 @@ export const reconcileCourseEntitlementsOnReconnect = async (
     return trackedPromise;
 };
 
+export const isPurchaseRequiredError = (err: unknown): boolean => {
+    const msg = String((err as any)?.message ?? err ?? '').toLowerCase();
+    return (
+        msg.includes('purchase required') ||
+        msg.includes('course purchase required') ||
+        msg.includes('access revoked')
+    );
+};
+
 export const submitCoursePaymentRequest = async (params: {
     seriesId: string;
     upiReference: string;
     userId?: string | null;
-}): Promise<CoursePaymentRequestResult> => {
+}): Promise<CoursePaymentRequestResult & { idempotent?: boolean }> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new Error('You appear to be offline. Reconnect to submit your UPI payment reference.');
+    }
+
     const cleanRef = String(params.upiReference ?? '')
         .trim()
         .replace(/\s+/g, '')
@@ -780,9 +793,46 @@ export const submitCoursePaymentRequest = async (params: {
     });
 
     if (error) {
-        throw new Error(error.message || 'Unable to submit payment request.');
+        const err = new Error(error.message || 'Unable to submit payment request.') as Error & {
+            code?: string;
+        };
+        if (typeof error.code === 'string') {
+            err.code = error.code;
+        }
+        throw err;
     }
 
     invalidateCoursePurchaseCaches(params.userId ?? null);
-    return data as CoursePaymentRequestResult;
+    return data as CoursePaymentRequestResult & { idempotent?: boolean };
+};
+
+export const reconcilePendingPaymentReceipt = async (
+    userId: string,
+    seriesId: string
+): Promise<UserPaymentReceiptItem | null> => {
+    const cleanUserId = String(userId ?? '').trim();
+    const cleanSeriesId = String(seriesId ?? '').trim();
+    if (!cleanUserId || !cleanSeriesId) return null;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const cached = getCachedUserPurchaseReceiptsSnapshot(cleanUserId);
+        return (
+            cached?.find(
+                (r) =>
+                    r.series_id === cleanSeriesId &&
+                    String(r.status ?? '').toLowerCase() === 'pending_verification'
+            ) ?? null
+        );
+    }
+    try {
+        const fresh = await fetchUserPurchaseReceipts(cleanUserId, { forceRefresh: true });
+        return (
+            fresh.find(
+                (r) =>
+                    r.series_id === cleanSeriesId &&
+                    String(r.status ?? '').toLowerCase() === 'pending_verification'
+            ) ?? null
+        );
+    } catch {
+        return null;
+    }
 };

@@ -23,6 +23,7 @@ import { VerifyIdentityModal } from '@/features/auth/components/VerifyIdentityMo
 import {
     fetchUserPurchaseReceipts,
     getCachedUserPurchaseReceiptsSnapshot,
+    reconcilePendingPaymentReceipt,
     submitCoursePaymentRequest,
     type CoursePaymentRequestResult,
     type UserPaymentReceiptItem,
@@ -75,8 +76,13 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [copiedStudentId, setCopiedStudentId] = useState(false);
     const [copiedUpiId, setCopiedUpiId] = useState(false);
-    const [submittedResult, setSubmittedResult] = useState<CoursePaymentRequestResult | null>(null);
+    const [submittedResult, setSubmittedResult] = useState<
+        (CoursePaymentRequestResult & { idempotent?: boolean }) | null
+    >(null);
     const [existingPending, setExistingPending] = useState<UserPaymentReceiptItem | null>(null);
+    const [reconcilingStatus, setReconcilingStatus] = useState(false);
+    const isSubmittingRef = useRef(false);
+    const isMountedRef = useRef(true);
     const [configuredUpiId, setConfiguredUpiId] = useState<string | null>(() => {
         const envUpi = import.meta.env.VITE_MINDFLOW_UPI_ID;
         return typeof envUpi === 'string' && envUpi.trim() ? envUpi.trim() : null;
@@ -86,7 +92,9 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
     const upiCopyTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
+        isMountedRef.current = true;
         return () => {
+            isMountedRef.current = false;
             if (studentCopyTimerRef.current !== null) {
                 window.clearTimeout(studentCopyTimerRef.current);
             }
@@ -203,10 +211,16 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (isSubmittingRef.current) return;
         if (!userId) {
             setErrorMsg('Please sign in to submit a course purchase request.');
             return;
         }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            setErrorMsg('You are offline. Reconnect and tap Submit Payment Request again — your UTR stays saved here.');
+            return;
+        }
+        isSubmittingRef.current = true;
         setErrorMsg(null);
         setSubmitting(true);
         try {
@@ -215,19 +229,54 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                 upiReference: upiRef,
                 userId,
             });
+            if (!isMountedRef.current) return;
             triggerHaptic('success');
             setSubmittedResult(res);
             showToast({
-                variant: 'success',
-                title: 'Payment Request Submitted',
-                message: `Order ${res.order_code} is awaiting Admin verification.`,
+                variant: res.idempotent ? 'info' : 'success',
+                title: res.idempotent
+                    ? 'Existing Pending Request Found'
+                    : 'Payment Request Submitted',
+                message: res.idempotent
+                    ? `Order ${res.order_code} is already awaiting Admin verification.`
+                    : `Order ${res.order_code} is awaiting Admin verification.`,
             });
             onRequestSubmitted?.(res);
         } catch (err: any) {
+            if (!isMountedRef.current) return;
+            const message = String(err?.message || 'Unable to submit payment request.');
+            const errCode = String(err?.code ?? '');
+            const shouldReconcile =
+                errCode === '23505' ||
+                /already pending|already submitted|timeout|timed out|failed to fetch|network/i.test(
+                    message
+                );
+
+            if (shouldReconcile) {
+                setReconcilingStatus(true);
+                const reconciled = await reconcilePendingPaymentReceipt(userId, series.id);
+                if (!isMountedRef.current) return;
+                setReconcilingStatus(false);
+                if (reconciled) {
+                    triggerHaptic('success');
+                    setExistingPending(reconciled);
+                    showToast({
+                        variant: 'info',
+                        title: 'Request Reconciled',
+                        message: `Found your pending Order ${reconciled.order_code} — no duplicate created.`,
+                    });
+                    return;
+                }
+            }
+
             triggerHaptic('error');
-            setErrorMsg(err?.message || 'Unable to submit payment request.');
+            setErrorMsg(message);
         } finally {
-            setSubmitting(false);
+            isSubmittingRef.current = false;
+            if (isMountedRef.current) {
+                setSubmitting(false);
+                setReconcilingStatus(false);
+            }
         }
     };
 
@@ -402,7 +451,9 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                         <div className="min-w-0">
                             <p className="text-sm font-black text-slate-900 dark:text-white">
                                 {submittedResult
-                                    ? 'Payment Request Submitted!'
+                                    ? submittedResult.idempotent
+                                        ? 'Request Already Recorded'
+                                        : 'Payment Request Submitted!'
                                     : 'Verification Already Pending'}
                             </p>
                             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
@@ -505,11 +556,15 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                         </button>
                         <button
                             type="submit"
-                            disabled={submitting || upiRef.trim().length < 6}
+                            disabled={submitting || reconcilingStatus || upiRef.trim().length < 6}
                             data-testid="submit-upi-request-btn"
                             className="flex-1 min-h-[48px] px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-sm inline-flex items-center justify-center gap-2 transition-all active:scale-95 touch-manipulation cursor-pointer shadow-sm disabled:opacity-50"
                         >
-                            {submitting ? 'Submitting Request...' : 'Submit Payment Request'}
+                            {reconcilingStatus
+                                ? 'Reconciling Status...'
+                                : submitting
+                                  ? 'Submitting Request...'
+                                  : 'Submit Payment Request'}
                         </button>
                     </div>
                 </form>

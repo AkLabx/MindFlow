@@ -63,7 +63,9 @@ export const AdminTestSeriesDashboard: React.FC = () => {
     const [isDeleting, setIsDeleting] = useState(false);
 
     const busyTestIdsRef = useRef<Set<string>>(new Set());
-    const [busyActionByTestId, setBusyActionByTestId] = useState<Record<string, 'publish' | 'clone'>>({});
+    const [busyActionByTestId, setBusyActionByTestId] = useState<Record<string, 'publish' | 'clone' | 'free_demo'>>({});
+    const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
+    const [isBulkUpdating, setIsBulkUpdating] = useState(false);
     const isMountedRef = useRef(true);
 
     useEffect(() => {
@@ -76,7 +78,7 @@ export const AdminTestSeriesDashboard: React.FC = () => {
     // Data Hooks
     const { categories, loading: catLoading, addCategory, editCategory, removeCategory } = useCategories();
     const { series, loading: seriesLoading, addSeries, editSeries, removeSeries, refresh: refreshSeries } = useSeries();
-    const { tests, loading: testsLoading, removeTest, duplicateTest, toggleTestPublish, refresh: refreshTests } = useTests();
+    const { tests, loading: testsLoading, removeTest, duplicateTest, toggleTestPublish, toggleTestFreeDemo, bulkUpdateTests, refresh: refreshTests } = useTests();
 
     // Derived KPIs
     const kpis = useMemo(() => {
@@ -167,6 +169,7 @@ export const AdminTestSeriesDashboard: React.FC = () => {
     }, [series, selectedCategoryId]);
 
     const handleTabChange = useCallback((tab: DashboardTab) => {
+        setSelectedTestIds([]);
         setSearchParams(prev => {
             const next = new URLSearchParams(prev);
             next.set('tab', tab);
@@ -229,6 +232,7 @@ export const AdminTestSeriesDashboard: React.FC = () => {
     }, [setSearchParams]);
 
     const handleResetFilters = useCallback(() => {
+        setSelectedTestIds([]);
         setSearchQuery('');
         setSearchParams(prev => {
             const next = new URLSearchParams(prev);
@@ -382,6 +386,56 @@ export const AdminTestSeriesDashboard: React.FC = () => {
             }
         }
     }, [toggleTestPublish, showToast, seriesById]);
+
+    const handleToggleFreeDemo = useCallback(async (test: any) => {
+        if (!test?.id || busyTestIdsRef.current.has(test.id)) return;
+        const nextDemo = !Boolean(test.is_free_demo);
+        busyTestIdsRef.current.add(test.id);
+        setBusyActionByTestId(prev => ({ ...prev, [test.id]: 'free_demo' }));
+        try {
+            await toggleTestFreeDemo(test.id, nextDemo);
+        } catch {
+            // Error toast handled in useTests
+        } finally {
+            busyTestIdsRef.current.delete(test.id);
+            if (isMountedRef.current) {
+                setBusyActionByTestId(prev => {
+                    const next = { ...prev };
+                    delete next[test.id];
+                    return next;
+                });
+            }
+        }
+    }, [toggleTestFreeDemo]);
+
+    const handleToggleTestSelect = useCallback((testId: string) => {
+        setSelectedTestIds(prev =>
+            prev.includes(testId) ? prev.filter(id => id !== testId) : [...prev, testId]
+        );
+    }, []);
+
+    const handleSelectAllVisibleTests = useCallback(() => {
+        const visibleIds = filteredTests.map(t => t.id).filter(Boolean);
+        setSelectedTestIds(prev => {
+            const allSelected = visibleIds.length > 0 && visibleIds.every(id => prev.includes(id));
+            return allSelected ? [] : visibleIds;
+        });
+    }, [filteredTests]);
+
+    const handleBulkTestAction = useCallback(async (action: 'publish' | 'draft' | 'free_demo' | 'paid_lock') => {
+        if (isBulkUpdating || selectedTestIds.length === 0) return;
+        setIsBulkUpdating(true);
+        try {
+            await bulkUpdateTests(selectedTestIds, action);
+            if (isMountedRef.current) {
+                setSelectedTestIds([]);
+            }
+        } finally {
+            if (isMountedRef.current) {
+                setIsBulkUpdating(false);
+            }
+        }
+    }, [isBulkUpdating, selectedTestIds, bulkUpdateTests]);
 
     const handleCloneTest = useCallback(async (test: any) => {
         if (!test?.id || busyTestIdsRef.current.has(test.id)) return;
@@ -897,20 +951,81 @@ export const AdminTestSeriesDashboard: React.FC = () => {
                 {activeTab === 'tests' && (
                     testsLoading ? <SkeletonList count={3} /> :
                     filteredTests.length > 0 ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {filteredTests.map(t => (
-                                <TestCard
-                                    key={t.id}
-                                    test={t}
-                                    onEdit={handleEdit}
-                                    onDelete={handleDeleteClick}
-                                    onTogglePublish={handleTogglePublish}
-                                    onClone={handleCloneTest}
-                                    onViewInsights={setInsightsTest}
-                                    busyAction={busyActionByTestId[t.id] ?? null}
-                                    isDeleteDisabled={isDeleting}
-                                />
-                            ))}
+                        <div className="space-y-4">
+                            <div
+                                data-testid="cms-bulk-test-bar"
+                                className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm"
+                            >
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={handleSelectAllVisibleTests}
+                                        className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-700/70 text-slate-800 dark:text-slate-100 text-xs font-bold active:scale-95 transition-all"
+                                    >
+                                        {filteredTests.length > 0 && filteredTests.every(t => selectedTestIds.includes(t.id))
+                                            ? 'Clear Selection'
+                                            : `Select All Visible (${filteredTests.length})`}
+                                    </button>
+                                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                        {selectedTestIds.length > 0 ? `${selectedTestIds.length} selected` : 'Select tests for bulk demo/lock or publish'}
+                                    </span>
+                                </div>
+                                {selectedTestIds.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={isBulkUpdating}
+                                            onClick={() => handleBulkTestAction('free_demo')}
+                                            className="min-h-[44px] px-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300 text-xs font-bold active:scale-95 disabled:opacity-50"
+                                        >
+                                            Mark Free Demo
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isBulkUpdating}
+                                            onClick={() => handleBulkTestAction('paid_lock')}
+                                            className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 text-xs font-bold active:scale-95 disabled:opacity-50"
+                                        >
+                                            Set Paid Lock
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isBulkUpdating}
+                                            onClick={() => handleBulkTestAction('publish')}
+                                            className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold active:scale-95 disabled:opacity-50"
+                                        >
+                                            Publish Selected
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={isBulkUpdating}
+                                            onClick={() => handleBulkTestAction('draft')}
+                                            className="min-h-[44px] px-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs font-bold active:scale-95 disabled:opacity-50"
+                                        >
+                                            Move to Draft
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                {filteredTests.map(t => (
+                                    <TestCard
+                                        key={t.id}
+                                        test={t}
+                                        onEdit={handleEdit}
+                                        onDelete={handleDeleteClick}
+                                        onTogglePublish={handleTogglePublish}
+                                        onToggleFreeDemo={handleToggleFreeDemo}
+                                        onClone={handleCloneTest}
+                                        onViewInsights={setInsightsTest}
+                                        isSelected={selectedTestIds.includes(t.id)}
+                                        onToggleSelect={handleToggleTestSelect}
+                                        busyAction={busyActionByTestId[t.id] ?? null}
+                                        isDeleteDisabled={isDeleting || isBulkUpdating}
+                                    />
+                                ))}
+                            </div>
                         </div>
                     ) : (
                         <EmptyState
@@ -937,6 +1052,7 @@ export const AdminTestSeriesDashboard: React.FC = () => {
                 onClose={() => { setSeriesDrawerOpen(false); setSelectedItem(null); }}
                 series={activeTab === 'series' ? selectedItem : null}
                 categories={categories}
+                allSeries={series}
                 onSave={handleSaveSeries}
             />
 

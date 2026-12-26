@@ -46,6 +46,35 @@ export interface FinancialMetrics {
     subscriptionStats: SubscriptionStats;
 }
 
+export interface StudentEnrollmentEntitlementItem {
+    id: string;
+    series_id: string;
+    series_name: string | null;
+    course_type: string;
+    status: string;
+    starts_at: string;
+    valid_until: string;
+    updated_at?: string | null;
+    payment_id?: string | null;
+    order_code?: string | null;
+    payment_status?: string | null;
+    payment_method?: string | null;
+    admin_note?: string | null;
+    is_currently_active?: boolean;
+}
+
+export interface StudentEnrollmentRecentPaymentItem {
+    id: string;
+    order_code: string | null;
+    series_id: string | null;
+    plan_purchased: string | null;
+    amount: number | null;
+    status: string;
+    payment_method: string | null;
+    upi_reference: string | null;
+    created_at: string;
+}
+
 export interface StudentEnrollmentLookupResult {
     found: boolean;
     profile: {
@@ -56,16 +85,45 @@ export interface StudentEnrollmentLookupResult {
         target_exam: string | null;
         created_at: string;
     } | null;
-    entitlements: Array<{
-        id: string;
-        series_id: string;
-        series_name: string | null;
-        course_type: string;
-        status: string;
-        starts_at: string;
-        valid_until: string;
-    }>;
+    entitlements: StudentEnrollmentEntitlementItem[];
+    recent_payments?: StudentEnrollmentRecentPaymentItem[];
 }
+
+export interface EntitlementDiagnosticSummary {
+    state: 'active' | 'expiring_soon' | 'expired' | 'revoked' | 'pending';
+    label: string;
+    daysRemaining: number;
+}
+
+export const classifyEntitlementDiagnostic = (
+    entitlement: Pick<StudentEnrollmentEntitlementItem, 'status' | 'valid_until'>,
+    nowMs: number = Date.now()
+): EntitlementDiagnosticSummary => {
+    const status = String(entitlement.status ?? '').toLowerCase();
+    if (status === 'revoked') {
+        return { state: 'revoked', label: 'Revoked', daysRemaining: 0 };
+    }
+    if (status === 'pending') {
+        return { state: 'pending', label: 'Pending', daysRemaining: 0 };
+    }
+    const endMs = Date.parse(String(entitlement.valid_until ?? ''));
+    if (!Number.isFinite(endMs) || endMs <= nowMs || status === 'expired') {
+        return { state: 'expired', label: 'Expired', daysRemaining: 0 };
+    }
+    const days = Math.max(1, Math.ceil((endMs - nowMs) / 86_400_000));
+    if (days <= 14) {
+        return {
+            state: 'expiring_soon',
+            label: days === 1 ? 'Expiring (1d left)' : `Expiring (${days}d left)`,
+            daysRemaining: days,
+        };
+    }
+    return {
+        state: 'active',
+        label: `Active (${days}d left)`,
+        daysRemaining: days,
+    };
+};
 
 export interface EnrollableCourseSeriesOption {
     id: string;
@@ -259,6 +317,46 @@ export const rejectCoursePaymentRequest = async (params: {
     const { data, error } = await (supabase as any).rpc(DB_RPCS.ADMIN_REJECT_COURSE_PAYMENT_REQUEST, {
         p_payment_id: params.paymentId,
         p_admin_note: params.adminNote ?? null,
+    });
+    if (error) throw error;
+    invalidateCoursePurchaseCaches();
+    return data;
+};
+
+export const revokeEntitlementForStudent = async (params: {
+    entitlementId: string;
+    adminNote?: string | null;
+}) => {
+    const cleanId = String(params.entitlementId ?? '').trim();
+    if (!cleanId) {
+        throw new Error('Entitlement ID is required.');
+    }
+    const { data, error } = await (supabase as any).rpc(DB_RPCS.ADMIN_REVOKE_COURSE_ENTITLEMENT, {
+        p_entitlement_id: cleanId,
+        p_admin_note: params.adminNote?.trim() || null,
+    });
+    if (error) throw error;
+    invalidateCoursePurchaseCaches();
+    return data;
+};
+
+export const extendEntitlementForStudent = async (params: {
+    entitlementId: string;
+    extendDays: number;
+    adminNote?: string | null;
+}) => {
+    const cleanId = String(params.entitlementId ?? '').trim();
+    const safeDays = Math.round(Number(params.extendDays));
+    if (!cleanId) {
+        throw new Error('Entitlement ID is required.');
+    }
+    if (!Number.isFinite(safeDays) || safeDays < 1 || safeDays > 3650) {
+        throw new Error('Extension days must be between 1 and 3650.');
+    }
+    const { data, error } = await (supabase as any).rpc(DB_RPCS.ADMIN_EXTEND_COURSE_ENTITLEMENT, {
+        p_entitlement_id: cleanId,
+        p_extend_days: safeDays,
+        p_admin_note: params.adminNote?.trim() || null,
     });
     if (error) throw error;
     invalidateCoursePurchaseCaches();
