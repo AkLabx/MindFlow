@@ -14,6 +14,9 @@ const mockClearBookmarks = vi.fn();
 const mockSaveBookmarksBatch = vi.fn();
 const mockCreateQuiz = vi.fn();
 const mockSyncRemoveBookmark = vi.fn();
+const mockFetchAdaptiveDrillQuestions = vi.fn();
+const mockStartMasteryRevisionDrill = vi.fn();
+const mockGetCachedMastery = vi.fn();
 let mockAnalyticsHookResult: any = {};
 
 vi.mock('@capacitor/core', () => ({
@@ -107,6 +110,19 @@ vi.mock('@/features/quiz/services/quizCreationService', () => ({
     createQuiz: (...args: any[]) => mockCreateQuiz(...args),
   },
 }));
+
+vi.mock('@/features/quiz/services/masteryService', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/features/quiz/services/masteryService')>();
+  return {
+    ...actual,
+    masteryService: {
+      ...actual.masteryService,
+      fetchAdaptiveDrillQuestions: (...args: any[]) => mockFetchAdaptiveDrillQuestions(...args),
+      startMasteryRevisionDrill: (...args: any[]) => mockStartMasteryRevisionDrill(...args),
+      getCachedMasteryWithLocalQuestions: (...args: any[]) => mockGetCachedMastery(...args),
+    },
+  };
+});
 
 vi.mock('@/features/quiz/hooks/usePerformanceAnalytics', async (importOriginal) => {
   const actual = await importOriginal<
@@ -453,10 +469,30 @@ describe('v1.0.386.9.7.8.3 Dedicated Lifetime Progress (/progress) & Rich Saved 
         resetMutation: { isPending: false, mutateAsync: vi.fn() },
       };
 
+      mockGetCachedMastery.mockResolvedValue([]);
+      mockFetchAdaptiveDrillQuestions.mockResolvedValue({
+        questions: [
+          {
+            id: 'h-q1',
+            question: 'Who led the Quit India Movement?',
+            options: ['Mahatma Gandhi', 'Tilak', 'Nehru', 'Bose'],
+            correct: 'Mahatma Gandhi',
+            classification: { subject: 'History', topic: 'Modern History' },
+          },
+        ],
+        mistakeCount: 1,
+        topUpCount: 0,
+        isOfflineFallback: false,
+      });
+      mockStartMasteryRevisionDrill.mockResolvedValue({
+        quizId: 'adaptive-hist-1',
+        mode: 'mock',
+      });
+
       renderWithProviders(
         <Routes>
           <Route path={ROUTES.PROGRESS} element={<PerformanceAnalytics />} />
-          <Route path={ROUTES.QUIZ.CONFIG} element={<LocationStateSpy />} />
+          <Route path="/quiz/session/mock/:quizId" element={<LocationStateSpy />} />
         </Routes>,
         [ROUTES.PROGRESS]
       );
@@ -467,20 +503,44 @@ describe('v1.0.386.9.7.8.3 Dedicated Lifetime Progress (/progress) & Rich Saved 
       expect(screen.getByText('Accuracy Trend')).toBeTruthy();
       expect(screen.getByText('Focus Areas — 1-Tap Practice')).toBeTruthy();
       expect(screen.getByText('70th BPSC Prelims Mock #1')).toBeTruthy();
+      // Combined non-canonical "General Studies" bucket is display-only (zero Practice button)
+      expect(screen.queryByRole('button', { name: /Practice General Studies/i })).toBeNull();
 
       // Switch mode tab to Mock
       fireEvent.click(screen.getByTestId('progress-mode-tab-mock'));
       expect(screen.getByTestId('progress-hero-accuracy').textContent).toBe('80%');
 
-      // Switch back to All and click 1-tap Practice Weak Subject
+      // Switch back to All, pick 10Q, click 1-tap Practice History -> opens CreateQuizModeSheet -> launch Mock Exam Mode
       fireEvent.click(screen.getByTestId('progress-mode-tab-all'));
+      fireEvent.click(screen.getByTestId('progress-drill-size-10'));
       fireEvent.click(screen.getByTestId('weak-topic-practice-subject:History'));
 
       await waitFor(() => {
+        expect(screen.getByTestId('create-quiz-mode-sheet')).toBeTruthy();
+      });
+      await waitFor(() => {
+        expect(mockFetchAdaptiveDrillQuestions).toHaveBeenCalledWith(
+          expect.objectContaining({
+            subject: 'History',
+            count: 10,
+          })
+        );
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /^Mock Exam Mode/i }));
+      fireEvent.click(screen.getByTestId('create-quiz-launch-btn'));
+
+      await waitFor(() => {
+        expect(mockStartMasteryRevisionDrill).toHaveBeenCalledWith(
+          expect.arrayContaining([expect.objectContaining({ id: 'h-q1' })]),
+          expect.stringContaining('History'),
+          expect.objectContaining({ mode: 'mock' })
+        );
+      });
+
+      await waitFor(() => {
         const spy = screen.getByTestId('location-spy').textContent || '';
-        expect(spy).toContain('/quiz/config');
-        expect(spy).toContain('"History"');
-        expect(spy).toContain('"/progress"');
+        expect(spy).toContain('/quiz/session/mock/adaptive-hist-1');
       });
     });
 

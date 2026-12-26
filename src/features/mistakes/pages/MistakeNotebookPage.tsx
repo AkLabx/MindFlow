@@ -1,17 +1,28 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { 
   Bookmark,
   RotateCcw, 
   Search, 
   CheckCircle2,
   Loader2,
+  WifiOff,
   X
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../../config/routes';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
-import { masteryService, UserQuestionMasteryRecord, MasterySummary } from '../../quiz/services/masteryService';
+import {
+  MASTERY_CACHE_UPDATED_EVENT,
+  isStrictCanonicalPracticeSubject,
+  masteryService,
+  type UserQuestionMasteryRecord,
+  type MasterySummary,
+} from '../../quiz/services/masteryService';
+import {
+  buildTaxonomySortMaps,
+  sortSubjectsByTaxonomyOrder,
+} from '../../quiz/services/questionTaxonomyService';
 import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
 import type { Question } from '../../quiz/types';
 import { db } from '../../../lib/db';
@@ -36,8 +47,10 @@ export const MistakeNotebookPage: React.FC = () => {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isOfflineSnapshot, setIsOfflineSnapshot] = useState(false);
   const [summary, setSummary] = useState<MasterySummary | null>(null);
   const [allQuestions, setAllQuestions] = useState<UserQuestionMasteryRecord[]>([]);
+  const loadSeqRef = useRef(0);
 
   // Filters
   const activeExamId = useExamContextStore((s) => s.activeExamId);
@@ -130,40 +143,113 @@ export const MistakeNotebookPage: React.FC = () => {
     navigate(returnTo ?? ROUTES.DASHBOARD);
   };
 
-  // Initial Load
-  const loadMasteryData = async (isManualRefresh = false) => {
+  // 2-Phase 0ms offline-first hydration + background sync (race-guarded)
+  const loadMasteryData = useCallback(async (isManualRefresh = false) => {
+    if (!user?.id) return;
+    const seq = ++loadSeqRef.current;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    setIsOfflineSnapshot(isOffline);
+
     if (isManualRefresh) setIsRefreshing(true);
     else setIsLoading(true);
 
     try {
-      // 1. Fetch summary
-      const sum = await masteryService.getMasterySummary();
-      setSummary(sum);
+      // PHASE 1: 0ms local read from MindFlowDB cache enriched with local question payloads
+      if (!isManualRefresh && typeof masteryService.getCachedMasteryWithLocalQuestions === 'function') {
+        const cached = await masteryService
+          .getCachedMasteryWithLocalQuestions(user.id, { tier: 'all', limit: 300 })
+          .catch(() => [] as UserQuestionMasteryRecord[]);
+        if (loadSeqRef.current !== seq) return;
+        if (cached.length > 0) {
+          setAllQuestions(cached);
+          if (typeof masteryService.buildSummaryFromRecords === 'function') {
+            setSummary(masteryService.buildSummaryFromRecords(cached));
+          }
+          setIsLoading(false);
+        }
+      }
 
-      // 2. Fetch all mastery questions
-      const records = await masteryService.getMasteryQuestions({
-        tier: 'all',
-        limit: 50
-      });
+      if (isOffline) {
+        if (loadSeqRef.current === seq) {
+          setSummary((prev) =>
+            prev ??
+            (typeof masteryService.buildSummaryFromRecords === 'function'
+              ? masteryService.buildSummaryFromRecords([])
+              : {
+                  criticalCount: 0,
+                  repeatedCount: 0,
+                  slipsCount: 0,
+                  unverifiedCount: 0,
+                  familiarCount: 0,
+                  masteredCount: 0,
+                  totalTracked: 0,
+                  overallVulnerabilityScore: 0,
+                  subjectBreakdown: {},
+                })
+          );
+          if (isManualRefresh) {
+            showToast({ variant: 'info', message: 'Offline mode: showing cached mistakes.' });
+          }
+        }
+        return;
+      }
+
+      // PHASE 2: Remote fetch (up to 300 rows) + background cache refresh
+      const [sum, records] = await Promise.all([
+        masteryService.getMasterySummary(),
+        masteryService.getMasteryQuestions({ tier: 'all', limit: 300 }),
+      ]);
+      if (loadSeqRef.current !== seq) return;
+
+      setSummary(sum);
       setAllQuestions(records);
+      setIsOfflineSnapshot(false);
+
+      if (typeof masteryService.syncMasteryRecords === 'function') {
+        void masteryService.syncMasteryRecords(user.id, { forceRefresh: isManualRefresh });
+      }
 
       if (isManualRefresh) {
         showToast({ variant: 'success', message: 'Mastery notebook updated!' });
       }
     } catch (err: any) {
+      if (loadSeqRef.current !== seq) return;
       console.error('[MistakeNotebookPage] Error loading data:', err);
       showToast({ variant: 'error', message: 'Failed to load mistake notebook' });
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (loadSeqRef.current === seq) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
-  };
+  }, [showToast, user?.id]);
 
   useEffect(() => {
-    if (user) {
-      loadMasteryData();
+    if (user?.id) {
+      void loadMasteryData(false);
     }
-  }, [user]);
+  }, [user?.id, loadMasteryData]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return;
+    const handleMasteryUpdated = () => {
+      void masteryService
+        .getCachedMasteryWithLocalQuestions?.(user.id, { tier: 'all', limit: 300 })
+        ?.then((cached) => {
+          if (cached && cached.length > 0) {
+            setAllQuestions(cached);
+            if (typeof masteryService.buildSummaryFromRecords === 'function') {
+              setSummary(masteryService.buildSummaryFromRecords(cached));
+            }
+          }
+        })
+        ?.catch(() => {});
+    };
+    window.addEventListener(MASTERY_CACHE_UPDATED_EVENT, handleMasteryUpdated);
+    return () => {
+      window.removeEventListener(MASTERY_CACHE_UPDATED_EVENT, handleMasteryUpdated);
+    };
+  }, [user?.id]);
 
   // Collect available canonical exams from questions
   const availableExams = useMemo(() => {
@@ -193,21 +279,52 @@ export const MistakeNotebookPage: React.FC = () => {
     }
   }, [availableExams, activeExamId, hasInitializedExam]);
 
-  // Collect available subjects from questions & summary
+  // Collect canonical 15-subject taxonomy chips ordered by syllabus `sort_order` (DEC-0078)
+  const taxonomySortMaps = useMemo(() => buildTaxonomySortMaps(), []);
   const availableSubjects = useMemo(() => {
     const subs = new Set<string>();
     if (summary?.subjectBreakdown) {
-      Object.keys(summary.subjectBreakdown).forEach((s) => subs.add(s));
+      Object.keys(summary.subjectBreakdown).forEach((s) => {
+        const canonical = isStrictCanonicalPracticeSubject(s);
+        if (canonical) subs.add(canonical);
+      });
     }
     allQuestions.forEach((q) => {
-      if (q.subject) subs.add(q.subject);
+      const canonical = isStrictCanonicalPracticeSubject(
+        q.subject || q.question?.subject || q.question?.classification?.subject
+      );
+      if (canonical) subs.add(canonical);
     });
-    return Array.from(subs).filter(Boolean).sort();
-  }, [summary, allQuestions]);
+    return sortSubjectsByTaxonomyOrder(Array.from(subs), taxonomySortMaps);
+  }, [summary, allQuestions, taxonomySortMaps]);
 
-  // Client-side filtering for fast, responsive switching
-  const filteredQuestions = useMemo(() => {
+  const activeExamMeta = useMemo(
+    () => (selectedExam !== 'all' ? CANONICAL_EXAMS.find((e) => e.id === selectedExam) ?? null : null),
+    [selectedExam]
+  );
+
+  // Drill pool scoped strictly to selected Exam + Subject (ignoring active tier tab & search)
+  const examAndSubjectQuestions = useMemo(() => {
     return allQuestions.filter((q) => {
+      if (selectedExam !== 'all') {
+        const rawExam = q.question?.examName || q.question?.sourceInfo?.examName || (q.question as any)?.properties?.examName;
+        if (!activeExamMeta || !matchesCanonicalExam(activeExamMeta, rawExam)) {
+          return false;
+        }
+      }
+      if (selectedSubject !== 'all') {
+        const canonical = isStrictCanonicalPracticeSubject(
+          q.subject || q.question?.subject || q.question?.classification?.subject
+        );
+        if (canonical !== selectedSubject) return false;
+      }
+      return true;
+    });
+  }, [allQuestions, selectedExam, selectedSubject, activeExamMeta]);
+
+  // Client-side filtering for fast, responsive card list switching
+  const filteredQuestions = useMemo(() => {
+    return examAndSubjectQuestions.filter((q) => {
       // 1. Tier filtering
       if (activeTier === 'all_mistakes') {
         const isMistake = ['CRITICAL_ERROR', 'REPEATED_ERROR', 'FRESH_SLIP'].includes(q.mastery_tier);
@@ -224,21 +341,7 @@ export const MistakeNotebookPage: React.FC = () => {
         return false;
       }
 
-      // 1.5. Exam filtering
-      if (selectedExam !== 'all') {
-        const rawExam = q.question?.examName || q.question?.sourceInfo?.examName || (q.question as any)?.properties?.examName;
-        const targetExam = CANONICAL_EXAMS.find((e) => e.id === selectedExam);
-        if (!targetExam || !matchesCanonicalExam(targetExam, rawExam)) {
-          return false;
-        }
-      }
-
-      // 2. Subject filtering
-      if (selectedSubject !== 'all' && q.subject !== selectedSubject) {
-        return false;
-      }
-
-      // 2.5 Saved bookmark filtering
+      // 2. Saved bookmark filtering
       if (onlySaved) {
         const isSaved =
           savedIdSet.has(q.question_id) ||
@@ -259,16 +362,24 @@ export const MistakeNotebookPage: React.FC = () => {
 
       return true;
     });
-  }, [allQuestions, activeTier, selectedExam, selectedSubject, onlySaved, savedIdSet, searchQuery]);
+  }, [examAndSubjectQuestions, activeTier, onlySaved, savedIdSet, searchQuery]);
 
-  // Handle Practice Solo (1-Question drill)
+  // Handle Practice Solo (instant 1-Question drill in Learning Mode)
   const handlePracticeSolo = async (record: UserQuestionMasteryRecord) => {
     if (!record.question) return;
+
+    const canonicalSubj = isStrictCanonicalPracticeSubject(
+      record.subject || record.question.subject || record.question.classification?.subject
+    );
 
     try {
       const { quizId, error } = await masteryService.startMasteryRevisionDrill(
         [record.question],
-        `Single Drill: ${record.subject || 'Question'} Revision`
+        canonicalSubj ? `Single Drill: ${canonicalSubj} Revision` : 'Single Mistake Revision',
+        {
+          mode: 'learning',
+          examNames: activeExamMeta?.dbExamNames,
+        }
       );
 
       if (error || !quizId) {
@@ -277,7 +388,7 @@ export const MistakeNotebookPage: React.FC = () => {
       }
 
       navigate(ROUTES.QUIZ.SESSION.learning(quizId));
-    } catch (err: any) {
+    } catch {
       showToast({ variant: 'error', message: 'Could not launch quiz' });
     }
   };
@@ -324,6 +435,18 @@ export const MistakeNotebookPage: React.FC = () => {
           </div>
         ) : (
           <>
+            {isOfflineSnapshot && (
+              <div className="mb-4 flex items-center justify-end">
+                <span
+                  data-testid="mistake-offline-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+                >
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Offline Snapshot</span>
+                </span>
+              </div>
+            )}
+
             {/* Cognitive Summary Deck */}
             {summary && (
               <CognitiveSummaryDeck
@@ -333,10 +456,13 @@ export const MistakeNotebookPage: React.FC = () => {
               />
             )}
 
-            {/* Instant Retention Drills Bar */}
+            {/* Instant Retention Drills Bar (scoped to Exam + Subject, independent of active tier tab) */}
             <MasteryDrillBar
-              questions={filteredQuestions}
+              questions={examAndSubjectQuestions}
               activeSubject={selectedSubject}
+              activeExamLabel={activeExamMeta?.shortCode}
+              activeExamDbNames={activeExamMeta?.dbExamNames}
+              isOffline={isOfflineSnapshot}
             />
 
             {/* Controls Bar: Search & Subject Filter Chips */}

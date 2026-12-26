@@ -43,11 +43,11 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
             <ShieldAlert className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight">
                 Cognitive Mastery Engine
               </h2>
-              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">
+              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0">
                 Panacea CMME
               </span>
             </div>
@@ -78,9 +78,11 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-5">
         {/* 1. All Mistakes Combined */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'all_mistakes'}
           onClick={() => onFilterChange('all_mistakes')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'all_mistakes'
               ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-transparent shadow-sm"
               : "bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -88,17 +90,19 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">All Mistakes</span>
-            <BarChart3 className="w-4 h-4 opacity-70" />
+            <BarChart3 className="w-4 h-4 opacity-70" aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{totalMistakes}</div>
+          <div className="text-2xl font-black tabular-nums">{totalMistakes}</div>
           <span className="text-[10px] opacity-70 mt-1">Pending Revision</span>
         </button>
 
         {/* 2. Critical Blindspots (3+ fails) */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'critical'}
           onClick={() => onFilterChange('critical')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'critical'
               ? "bg-rose-600 text-white border-transparent shadow-sm"
               : "bg-rose-50/60 dark:bg-rose-950/20 border-rose-200/70 dark:border-rose-900/40 text-rose-900 dark:text-rose-200 hover:bg-rose-100/70 dark:hover:bg-rose-950/40"
@@ -106,17 +110,19 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">Critical Traps</span>
-            <Flame className="w-4 h-4 text-rose-500" />
+            <Flame className={cn("w-4 h-4", activeFilter === 'critical' ? "text-white" : "text-rose-500")} aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{summary.criticalCount}</div>
+          <div className="text-2xl font-black tabular-nums">{summary.criticalCount}</div>
           <span className="text-[10px] opacity-80 mt-1">Failed ≥ 3 times</span>
         </button>
 
         {/* 3. Repeated Errors (2 fails) */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'repeated'}
           onClick={() => onFilterChange('repeated')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'repeated'
               ? "bg-amber-600 text-white border-transparent shadow-sm"
               : "bg-amber-50/60 dark:bg-amber-950/20 border-amber-200/70 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-950/40"
@@ -124,17 +130,19 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">Repeated</span>
-            <AlertTriangle className="w-4 h-4 text-amber-500" />
+            <AlertTriangle className={cn("w-4 h-4", activeFilter === 'repeated' ? "text-white" : "text-amber-500")} aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{summary.repeatedCount}</div>
+          <div className="text-2xl font-black tabular-nums">{summary.repeatedCount}</div>
           <span className="text-[10px] opacity-80 mt-1">Failed 2 times</span>
         </button>
 
         {/* 4. Fresh Slips (1 fail) */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'slips'}
           onClick={() => onFilterChange('slips')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'slips'
               ? "bg-yellow-600 text-white border-transparent shadow-sm"
               : "bg-yellow-50/60 dark:bg-yellow-950/20 border-yellow-200/70 dark:border-yellow-900/40 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-100/70 dark:hover:bg-yellow-950/40"
@@ -142,17 +150,19 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">Fresh Slips</span>
-            <AlertTriangle className="w-4 h-4 text-yellow-500" />
+            <AlertTriangle className={cn("w-4 h-4", activeFilter === 'slips' ? "text-white" : "text-yellow-500")} aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{summary.slipsCount}</div>
+          <div className="text-2xl font-black tabular-nums">{summary.slipsCount}</div>
           <span className="text-[10px] opacity-80 mt-1">Failed 1st time</span>
         </button>
 
         {/* 5. Lucky Guesses (1x correct) */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'unverified'}
           onClick={() => onFilterChange('unverified')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'unverified'
               ? "bg-indigo-600 text-white border-transparent shadow-sm"
               : "bg-indigo-50/60 dark:bg-indigo-950/20 border-indigo-200/70 dark:border-indigo-900/40 text-indigo-900 dark:text-indigo-200 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/40"
@@ -160,17 +170,19 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">Lucky Guesses?</span>
-            <HelpCircle className="w-4 h-4 text-indigo-500" />
+            <HelpCircle className={cn("w-4 h-4", activeFilter === 'unverified' ? "text-white" : "text-indigo-500")} aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{summary.unverifiedCount}</div>
+          <div className="text-2xl font-black tabular-nums">{summary.unverifiedCount}</div>
           <span className="text-[10px] opacity-80 mt-1">1x Correct (Verify)</span>
         </button>
 
         {/* 6. Mastered */}
         <button
+          type="button"
+          aria-pressed={activeFilter === 'mastered'}
           onClick={() => onFilterChange('mastered')}
           className={cn(
-            "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between",
+            "min-h-[44px] p-3 rounded-2xl border text-left transition-all flex flex-col justify-between active:scale-95 touch-manipulation cursor-pointer",
             activeFilter === 'mastered'
               ? "bg-emerald-600 text-white border-transparent shadow-sm"
               : "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/40"
@@ -178,9 +190,9 @@ export const CognitiveSummaryDeck: React.FC<CognitiveSummaryDeckProps> = ({
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold">Mastered</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            <CheckCircle2 className={cn("w-4 h-4", activeFilter === 'mastered' ? "text-white" : "text-emerald-500")} aria-hidden="true" />
           </div>
-          <div className="text-2xl font-black">{summary.masteredCount}</div>
+          <div className="text-2xl font-black tabular-nums">{summary.masteredCount}</div>
           <span className="text-[10px] opacity-80 mt-1">Solidified (3x)</span>
         </button>
       </div>
