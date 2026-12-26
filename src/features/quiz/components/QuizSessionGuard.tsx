@@ -11,9 +11,21 @@ import { fetchQuestionsByIds } from '../services/questionService';
 import { DB_TABLES } from '../../../config/dbTables';
 import { ROUTES } from '../../../config/routes';
 import { resolveSafeReturnPath } from '../../../hooks/useHardwareBackButton';
+import { isFullyHydratedQuestionList } from './ResultGuard';
 
 const WINDOW_SIZE = 50;
 const PREFETCH_THRESHOLD = 10;
+
+function hasHydratedQuestionContent(questions: unknown): boolean {
+    if (!Array.isArray(questions) || questions.length === 0) return false;
+    return questions.some((q: any) =>
+        Boolean(
+            q &&
+            String(q.id ?? '').trim().length > 0 &&
+            (String(q.question ?? '').trim().length > 0 || String(q.question_hi ?? '').trim().length > 0)
+        )
+    );
+}
 
 export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) => {
     const { quizId } = useParams<{ quizId: string }>();
@@ -89,7 +101,10 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                     navigator.onLine === false &&
                     localFastQuiz &&
                     Array.isArray(localFastQuiz.questions) &&
-                    localFastQuiz.questions.length > 0;
+                    localFastQuiz.questions.length > 0 &&
+                    (localFastQuiz.state?.status === 'result'
+                        ? isFullyHydratedQuestionList(localFastQuiz.questions)
+                        : hasHydratedQuestionContent(localFastQuiz.questions));
 
                 if (isFreshUnstarted || isOfflineCached) {
                     const isCompletedLocal = localFastQuiz!.state?.status === 'result';
@@ -143,6 +158,20 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                     const localFallback = await db.getQuiz(quizId).catch(() => undefined);
                     if (localFallback && Array.isArray(localFallback.questions) && localFallback.questions.length > 0) {
                         const isCompletedLocal = localFallback.state?.status === 'result';
+                        const hasUsableContent = isCompletedLocal
+                            ? isFullyHydratedQuestionList(localFallback.questions)
+                            : hasHydratedQuestionContent(localFallback.questions);
+
+                        if (!hasUsableContent) {
+                            setError(
+                                isCompletedLocal
+                                    ? "This completed quiz is not fully cached offline yet. Please reconnect to load all questions."
+                                    : "This quiz has not been downloaded for offline use yet. Please reconnect to load questions."
+                            );
+                            setIsHydrating(false);
+                            return;
+                        }
+
                         state.loadSavedQuiz({
                             ...localFallback.state,
                             status: isCompletedLocal ? 'result' : (localFallback.state?.status || 'quiz'),

@@ -19,6 +19,7 @@ import { shouldPromptGoogleUsernameClaim } from '../utils/usernameUtils';
 import { revokeNativeChatPushToken } from '../../community/services/nativePushService';
 import { signOutNativeGoogle } from '../services/nativeGoogleAuthService';
 import { clearPreparedMockTestsCache } from '../../mock-tests/api/mockCacheAndSync';
+import { useExamContextStore } from '../../../stores/useExamContextStore';
 
 
 /**
@@ -183,6 +184,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const [isAuthTransitioning, setIsAuthTransitioning] = useState(false);
   const [sessionConflict, setSessionConflict] = useState(false);
+  const [sessionWatcherRevision, setSessionWatcherRevision] = useState(0);
   const [oauthUsernameDismissedForId, setOauthUsernameDismissedForId] = useState<string | null>(null);
   const [currentPath, setCurrentPath] = useState<string>(() =>
     typeof window !== 'undefined' ? `${window.location.pathname}${window.location.hash}` : ''
@@ -253,6 +255,20 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     inFlightProfileSyncRef.current.set(targetUserId, promise);
     return promise;
   };
+
+  // Restore saved target_exam from remote profile/user metadata on fresh devices / after clearing site data
+  useEffect(() => {
+    if (!user?.id) return;
+    const remoteTarget =
+      typeof profile?.target_exam === 'string' && profile.target_exam.trim().length > 0
+        ? profile.target_exam
+        : typeof user?.user_metadata?.target_exam === 'string'
+          ? user.user_metadata.target_exam
+          : '';
+    if (remoteTarget) {
+      useExamContextStore.getState().hydrateFromRemoteTargetExam(remoteTarget);
+    }
+  }, [user?.id, profile?.target_exam, user?.user_metadata?.target_exam]);
 
   // Auto-heal stale local profile caches carrying legacy `MF-` student IDs once online.
   useEffect(() => {
@@ -384,7 +400,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         supabase.removeChannel(sessionSub);
       }
     };
-  }, [user]);
+  }, [user, sessionWatcherRevision]);
 
 
   const resetUserScopedStores = async () => {
@@ -823,21 +839,35 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const handleTakeoverSession = async () => {
     if (!user) return;
-    setSessionConflict(false);
 
-    // Generate new ID and aggressively claim the session
+    // Generate new ID and claim the session in-place (avoid window.location.reload() which aborts syncOnLogin)
     const localSessionId = crypto.randomUUID();
-    localStorage.setItem(SESSION_ID_KEY, localSessionId);
-
     const { error } = await supabase
       .from('user_active_sessions')
-      .update({ session_token: localSessionId, updated_at: new Date().toISOString() }).eq('user_id', user.id).select().maybeSingle();
+      .upsert(
+        {
+          user_id: user.id,
+          session_token: localSessionId,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id', ignoreDuplicates: false }
+      );
 
-    if (!error) {
-       // Check if local tracking listener is initialized by forcing a reload to cleanly restart the session flow
-       window.location.reload();
+    if (error) {
+      console.error('Failed to claim active session:', error);
+      useNotificationStore.getState().showToast({
+        title: 'Session Switch Failed',
+        message: 'Could not activate this device session. Please check your connection and try again.',
+        variant: 'error',
+      });
+      return;
     }
 
+    try {
+      localStorage.setItem(SESSION_ID_KEY, localSessionId);
+    } catch {}
+    setSessionConflict(false);
+    setSessionWatcherRevision((prev) => prev + 1);
   };
 
   const handleCancelTakeover = async () => {

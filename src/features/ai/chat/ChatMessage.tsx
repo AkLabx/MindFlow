@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { LazySyntaxHighlighter } from '../../../components/ui/LazySyntaxHighlighter';
 import { Copy, Check, Volume2, RotateCcw, Edit2, FileText, Mic } from 'lucide-react';
 import { MindFlowAiIcon } from '../components/MindFlowAiIcon';
 import { cn } from '../../../utils/cn';
@@ -347,15 +346,14 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                                         code({ node, className, children, ...props }: any) {
                                             const match = /language-(\w+)/.exec(className || '');
                                             return match ? (
-                                                <SyntaxHighlighter
+                                                <LazySyntaxHighlighter
                                                     {...props}
-                                                    style={vscDarkPlus}
                                                     language={match[1]}
                                                     PreTag="div"
                                                     className="rounded-xl my-3 shadow-sm text-xs sm:text-sm"
                                                 >
                                                     {String(children).replace(/\n$/, '')}
-                                                </SyntaxHighlighter>
+                                                </LazySyntaxHighlighter>
                                             ) : (
                                                 <code
                                                     {...props}

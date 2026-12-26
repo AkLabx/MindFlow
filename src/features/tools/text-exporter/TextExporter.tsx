@@ -4,8 +4,7 @@ import DOMPurify from 'dompurify';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, FileText, FileCode, Eye, Edit3 } from 'lucide-react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { LazySyntaxHighlighter } from '../../../components/ui/LazySyntaxHighlighter';
 import { useNotification } from '../../../stores/useNotificationStore';
 
 const DEFAULT_TEMPLATE = `# Welcome to Text Exporter
@@ -63,15 +62,14 @@ const TextExporter: React.FC = () => {
         code({ node, inline, className, children, ...props }: any) {
             const match = /language-(\w+)/.exec(className || '');
             return !inline && match ? (
-                <SyntaxHighlighter
-                    style={vscDarkPlus as any}
+                <LazySyntaxHighlighter
                     language={match[1]}
                     PreTag="div"
                     className="rounded-xl shadow-sm !my-4 !bg-slate-900 border border-slate-800"
                     {...props}
                 >
                     {String(children).replace(/\n$/, '')}
-                </SyntaxHighlighter>
+                </LazySyntaxHighlighter>
             ) : (
                 <code className="bg-gray-100 dark:bg-slate-800 px-1.5 py-0.5 rounded-md text-rose-500 dark:text-rose-400 font-mono text-sm" {...props}>
                     {children}

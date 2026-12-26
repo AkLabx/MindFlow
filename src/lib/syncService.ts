@@ -18,6 +18,7 @@ import { Question, SavedQuiz, QuizHistoryRecord } from "../features/quiz/types";
  * Service responsible for synchronizing local IndexedDB data with the Supabase backend.
  */
 import { useSyncStore, type SyncEvent } from "@/features/quiz/stores/useSyncStore";
+import { useBookmarkStore } from "@/features/quiz/stores/useBookmarkStore";
 import { telemetry } from "./telemetry";
 import {
   cachePreparedMockAttemptDetail,
@@ -958,6 +959,7 @@ export const syncService = {
           for (const remote of remoteHistory) {
             await db.saveQuizHistory({
               id: remote.id,
+              quiz_id: (remote as any).quiz_id ?? undefined,
               date: remote.date,
               totalQuestions: remote.total_questions,
               totalCorrect: remote.total_correct,
@@ -1070,20 +1072,42 @@ export const syncService = {
           }
         }
 
-        // 6. Hydrate missing remote bookmarks (skipRemotePush: true)
+        // 6. Hydrate missing remote bookmarks (skipRemotePush via batched IDB commit)
         if (remoteBookmarks && remoteBookmarks.length > 0) {
-          const localBookmarkIds = new Set(localBookmarks.flatMap((b) => [b.id, b.v1_id].filter(Boolean)));
-          const missingBookmarkIds = remoteBookmarks
-            .map((b) => b.question_id)
-            .filter((id) => !localBookmarkIds.has(id));
+          const localBookmarkIds = new Set(
+            localBookmarks.flatMap((b) => [b.id, b.v1_id].filter(Boolean) as string[])
+          );
+          const remoteBookmarkIds = remoteBookmarks
+            .map((b) => String(b.question_id))
+            .filter(Boolean);
 
+          // Immediately expose remote bookmark IDs in memory so direct Result/Solution routes stay accurate
+          useBookmarkStore
+            .getState()
+            .loadBookmarks(Array.from(new Set([...localBookmarkIds, ...remoteBookmarkIds])));
+
+          const missingBookmarkIds = remoteBookmarkIds.filter((id) => !localBookmarkIds.has(id));
           if (missingBookmarkIds.length > 0) {
             const fullQuestions = await fetchQuestionsByIds(missingBookmarkIds);
-            for (const q of fullQuestions) {
-              await db.saveBookmark(q, { skipRemotePush: true });
+            if (fullQuestions.length > 0) {
+              await db.saveBookmarksBatch(fullQuestions);
+              const hydratedIds = new Set([
+                ...localBookmarkIds,
+                ...remoteBookmarkIds,
+                ...fullQuestions.flatMap((q) => [q.id, q.v1_id].filter(Boolean) as string[]),
+              ]);
+              useBookmarkStore.getState().loadBookmarks(Array.from(hydratedIds));
             }
           }
         }
+
+        // Refresh dependent React Query caches after cold/delta cloud sync completes
+        queryClient.invalidateQueries({ queryKey: ['bookmarks'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-bookmark-count'] });
+        queryClient.invalidateQueries({ queryKey: ['saved-quizzes'] });
+        queryClient.invalidateQueries({ queryKey: ['attempted-quizzes'] });
+        queryClient.invalidateQueries({ queryKey: ['latest-paused-quiz'] });
+        queryClient.invalidateQueries({ queryKey: ['performance-analytics'] });
 
         // Mark sync completed timestamp in localStorage for cross-tab sharing
         try {

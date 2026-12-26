@@ -2,6 +2,9 @@ import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { classifyVendorChunk } from './vite.vendorChunks';
+
+export { classifyVendorChunk };
 
 /**
  * Vite Configuration File
@@ -72,47 +75,7 @@ export default defineConfig(({ mode }) => {
         },
         rollupOptions: {
           output: {
-            manualChunks: (id) => {
-              if (
-                id.includes('vite/preload-helper') ||
-                id.includes('commonjsHelpers') ||
-                id.includes('node_modules/@babel/runtime') ||
-                id.includes('node_modules/tslib')
-              ) {
-                return 'vendor-react';
-              }
-              if (id.includes('node_modules/@supabase')) return 'vendor-supabase';
-              if (id.includes('node_modules/html2canvas')) return 'vendor-capture';
-              if (
-                id.includes('node_modules/jspdf') ||
-                id.includes('node_modules/pptxgenjs') ||
-                id.includes('node_modules/jszip') ||
-                id.includes('node_modules/mammoth')
-              ) {
-                return 'vendor-export';
-              }
-              if (
-                id.includes('node_modules/react-syntax-highlighter') ||
-                id.includes('node_modules/refractor') ||
-                id.includes('node_modules/prismjs') ||
-                id.includes('node_modules/highlight.js') ||
-                id.includes('node_modules/lowlight')
-              ) {
-                return 'vendor-syntax';
-              }
-              if (
-                id.includes('node_modules/react-markdown') ||
-                id.includes('node_modules/remark-gfm') ||
-                id.includes('node_modules/remark-math') ||
-                id.includes('node_modules/rehype-katex') ||
-                id.includes('node_modules/katex')
-              ) {
-                return 'vendor-markdown';
-              }
-              if (id.includes('node_modules/framer-motion')) return 'vendor-framer';
-              if (id.includes('node_modules/lucide-react') || id.includes('node_modules/react-icons') || id.includes('node_modules/@headlessui/react')) return 'vendor-ui';
-              if (id.includes('node_modules/react') || id.includes('node_modules/react-dom') || id.includes('node_modules/react-router-dom')) return 'vendor-react';
-            }
+            manualChunks: classifyVendorChunk
           }
         }
       },

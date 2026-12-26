@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.5] - 26 December 2026, 09:59 AM IST
+
+Resolved the live production **`ReferenceError: Cannot access 'lo' before initialization`** crash on `#/result/:quizId` after clearing site data by eliminating the bidirectional Rollup ESM circular chunk (`vendor-markdown <-> vendor-syntax`), and implemented the **3-Tier Returning-User Hydration Principle (`DEC-0099`)** closing 6 cold-device / new-browser hydration gaps across result/session guards, auth session takeover, exam restoration, bookmarks, and dashboard/profile statistics.
+
+### 🐛 Bug Fixes
+- **Circular ESM Chunk & TDZ Crash Elimination (`LazySyntaxHighlighter.tsx`, `ChatMessage.tsx`, `TextExporter.tsx`, `vite.vendorChunks.ts`, `vite.config.ts`):** Created lazy `<LazySyntaxHighlighter />` dynamically importing `react-syntax-highlighter` (`Prism` + `vscDarkPlus`) only when a fenced code block with a language tag mounts (with styled `<pre><code>` fallback and offline retry safety). Extracted `classifyVendorChunk()` into `vite.vendorChunks.ts`, deterministically placing all shared Unified/HAST/`property-information`/`hastscript`/`character-*`/`*-separated-tokens` packages in `vendor-markdown`, turning `vendor-syntax -> vendor-markdown` into a strictly one-way DAG (`0` circular chunk warnings, `0` static ESM cycles across all 239 built chunks).
+- **Partial Stub Poisoning & Write-Through Caching (`ResultGuard.tsx`, `QuizSessionGuard.tsx`):** Added `isFullyHydratedQuestionList()` rejecting `{ id }` and sliding-window `{ id, question: '', options: [] }` stubs (while accepting Hindi-only bilingual questions). Enabled 0ms warm-cache renders from `MindFlowDB` when complete, added deduplicated write-through `db.saveQuiz(..., { skipRemotePush: true })` (without duplicating `state.activeQuestions`) after cold Supabase fetches, and hardened `QuizSessionGuard` offline fallbacks with actionable reconnect messages.
+
+### ⚡ Performance & Refactoring
+- **Returning-User Cold-Login Sync Consistency (`syncService.ts`, `useExamContextStore.ts`, `AuthContext.tsx`, `ProfilePage.tsx`, `useProfileStats.ts`, `DashboardPage.tsx`):** Preserved `quiz_id` on `quiz_history` hydration; immediately exposed remote bookmark IDs in `useBookmarkStore` and batched missing writes via `db.saveBookmarksBatch()`; invalidated dependent React Query keys after `syncOnLogin`; dual-wrote `target_exam` to `public.profiles` and `auth.users` with conditional `hydrateFromRemoteTargetExam()` on cold devices; replaced reload-aborting `handleTakeoverSession` `window.location.reload()` with in-place `upsert` + Realtime watcher re-attach; and subscribed `useProfileStats` (with one-shot remote `quiz_session_results` fallback) and `DashboardPage` to `'mindflow-sync-complete'`.
+
+### 🧪 Verification & Impacted Scope
+- `npx.cmd vite build` (`5,594` modules, `228` PWA entries / `6137.94 KiB`, `0` `Circular chunk` warnings, `0` static ESM cycles across 239 chunks), Vitest (`v10386_9_7_8_5_resultCrashAndColdHydration.test.tsx` `8/8`, `customQuizTimersAndRetake.test.tsx` `14/14`, `quizLibraryLongPressDelete.test.tsx` `3/3`), and Chrome DevTools production `vite preview` QA in isolated `cold-qa` context (`0` TDZ errors, `loadedVendorSyntax: []` across `UnifiedResultHubView`/`QuizLibrary`/`AIChatPage`/`TextExporter`, `0` console errors/issues, `0px` horizontal overflow, `0` sub-44px buttons). Manifests bumped to `1.0.386.9.7.8.5` (`versionCode 49`, `versionName "1.49"`).
+
+---
+
 ## [v1.0.386.9.7.8.4] - 26 December 2026, 08:50 AM IST
 
 Completed the **App-Wide Centralization Sweep** (`DEC-0098`): consolidated all **22** duplicated web + Capacitor Android clipboard sites onto a single cross-platform utility (`src/utils/clipboard.ts`), eliminated **100%** of remaining legacy `window.alert` / `window.confirm` / `window.prompt` calls across **20** files using MWG Top-Layer `<ConfirmDialog />` (upgraded with unique `useId()` IDs and optional typed confirmation) and `useNotification` Popover toasts, standardized `<DedicatedPageHeader />` + `MainLayout.isHeaderHiddenRoute` across 4 remaining student sub-pages, and fixed form `id`/`name`/label hygiene in `AIChatPage` and `ChatInput`.

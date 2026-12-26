@@ -350,9 +350,16 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
     if (!exam) return;
 
     try {
-      const { error: updateErr } = await supabase.auth.updateUser({
-        data: { target_exam: exam.displayName },
-      });
+      const [{ error: profileErr }, { error: updateErr }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .update({ target_exam: exam.displayName })
+          .eq('id', user.id),
+        supabase.auth.updateUser({
+          data: { target_exam: exam.displayName },
+        }),
+      ]);
+      if (profileErr) throw profileErr;
       if (updateErr) throw updateErr;
 
       await refreshUser();
