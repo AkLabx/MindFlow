@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.3] - 26 December 2026, 07:44 AM IST
+
+Shipped the dedicated **`"Your Progress"` Lifetime Analytics Dashboard** (`/progress`, unified with `/quiz/analytics`) combining Custom Quizzes and Prepared Mock Tests offline-first with streaks, accuracy trends, and 1-tap weak-topic practice launchers, and upgraded **`"Saved Questions"`** (`BookmarksPage.tsx`) with rich bilingual Markdown/KaTeX rendering, `<PassageReaderPanel />`, lazy `<QuizExplanation />`, deferred search, and 1-tap `quizCreationService` practice drills.
+
+### ✨ Features Added
+- **Dedicated `"Your Progress"` Lifetime Analytics Dashboard (`/progress`, `usePerformanceAnalytics.ts`, `PerformanceAnalytics.tsx`, `routes.ts`, `AppRoutes.tsx`, `MainLayout.tsx`, `useHardwareBackButton.ts`, `DashboardPage.tsx`, `UserProgressCard.tsx`):** Added `ROUTES.PROGRESS = '/progress'` unified with `/quiz/analytics` on one offline-first 0ms MindFlowDB + Supabase analytics aggregator (`computeLifetimeProgressAnalytics`, `computeStudyStreak`) merging deduplicated Custom Quiz history and Completed Prepared Mock attempts without querying `answers` JSONB. Includes `All | Mock | Learning` mode tabs, Hero Lifetime Accuracy ring + Custom/Mock split, Study Streak & 7-Day Activity Rhythm card, keyboard-accessible pure SVG Accuracy Trend chart with trend delta badge, Focus Areas 1-tap weak-topic/subject practice launchers (excluding non-practiceable `"Unknown"`/`"General"` buckets), Subject Mastery breakdown, Recent Completed Sessions deep-linking into Result views, and semantic `<button>` `UserProgressCard` navigation.
+- **`"Saved Questions"` Rich Markdown/KaTeX/Passage/Explanation/Practice Upgrade (`BookmarksPage.tsx`):** Upgraded saved question cards with `katex/dist/katex.min.css`, bilingual `<MarkdownRenderer />` stems & `A–E` options governed by `resolveQuestionLanguagePresentation()` (`DEC-0093` English-subject lock), `<PassageReaderPanel />` + `<PassageStemDivider />` for Reading Comprehension passages (`DEC-0074`, `DEC-0081`), student read-only `<AdminQuestionImage showAdminUpload={false} />`, collapsible lazy `<QuizExplanation showAdminUpload={false} />` with `"Expand All"` / `"Collapse All"`, `EN | EN+हिं | हिं` `>=44x44px` language switcher, lifted single `<AiExplanationButton hideTrigger />` & `<PinchZoomDiagramDialog />`, `useDeferredValue` real-time search + `.no-scrollbar` Exam/Subject filter rails, 25-card windowing, batched `saveBookmarksBatch()` sync, 1-tap `"Practice Saved Questions (N)"` via `<CreateQuizModeSheet />` + `quizCreationService.createQuiz()` (up to `300` Qs), and per-card `"Practice This Q"` drills.
+
+### 🐛 Bug Fixes
+- **Offline Analytics Reset, Dark Badges & Touch Targets (`usePerformanceAnalytics.ts`, `PerformanceAnalytics.tsx`, `BookmarksPage.tsx`):** Scoped analytics queries/caches by `userId` and cleared local `db.clearHistory()` + cache prefix on `resetMutation`; filtered non-practiceable `"Unknown"` legacy subjects out of 1-tap Practice launchers; fixed dark-mode Hard difficulty badges and enforced `>=44x44px` widths on `EN` / `हिं` buttons (`0px` overflow, `0` sub-44px controls, `0` console errors across Desktop & Mobile Light/Dark QA).
+
+### 🧪 Impacted Scope
+- `src/config/routes.ts`, `src/routes/AppRoutes.tsx`, `src/layouts/MainLayout.tsx`, `src/hooks/useHardwareBackButton.ts`, `src/pages/DashboardPage.tsx`, `src/features/dashboard/components/UserProgressCard.tsx`, `src/features/quiz/hooks/usePerformanceAnalytics.ts`, `src/features/quiz/components/PerformanceAnalytics.tsx`, `src/pages/BookmarksPage.tsx`, `src/pages/__tests__/v10386_9_7_8_3_progressAndBookmarks.test.tsx`, `package.json`, `android/app/build.gradle`.
+
+---
+
 ## [v1.0.386.9.7.8.2] - 26 December 2026, 12:12 AM IST
 
 Overhauled **Chat with AI** (`/ai/chat`) and deployed live Edge Function `chat-ai` (`v36`) to restore end-to-end PDF, DOCX/TXT, image, and voice-recording multimodal conversations with strict security guards, full dark-mode polish, buffered SSE streaming, and Android WebView ergonomics.

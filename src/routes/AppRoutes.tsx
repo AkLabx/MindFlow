@@ -329,6 +329,7 @@ const AppRoutesContent: React.FC = () => {
                     <Route path={ROUTES.PURCHASED} element={<Suspense fallback={<SynapticLoader />}><PurchasedCoursesPage /></Suspense>} />
                     <Route path={ROUTES.PROFILE.SUPPORT} element={<Suspense fallback={<SynapticLoader />}><SupportPage onBack={() => navigate(ROUTES.PROFILE.ROOT)} /></Suspense>} />
                     <Route path={ROUTES.QUIZ.LIBRARY} element={<Suspense fallback={<SynapticLoader />}><QuizLibrary /></Suspense>} />
+                    <Route path={ROUTES.PROGRESS} element={<Suspense fallback={<SynapticLoader />}><PerformanceAnalytics /></Suspense>} />
                     <Route path={ROUTES.QUIZ.ANALYTICS} element={<Suspense fallback={<SynapticLoader />}><PerformanceAnalytics /></Suspense>} />
                     <Route path={ROUTES.QUIZ.BOOKMARKS} element={<Suspense fallback={<SynapticLoader />}><BookmarksPage /></Suspense>} />
                     <Route path={ROUTES.MISTAKE_NOTEBOOK} element={<Suspense fallback={<SynapticLoader />}><MistakeNotebookPage /></Suspense>} />

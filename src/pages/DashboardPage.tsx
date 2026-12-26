@@ -287,7 +287,9 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
             quizzesCompleted={stats.quizzesCompleted}
             correctAnswers={stats.correctAnswers}
             totalTimeSpentFormatted={stats.totalTimeSpentFormatted}
-            onDetailsClick={() => navigate(`${ROUTES.QUIZ.LIBRARY}?tab=attempted`)}
+            onDetailsClick={() =>
+              navigate(ROUTES.PROGRESS, { state: { returnTo: ROUTES.DASHBOARD } })
+            }
           />
         </div>
       </div>

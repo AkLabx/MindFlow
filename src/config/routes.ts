@@ -27,6 +27,7 @@ export const ROUTES = {
 
   TODAYS_PLAN: '/todays-plan',
   DAILY_MISSION: '/daily-mission',
+  PROGRESS: '/progress',
   MISTAKE_NOTEBOOK: '/mistake-notebook',
 
   // Main Navigation Tabs

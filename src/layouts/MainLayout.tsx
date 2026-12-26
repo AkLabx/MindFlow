@@ -141,6 +141,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/ai',
     '/todays-plan',
     '/daily-mission',
+    '/progress',
     '/mcqs',
     '/mcqs/uploadcustomquiz',
     '/notification',
