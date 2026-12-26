@@ -24,6 +24,19 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.6] - 26 December 2026, 10:24 AM IST
+
+Eliminated GitHub Actions **`Node.js 20 is deprecated`** runner warnings across both CI workflows by upgrading all actions to verified native `node24` releases, and refreshed the stale `caniuse-lite` browserslist database in `package-lock.json`.
+
+### ⚡ Performance & Refactoring
+- **GitHub Actions `node24` Upgrade (`.github/workflows/deploy.yml`, `.github/workflows/android-build.yml`):** Kept `node-version: 22` for app builds/tests and upgraded `actions/checkout@v4` → `v7`, `actions/setup-node@v4` → `v7`, `actions/upload-pages-artifact@v3` → `v5` (internally uses `actions/upload-artifact` `v7.0.1`), `actions/deploy-pages@v4` → `v5`, `actions/setup-java@v4` → `v6`, `gradle/actions/setup-gradle@v4` → `v6`, and `actions/upload-artifact@v4` → `v7` (all verified `using: node24` / composite).
+- **Browserslist Data Refresh (`package-lock.json`):** Updated transitive `caniuse-lite` via `npm update caniuse-lite --legacy-peer-deps` (`1` package updated, `0` `package.json` dependency additions).
+
+### 🧪 Verification & Impacted Scope
+- Verified via GitHub Actions PR CI check and post-merge `Deploy to GitHub Pages` run confirming `0` `Node.js 20 is deprecated` annotations and fresh `caniuse-lite` output. `package.json` bumped to `1.0.386.9.7.8.6` (`android/app/build.gradle` remains `versionCode 49` / `"1.49"` since no native app source changed).
+
+---
+
 ## [v1.0.386.9.7.8.5] - 26 December 2026, 09:59 AM IST
 
 Resolved the live production **`ReferenceError: Cannot access 'lo' before initialization`** crash on `#/result/:quizId` after clearing site data by eliminating the bidirectional Rollup ESM circular chunk (`vendor-markdown <-> vendor-syntax`), and implemented the **3-Tier Returning-User Hydration Principle (`DEC-0099`)** closing 6 cold-device / new-browser hydration gaps across result/session guards, auth session takeover, exam restoration, bookmarks, and dashboard/profile statistics.
