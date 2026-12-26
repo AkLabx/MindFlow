@@ -211,7 +211,7 @@ export function resolveHardwareBackTarget(currentPath: string, locationState?: u
     if (normalized.startsWith('/about/')) {
         return '/about';
     }
-    if (normalized === '/quiz/analytics') {
+    if (normalized === '/progress' || normalized === '/quiz/analytics') {
         return resolveSafeReturnPath(locationState) ?? '/dashboard';
     }
     if (normalized === '/quiz/bookmarks' || normalized === '/bookmarks') {
