@@ -572,6 +572,7 @@ export const syncService = {
         let hasQuizChanges = false;
         let hasBookmarkChanges = false;
         let hasMockAttemptChanges = false;
+        let hasMasteryChanges = false;
         const BATCH_SIZE = 15; // Bounded concurrency to avoid rate limits
 
         // Dependency-ordered phases: create/retake sessions MUST commit before progress/submit/rename/delete
@@ -808,6 +809,23 @@ export const syncService = {
                 hasMockAttemptChanges = true;
                 break;
               }
+
+              case 'mastery_interactions_recorded': {
+                if (event.payload?.userId && event.payload.userId !== userId) {
+                  console.warn('[SyncService] Skipping mastery_interactions_recorded for mismatched user:', event.id);
+                  return null;
+                }
+                const interactions = Array.isArray(event.payload?.interactions)
+                  ? event.payload.interactions
+                  : [];
+                if (interactions.length === 0) break;
+                const { error } = await supabase.rpc(DB_RPCS.RECORD_QUESTION_INTERACTIONS, {
+                  p_interactions: interactions,
+                });
+                if (error) throw error;
+                hasMasteryChanges = true;
+                break;
+              }
             }
             return [event.id, ...supersededIds];
           });
@@ -847,6 +865,12 @@ export const syncService = {
           }
           if (hasMockAttemptChanges) {
             invalidatePreparedMockPostReplayCaches(userId);
+          }
+          if (hasMasteryChanges) {
+            queryClient.invalidateQueries({ queryKey: ['mastery'] });
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('mindflow:mastery-cache-updated', { detail: { userId } }));
+            }
           }
         }
       } finally {

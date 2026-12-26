@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { STATE_OWNERSHIP_REGISTRY, assertStateConsumer } from './stateOwnershipRegistry';
 

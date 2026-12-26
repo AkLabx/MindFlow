@@ -30,11 +30,12 @@ export const VocabBoosterCard: React.FC<VocabBoosterCardProps> = ({ vocabItems }
         </div>
 
         <button
+          type="button"
           onClick={() => navigate(ROUTES.ENGLISH)}
-          className="self-start sm:self-auto px-4 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors"
+          className="self-start sm:self-auto min-h-[44px] px-4 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 touch-manipulation cursor-pointer"
         >
           <span>Open English Hub</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       </div>
 

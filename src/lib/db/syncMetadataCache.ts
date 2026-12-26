@@ -177,7 +177,7 @@ export const createStorageMaintenanceMethods = (getDb: () => DbMaintenanceTarget
             target.clearSavedQuizzes(),
             target.clearCustomBanks(),
             target.clearChatData(),
-            target.deleteCacheEntriesByPrefix?.(['fsrs_mastery_twin_v1_']) ?? Promise.resolve(),
+            target.deleteCacheEntriesByPrefix?.(['fsrs_mastery_twin_v1_', 'user_mastery_cache_v1_']) ?? Promise.resolve(),
         ]);
     },
 });

@@ -1,5 +1,5 @@
 /**
- * @vitest-environment jsdom
+ * @vitest-environment node
  */
 import { describe, it, expect } from 'vitest';
 import * as ConfigBarrel from '@/config';

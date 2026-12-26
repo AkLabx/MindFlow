@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.392] - 26 December 2026, 10:34 PM IST
+
+Completed **Gen 3 Step 1 (FSRS v5 Daily Plan Deep Wiring, Offline Due-Queue Sync & Gen 2 Maintenance Carry-Over)**, transforming `Today's Plan`, `Daily Mission`, and `FsrsMemoryCurveCard` into a 0ms offline-first FSRS v5 adaptive review engine with optimistic mastery caching and replayable offline sync, clearing pending `20261226170600` DB cleanup, and opting `17` verified pure-Node `.test.ts` suites into `// @vitest-environment node`.
+
+### ✨ Features Added
+- **0ms Offline-First `Today's Plan` & Live `Daily Mission` (`src/features/todays-plan/`, `src/pages/TodaysPlanPage.tsx`, `src/pages/DailyMissionPage.tsx`):** Replaced the `"Feature Coming Soon!"` stub in `DailyMissionPage` with 3 live FSRS-driven mission cards (`Daily Streak Mission`, `Redeem Pending Mistakes`, `Beat the Forgetting Curve`), added `role="tablist"`/`role="tab"`, `caught_up` bonus fallback, full `mistakeItems`/`spacedItems` queues, active `examContext` prioritization, error/retry recovery, and `>=44x44px` `type="button"` `active:scale-95` controls across all plan cards.
+- **FSRS v5 Power-Law Decay Curve & 1-Tap `Smart Daily 15` (`src/features/ai/services/fsrsMasteryEngine.ts`, `src/features/ai/components/FsrsMemoryCurveCard.tsx`):** Added `computeRetentionCurve()` (`[0, 1, 3, 7, 14, 30]` days) bar visualization, live due/overdue badges, `MASTERY_CACHE_UPDATED_EVENT` auto-refresh, 1-tap direct drill launch, and secondary `Customize` studio button.
+
+### 🐛 Bug Fixes & Resiliency
+- **Optimistic Mastery Cache & Offline Queue Replay (`src/features/quiz/services/masteryService.ts`, `src/features/quiz/stores/useSyncStore.ts`, `src/lib/syncService.ts`, `src/lib/db/syncMetadataCache.ts`):** Migrated hardcoded strings to `DB_TABLES.BANK.MASTERY`/`DB_RPCS.*`, mirrored SQL tier/interval logic in `computeOptimisticMasteryUpdate()`, added `mastery_interactions_recorded` offline replay with `userId` guard, cleared `user_mastery_cache_v1_` on logout, and fixed `startMasteryRevisionDrill()` (`difficulty: []` canonical `InitialFilters`).
+- **`QuizHistoryRecord` & Continuous FSRS Interval Fixes:** Fixed `fsrsMasteryEngine` field mapping (`date`/`subjectStats` + legacy fallback), canonicalized subjects via `resolveCanonicalSubject()`, eliminated day-gap spaced-review blind spots (days 2, 5, 10–17, 26+), and guarded `useTodaysPlan` against async race conditions and partial offline hydrations.
+
+### ⚡ Performance & Database Maintenance
+- **Supabase `20261226170600` Applied:** Dropped redundant `public.questions_v1_id_idx` and 2 redundant `public.questions` policies (`duplicate_index: 0`, preserving `idx_questions_v1_id` & `questions_v1_id_unique`).
+- **Pure-Node Vitest Opt-In:** Opted **`17` verified pure-Node `.test.ts` suites** (incl. new `fsrsDailyPlan.test.ts`) into `// @vitest-environment node`, keeping `html.test.ts` (`DOMParser`) and `liveTalkProxyAndAudio.test.ts` (`window`/`localStorage`) on `jsdom`.
+
+---
+
 ## [v1.0.391] - 26 December 2026, 09:57 PM IST
 
 Completed **Gen 2 Step 10 (Gen 2 Release Sign-Off & Gen 3 Handoff)**, graduating Generation 2 (`v1.0.381` → `v1.0.391`) with full end-to-end automated, live database/edge, and real-browser verification, landing MWG font-loading & `#/quiz/config` form-hygiene micro-fixes, and scaffolding **Gen 3 (`v3.0_blueprint.md`)** anchored on **Adaptive Learning & AI Mastery Engine**.

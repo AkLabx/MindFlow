@@ -5,7 +5,8 @@ export type UserLearningTier =
   | 'error_prone'
   | 'advanced_retention'
   | 'blueprint_targeted'
-  | 'vocab_focused';
+  | 'vocab_focused'
+  | 'caught_up';
 
 export type PlanItemCategory =
   | 'mistake'
@@ -21,6 +22,11 @@ export interface PlanItem {
   subject: string;
   topic?: string;
   difficulty?: string;
+  dueAtMs?: number;
+  isOverdue?: boolean;
+  retrievabilityPct?: number;
+  vulnerabilityIndex?: number;
+  matchesActiveExam?: boolean;
 }
 
 export interface VocabPlanItem {
@@ -50,13 +56,25 @@ export interface TodaysPlanState {
   subtitle: string;
   estimatedMinutes: number;
   items: PlanItem[];
+  mistakeItems: PlanItem[];
+  spacedItems: PlanItem[];
+  smartDaily15Ids: string[];
   vocabItems: VocabPlanItem[];
   chapters: PlanChapter[];
+  activeExamId?: string | null;
+  activeExamLabel?: string | null;
+  examMatchedCount?: number;
+  avgRetrievabilityPct?: number;
+  completedTodayCount?: number;
+  questionsSolvedToday?: number;
   stats: {
     totalQuestions: number;
     mistakesToRedeem: number;
     spacedRepetitionDue: number;
+    overdueCount: number;
+    dueNowCount: number;
     bookmarkedCount: number;
+    masteryTrackedCount: number;
     overallAccuracy: number;
   };
   hasHistoricalData: boolean;
