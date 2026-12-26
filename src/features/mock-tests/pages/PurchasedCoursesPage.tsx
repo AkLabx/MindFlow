@@ -65,9 +65,11 @@ const computeDaysRemainingLabel = (
     if (normalized === 'pending_verification' || normalized === 'pending') {
         return { label: 'Awaiting Admin Approval', tone: 'pending' };
     }
+    if (normalized === 'revoked') {
+        return { label: 'Access Revoked', tone: 'expired' };
+    }
     if (
         normalized === 'rejected' ||
-        normalized === 'revoked' ||
         normalized === 'failed' ||
         normalized === 'cancelled'
     ) {
@@ -324,9 +326,12 @@ export const PurchasedCoursesPage: React.FC = () => {
             );
 
             const effectiveStatus =
-                normalizedReceiptStatus === 'pending_verification' && matchedEnt?.status === 'active'
-                    ? 'paid'
-                    : receipt.status;
+                matchedEnt?.status === 'revoked'
+                    ? 'revoked'
+                    : normalizedReceiptStatus === 'pending_verification' &&
+                        matchedEnt?.status === 'active'
+                      ? 'paid'
+                      : receipt.status;
 
             const daysInfo = computeDaysRemainingLabel(
                 effectiveStatus,
@@ -347,6 +352,7 @@ export const PurchasedCoursesPage: React.FC = () => {
                 status: effectiveStatus,
                 targetRoute: effectiveTargetRoute,
                 upiReference: receipt.upi_reference,
+                adminNote: receipt.admin_note,
                 daysLabel: daysInfo.label,
                 daysTone: daysInfo.tone,
             };
@@ -369,12 +375,21 @@ export const PurchasedCoursesPage: React.FC = () => {
                 status: ent.status,
                 targetRoute: resolveSafeTargetRoute(ent.target_route, ent.series_id),
                 upiReference: null,
+                adminNote: null,
                 daysLabel: daysInfo.label,
                 daysTone: daysInfo.tone,
             });
         }
 
-        return merged.sort((a, b) => {
+        const dedupedByOrder = new Map<string, (typeof merged)[number]>();
+        for (const item of merged) {
+            const key = item.orderCode ? item.orderCode.trim().toUpperCase() : item.id;
+            if (!dedupedByOrder.has(key)) {
+                dedupedByOrder.set(key, item);
+            }
+        }
+
+        return Array.from(dedupedByOrder.values()).sort((a, b) => {
             const bMs = Date.parse(b.purchaseDate);
             const aMs = Date.parse(a.purchaseDate);
             return (Number.isFinite(bMs) ? bMs : 0) - (Number.isFinite(aMs) ? aMs : 0);
@@ -625,6 +640,11 @@ export const PurchasedCoursesPage: React.FC = () => {
                                                 </div>
                                             )}
                                         </div>
+                                        {card.daysTone === 'expired' && card.adminNote && (
+                                            <p className="mt-2.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 rounded-xl px-3 py-1.5">
+                                                Note: {card.adminNote}
+                                            </p>
+                                        )}
                                     </button>
 
                                     {showRenewalBanner && (

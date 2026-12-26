@@ -92,6 +92,8 @@ export const DB_RPCS = {
   LOOKUP_STUDENT_FOR_ENROLLMENT: 'lookup_student_for_enrollment',
   ADMIN_ACTIVATE_COURSE_ENTITLEMENT: 'admin_activate_course_entitlement',
   ADMIN_REJECT_COURSE_PAYMENT_REQUEST: 'admin_reject_course_payment_request',
+  ADMIN_REVOKE_COURSE_ENTITLEMENT: 'admin_revoke_course_entitlement',
+  ADMIN_EXTEND_COURSE_ENTITLEMENT: 'admin_extend_course_entitlement',
   GET_QUESTION_TAXONOMY_TREE: 'get_question_taxonomy_tree',
   CHECK_USERNAME_AVAILABLE: 'check_username_available',
   RESOLVE_LOGIN_IDENTIFIER: 'resolve_login_identifier',

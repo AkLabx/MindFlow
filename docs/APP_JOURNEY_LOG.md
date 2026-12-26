@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.387] - 26 December 2026, 11:12 AM IST
+
+Completed Gen 2 `Step 7` (**Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification**): revoked unsafe `anon`/write privileges on `public.payments`, added paid-access enforcement on direct `mock_test_attempts` `INSERT`, shipped idempotent UPI retry recovery, built Admin `MIND-*` revoke/extend diagnostics and bulk CMS demo/lock controls, and closed two real revocation edge cases on `PurchasedCoursesPage` and `PreparedMockExamPage`.
+
+### 🔒 Security & Architecture
+- **Database Hardening (`20261226110000_v1_0_387_enrollment_audit_payment_idempotency_rls.sql`):** Revoked all `anon` and authenticated write grants on `public.payments`, removed the redundant permissive no-op policy, hardened `enforce_mock_test_attempt_mode()` on `INSERT` using `session_user` / `request.jwt.claim.role` (never `current_user` inside `SECURITY DEFINER`), and added `is_admin()`-guarded `admin_revoke_course_entitlement` & `admin_extend_course_entitlement` RPCs while preserving immutable payment ledger rows.
+- **Idempotent Payment Retry:** Updated `submit_course_payment_request()` to return `{ ok: true, idempotent: true, ... }` for exact same-caller/same-series/same-UTR pending retries and enriched `lookup_student_for_enrollment()` additively with payment metadata and `recent_payments`.
+
+### ✨ Features Added
+- **Admin Enrollment Diagnostics (`AdminFinancialsPage.tsx`, `adminFinancialsService.ts`, `dbTables.ts`):** Added `Active` / `Expiring Soon` / `Expired` / `Revoked` badges, `Recent Orders` mini-list, `<ConfirmDialog>` Revoke flow, Extend/Restore modal (`+7d/+30d/+90d/+180d/+365d` or custom `1–3650d`), and `loadError` Retry state.
+- **Bulk Admin CMS Controls (`AdminTestSeriesDashboard.tsx`, `TestCard.tsx`, `useTests.ts`):** Added `Select All Visible`, `Mark Free Demo`, `Set Paid Lock`, `Publish Selected`, `Move to Draft`, 1-tap `Demo`/`Paid` toggle, and passed `allSeries={series}` to `<SeriesDrawer />`.
+
+### 🐛 Bug Fixes
+- **Revoked Receipt & Stale Paid Cache Fixes (`PurchasedCoursesPage.tsx`, `PreparedMockExamPage.tsx`, `CourseCheckoutDialog.tsx`, `entitlementsAndPayments.ts`):** Prioritized `matchedEnt.status === 'revoked'` ahead of `receipt.status === 'paid'`, surfaced `admin_note`, deduplicated overlapping order codes, reconciled `23505`/timeout payment retries via `reconcilePendingPaymentReceipt()`, and forced `forceRefresh: true` on paid non-demo background refreshes so revoked entitlements purge cached questions and render the lock screen.
+
+### 🧪 Verification
+- Live Supabase `ROLLBACK` simulation (`ALL_5_LIVE_RLS_RPC_ASSERTIONS_PASSED`), `get_advisors` (`0` security/performance `ERROR`s; `multiple_permissive_policies` `72 → 71`), `tsc --noEmit` (`0` errors), Vitest (`47/47` tests passed across 4 suites incl. `v10387_adminEnrollmentAndPaymentRecovery.test.tsx` `8/8`), `vite build` (`5,594` modules, `228` PWA entries, `0` ESM cycles), and production preview Chrome DevTools QA (`1280x800` & `390x844` Light/Dark, `0` console errors/issues, `0px` overflow, `0` sub-44px targets).
+
+---
+
 ## [v1.0.386.9.7.8.6] - 26 December 2026, 10:24 AM IST
 
 Eliminated GitHub Actions **`Node.js 20 is deprecated`** runner warnings across both CI workflows by upgrading all actions to verified native `node24` releases, and refreshed the stale `caniuse-lite` browserslist database in `package-lock.json`.

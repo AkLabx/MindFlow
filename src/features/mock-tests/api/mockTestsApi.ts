@@ -119,6 +119,8 @@ export {
     readUserPurchaseReceiptsIndexedDBCache,
     fetchUserPurchaseReceipts,
     reconcileCourseEntitlementsOnReconnect,
+    reconcilePendingPaymentReceipt,
+    isPurchaseRequiredError,
     submitCoursePaymentRequest,
 } from './entitlementsAndPayments';
 

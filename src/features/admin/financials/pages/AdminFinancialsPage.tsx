@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { NativeDialog } from '@/components/ui/NativeDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import {
     CreditCard,
@@ -18,6 +19,9 @@ import {
     ShieldCheck,
     UserCheck,
     Sparkles,
+    Ban,
+    CalendarPlus,
+    AlertTriangle,
 } from 'lucide-react';
 import {
     fetchFinancialData,
@@ -25,12 +29,16 @@ import {
     lookupStudentByStudentId,
     activateCourseForStudent,
     rejectCoursePaymentRequest,
+    revokeEntitlementForStudent,
+    extendEntitlementForStudent,
+    classifyEntitlementDiagnostic,
     exportPaymentsToCSV,
     resolvePaymentAmountInr,
     PaymentTransaction,
     FinancialMetrics,
     EnrollableCourseSeriesOption,
     StudentEnrollmentLookupResult,
+    StudentEnrollmentEntitlementItem,
 } from '../services/adminFinancialsService';
 import { cn } from '@/utils/cn';
 import { useNotificationStore } from '@/stores/useNotificationStore';
@@ -41,6 +49,7 @@ export const AdminFinancialsPage: React.FC = () => {
     const [metrics, setMetrics] = useState<FinancialMetrics | null>(null);
     const [courseOptions, setCourseOptions] = useState<EnrollableCourseSeriesOption[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
 
     // Filters
     const [searchQuery, setSearchQuery] = useState('');
@@ -58,14 +67,17 @@ export const AdminFinancialsPage: React.FC = () => {
 
     // Pending Request Action Lock
     const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null);
-
-    // Drawer / Payload Modal
-    const [selectedPayment, setSelectedPayment] = useState<PaymentTransaction | null>(null);
-    const [copiedId, setCopiedId] = useState<string | null>(null);
-    const copyTimerRef = useRef<number | null>(null);
+    const [busyEntitlementId, setBusyEntitlementId] = useState<string | null>(null);
+    const [revokeTarget, setRevokeTarget] = useState<StudentEnrollmentEntitlementItem | null>(null);
+    const [extendTarget, setExtendTarget] = useState<StudentEnrollmentEntitlementItem | null>(null);
+    const [extendDaysInput, setExtendDaysInput] = useState('30');
+    const [entitlementActionNote, setEntitlementActionNote] = useState('');
+    const isMountedRef = useRef(true);
 
     useEffect(() => {
+        isMountedRef.current = true;
         return () => {
+            isMountedRef.current = false;
             if (copyTimerRef.current !== null) {
                 window.clearTimeout(copyTimerRef.current);
             }
@@ -74,11 +86,13 @@ export const AdminFinancialsPage: React.FC = () => {
 
     const loadData = async () => {
         setIsLoading(true);
+        setLoadError(null);
         try {
             const [data, seriesList] = await Promise.all([
                 fetchFinancialData(),
                 fetchEnrollableMockSeries().catch(() => [] as EnrollableCourseSeriesOption[]),
             ]);
+            if (!isMountedRef.current) return;
             setPayments(data.payments);
             setMetrics(data.metrics);
             setCourseOptions(seriesList);
@@ -87,12 +101,21 @@ export const AdminFinancialsPage: React.FC = () => {
                 setSelectedSeriesId(paidFirst.id);
                 setCustomValidityDays(String(paidFirst.validity_days || 365));
             }
-        } catch {
+        } catch (err: any) {
+            if (!isMountedRef.current) return;
+            setLoadError(err?.message || 'Failed to load financial records. Check your connection and retry.');
             showToast({ title: 'Error', message: 'Failed to load financial records.', variant: 'error' });
         } finally {
-            setIsLoading(false);
+            if (isMountedRef.current) {
+                setIsLoading(false);
+            }
         }
     };
+
+    // Drawer / Payload Modal
+    const [selectedPayment, setSelectedPayment] = useState<PaymentTransaction | null>(null);
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+    const copyTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
         void loadData();
@@ -229,6 +252,82 @@ export const AdminFinancialsPage: React.FC = () => {
         }
     };
 
+    const handleConfirmRevokeEntitlement = async () => {
+        if (!revokeTarget || busyEntitlementId) return;
+        const sid = lookupResult?.profile?.student_id;
+        setBusyEntitlementId(revokeTarget.id);
+        try {
+            await revokeEntitlementForStudent({
+                entitlementId: revokeTarget.id,
+                adminNote: entitlementActionNote.trim() || 'Revoked by Admin from Enrollment Diagnostic',
+            });
+            showToast({
+                title: 'Entitlement Revoked',
+                message: `Access to ${revokeTarget.series_name || 'course'} revoked for ${sid || 'student'}.`,
+                variant: 'warning',
+            });
+            setRevokeTarget(null);
+            setEntitlementActionNote('');
+            if (sid) {
+                const refreshed = await lookupStudentByStudentId(sid);
+                if (isMountedRef.current) setLookupResult(refreshed);
+            }
+            await loadData();
+        } catch (err: any) {
+            showToast({
+                title: 'Revoke Failed',
+                message: err?.message || 'Could not revoke entitlement.',
+                variant: 'error',
+            });
+        } finally {
+            if (isMountedRef.current) setBusyEntitlementId(null);
+        }
+    };
+
+    const handleConfirmExtendEntitlement = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!extendTarget || busyEntitlementId) return;
+        const parsedDays = Math.round(Number(extendDaysInput));
+        if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 3650) {
+            showToast({
+                title: 'Invalid Days',
+                message: 'Enter a whole number between 1 and 3650 days.',
+                variant: 'warning',
+            });
+            return;
+        }
+        const sid = lookupResult?.profile?.student_id;
+        setBusyEntitlementId(extendTarget.id);
+        try {
+            await extendEntitlementForStudent({
+                entitlementId: extendTarget.id,
+                extendDays: parsedDays,
+                adminNote: entitlementActionNote.trim() || `Extended +${parsedDays}d via Enrollment Diagnostic`,
+            });
+            showToast({
+                title: 'Entitlement Extended',
+                message: `Added +${parsedDays} days to ${extendTarget.series_name || 'course'} for ${sid || 'student'}.`,
+                variant: 'success',
+            });
+            setExtendTarget(null);
+            setExtendDaysInput('30');
+            setEntitlementActionNote('');
+            if (sid) {
+                const refreshed = await lookupStudentByStudentId(sid);
+                if (isMountedRef.current) setLookupResult(refreshed);
+            }
+            await loadData();
+        } catch (err: any) {
+            showToast({
+                title: 'Extension Failed',
+                message: err?.message || 'Could not extend entitlement.',
+                variant: 'error',
+            });
+        } finally {
+            if (isMountedRef.current) setBusyEntitlementId(null);
+        }
+    };
+
     const pendingRequests = useMemo(
         () => payments.filter((p) => String(p.status).toLowerCase() === 'pending_verification'),
         [payments]
@@ -341,6 +440,29 @@ export const AdminFinancialsPage: React.FC = () => {
                     </button>
                 </div>
             </div>
+
+            {/* Error Banner with Retry */}
+            {loadError && (
+                <div
+                    role="alert"
+                    data-testid="admin-financials-error"
+                    className="rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/40 p-4 flex flex-wrap items-center justify-between gap-3"
+                >
+                    <div className="flex items-center gap-2.5 text-sm font-semibold text-rose-800 dark:text-rose-200">
+                        <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{loadError}</span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={loadData}
+                        disabled={isLoading}
+                        className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition-all"
+                    >
+                        <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
+                        <span>Retry</span>
+                    </button>
+                </div>
+            )}
 
             {/* KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -538,12 +660,139 @@ export const AdminFinancialsPage: React.FC = () => {
                                         type="button"
                                         disabled={activatingDirect || !selectedSeriesId}
                                         onClick={handleDirectActivate}
-                                        className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                        className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 active:scale-95 transition-all"
                                     >
                                         <Sparkles className="w-4 h-4" />
                                         <span>{activatingDirect ? 'Activating...' : 'Activate Course Access'}</span>
                                     </button>
                                 </div>
+
+                                {/* Existing Entitlements Diagnostics */}
+                                {lookupResult.entitlements.length > 0 && (
+                                    <div
+                                        data-testid="student-entitlement-diagnostics"
+                                        className="pt-3 border-t border-slate-200 dark:border-slate-700/70 space-y-2.5"
+                                    >
+                                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                            Entitlement Diagnostics ({lookupResult.entitlements.length})
+                                        </h3>
+                                        <div className="space-y-2">
+                                            {lookupResult.entitlements.map((ent) => {
+                                                const diag = classifyEntitlementDiagnostic(ent);
+                                                const isBusy = busyEntitlementId === ent.id;
+                                                const badgeClasses =
+                                                    diag.state === 'active'
+                                                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
+                                                        : diag.state === 'expiring_soon'
+                                                          ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/60'
+                                                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60';
+                                                return (
+                                                    <div
+                                                        key={ent.id}
+                                                        data-testid={`entitlement-diag-row-${ent.id}`}
+                                                        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                                    >
+                                                        <div className="min-w-0 space-y-1">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <span className="text-xs font-black text-slate-900 dark:text-white">
+                                                                    {ent.series_name || ent.series_id}
+                                                                </span>
+                                                                <span
+                                                                    className={cn(
+                                                                        'inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-bold',
+                                                                        badgeClasses
+                                                                    )}
+                                                                >
+                                                                    {diag.label}
+                                                                </span>
+                                                                {ent.course_type && ent.course_type !== 'mock_series' && (
+                                                                    <span className="text-[11px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
+                                                                        {ent.course_type}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                                                Valid until:{' '}
+                                                                {ent.valid_until
+                                                                    ? new Date(ent.valid_until).toLocaleDateString('en-IN')
+                                                                    : '—'}
+                                                                {ent.order_code ? ` • Order: ${ent.order_code}` : ''}
+                                                                {ent.payment_method ? ` • ${ent.payment_method}` : ''}
+                                                            </p>
+                                                            {ent.admin_note && (
+                                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-xl">
+                                                                    Note: {ent.admin_note}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                                            <button
+                                                                type="button"
+                                                                disabled={isBusy}
+                                                                data-testid={`extend-entitlement-btn-${ent.id}`}
+                                                                onClick={() => {
+                                                                    setExtendDaysInput('30');
+                                                                    setEntitlementActionNote('');
+                                                                    setExtendTarget(ent);
+                                                                }}
+                                                                className="min-h-[44px] px-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-50"
+                                                            >
+                                                                <CalendarPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                                                                <span>Extend</span>
+                                                            </button>
+                                                            {diag.state !== 'revoked' && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={isBusy}
+                                                                    data-testid={`revoke-entitlement-btn-${ent.id}`}
+                                                                    onClick={() => {
+                                                                        setEntitlementActionNote('');
+                                                                        setRevokeTarget(ent);
+                                                                    }}
+                                                                    className="min-h-[44px] px-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition-all disabled:opacity-50"
+                                                                >
+                                                                    <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                                                                    <span>Revoke</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Recent Orders Diagnostic */}
+                                {Array.isArray(lookupResult.recent_payments) &&
+                                    lookupResult.recent_payments.length > 0 && (
+                                        <div className="pt-3 border-t border-slate-200 dark:border-slate-700/70 space-y-2">
+                                            <h3 className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                                Recent Orders ({lookupResult.recent_payments.length})
+                                            </h3>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                {lookupResult.recent_payments.slice(0, 6).map((rp) => (
+                                                    <div
+                                                        key={rp.id}
+                                                        className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11px] flex items-center justify-between gap-2"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <p className="font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
+                                                                {rp.order_code || rp.id.slice(0, 8)} • {rp.plan_purchased || 'Course'}
+                                                            </p>
+                                                            <p className="font-mono text-slate-500 dark:text-slate-400 truncate">
+                                                                {rp.upi_reference ? `UTR: ${rp.upi_reference} • ` : ''}
+                                                                ₹{Number(rp.amount ?? 0).toLocaleString('en-IN')}
+                                                            </p>
+                                                        </div>
+                                                        <span className="shrink-0 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold text-slate-700 dark:text-slate-200">
+                                                            {String(rp.status || '').replace(/_/g, ' ')}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                             </>
                         )}
                     </div>
@@ -836,6 +1085,150 @@ export const AdminFinancialsPage: React.FC = () => {
                             </button>
                         </div>
                     </>
+                )}
+            </NativeDialog>
+
+            {/* Revoke Entitlement Confirmation */}
+            <ConfirmDialog
+                isOpen={Boolean(revokeTarget)}
+                onClose={() => {
+                    if (!busyEntitlementId) {
+                        setRevokeTarget(null);
+                        setEntitlementActionNote('');
+                    }
+                }}
+                onConfirm={handleConfirmRevokeEntitlement}
+                title="Revoke Course Access?"
+                message={
+                    revokeTarget
+                        ? `Immediately revoke access to "${revokeTarget.series_name || 'this course'}" for ${lookupResult?.profile?.student_id || 'this student'}? Payment history stays immutable.`
+                        : ''
+                }
+                confirmText="Revoke Access"
+                confirmStyle="danger"
+                isLoading={Boolean(revokeTarget && busyEntitlementId === revokeTarget.id)}
+            />
+
+            {/* Extend / Restore Entitlement Dialog */}
+            <NativeDialog
+                isOpen={Boolean(extendTarget)}
+                onClose={() => {
+                    if (!busyEntitlementId) {
+                        setExtendTarget(null);
+                        setEntitlementActionNote('');
+                    }
+                }}
+                ariaLabelledBy="extend-entitlement-title"
+                className="max-w-md"
+                panelClassName="bg-white dark:bg-slate-900 rounded-3xl p-5 sm:p-6 w-full shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4"
+            >
+                {extendTarget && (
+                    <form onSubmit={handleConfirmExtendEntitlement} className="space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h3
+                                    id="extend-entitlement-title"
+                                    className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2"
+                                >
+                                    <CalendarPlus className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                                    Extend / Restore Access
+                                </h3>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    {extendTarget.series_name || 'Course'} • {lookupResult?.profile?.student_id}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setExtendTarget(null)}
+                                aria-label="Close extend dialog"
+                                className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:text-slate-300 inline-flex items-center justify-center active:scale-95"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <div className="space-y-2">
+                            <span className="block text-xs font-bold text-slate-600 dark:text-slate-300">
+                                Quick Add Days
+                            </span>
+                            <div className="flex flex-wrap gap-2">
+                                {['7', '30', '90', '180', '365'].map((preset) => (
+                                    <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() => setExtendDaysInput(preset)}
+                                        className={cn(
+                                            'min-h-[44px] px-3.5 rounded-xl text-xs font-bold border transition-all active:scale-95',
+                                            extendDaysInput === preset
+                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                                        )}
+                                    >
+                                        +{preset}d
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div>
+                            <label
+                                htmlFor="extend-days-input"
+                                className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1"
+                            >
+                                Extension Days (1–3650)
+                            </label>
+                            <input
+                                id="extend-days-input"
+                                type="number"
+                                min={1}
+                                max={3650}
+                                required
+                                value={extendDaysInput}
+                                onChange={(e) => setExtendDaysInput(e.target.value)}
+                                className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                        </div>
+
+                        <div>
+                            <label
+                                htmlFor="extend-note-input"
+                                className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1"
+                            >
+                                Audit Note (Optional)
+                            </label>
+                            <input
+                                id="extend-note-input"
+                                type="text"
+                                maxLength={240}
+                                value={entitlementActionNote}
+                                onChange={(e) => setEntitlementActionNote(e.target.value)}
+                                placeholder="e.g., Goodwill extension for exam postponement"
+                                className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                        </div>
+
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Extends from the current expiry date (or now if expired/revoked). Does not alter revenue records in the payments ledger.
+                        </p>
+
+                        <div className="flex justify-end gap-2.5 pt-1">
+                            <button
+                                type="button"
+                                onClick={() => setExtendTarget(null)}
+                                disabled={Boolean(busyEntitlementId)}
+                                className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold active:scale-95"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={Boolean(busyEntitlementId)}
+                                className="min-h-[44px] px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black active:scale-95 disabled:opacity-50"
+                            >
+                                {busyEntitlementId === extendTarget.id ? 'Updating...' : 'Apply Extension'}
+                            </button>
+                        </div>
+                    </form>
                 )}
             </NativeDialog>
         </div>
