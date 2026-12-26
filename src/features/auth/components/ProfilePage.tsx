@@ -26,7 +26,13 @@ import {
   Sparkles,
   UserCheck,
   MessageSquare,
+  Gauge,
 } from 'lucide-react';
+import {
+  formatQuotaAmount,
+  getQuotaHealthTone,
+  useAiQuotaOverview,
+} from '@/features/ai/quota';
 import { useDebugStore } from '../../../stores/useDebugStore';
 import { PresenceAvatar } from '../../../components/ui/PresenceAvatar';
 import { PresenceDot } from '../../../components/ui/PresenceDot';
@@ -286,6 +292,9 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
   const displayPhone = rawPhone || 'Not added';
 
   const { stats: userStats, loading: statsLoading } = useProfileStats();
+  const { getFeature: getAiQuotaFeature } = useAiQuotaOverview();
+  const liveTalkQuota = getAiQuotaFeature('live_talk');
+  const liveTalkQuotaTone = liveTalkQuota ? getQuotaHealthTone(liveTalkQuota) : 'ok';
 
   const [cachedUnreadMessages, setCachedUnreadMessages] = useState(0);
   useEffect(() => {
@@ -832,6 +841,32 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ onSignOut, onNavigateToSettin
                   </span>
                 }
                 onClick={() => navigate(ROUTES.PROFILE.SUBSCRIPTION)}
+              />
+              <StyleAListRow
+                testId="profile-ai-usage-row"
+                icon={<Gauge className="w-4 h-4" />}
+                iconBgClass="bg-violet-50 dark:bg-violet-950/40 text-violet-600 dark:text-violet-400"
+                label="AI Usage & Quota"
+                subtitle="Daily & weekly limits · Resets 12:00 AM IST"
+                trailing={
+                  liveTalkQuota ? (
+                    <span
+                      data-testid="profile-ai-usage-badge"
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border tabular-nums ${
+                        liveTalkQuotaTone === 'exhausted'
+                          ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                          : liveTalkQuotaTone === 'warn' || liveTalkQuotaTone === 'critical'
+                            ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                            : 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                      }`}
+                    >
+                      {liveTalkQuotaTone === 'exhausted'
+                        ? 'Limit hit'
+                        : `${formatQuotaAmount(liveTalkQuota.daily_remaining, liveTalkQuota.quota_unit, { compact: true })} left`}
+                    </span>
+                  ) : undefined
+                }
+                onClick={() => navigate(ROUTES.PROFILE.AI_USAGE)}
               />
               <StyleAListRow
                 icon={<ShoppingBag className="w-4 h-4" />}

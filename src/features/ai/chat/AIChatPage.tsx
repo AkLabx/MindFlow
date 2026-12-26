@@ -41,6 +41,11 @@ import { useNotification } from '../../../stores/useNotificationStore';
 import { useLiveAPI } from '../talk/useLiveAPI';
 import { CrewAvatarStage } from '../components/CrewAvatarStage';
 import { HarmonicStringVisualizer } from '../talk/HarmonicStringVisualizer';
+import {
+    AiQuotaBadge,
+    AiQuotaExhaustedBanner,
+    useAiQuotaOverview,
+} from '../quota';
 
 export const AIChatPage: React.FC = () => {
     const navigate = useNavigate();
@@ -102,6 +107,8 @@ export const AIChatPage: React.FC = () => {
         connectionState,
         agentState,
         errorMsg,
+        errorCode,
+        errorResetAt,
         isMuted,
         toggleMute,
         connect,
@@ -113,6 +120,13 @@ export const AIChatPage: React.FC = () => {
         currentSubtitle,
         transcript,
     } = useLiveAPI();
+
+    const { overview: quotaOverview, getFeature: getAiQuotaFeature } = useAiQuotaOverview();
+    const liveTalkQuota = getAiQuotaFeature('live_talk');
+    const isLiveQuotaExhausted =
+        errorCode === 'quota_exceeded' ||
+        errorCode === 'weekly_quota_exceeded' ||
+        (liveTalkQuota !== null && liveTalkQuota.is_enabled && liveTalkQuota.daily_remaining <= 0);
 
     const [secondsElapsed, setSecondsElapsed] = useState(0);
     useEffect(() => {
@@ -482,6 +496,8 @@ export const AIChatPage: React.FC = () => {
 
                     <div className="flex-1" />
 
+                    <AiQuotaBadge featureName="chat" compact />
+
                     <button
                         type="button"
                         onClick={() => setIsSettingsOpen(true)}
@@ -740,6 +756,14 @@ export const AIChatPage: React.FC = () => {
                                             LIVE | {formatTime(secondsElapsed)}
                                         </span>
                                     </div>
+                                ) : connectionState === 'error' && (isLiveQuotaExhausted || errorCode === 'feature_disabled') ? (
+                                    <AiQuotaExhaustedBanner
+                                        featureLabel="Daily voice chat"
+                                        message={errorMsg || 'Daily voice chat limit reached.'}
+                                        resetAt={errorResetAt ?? quotaOverview?.reset_at ?? null}
+                                        isDisabled={errorCode === 'feature_disabled'}
+                                        onBack={() => void handleEndLiveTalk()}
+                                    />
                                 ) : connectionState === 'error' ? (
                                     <div className="flex items-center gap-2 text-red-400 bg-red-950/50 border border-red-900/50 px-4 py-2 rounded-full backdrop-blur-md text-sm font-medium text-center shadow-lg">
                                         <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />

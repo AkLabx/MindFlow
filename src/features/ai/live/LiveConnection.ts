@@ -36,6 +36,19 @@ export interface LiveConnectedMeta {
     model?: string;
     backend?: string;
     latencyMs?: number;
+    remainingSeconds?: number;
+    remainingMinutes?: number;
+    dailyLimitSeconds?: number;
+    usedSeconds?: number;
+    resetAt?: string;
+    tier?: string;
+    isStaffTier?: boolean;
+}
+
+export interface LiveErrorMeta {
+    code?: string;
+    resetAt?: string;
+    remainingSeconds?: number;
 }
 
 export interface LiveConnectionConfig {
@@ -43,8 +56,9 @@ export interface LiveConnectionConfig {
     setup?: LiveConnectionSetup;
     onMessage: (msg: any) => void;
     onStatusChange: (status: 'disconnected' | 'connecting' | 'connected', reason?: string) => void;
-    onError: (err: string) => void;
+    onError: (err: string, meta?: LiveErrorMeta) => void;
     onConnectedMeta?: (meta: LiveConnectedMeta) => void;
+    onQuotaWarning?: (payload: { remainingSeconds: number; resetAt?: string }) => void;
     onToolStatus?: (status: LiveToolStatus) => void;
     onClientToolCall?: (call: LiveClientToolCall) => void;
 }
@@ -134,26 +148,71 @@ export class LiveConnection {
                                 model: msg.model,
                                 backend: msg.backend,
                                 latencyMs: typeof msg.latencyMs === 'number' ? msg.latencyMs : undefined,
+                                remainingSeconds:
+                                    typeof msg.remaining_seconds === 'number' ? msg.remaining_seconds : undefined,
+                                remainingMinutes:
+                                    typeof msg.remaining_minutes === 'number' ? msg.remaining_minutes : undefined,
+                                dailyLimitSeconds:
+                                    typeof msg.daily_limit_seconds === 'number' ? msg.daily_limit_seconds : undefined,
+                                usedSeconds: typeof msg.used_seconds === 'number' ? msg.used_seconds : undefined,
+                                resetAt: typeof msg.reset_at === 'string' ? msg.reset_at : undefined,
+                                tier: typeof msg.tier === 'string' ? msg.tier : undefined,
+                                isStaffTier: typeof msg.is_staff_tier === 'boolean' ? msg.is_staff_tier : undefined,
                             });
                             this.updateStatus('connected');
                             this.startHeartbeat();
+                        } else if (msg.status === 'quota_warning') {
+                            this.config.onQuotaWarning?.({
+                                remainingSeconds:
+                                    typeof msg.remaining_seconds === 'number' ? msg.remaining_seconds : 60,
+                                resetAt: typeof msg.reset_at === 'string' ? msg.reset_at : undefined,
+                            });
                         } else if (msg.status === 'closed') {
                             const isErrorClose =
                                 msg.reason === 'gemini_closed' ||
                                 msg.reason === 'gemini_error' ||
                                 msg.reason === 'gemini_handshake_failed' ||
                                 msg.reason === 'quota_exceeded' ||
+                                msg.reason === 'weekly_quota_exceeded' ||
                                 msg.reason === 'feature_disabled';
                             if (isErrorClose) {
                                 this.fatalErrorReceived = true;
-                                const detailMsg = msg.detail ? `${msg.reason}: ${msg.detail}` : msg.reason;
-                                this.config.onError(detailMsg);
+                                const isQuotaOrDisabled =
+                                    msg.reason === 'quota_exceeded' ||
+                                    msg.reason === 'weekly_quota_exceeded' ||
+                                    msg.reason === 'feature_disabled';
+                                const detailMsg = isQuotaOrDisabled && msg.detail
+                                    ? msg.detail
+                                    : msg.detail
+                                      ? `${msg.reason}: ${msg.detail}`
+                                      : msg.reason;
+                                if (isQuotaOrDisabled) {
+                                    this.config.onError(detailMsg, {
+                                        code: msg.reason,
+                                        ...(typeof msg.reset_at === 'string' ? { resetAt: msg.reset_at } : {}),
+                                        ...(msg.reason === 'quota_exceeded' || msg.reason === 'weekly_quota_exceeded'
+                                            ? { remainingSeconds: 0 }
+                                            : {}),
+                                    });
+                                } else {
+                                    this.config.onError(detailMsg);
+                                }
                             }
                             this.disconnect(msg.reason);
                         }
                     } else if (msg.type === 'error') {
                         this.fatalErrorReceived = true;
-                        this.config.onError(msg.error || 'Voice proxy error');
+                        const errMeta: LiveErrorMeta = {};
+                        if (typeof msg.code === 'string') errMeta.code = msg.code;
+                        if (typeof msg.reset_at === 'string') errMeta.resetAt = msg.reset_at;
+                        if (typeof msg.remaining_seconds === 'number') {
+                            errMeta.remainingSeconds = msg.remaining_seconds;
+                        }
+                        if (Object.keys(errMeta).length > 0) {
+                            this.config.onError(msg.error || 'Voice proxy error', errMeta);
+                        } else {
+                            this.config.onError(msg.error || 'Voice proxy error');
+                        }
                         this.disconnect(msg.error);
                     } else if (msg.type === 'tool_status') {
                         this.config.onToolStatus?.({

@@ -22,8 +22,17 @@ import {
   RefreshCw,
   LogOut,
   Flag,
-  Activity
+  Activity,
+  Gauge,
+  RotateCcw,
 } from 'lucide-react';
+import {
+  fetchAdminUserAiQuota,
+  formatQuotaAmount,
+  formatTierBadgeLabel,
+  resetAdminUserAiQuota,
+  type AdminUserAiQuotaOverview,
+} from '@/features/ai/quota';
 import { PresenceAvatar } from '@/components/ui/PresenceAvatar';
 import { UserRoleBadge } from './UserRoleBadge';
 import {
@@ -58,7 +67,10 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
   const { user: currentAdmin, roles: currentAdminRoles } = useAuth();
   const showToast = useNotificationStore((state) => state.showToast);
 
-  const [activeTab, setActiveTab] = useState<'stats' | 'roles' | 'sessions' | 'moderation'>('stats');
+  const [activeTab, setActiveTab] = useState<'stats' | 'roles' | 'sessions' | 'moderation' | 'ai-quota'>('stats');
+  const [aiQuotaData, setAiQuotaData] = useState<AdminUserAiQuotaOverview | null>(null);
+  const [aiQuotaLoading, setAiQuotaLoading] = useState(false);
+  const [resetReasonInput, setResetReasonInput] = useState('');
   const [details, setDetails] = useState<UserDetailData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -69,6 +81,7 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
     | { kind: 'assign'; role: AppRole }
     | { kind: 'revoke'; role: AppRole }
     | { kind: 'sessions' }
+    | { kind: 'reset-ai-quota'; featureName: string | null; label: string }
     | null
   >(null);
 
@@ -88,14 +101,55 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
     }
   };
 
+  const loadAiQuota = async () => {
+    if (!userId) return;
+    setAiQuotaLoading(true);
+    try {
+      const quota = await fetchAdminUserAiQuota(userId);
+      setAiQuotaData(quota);
+    } catch (err: any) {
+      showToast({ title: 'AI Quota Load Failed', message: err?.message || 'Could not load AI quota data.', variant: 'error' });
+    } finally {
+      setAiQuotaLoading(false);
+    }
+  };
+
+  const executeResetAiQuota = async (featureName: string | null, label: string) => {
+    if (!userId) return;
+    setIsMutating(true);
+    try {
+      await resetAdminUserAiQuota(userId, featureName, resetReasonInput || `Reset ${label} via Admin Users Drawer`);
+      showToast({
+        title: 'AI Quota Reset',
+        message: `Reset ${label} quota for today (IST). Cost analytics preserved.`,
+        variant: 'success',
+      });
+      setResetReasonInput('');
+      await loadAiQuota();
+    } catch (err: any) {
+      showToast({ title: 'Reset Failed', message: err?.message || 'Could not reset user AI quota.', variant: 'error' });
+    } finally {
+      setIsMutating(false);
+      setConfirmAction(null);
+    }
+  };
+
   useEffect(() => {
     if (isOpen && userId) {
       loadDetails();
+      setAiQuotaData(null);
+      setResetReasonInput('');
       setActiveTab('stats');
       setShowFullEmail(false);
       setConfirmAction(null);
     }
   }, [isOpen, userId]);
+
+  useEffect(() => {
+    if (isOpen && userId && activeTab === 'ai-quota' && !aiQuotaData && !aiQuotaLoading) {
+      void loadAiQuota();
+    }
+  }, [isOpen, userId, activeTab]);
 
   const handleCopyId = async () => {
     if (!details?.id) return;
@@ -272,10 +326,11 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex border-b border-slate-200 dark:border-slate-800 px-6 gap-6 bg-white dark:bg-slate-900 shrink-0">
+            <div className="flex border-b border-slate-200 dark:border-slate-800 px-6 gap-5 bg-white dark:bg-slate-900 shrink-0 overflow-x-auto no-scrollbar">
               <button
+                type="button"
                 onClick={() => setActiveTab('stats')}
-                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 ${
+                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'stats'
                     ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
                     : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -283,6 +338,19 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
               >
                 <Award className="w-4 h-4" />
                 Overview & Stats
+              </button>
+              <button
+                type="button"
+                data-testid="admin-user-ai-quota-tab"
+                onClick={() => setActiveTab('ai-quota')}
+                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  activeTab === 'ai-quota'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Gauge className="w-4 h-4" />
+                AI Quota
               </button>
               <button
                 onClick={() => setActiveTab('roles')}
@@ -492,6 +560,137 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
                     </div>
                   )}
 
+                  {/* TAB 5: AI QUOTA & RESET */}
+                  {activeTab === 'ai-quota' && (
+                    <div className="space-y-4">
+                      {aiQuotaLoading && !aiQuotaData ? (
+                        <div className="py-12 flex flex-col items-center gap-2 text-slate-400">
+                          <RefreshCw className="w-5 h-5 animate-spin text-indigo-500" />
+                          <span className="text-xs font-medium">Loading IST AI quota...</span>
+                        </div>
+                      ) : aiQuotaData ? (
+                        <>
+                          <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                                {formatTierBadgeLabel(aiQuotaData.tier, aiQuotaData.is_staff_tier)}
+                              </span>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
+                                IST Date: <strong>{aiQuotaData.usage_date_ist}</strong>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="admin-reset-user-all-ai-btn"
+                              onClick={() =>
+                                setConfirmAction({
+                                  kind: 'reset-ai-quota',
+                                  featureName: null,
+                                  label: 'All AI Features',
+                                })
+                              }
+                              disabled={isMutating}
+                              className="min-h-[44px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 active:scale-95 disabled:opacity-50 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                              Reset All AI Today
+                            </button>
+                          </div>
+
+                          <div>
+                            <label htmlFor="admin-user-quota-reset-reason" className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                              Optional Reset Reason (Audit Log)
+                            </label>
+                            <input
+                              id="admin-user-quota-reset-reason"
+                              type="text"
+                              value={resetReasonInput}
+                              onChange={(e) => setResetReasonInput(e.target.value)}
+                              maxLength={200}
+                              placeholder="e.g. Support ticket / audio drop refund"
+                              className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {aiQuotaData.features.map((feat) => (
+                              <div
+                                key={feat.feature_name}
+                                className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                                      {feat.display_name}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 tabular-nums">
+                                      Billable: <strong>{formatQuotaAmount(feat.daily_used, feat.quota_unit, { includeUnitLabel: true })}</strong> / {formatQuotaAmount(feat.daily_limit, feat.quota_unit, { compact: true, includeUnitLabel: true })}
+                                      {feat.daily_reset_credit > 0
+                                        ? ` · Credit +${formatQuotaAmount(feat.daily_reset_credit, feat.quota_unit, { compact: true })}`
+                                        : ''}
+                                    </p>
+                                    <p className="text-[10px] text-slate-400 tabular-nums">
+                                      Raw today: {formatQuotaAmount(feat.daily_actual_used, feat.quota_unit, { includeUnitLabel: true })} · 7d: {formatQuotaAmount(feat.rolling_7d_actual_used, feat.quota_unit, { includeUnitLabel: true })}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setConfirmAction({
+                                        kind: 'reset-ai-quota',
+                                        featureName: feat.feature_name,
+                                        label: feat.display_name,
+                                      })
+                                    }
+                                    disabled={isMutating || feat.daily_used === 0}
+                                    className="min-h-[44px] px-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-bold inline-flex items-center gap-1 active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                                    Reset
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {aiQuotaData.recent_resets.length > 0 && (
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                              <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                Recent Reset Audit Log
+                              </h4>
+                              <div className="space-y-1.5">
+                                {aiQuotaData.recent_resets.slice(0, 6).map((evt) => (
+                                  <div
+                                    key={evt.id}
+                                    className="text-[11px] p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 font-bold">
+                                      <span>
+                                        {evt.scope === 'all' ? 'Global Reset' : 'User Reset'} · {evt.feature_name || 'All AI'}
+                                      </span>
+                                      <span className="text-[10px] text-slate-400 tabular-nums">
+                                        {evt.usage_date}
+                                      </span>
+                                    </div>
+                                    {evt.reason && <p className="text-[10px] text-slate-500 mt-0.5">{evt.reason}</p>}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void loadAiQuota()}
+                          className="min-h-[44px] px-4 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Retry Load AI Quota
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* TAB 4: TRUST & RISK */}
                   {activeTab === 'moderation' && (
                     <div className="space-y-6">
@@ -547,6 +746,9 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
           if (!confirmAction) return;
           if (confirmAction.kind === 'assign') return executeAssignRole(confirmAction.role);
           if (confirmAction.kind === 'revoke') return executeRevokeRole(confirmAction.role);
+          if (confirmAction.kind === 'reset-ai-quota') {
+            return executeResetAiQuota(confirmAction.featureName, confirmAction.label);
+          }
           return executeTerminateSessions();
         }}
         title={
@@ -554,21 +756,27 @@ export const UserDetailsDrawer: React.FC<UserDetailsDrawerProps> = ({
             ? `Grant ${confirmAction.role} privilege?`
             : confirmAction?.kind === 'revoke'
               ? `Revoke ${confirmAction.role} role?`
-              : 'Revoke All Active Sessions?'
+              : confirmAction?.kind === 'reset-ai-quota'
+                ? `Reset ${confirmAction.label} Quota Today?`
+                : 'Revoke All Active Sessions?'
         }
         message={
           confirmAction?.kind === 'assign'
             ? `Assigning '${confirmAction.role}' grants elevated administrative access to ${details?.username || details?.full_name || 'this account'}. Proceed?`
             : confirmAction?.kind === 'revoke'
               ? `Are you sure you want to remove the '${confirmAction.role}' role from this account?`
-              : 'This will immediately sign out the user across all active mobile and web devices.'
+              : confirmAction?.kind === 'reset-ai-quota'
+                ? `Grants a non-destructive reset credit for ${confirmAction.label} today (IST). Real Gemini usage logs stay preserved.`
+                : 'This will immediately sign out the user across all active mobile and web devices.'
         }
         confirmText={
           confirmAction?.kind === 'assign'
             ? 'Grant Privilege'
             : confirmAction?.kind === 'revoke'
               ? 'Revoke Role'
-              : 'Revoke All Sessions'
+              : confirmAction?.kind === 'reset-ai-quota'
+                ? 'Reset Quota Today'
+                : 'Revoke All Sessions'
         }
         confirmStyle={confirmAction?.kind === 'assign' ? 'primary' : 'danger'}
         isLoading={isMutating}

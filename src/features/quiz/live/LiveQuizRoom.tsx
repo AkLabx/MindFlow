@@ -52,6 +52,12 @@ import { MindyAvatar } from '@/features/ai/components/MindyAvatar';
 import type { MindyEmoteRequest } from '@/features/ai/components/CrewAvatar3D';
 import { CREW_PERSONAS, MINDY_NAME } from '@/features/ai/config/crewPersonas';
 import {
+    AiQuotaBadge,
+    AiQuotaExhaustedBanner,
+    useAiQuotaOverview,
+} from '@/features/ai/quota';
+import { ROUTES } from '@/config/routes';
+import {
     OPTION_LETTERS,
     buildVivaSystemInstruction,
     formatSingleVivaQuestionPayload,
@@ -307,6 +313,9 @@ export const LiveQuizRoom: React.FC = () => {
         agentState,
         isSpeaking,
         errorMsg,
+        errorCode,
+        errorResetAt,
+        quotaWarningSeconds,
         userAnalyser,
         aiAnalyser,
         audioVolumeRef,
@@ -329,6 +338,19 @@ export const LiveQuizRoom: React.FC = () => {
         changeThinkingMode,
         changePreferredModel,
     } = useLiveAPI();
+
+    const { overview: quotaOverview, getFeature: getAiQuotaFeature } = useAiQuotaOverview();
+    const liveTalkQuota = getAiQuotaFeature('live_talk');
+    const isQuotaExhausted =
+        errorCode === 'quota_exceeded' ||
+        errorCode === 'weekly_quota_exceeded' ||
+        (liveTalkQuota !== null && liveTalkQuota.is_enabled && liveTalkQuota.daily_remaining <= 0) ||
+        (liveTalkQuota !== null &&
+            liveTalkQuota.weekly_limit !== null &&
+            liveTalkQuota.weekly_remaining === 0);
+    const isFeaturePaused =
+        errorCode === 'feature_disabled' || (liveTalkQuota !== null && !liveTalkQuota.is_enabled);
+    const resolvedResetAt = errorResetAt ?? quotaOverview?.reset_at ?? null;
 
     // Refs for deterministic exclusive state machine (zero stale closures)
     const orderedQuestionsRef = useRef<Question[]>([]);
@@ -1335,12 +1357,44 @@ export const LiveQuizRoom: React.FC = () => {
             </header>
 
             {/* Status Headline + Pre-Start Quick Mode/Order Strip OR Live Last-Q Feedback Pill */}
-            <div className="w-full max-w-xl px-1 text-center z-20 mt-1 shrink-0 space-y-1" aria-live="polite">
-                {connectionState === 'error' && (
-                    <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{errorMsg || 'Connection failed'}</span>
+            <div className="w-full max-w-xl px-1 text-center z-20 mt-1 shrink-0 space-y-1.5" aria-live="polite">
+                {connectionState !== 'connected' && (
+                    <div className="flex justify-center">
+                        <AiQuotaBadge featureName="live_talk" />
                     </div>
+                )}
+                {connectionState === 'connected' && quotaWarningSeconds !== null && (
+                    <div
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-amber-900 bg-amber-50/95 border border-amber-300 px-3 py-1 rounded-full text-[11px] font-extrabold shadow-sm"
+                    >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Less than {quotaWarningSeconds}s of voice quota left today</span>
+                    </div>
+                )}
+                {(isQuotaExhausted || isFeaturePaused) && connectionState !== 'connected' ? (
+                    <AiQuotaExhaustedBanner
+                        featureLabel="Daily voice chat"
+                        message={
+                            isFeaturePaused
+                                ? errorMsg || 'Live AI Talk is currently paused by administrator.'
+                                : errorCode === 'weekly_quota_exceeded' ||
+                                    (liveTalkQuota?.weekly_limit !== null && liveTalkQuota?.weekly_remaining === 0)
+                                  ? 'Weekly voice chat limit reached.'
+                                  : errorMsg || 'Daily voice chat limit reached.'
+                        }
+                        resetAt={resolvedResetAt}
+                        isDisabled={isFeaturePaused}
+                        onSwitchToChat={() => navigate(ROUTES.AI_ROUTES.CHAT)}
+                        onBack={handleBack}
+                    />
+                ) : (
+                    connectionState === 'error' && (
+                        <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{errorMsg || 'Connection failed'}</span>
+                        </div>
+                    )
                 )}
 
                 {connectionState === 'connected' ? (
@@ -1662,14 +1716,18 @@ export const LiveQuizRoom: React.FC = () => {
                             type="button"
                             data-testid="live-viva-start-btn"
                             onClick={handleToggleConnection}
-                            disabled={connectionState === 'connecting'}
-                            className="min-h-[52px] flex-1 px-5 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-lg active:scale-95 transition-transform disabled:opacity-60 bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
+                            disabled={connectionState === 'connecting' || isQuotaExhausted || isFeaturePaused}
+                            className="min-h-[52px] flex-1 px-5 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-lg active:scale-95 transition-transform disabled:opacity-60 disabled:bg-slate-400 disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
                         >
                             {connectionState === 'connecting'
                                 ? 'Connecting…'
-                                : connectionState === 'error'
-                                  ? 'Retry Live Viva'
-                                  : 'Start Hands-Free Viva'}
+                                : isFeaturePaused
+                                  ? 'Currently Paused'
+                                  : isQuotaExhausted
+                                    ? 'Limit Reached'
+                                    : connectionState === 'error'
+                                      ? 'Retry Live Viva'
+                                      : 'Start Hands-Free Viva'}
                         </button>
                     </div>
                 )}

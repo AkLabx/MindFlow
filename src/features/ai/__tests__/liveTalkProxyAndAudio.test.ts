@@ -26,6 +26,8 @@ import {
   SEARCH_TOOL_DECLARATION,
   buildGeminiSetupPayload,
   calculateSessionMetrics,
+  computeEffectiveMaxDurationMs,
+  computeLiveSessionBilling,
   createLiveProxyHandler,
   decodeMessageText,
   decodeMessageTextAsync,
@@ -200,9 +202,29 @@ describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge
       audioOutputBytes: 38400,
     });
     expect(metrics.latencyMs).toBe(350);
+    expect(metrics.secondsUsed).toBe(61);
     expect(metrics.minutesUsed).toBe(2);
     expect(metrics.inputTokens).toBe(20);
     expect(metrics.outputTokens).toBe(20);
+
+    // Exact cumulative-seconds billing, <5s grace, zero-audio upstream waiver & quota cap
+    expect(computeLiveSessionBilling({ durationMs: 4999, audioOutputBytes: 1000, disconnectReason: 'client_closed' })).toMatchObject({
+      secondsUsed: 0,
+      waived: true,
+      waiveReason: 'under_5s_grace',
+    });
+    expect(computeLiveSessionBilling({ durationMs: 22200, audioOutputBytes: 0, disconnectReason: 'gemini_closed' })).toMatchObject({
+      secondsUsed: 0,
+      waived: true,
+      waiveReason: 'upstream_zero_audio',
+    });
+    expect(computeLiveSessionBilling({ durationMs: 138300, audioOutputBytes: 5000, disconnectReason: 'client_closed' })).toMatchObject({
+      secondsUsed: 138,
+      minutesUsed: 3,
+      waived: false,
+    });
+    expect(computeEffectiveMaxDurationMs(173)).toBe(173_000);
+    expect(computeEffectiveMaxDurationMs(3600)).toBe(20 * 60 * 1000);
   });
 
   it('parses RSS feeds and aggregates live headlines + Wikipedia via zero-cost mock fetch', async () => {
@@ -261,7 +283,7 @@ describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge
     expect(healthRes.status).toBe(200);
     const json = await healthRes.json();
     expect(json.provider).toBe('cloudflare-worker');
-    expect(json.version).toBe('1.0.390.1');
+    expect(json.version).toBe('1.0.392.1');
     expect(json.hasSecrets).toBe(true);
     expect(json.defaultModels).toEqual([
       'gemini-4-live',

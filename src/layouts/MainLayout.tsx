@@ -148,6 +148,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     '/notification',
     '/notifications',
     '/profile',
+    '/profile/ai-usage',
     '/profile/support',
     '/settings',
     '/settings/delete-account',

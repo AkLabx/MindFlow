@@ -145,6 +145,7 @@ import AuthPage from '../features/auth/components/AuthPage';
 import SignupPage from '../features/auth/components/SignupPage';
 const ResetPasswordPage = lazy(() => import('../features/auth/components/ResetPasswordPage'));
 const ProfilePage = lazy(() => import('../features/auth/components/ProfilePage'));
+const AiUsagePage = lazy(() => import('../features/ai/quota/pages/AiUsagePage'));
 const SettingsPage = lazy(() => import('../features/auth/components/SettingsPage'));
 const MyReportsPage = lazy(() => import('../features/settings/components/MyReportsPage').then(m => ({ default: m.MyReportsPage })));
 const DeleteAccountPage = lazy(() => import('../features/settings/components/DeleteAccountPage').then(m => ({ default: m.DeleteAccountPage })));
@@ -314,6 +315,7 @@ const AppRoutesContent: React.FC = () => {
                     <Route path={ROUTES.SETTINGS.MY_REPORTS} element={<Suspense fallback={<SynapticLoader />}><MyReportsPage /></Suspense>} />
                     <Route path={ROUTES.SETTINGS.DELETE_ACCOUNT} element={<Suspense fallback={<SynapticLoader />}><DeleteAccountPage /></Suspense>} />
                     <Route path={ROUTES.PROFILE.SUBSCRIPTION} element={<Suspense fallback={<SynapticLoader />}><SubscriptionPage onBack={() => navigate(ROUTES.PROFILE.ROOT)} /></Suspense>} />
+                    <Route path={ROUTES.PROFILE.AI_USAGE} element={<Suspense fallback={<SynapticLoader />}><AiUsagePage /></Suspense>} />
                     <Route path={ROUTES.PROFILE.PREFERENCES} element={<Suspense fallback={<SynapticLoader />}><AppPreferencesPage /></Suspense>} />
                     <Route path={ROUTES.VOCAB.SYNONYMS.CONFIG} element={<Suspense fallback={<SynapticLoader />}><SynonymsConfig onBack={() => { navigate(ROUTES.ENGLISH); }} onStart={(data: any, filters: any, mode: any) => { flashcardStore.startSynonyms(data, filters, mode); navigate(ROUTES.VOCAB.SYNONYMS.SESSION.root); }} /></Suspense>} />
                     <Route path={ROUTES.VOCAB.IDIOMS.CONFIG} element={<Suspense fallback={<SynapticLoader />}><IdiomsConfig onBack={() => { navigate(ROUTES.ENGLISH); }} onStart={(data: any, filters: any, mode: any) => { flashcardStore.startIdioms(data as any, filters, mode as "basic" | "review"); navigate(ROUTES.VOCAB.IDIOMS.SESSION.root); }} /></Suspense>} />

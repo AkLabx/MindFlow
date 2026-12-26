@@ -66,6 +66,10 @@ export interface LiveConnectOptions {
 export interface LiveSessionState {
     status: 'disconnected' | 'connecting' | 'connected';
     error: string | null;
+    errorCode: string | null;
+    errorResetAt: string | null;
+    remainingSeconds: number | null;
+    quotaWarningSeconds: number | null;
     isSpeaking: boolean;
     isMuted: boolean;
     audioVolume: number;
@@ -89,6 +93,10 @@ export function useLiveSession() {
     const [state, setState] = useState<LiveSessionState>({
         status: 'disconnected',
         error: null,
+        errorCode: null,
+        errorResetAt: null,
+        remainingSeconds: null,
+        quotaWarningSeconds: null,
         isSpeaking: false,
         isMuted: false,
         audioVolume: 0,
@@ -390,6 +398,9 @@ export function useLiveSession() {
             setState((s) => ({
                 ...s,
                 error: null,
+                errorCode: null,
+                errorResetAt: null,
+                quotaWarningSeconds: null,
                 status: 'connecting',
                 currentSubtitle: '',
                 activeModel: null,
@@ -496,6 +507,20 @@ export function useLiveSession() {
                             activeBackend: meta.backend ?? s.activeBackend,
                             connectionLatencyMs:
                                 typeof meta.latencyMs === 'number' ? meta.latencyMs : s.connectionLatencyMs,
+                            remainingSeconds:
+                                typeof meta.remainingSeconds === 'number'
+                                    ? meta.remainingSeconds
+                                    : s.remainingSeconds,
+                            errorResetAt: meta.resetAt ?? s.errorResetAt,
+                            quotaWarningSeconds: null,
+                        }));
+                    },
+                    onQuotaWarning: (payload) => {
+                        setState((s) => ({
+                            ...s,
+                            quotaWarningSeconds: payload.remainingSeconds,
+                            remainingSeconds: payload.remainingSeconds,
+                            errorResetAt: payload.resetAt ?? s.errorResetAt,
                         }));
                     },
                     onToolStatus: (toolStatus) => {
@@ -586,6 +611,11 @@ export function useLiveSession() {
                             pendingUserTurnTextRef.current = '';
                             pendingModelTurnTextRef.current = '';
                             teardownAudio();
+                            if (typeof window !== 'undefined') {
+                                window.setTimeout(() => {
+                                    window.dispatchEvent(new CustomEvent('mindflow:ai-quota-changed'));
+                                }, 800);
+                            }
                         }
                         setState((s) => ({
                             ...s,
@@ -593,6 +623,7 @@ export function useLiveSession() {
                             isSpeaking: status === 'connected' ? s.isSpeaking : false,
                             agentState: status === 'connected' ? 'listening' : 'idle',
                             activeToolStatus: status === 'connected' ? s.activeToolStatus : null,
+                            quotaWarningSeconds: status === 'connected' ? s.quotaWarningSeconds : null,
                             error:
                                 status === 'connected'
                                     ? null
@@ -604,8 +635,20 @@ export function useLiveSession() {
                             connectionRef.current?.sendTextMessage(prompt);
                         }
                     },
-                    onError: (err) => {
-                        setState((s) => ({ ...s, error: err }));
+                    onError: (err, meta) => {
+                        setState((s) => ({
+                            ...s,
+                            error: err,
+                            errorCode: meta?.code ?? null,
+                            errorResetAt: meta?.resetAt ?? s.errorResetAt,
+                            remainingSeconds:
+                                typeof meta?.remainingSeconds === 'number'
+                                    ? meta.remainingSeconds
+                                    : s.remainingSeconds,
+                        }));
+                        if (typeof window !== 'undefined') {
+                            window.dispatchEvent(new CustomEvent('mindflow:ai-quota-changed'));
+                        }
                     },
                 });
 

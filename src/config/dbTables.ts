@@ -64,6 +64,13 @@ export const DB_TABLES = {
     STARRED: 'chat_starred_messages',
     DEVICE_PUSH_TOKENS: 'device_push_tokens',
   },
+  /** AI Features, Quotas & Usage */
+  AI: {
+    FEATURE_CONFIG: 'ai_feature_config',
+    USER_USAGE_DAILY: 'ai_user_usage_daily',
+    RESET_EVENTS: 'ai_quota_reset_events',
+    REQUEST_LOGS: 'ai_request_logs',
+  },
 } as const;
 
 export const DB_RPCS = {
@@ -112,4 +119,8 @@ export const DB_RPCS = {
   UPDATE_CHAT_PARTICIPANT_PREFS: 'update_chat_participant_prefs',
   SET_ROOM_DISAPPEARING_MODE: 'set_room_disappearing_mode',
   TOGGLE_CHAT_MESSAGE_STAR: 'toggle_chat_message_star',
+  GET_MY_AI_QUOTA_OVERVIEW: 'get_my_ai_quota_overview',
+  ADMIN_GET_USER_AI_QUOTA: 'admin_get_user_ai_quota',
+  ADMIN_RESET_USER_AI_QUOTA: 'admin_reset_user_ai_quota',
+  ADMIN_RESET_ALL_AI_QUOTAS: 'admin_reset_all_ai_quotas',
 } as const;

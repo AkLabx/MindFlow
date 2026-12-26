@@ -50,6 +50,11 @@ import {
     MINDY_NAME,
     type MindyStudentContext,
 } from '../config/crewPersonas';
+import {
+    AiQuotaBadge,
+    AiQuotaExhaustedBanner,
+    useAiQuotaOverview,
+} from '../quota';
 
 const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
 
@@ -97,6 +102,9 @@ export const AITalkPage: React.FC = () => {
         connectionState,
         agentState,
         errorMsg,
+        errorCode,
+        errorResetAt,
+        quotaWarningSeconds,
         userAnalyser,
         aiAnalyser,
         audioVolumeRef,
@@ -121,6 +129,19 @@ export const AITalkPage: React.FC = () => {
         changePreferredModel,
         changeCustomInstructions,
     } = useLiveAPI();
+
+    const { overview: quotaOverview, getFeature: getAiQuotaFeature } = useAiQuotaOverview();
+    const liveTalkQuota = getAiQuotaFeature('live_talk');
+    const isQuotaExhausted =
+        errorCode === 'quota_exceeded' ||
+        errorCode === 'weekly_quota_exceeded' ||
+        (liveTalkQuota !== null && liveTalkQuota.is_enabled && liveTalkQuota.daily_remaining <= 0) ||
+        (liveTalkQuota !== null &&
+            liveTalkQuota.weekly_limit !== null &&
+            liveTalkQuota.weekly_remaining === 0);
+    const isFeaturePaused =
+        errorCode === 'feature_disabled' || (liveTalkQuota !== null && !liveTalkQuota.is_enabled);
+    const resolvedResetAt = errorResetAt ?? quotaOverview?.reset_at ?? null;
 
     const [secondsElapsed, setSecondsElapsed] = useState(0);
     const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -461,12 +482,43 @@ export const AITalkPage: React.FC = () => {
             </header>
 
             {/* Status Headline / Error / Live Search / Autoplay Unlock */}
-            <div className="w-full max-w-md px-4 text-center z-10 mt-1.5 space-y-1 shrink-0" aria-live="polite">
-                {connectionState === 'error' && (
-                    <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-4 py-2 rounded-full text-xs font-semibold shadow-sm">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{errorMsg || 'Connection failed'}</span>
+            <div className="w-full max-w-md px-4 text-center z-10 mt-1.5 space-y-1.5 shrink-0" aria-live="polite">
+                {connectionState !== 'connected' && (
+                    <div className="flex justify-center">
+                        <AiQuotaBadge featureName="live_talk" />
                     </div>
+                )}
+                {connectionState === 'connected' && quotaWarningSeconds !== null && (
+                    <div
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-amber-900 bg-amber-50/95 border border-amber-300 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm"
+                    >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>Less than {quotaWarningSeconds}s of voice quota left today</span>
+                    </div>
+                )}
+                {(isQuotaExhausted || isFeaturePaused) && connectionState !== 'connected' ? (
+                    <AiQuotaExhaustedBanner
+                        featureLabel="Daily voice chat"
+                        message={
+                            isFeaturePaused
+                                ? errorMsg || 'Live AI Talk is currently paused by administrator.'
+                                : errorCode === 'weekly_quota_exceeded' ||
+                                    (liveTalkQuota?.weekly_limit !== null && liveTalkQuota?.weekly_remaining === 0)
+                                  ? 'Weekly voice chat limit reached.'
+                                  : errorMsg || 'Daily voice chat limit reached.'
+                        }
+                        resetAt={resolvedResetAt}
+                        isDisabled={isFeaturePaused}
+                        onSwitchToChat={() => navigate(ROUTES.AI_ROUTES.CHAT)}
+                    />
+                ) : (
+                    connectionState === 'error' && (
+                        <div className="inline-flex items-center gap-2 text-rose-800 bg-rose-50/95 border border-rose-300 px-4 py-2 rounded-full text-xs font-semibold shadow-sm">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{errorMsg || 'Connection failed'}</span>
+                        </div>
+                    )
                 )}
                 {isSearchingLive && (
                     <div
@@ -663,20 +715,31 @@ export const AITalkPage: React.FC = () => {
                         <button
                             type="button"
                             onClick={handleToggleConnection}
-                            className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full bg-indigo-600 hover:bg-indigo-500"
+                            disabled={isQuotaExhausted || isFeaturePaused}
+                            className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-400 disabled:cursor-not-allowed"
                         >
-                            Retry Talking to {MINDY_NAME}
+                            {isFeaturePaused
+                                ? 'Currently Paused'
+                                : isQuotaExhausted
+                                  ? 'Daily Limit Reached'
+                                  : `Retry Talking to ${MINDY_NAME}`}
                         </button>
                     </div>
                 ) : (
                     <button
                         type="button"
                         onClick={handleToggleConnection}
-                        disabled={connectionState === 'connecting'}
-                        className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full max-w-[290px] disabled:opacity-60"
-                        style={{ backgroundColor: activePersona.accentHex }}
+                        disabled={connectionState === 'connecting' || isQuotaExhausted || isFeaturePaused}
+                        className="min-h-[52px] px-8 py-3.5 rounded-full text-white font-extrabold text-base shadow-lg active:scale-95 transition-transform w-full max-w-[290px] disabled:opacity-60 disabled:cursor-not-allowed"
+                        style={{ backgroundColor: isQuotaExhausted || isFeaturePaused ? '#64748b' : activePersona.accentHex }}
                     >
-                        {connectionState === 'connecting' ? 'Connecting…' : `Talk to ${MINDY_NAME}`}
+                        {connectionState === 'connecting'
+                            ? 'Connecting…'
+                            : isFeaturePaused
+                              ? 'Currently Paused'
+                              : isQuotaExhausted
+                                ? 'Daily Limit Reached'
+                                : `Talk to ${MINDY_NAME}`}
                     </button>
                 )}
             </div>
