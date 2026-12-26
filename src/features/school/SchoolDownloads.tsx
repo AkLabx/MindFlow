@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn';
 import { useAuth } from '../auth/context/AuthContext';
 import { AdminEditMaterialModal } from '../../features/admin/components/AdminEditMaterialModal';
 import { deleteStudyMaterial } from '../quiz/utils/adminMaterialUtils';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Edit2, Trash2 } from 'lucide-react';
 
 
@@ -33,6 +34,7 @@ export const SchoolDownloads: React.FC = () => {
     const { showToast } = useNotificationStore();
     const { user, isAdmin } = useAuth();
     const [editingMaterial, setEditingMaterial] = useState<StudyMaterial | null>(null);
+    const [pendingDeleteMaterial, setPendingDeleteMaterial] = useState<StudyMaterial | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
     const [downloadStatus, setDownloadStatus] = useState<Record<string, 'loading' | 'success' | null>>({});
@@ -85,17 +87,20 @@ export const SchoolDownloads: React.FC = () => {
     }, []);
 
 
-    const handleAdminDelete = async (material: StudyMaterial) => {
-        const confirmed = window.confirm(`Are you sure you want to delete "${material.title}"?\nThis will remove the database record and the actual PDF file from the bucket.`);
-        if (!confirmed) return;
+    const handleAdminDelete = (material: StudyMaterial) => {
+        setPendingDeleteMaterial(material);
+    };
+
+    const confirmAdminDelete = async () => {
+        const material = pendingDeleteMaterial;
+        if (!material) return;
 
         setDeletingId(material.id);
         try {
             await deleteStudyMaterial(material.id, material.file_url);
             setMaterials(prev => prev.filter(m => m.id !== material.id));
             showToast({ title: "Deleted", message: "Material successfully deleted.", variant: "success" });
-
-            // Re-evaluate selections if needed, simplified by just letting next render handle it
+            setPendingDeleteMaterial(null);
         } catch (error: any) {
             showToast({ title: "Error", message: error.message || "Failed to delete material.", variant: "error" });
         } finally {
@@ -416,6 +421,21 @@ export const SchoolDownloads: React.FC = () => {
                 onSuccess={ (updated: any)  => {
                     setMaterials(prev => prev.map(m => m.id === updated.id ? updated : m));
                 }}
+            />
+
+            <ConfirmDialog
+                isOpen={pendingDeleteMaterial !== null}
+                onClose={() => setPendingDeleteMaterial(null)}
+                onConfirm={() => void confirmAdminDelete()}
+                title="Delete Study Material?"
+                message={
+                    pendingDeleteMaterial
+                        ? `Are you sure you want to delete "${pendingDeleteMaterial.title}"?\nThis will remove the database record and the stored PDF file.`
+                        : ''
+                }
+                confirmText="Delete"
+                confirmStyle="danger"
+                isLoading={Boolean(pendingDeleteMaterial && deletingId === pendingDeleteMaterial.id)}
             />
         </div>
     );

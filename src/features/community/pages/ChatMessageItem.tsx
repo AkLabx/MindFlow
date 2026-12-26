@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useTransition, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
   FileText,
   Reply,
@@ -261,22 +262,21 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(({
 
   const handleCopy = useCallback(() => {
     if (displayCaption && !msg.deleted_at) {
-      navigator.clipboard
-        .writeText(displayCaption)
-        .then(() => {
+      void copyTextToClipboard(displayCaption).then((copied) => {
+        if (copied) {
           useNotificationStore.getState().showToast({
             variant: 'success',
             title: 'Copied',
             message: 'Message copied to clipboard.',
           });
-        })
-        .catch(() => {
+        } else {
           useNotificationStore.getState().showToast({
             variant: 'error',
             title: 'Copy Failed',
             message: 'Could not copy message automatically.',
           });
-        });
+        }
+      });
     }
   }, [displayCaption, msg.deleted_at]);
 

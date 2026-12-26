@@ -3,6 +3,7 @@ import { useDebugStore } from '../../stores/useDebugStore';
 import { useAuth } from '../../features/auth/context/AuthContext';
 import { getCanonicalAvatarUrl } from '../../utils/avatar';
 import { X, Copy, Trash2 } from 'lucide-react';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 export const HydrationDebugger: React.FC = () => {
   const { isOpen, events, toggleOpen, clearEvents } = useDebugStore();
@@ -32,7 +33,7 @@ export const HydrationDebugger: React.FC = () => {
           resolution: { canonicalUrl, resolvedSource },
           timeline: events
       };
-      navigator.clipboard.writeText(JSON.stringify(debugData, null, 2)).catch(e => console.error("Copy failed", e));
+      void copyTextToClipboard(JSON.stringify(debugData, null, 2));
   };
 
   return (

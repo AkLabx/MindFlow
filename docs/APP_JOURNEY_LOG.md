@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.386.9.7.8.4] - 26 December 2026, 08:50 AM IST
+
+Completed the **App-Wide Centralization Sweep** (`DEC-0098`): consolidated all **22** duplicated web + Capacitor Android clipboard sites onto a single cross-platform utility (`src/utils/clipboard.ts`), eliminated **100%** of remaining legacy `window.alert` / `window.confirm` / `window.prompt` calls across **20** files using MWG Top-Layer `<ConfirmDialog />` (upgraded with unique `useId()` IDs and optional typed confirmation) and `useNotification` Popover toasts, standardized `<DedicatedPageHeader />` + `MainLayout.isHeaderHiddenRoute` across 4 remaining student sub-pages, and fixed form `id`/`name`/label hygiene in `AIChatPage` and `ChatInput`.
+
+### ⚡ Performance & Refactoring
+- **Cross-Platform Clipboard SSOT (`src/utils/clipboard.ts` + 22 call sites):** Created `copyTextToClipboard()` and `copyTextWithFeedback()` unifying Capacitor `@capacitor/clipboard`, Web Async Clipboard API, and scroll-safe `execCommand('copy')` fallback with guaranteed DOM cleanup, and migrated all 22 call sites across Auth (`ProfilePage`, `SupportPage`), Mock Tests (`CourseCheckoutDialog`, `TestDetailPage`, `resultAiExport`), AI Chat (`ChatMessage`), Quiz (`QuizQuestionDisplay`, `AiExplanationButton`, `SavedQuizCard`, `AttemptedQuizCard`, `UploadCustomQuizPage`), Community (`ActiveChatRoom`, `ChatMessageItem`, `shareBridgeService`), Tools (`downloadHelper`), Error Boundary, Debug, and Admin (`AdminFinancialsPage`, `AdminReportsQueue`, `QuestionInspectorDrawer`, `UserDetailsDrawer`, `TelemetryDetailModal`).
+- **100% Legacy `alert` / `confirm` / `prompt` Elimination (`ConfirmDialog.tsx` + 20 files):** Upgraded `ConfirmDialog` with React `useId()` scoped IDs, `autoFocus` on safe `Cancel` for destructive actions, and optional `requiredInputText` typed confirmation, migrating all remaining 20 files across Quiz (`AdminQuestionImage`), Blueprints (`ExamBlueprintsHubPage`, `BlueprintBuilder`), School (`SchoolDownloads`), Admin (`AdminManageMaterials`, `AdminEditVocabModal`, `AdminBulkUpdate`, `AdminBulkUpdateIdioms`, `AdminBulkUpdateOWS`, `AdminBulkUpdateSynonyms`), Tools (`flashcard-maker/Editor`, `QuizPdfPptGenerator`), and Vocab (`VocabLibrary`, `IdiomsConfig`, `IdiomCard`, `OWSConfig`, `OWSCard`, `SynonymsConfig`, `SynonymCard`, `SynonymPhase1Session`).
+
+### ✨ Features Added & Accessibility Polish
+- **Dedicated Sub-Page Headers & Form Hygiene (`MainLayout.tsx`, `MistakeNotebookPage.tsx`, `TodaysPlanPage.tsx`, `DailyMissionPage.tsx`, `SubjectsPage.tsx`, `AIChatPage.tsx`, `ChatInput.tsx`):** Added `'/dashboard/subjects'` to `MainLayout.isHeaderHiddenRoute`, replaced custom sticky headers on `MistakeNotebookPage`, `TodaysPlanPage`, `DailyMissionPage`, and `SubjectsPage` with `<DedicatedPageHeader />` + `overflow-x-clip` + `>=44x44px` `type="button"` `active:scale-95` controls + `resolveSafeReturnPath` deterministic back, added explicit `id`/`name`/`htmlFor` associations on `AIChatPage`, `ChatInput`, and `MistakeNotebookPage`, converted non-form `<label>` headings in `AIChatPage` Settings drawer to semantic `<span>` headings, and fixed undefined `hidden xs:flex` -> `hidden sm:flex` in `ChatInput.tsx`.
+
+### 🧪 Verification & Impacted Scope
+- `npx.cmd tsc --noEmit` (`0` errors), Vitest (`3/3` files, `22/22` tests incl. `src/utils/__tests__/v10386_9_7_8_4_centralizationSweep.test.tsx` `6/6`), `npx.cmd vite build` (`5,593` modules, `227` PWA precache entries / `6087.68 KiB`), and live Chrome DevTools QA across Desktop (`1280x800`) & Mobile (`390x844`) Light & Dark (`0` console errors, `0` DevTools issues, `0px` horizontal overflow, `0` sub-44px header buttons). Manifests bumped to `1.0.386.9.7.8.4` (`versionCode 48`, `versionName "1.48"`).
+
+---
+
 ## [v1.0.386.9.7.8.3] - 26 December 2026, 07:44 AM IST
 
 Shipped the dedicated **`"Your Progress"` Lifetime Analytics Dashboard** (`/progress`, unified with `/quiz/analytics`) combining Custom Quizzes and Prepared Mock Tests offline-first with streaks, accuracy trends, and 1-tap weak-topic practice launchers, and upgraded **`"Saved Questions"`** (`BookmarksPage.tsx`) with rich bilingual Markdown/KaTeX rendering, `<PassageReaderPanel />`, lazy `<QuizExplanation />`, deferred search, and 1-tap `quizCreationService` practice drills.

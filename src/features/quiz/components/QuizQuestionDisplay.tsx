@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { formatQuestionText } from '../utils/questionFormatter';
 import { resolveQuestionLanguagePresentation } from '../utils/questionLanguagePolicy';
 import {
@@ -355,9 +356,9 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     }, [questionNumber, showToast]);
 
     const handleCopy = React.useCallback(async () => {
-        try {
-            const textToCopy = formatCopyText(question);
-            await navigator.clipboard.writeText(textToCopy);
+        const textToCopy = formatCopyText(question);
+        const copied = await copyTextToClipboard(textToCopy);
+        if (copied) {
             setIsCopied(true);
             showToast({
                 variant: 'success',
@@ -367,7 +368,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
             setTimeout(() => {
                 setIsCopied(false);
             }, 2000);
-        } catch {
+        } else {
             showToast({
                 variant: 'error',
                 message: 'Failed to copy',

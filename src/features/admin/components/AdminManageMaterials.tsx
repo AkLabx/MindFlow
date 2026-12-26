@@ -21,6 +21,7 @@ import { AuthPolicy } from '@/lib/navigation/policies/AuthPolicy';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 import { AdminEditMaterialModal, StudyMaterial } from '@/features/admin/components/AdminEditMaterialModal';
 import { deleteStudyMaterial } from '@/features/quiz/utils/adminMaterialUtils';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { cn } from '@/utils/cn';
 
 const CLASSES = ['Class VI', 'Class VII', 'Class VIII', 'Class IX', 'Class X', 'Class XI', 'Class XII'];
@@ -43,6 +44,7 @@ export const AdminManageMaterials: React.FC = () => {
 
     // Modals & Actions
     const [editingMaterial, setEditingMaterial] = useState<StudyMaterial | null>(null);
+    const [pendingDeleteMaterial, setPendingDeleteMaterial] = useState<StudyMaterial | null>(null);
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
     // Upload Form State
@@ -94,15 +96,20 @@ export const AdminManageMaterials: React.FC = () => {
         }
     };
 
-    const handleDelete = async (material: StudyMaterial) => {
-        const confirmed = window.confirm(`Are you sure you want to delete "${material.title}"?\nThis will remove the record and the stored PDF file.`);
-        if (!confirmed) return;
+    const handleDelete = (material: StudyMaterial) => {
+        setPendingDeleteMaterial(material);
+    };
+
+    const confirmDelete = async () => {
+        const material = pendingDeleteMaterial;
+        if (!material) return;
 
         setDeletingId(material.id);
         try {
             await deleteStudyMaterial(material.id, material.file_url);
             setMaterials(prev => prev.filter(m => m.id !== material.id));
             showToast({ title: 'Deleted', message: 'Material successfully deleted.', variant: 'success' });
+            setPendingDeleteMaterial(null);
         } catch (error: any) {
             showToast({ title: 'Error', message: error.message || 'Failed to delete material.', variant: 'error' });
         } finally {
@@ -526,6 +533,21 @@ export const AdminManageMaterials: React.FC = () => {
                 onSuccess={(updated: any) => {
                     setMaterials(prev => prev.map(m => m.id === updated.id ? updated : m));
                 }}
+            />
+
+            <ConfirmDialog
+                isOpen={pendingDeleteMaterial !== null}
+                onClose={() => setPendingDeleteMaterial(null)}
+                onConfirm={() => void confirmDelete()}
+                title="Delete Material?"
+                message={
+                    pendingDeleteMaterial
+                        ? `Are you sure you want to delete "${pendingDeleteMaterial.title}"?\nThis will remove the record and the stored PDF file.`
+                        : ''
+                }
+                confirmText="Delete"
+                confirmStyle="danger"
+                isLoading={Boolean(pendingDeleteMaterial && deletingId === pendingDeleteMaterial.id)}
             />
         </div>
     );

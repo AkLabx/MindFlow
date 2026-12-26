@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Trash2, Search, CheckCircle, AlertTriangle, Filter, Loader2 } from 'lucide-react';
 import { useNotification } from '../../../hooks/useNotification';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useFetchIdiomsCountByFilter, usePerformIdiomBulkUpdate } from '../hooks/useAdminBulkUpdateIdioms';
 
 interface FilterCondition {
@@ -39,6 +40,7 @@ export const AdminBulkUpdateIdioms: React.FC = () => {
         { id: '1', field: FIELDS[0].value, operator: 'eq', value: '' }
     ]);
     const [affectedRows, setAffectedRows] = useState<number | null>(null);
+    const [showConfirmUpdate, setShowConfirmUpdate] = useState(false);
 
     const isPreviewLoading = fetchCountMutation.isPending;
     const isUpdating = bulkUpdateMutation.isPending;
@@ -70,7 +72,7 @@ export const AdminBulkUpdateIdioms: React.FC = () => {
         }
     };
 
-    const handleUpdate = async () => {
+    const handleUpdate = () => {
         if (affectedRows === null || affectedRows === 0) {
             showToast({ title: "Action Required", message: "Please preview first and ensure rows > 0.", variant: "warning" });
             return;
@@ -79,15 +81,11 @@ export const AdminBulkUpdateIdioms: React.FC = () => {
             showToast({ title: "Action Required", message: "Please provide a target value.", variant: "warning" });
             return;
         }
+        setShowConfirmUpdate(true);
+    };
 
-        const confirmMsg = `WARNING: You are about to update the '${targetField}' field to '${targetValue}' for ${affectedRows} Idiom entries.\n\nThis action cannot be undone. Type 'CONFIRM' to proceed.`;
-        const userInput = prompt(confirmMsg);
-
-        if (userInput !== 'CONFIRM') {
-            showToast({ title: "Cancelled", message: "Bulk update cancelled.", variant: "info" });
-            return;
-        }
-
+    const executeBulkUpdate = async () => {
+        setShowConfirmUpdate(false);
         try {
             const data = await bulkUpdateMutation.mutateAsync({ filters, targetField, targetValue });
             showToast({ title: "Update Success", message: `Successfully updated ${data.length} Idiom entries.`, variant: "success" });
@@ -265,6 +263,22 @@ export const AdminBulkUpdateIdioms: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            <ConfirmDialog
+                isOpen={showConfirmUpdate}
+                onClose={() => {
+                    setShowConfirmUpdate(false);
+                    showToast({ title: "Cancelled", message: "Bulk update cancelled.", variant: "info" });
+                }}
+                onConfirm={() => void executeBulkUpdate()}
+                title="Confirm Idioms Bulk Update"
+                message={`You are about to update '${targetField}' to '${targetValue}' for ${affectedRows ?? 0} Idiom entries.\nThis action cannot be undone.`}
+                confirmText="Update Idioms"
+                confirmStyle="danger"
+                requiredInputText="CONFIRM"
+                inputLabel="Type CONFIRM to proceed"
+                isLoading={isUpdating}
+            />
         </motion.div>
     );
 };

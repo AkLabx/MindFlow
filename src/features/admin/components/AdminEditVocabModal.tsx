@@ -3,6 +3,7 @@ import { X, Save, Loader2 } from 'lucide-react';
 import { useAdminEditVocab } from '../../vocab/hooks/useAdminEditVocab';
 import { MutationErrorBanner } from './MutationErrorBanner';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 type VocabType = 'idiom' | 'ows' | 'synonym';
 
@@ -23,6 +24,7 @@ export const AdminEditVocabModal: React.FC<AdminEditVocabModalProps> = ({
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [initialData, setInitialData] = useState<Record<string, any>>({});
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const { mutate: editVocab, isPending, error: mutationError, reset: resetMutation } = useAdminEditVocab();
 
   useEffect(() => {
@@ -88,9 +90,16 @@ export const AdminEditVocabModal: React.FC<AdminEditVocabModalProps> = ({
   };
 
   const handleClose = () => {
-    if (hasUnsavedChanges() && !window.confirm("You have unsaved changes. Are you sure you want to discard them?")) {
+    if (hasUnsavedChanges()) {
+      setShowDiscardConfirm(true);
       return;
     }
+    resetMutation();
+    onClose();
+  };
+
+  const confirmDiscard = () => {
+    setShowDiscardConfirm(false);
     resetMutation();
     onClose();
   };
@@ -191,6 +200,7 @@ export const AdminEditVocabModal: React.FC<AdminEditVocabModalProps> = ({
   };
 
   return (
+    <>
     <NativeDialog
       isOpen={isOpen}
       onClose={handleClose}
@@ -289,5 +299,16 @@ export const AdminEditVocabModal: React.FC<AdminEditVocabModalProps> = ({
           </button>
         </div>
     </NativeDialog>
+
+    <ConfirmDialog
+      isOpen={showDiscardConfirm}
+      onClose={() => setShowDiscardConfirm(false)}
+      onConfirm={confirmDiscard}
+      title="Discard Unsaved Changes?"
+      message="You have unsaved changes. Are you sure you want to discard them?"
+      confirmText="Discard"
+      confirmStyle="warning"
+    />
+    </>
   );
 };

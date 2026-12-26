@@ -9,6 +9,8 @@ import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { useAuth } from '../../auth';
 import { motion } from 'framer-motion';
 import { QuizLibraryToolbar } from '../../quiz/components/QuizLibraryToolbar';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useNotification } from '@/stores/useNotificationStore';
 
 interface VocabLibraryProps {
   vocabType: VocabType;
@@ -18,12 +20,15 @@ interface VocabLibraryProps {
 
 export const VocabLibrary: React.FC<VocabLibraryProps> = ({ vocabType, onBack, onStartDeck }) => {
   const { user } = useAuth();
+  const { showToast } = useNotification();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') === 'attempted' ? 'attempted' : 'created';
 
   const [decks, setDecks] = useState<SavedDeck[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pendingDeleteDeckId, setPendingDeleteDeckId] = useState<string | null>(null);
+  const [isDeletingDeck, setIsDeletingDeck] = useState(false);
 
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [sortMethod, setSortMethod] = useState<'date-desc' | 'date-asc' | 'name-asc' | 'name-desc'>('date-desc');
@@ -50,14 +55,23 @@ export const VocabLibrary: React.FC<VocabLibraryProps> = ({ vocabType, onBack, o
     setSearchParams({ tab }, { replace: true });
   };
 
-  const handleDelete = async (deckId: string) => {
-    if (confirm("Are you sure you want to delete this deck?")) {
-        try {
-            await deckService.deleteDeck(vocabType, deckId);
-            setDecks(prev => prev.filter(d => d.id !== deckId));
-        } catch (e) {
-            console.error("Failed to delete deck", e);
-        }
+  const handleDelete = (deckId: string) => {
+    setPendingDeleteDeckId(deckId);
+  };
+
+  const confirmDeleteDeck = async () => {
+    if (!pendingDeleteDeckId) return;
+    setIsDeletingDeck(true);
+    try {
+      await deckService.deleteDeck(vocabType, pendingDeleteDeckId);
+      setDecks(prev => prev.filter(d => d.id !== pendingDeleteDeckId));
+      showToast({ variant: 'success', title: 'Deck Deleted', message: 'Vocabulary deck deleted successfully.' });
+      setPendingDeleteDeckId(null);
+    } catch (e) {
+      console.error("Failed to delete deck", e);
+      showToast({ variant: 'error', title: 'Delete Failed', message: 'Could not delete deck.' });
+    } finally {
+      setIsDeletingDeck(false);
     }
   };
 
@@ -183,6 +197,17 @@ export const VocabLibrary: React.FC<VocabLibraryProps> = ({ vocabType, onBack, o
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={pendingDeleteDeckId !== null}
+        onClose={() => setPendingDeleteDeckId(null)}
+        onConfirm={() => void confirmDeleteDeck()}
+        title="Delete Vocabulary Deck?"
+        message="Are you sure you want to delete this deck? This action cannot be undone."
+        confirmText="Delete"
+        confirmStyle="danger"
+        isLoading={isDeletingDeck}
+      />
     </div>
   );
 };

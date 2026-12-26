@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
-  ArrowLeft, 
   Bookmark,
   RotateCcw, 
   Search, 
@@ -10,6 +9,8 @@ import {
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ROUTES } from '../../../config/routes';
+import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
+import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { masteryService, UserQuestionMasteryRecord, MasterySummary } from '../../quiz/services/masteryService';
 import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
 import type { Question } from '../../quiz/types';
@@ -125,12 +126,8 @@ export const MistakeNotebookPage: React.FC = () => {
   );
 
   const handleBack = () => {
-    const returnTo = (location.state as any)?.returnTo || (location.state as any)?.from;
-    if (returnTo && typeof returnTo === 'string') {
-      navigate(returnTo);
-    } else {
-      navigate(ROUTES.DASHBOARD);
-    }
+    const returnTo = resolveSafeReturnPath(location.state);
+    navigate(returnTo ?? ROUTES.DASHBOARD);
   };
 
   // Initial Load
@@ -294,45 +291,27 @@ export const MistakeNotebookPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20">
-      {/* Sticky Top Header */}
-      <div className="sticky top-0 z-30 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleBack}
-              className="min-h-[44px] min-w-[44px] p-2 -ml-2 rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors active:scale-95 touch-manipulation cursor-pointer"
-              title="Return to Dashboard"
-              aria-label="Back"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight flex items-center gap-2">
-                <span>Mistake Notebook & Mastery</span>
-              </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Cognitive Error Revision & Spaced Memory Panacea
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => loadMasteryData(true)}
-              disabled={isRefreshing || isLoading}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 active:scale-95 touch-manipulation cursor-pointer"
-              title="Sync & Recalculate Mastery"
-              aria-label="Refresh mistake notebook"
-            >
-              <RotateCcw className={cn("w-3.5 h-3.5", (isRefreshing || isLoading) && "animate-spin")} />
-              <span className="hidden sm:inline">Refresh</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
+      <DedicatedPageHeader
+        title="Mistake Notebook & Mastery"
+        subtitle="Cognitive Error Revision & Spaced Memory Panacea"
+        onBack={handleBack}
+        backLabel="Back to Dashboard"
+        maxWidthClass="max-w-6xl"
+        rightActions={
+          <button
+            type="button"
+            onClick={() => loadMasteryData(true)}
+            disabled={isRefreshing || isLoading}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors disabled:opacity-50 active:scale-95 touch-manipulation cursor-pointer"
+            title="Sync & Recalculate Mastery"
+            aria-label="Refresh mistake notebook"
+          >
+            <RotateCcw className={cn("w-3.5 h-3.5", (isRefreshing || isLoading) && "animate-spin")} aria-hidden="true" />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+        }
+      />
 
       {/* Main Content Area */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
@@ -366,7 +345,11 @@ export const MistakeNotebookPage: React.FC = () => {
               <div className="relative">
                 <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
-                  type="text"
+                  id="mistake-notebook-search"
+                  name="mistakeSearch"
+                  type="search"
+                  aria-label="Search mistakes, topics, or takeaways"
+                  autoComplete="off"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search questions, topics, or your concept takeaways..."
@@ -517,16 +500,18 @@ export const MistakeNotebookPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {selectedExam !== 'all' && (
                     <button
+                      type="button"
                       onClick={() => setSelectedExam('all')}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm"
+                      className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm active:scale-95 touch-manipulation cursor-pointer"
                     >
                       View All Exams
                     </button>
                   )}
                   {selectedSubject !== 'all' && (
                     <button
+                      type="button"
                       onClick={() => setSelectedSubject('all')}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+                      className="min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors active:scale-95 touch-manipulation cursor-pointer"
                     >
                       Clear Subject Filter
                     </button>

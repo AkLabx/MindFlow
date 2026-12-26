@@ -2,6 +2,7 @@ import React, { useContext, useState, useRef } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth';
 import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useNotification } from '../../../hooks/useNotification';
 import { uploadMediaToCloudinary } from '../../../services/mediaUploadService';
 import { useQuestionImage } from '../hooks/useQuestionImage';
@@ -81,6 +82,7 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
   const { showToast } = useNotification();
   const [isUploading, setIsUploading] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { imageUrl, updateImage, isUpdating, isFetching } = useQuestionImage(
@@ -148,14 +150,14 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
     }
   };
 
-  const handleImageRemove = async (e: React.MouseEvent) => {
+  const handleImageRemove = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!canManageImage) return;
+    setShowRemoveConfirm(true);
+  };
 
-    if (!window.confirm(`Are you sure you want to remove this ${kind} image?`)) {
-      return;
-    }
-
+  const confirmImageRemove = async () => {
+    setShowRemoveConfirm(false);
     try {
       await updateImage({ url: null });
       syncWithQuizStore(null);
@@ -308,6 +310,17 @@ const AdminQuestionImageWithQuery: React.FC<AdminQuestionImageProps> = ({
         onClose={() => setIsLightboxOpen(false)}
         title={kind === 'explanation' ? 'Explanation Diagram' : 'Question Diagram'}
         alt={`Full-resolution ${kind} diagram`}
+      />
+
+      <ConfirmDialog
+        isOpen={showRemoveConfirm}
+        onClose={() => setShowRemoveConfirm(false)}
+        onConfirm={() => void confirmImageRemove()}
+        title="Remove Diagram Image?"
+        message={`Are you sure you want to remove this ${kind} image?`}
+        confirmText="Remove"
+        confirmStyle="danger"
+        isLoading={isUpdating}
       />
     </div>
   );

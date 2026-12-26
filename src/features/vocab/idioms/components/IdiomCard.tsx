@@ -11,6 +11,7 @@ import { supabase } from '../../../../lib/supabase';
 import { useNotification } from '../../../../hooks/useNotification';
 import { useAdminDeleteVocab } from '../../hooks/useAdminDeleteVocab';
 import { AdminEditVocabModal } from '../../../../features/admin/components/AdminEditVocabModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Edit } from 'lucide-react';
 
 /**
@@ -41,6 +42,7 @@ export const IdiomCard: React.FC<IdiomCardProps> = ({ idiom: initialIdiom, seria
   const [idiom, setIdiom] = useState<Idiom>(initialIdiom);
   const isKnown = getKnownStatus(idiom);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const { user, isAdmin } = useAuth();
   const { showToast } = useNotification();
@@ -129,9 +131,7 @@ export const IdiomCard: React.FC<IdiomCardProps> = ({ idiom: initialIdiom, seria
   const handleDeleteCard = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAdmin) return;
-    if (window.confirm('Are you sure you want to permanently delete this idiom?')) {
-      deleteVocab({ id: idiom.id, type: 'idiom' });
-    }
+    setShowDeleteConfirm(true);
   };
 
 
@@ -337,6 +337,20 @@ export const IdiomCard: React.FC<IdiomCardProps> = ({ idiom: initialIdiom, seria
         onClose={() => setIsEditModalOpen(false)}
         type="idiom"
         cardData={idiom}
+      />
+
+      <ConfirmDialog
+        isOpen={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={() => {
+          setShowDeleteConfirm(false);
+          deleteVocab({ id: idiom.id, type: 'idiom' });
+        }}
+        title="Delete Idiom?"
+        message="Are you sure you want to permanently delete this idiom?"
+        confirmText="Delete"
+        confirmStyle="danger"
+        isLoading={isDeleting}
       />
     </div>
   

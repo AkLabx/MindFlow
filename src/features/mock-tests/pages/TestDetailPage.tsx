@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
 import { Share } from '@capacitor/share';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
     AlertTriangle,
     ArrowLeftRight,
@@ -724,20 +724,14 @@ export const TestDetailPage: React.FC = () => {
             }
         }
 
-        try {
-            if (Capacitor.isNativePlatform()) {
-                await Clipboard.write({ string: canonicalUrl });
-            } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(canonicalUrl);
-            } else {
-                await Clipboard.write({ string: canonicalUrl });
-            }
+        const copied = await copyTextToClipboard(canonicalUrl);
+        if (copied) {
             showToast({
                 variant: 'success',
                 title: 'Link Copied',
                 message: 'Mock test link copied to clipboard.',
             });
-        } catch {
+        } else {
             showToast({
                 variant: 'error',
                 title: 'Share Failed',

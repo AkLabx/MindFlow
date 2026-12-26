@@ -3,6 +3,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SynonymWord } from '../../../../features/quiz/types';
 import { quizEngine } from '../../../../features/quiz/engine';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { useNotification } from '@/stores/useNotificationStore';
 // Define the shape of our chunked/alphabetical groups
 interface WordGroup {
     name: string;
@@ -11,6 +13,13 @@ interface WordGroup {
 
 export const SynonymPhase1Session: React.FC = () => {
     const navigate = useNavigate();
+    const { showToast } = useNotification();
+    const [pendingGroupSwitch, setPendingGroupSwitch] = useState<{
+        title: string;
+        message: string;
+        confirmText: string;
+        onAccept: () => void;
+    } | null>(null);
 
     // Core State
     const [vocabularyGroups, setVocabularyGroups] = useState<WordGroup[]>([]);
@@ -137,11 +146,19 @@ export const SynonymPhase1Session: React.FC = () => {
         } else {
             // End of group
             if (currentGroupIndex < vocabularyGroups.length - 1) {
-                if (window.confirm("You've reached the end of this group. Load the next group?")) {
-                    loadGroup(currentGroupIndex + 1);
-                }
+                const nextIdx = currentGroupIndex + 1;
+                setPendingGroupSwitch({
+                    title: 'Load Next Group?',
+                    message: "You've reached the end of this group. Load the next group?",
+                    confirmText: 'Load Next',
+                    onAccept: () => loadGroup(nextIdx),
+                });
             } else {
-                alert("Congratulations! You've reached the end of all vocabulary groups!");
+                showToast({
+                    variant: 'success',
+                    title: 'All Groups Completed',
+                    message: "Congratulations! You've reached the end of all vocabulary groups!",
+                });
             }
         }
     };
@@ -157,15 +174,20 @@ export const SynonymPhase1Session: React.FC = () => {
         } else {
             // Start of group
             if (currentGroupIndex > 0) {
-                if (window.confirm("You are at the first word of this group. Load the previous group?")) {
-                    const prevGroupIdx = currentGroupIndex - 1;
-                    setCurrentGroupIndex(prevGroupIdx);
-                    setCurrentWordIndex(vocabularyGroups[prevGroupIdx].words.length - 1);
-                    setExpandedGroupIdx(prevGroupIdx);
-                    setDetailsVisible(false);
-                    setAllSynonymsExpanded(false);
-                    setAllAntonymsExpanded(false);
-                }
+                const prevGroupIdx = currentGroupIndex - 1;
+                setPendingGroupSwitch({
+                    title: 'Load Previous Group?',
+                    message: 'You are at the first word of this group. Load the previous group?',
+                    confirmText: 'Load Previous',
+                    onAccept: () => {
+                        setCurrentGroupIndex(prevGroupIdx);
+                        setCurrentWordIndex(vocabularyGroups[prevGroupIdx].words.length - 1);
+                        setExpandedGroupIdx(prevGroupIdx);
+                        setDetailsVisible(false);
+                        setAllSynonymsExpanded(false);
+                        setAllAntonymsExpanded(false);
+                    },
+                });
             }
         }
     };
@@ -339,10 +361,15 @@ export const SynonymPhase1Session: React.FC = () => {
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             if (currentGroupIndex !== gIdx) {
-                                                                if(window.confirm(`Load ${group.name}?`)) {
-                                                                    setCurrentGroupIndex(gIdx);
-                                                                    jumpToWord(wIdx);
-                                                                }
+                                                                setPendingGroupSwitch({
+                                                                    title: 'Switch Vocabulary Group?',
+                                                                    message: `Load ${group.name}?`,
+                                                                    confirmText: 'Load Group',
+                                                                    onAccept: () => {
+                                                                        setCurrentGroupIndex(gIdx);
+                                                                        jumpToWord(wIdx);
+                                                                    },
+                                                                });
                                                             } else {
                                                                 jumpToWord(wIdx);
                                                             }
@@ -547,6 +574,20 @@ export const SynonymPhase1Session: React.FC = () => {
                     <div className="text-xl">Please select a group from the index.</div>
                 </div>
             )}
+
+            <ConfirmDialog
+                isOpen={pendingGroupSwitch !== null}
+                onClose={() => setPendingGroupSwitch(null)}
+                onConfirm={() => {
+                    const action = pendingGroupSwitch?.onAccept;
+                    setPendingGroupSwitch(null);
+                    action?.();
+                }}
+                title={pendingGroupSwitch?.title ?? 'Switch Group?'}
+                message={pendingGroupSwitch?.message ?? ''}
+                confirmText={pendingGroupSwitch?.confirmText ?? 'Confirm'}
+                confirmStyle="primary"
+            />
         </div>
     );
 };

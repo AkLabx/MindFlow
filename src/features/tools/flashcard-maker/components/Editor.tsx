@@ -7,6 +7,7 @@ import { EditorProps, FlashcardData, CardTemplate, Orientation } from '../types'
 import { drawCard } from '../utils/canvasDrawing';
 import { Button } from '../../../../components/Button/Button';
 import { DownloadReadyModal } from '../../../../components/ui/DownloadReadyModal';
+import { useNotification } from '@/stores/useNotificationStore';
 
 // Helper to chunk array
 const chunkArray = <T,>(array: T[], size: number): T[][] => {
@@ -85,6 +86,7 @@ export const Editor: React.FC<EditorProps> = ({
   onNavigateDeck,
   onImportBatch
 }) => {
+  const { showToast } = useNotification();
 
   // --- State for Paste Modal ---
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -149,7 +151,7 @@ export const Editor: React.FC<EditorProps> = ({
           }
 
         } catch (err) {
-          alert("Failed to parse JSON");
+          showToast({ variant: 'error', title: 'Invalid JSON', message: 'Failed to parse JSON.' });
         }
       };
       reader.readAsText(file);
@@ -238,7 +240,7 @@ export const Editor: React.FC<EditorProps> = ({
 
     } catch (err) {
       console.error("Batch processing failed", err);
-      alert("Something went wrong during batch processing.");
+      showToast({ variant: 'error', title: 'Batch Export Failed', message: 'Something went wrong during batch processing.' });
     } finally {
       setProcessingBatchIndex(null);
       setBatchProgress(null);
@@ -284,7 +286,7 @@ export const Editor: React.FC<EditorProps> = ({
 
     } catch (e) {
       console.error("Import failed", e);
-      alert("Error importing data.");
+      showToast({ variant: 'error', title: 'Import Failed', message: 'Error importing data.' });
     }
   };
 

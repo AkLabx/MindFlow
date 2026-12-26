@@ -10,6 +10,7 @@ import {
   Terminal,
   ShieldAlert
 } from 'lucide-react';
+import { copyTextToClipboard } from '@/utils/clipboard';
 
 interface Props {
   children: ReactNode;
@@ -56,7 +57,7 @@ export class ErrorBoundary extends Component<Props, State> {
     window.location.reload();
   };
 
-  private handleCopyDiagnostics = () => {
+  private handleCopyDiagnostics = async () => {
     const payload = {
       timestamp: new Date().toISOString(),
       url: window.location.href,
@@ -67,9 +68,11 @@ export class ErrorBoundary extends Component<Props, State> {
       userAgent: navigator.userAgent
     };
 
-    navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-    this.setState({ copied: true });
-    setTimeout(() => this.setState({ copied: false }), 2500);
+    const ok = await copyTextToClipboard(JSON.stringify(payload, null, 2));
+    if (ok) {
+      this.setState({ copied: true });
+      setTimeout(() => this.setState({ copied: false }), 2500);
+    }
   };
 
   public render() {

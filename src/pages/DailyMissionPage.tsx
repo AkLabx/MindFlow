@@ -1,26 +1,21 @@
 import React from 'react';
-import { ArrowLeft, Target, AlertCircle } from 'lucide-react';
+import { Target, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { ROUTES } from '@/config/routes';
+import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 
 export const DailyMissionPage: React.FC = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-full w-full overflow-x-hidden bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-[#F8FAFC] dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
-      {/* Header */}
-      <div className="sticky top-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <button
-          onClick={() => navigate(ROUTES.DASHBOARD)}
-          className="p-2 -ml-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
-        <h1 className="text-lg font-bold text-slate-800 dark:text-slate-100 absolute left-1/2 -translate-x-1/2">
-          Daily Mission
-        </h1>
-        <div className="w-9" /> {/* Spacer */}
-      </div>
+    <div className="min-h-full w-full overflow-x-clip bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-[#F8FAFC] dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
+      <DedicatedPageHeader
+        title="Daily Mission"
+        subtitle="Personalized daily challenges"
+        onBack={() => navigate(ROUTES.DASHBOARD)}
+        backLabel="Back to Dashboard"
+        maxWidthClass="max-w-3xl"
+      />
 
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
         {/* Banner */}

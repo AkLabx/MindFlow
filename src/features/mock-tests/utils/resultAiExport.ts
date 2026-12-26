@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import type { Question } from '@/types/models';
 import {
     parseExplanationPayload,
@@ -470,27 +470,10 @@ export function buildSafeAiExportFilename(title: string, scope: AiExportScope): 
 }
 
 export async function copyAiAnalysisText(content: string): Promise<void> {
-    if (Capacitor.isNativePlatform()) {
-        await Clipboard.write({ string: content });
-        return;
+    const copied = await copyTextToClipboard(content);
+    if (!copied) {
+        throw new Error('Could not copy AI analysis text to clipboard.');
     }
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(content);
-        return;
-    }
-    if (typeof document !== 'undefined') {
-        const textarea = document.createElement('textarea');
-        textarea.value = content;
-        textarea.setAttribute('readonly', 'true');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-        if (copied) return;
-    }
-    await Clipboard.write({ string: content });
 }
 
 export async function exportAiAnalysisFile(params: {

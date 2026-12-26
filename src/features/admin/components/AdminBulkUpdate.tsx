@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Database, Filter, Plus, Trash2, Search, AlertTriangle, CheckCircle, Loader2 } from 'lucide-react';
 import { useFetchQuestionsCountByFilter, usePerformBulkUpdate } from '../hooks/useAdminBulkUpdate';
 import { useNotification } from '../../../hooks/useNotification';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
     ExamCatalogEntry,
     fetchExamCatalog,
@@ -59,6 +60,7 @@ export const AdminBulkUpdate: React.FC = () => {
     const [isPreviewLoading, setIsPreviewLoading] = useState(false);
     const [isUpdating, setIsUpdating] = useState(false);
     const [affectedRows, setAffectedRows] = useState<number | null>(null);
+    const [showConfirmUpdate, setShowConfirmUpdate] = useState(false);
 
     const addFilter = () => {
         setFilters([...filters, { id: Date.now().toString(), field: 'subject', operator: 'eq', value: '' }]);
@@ -109,15 +111,16 @@ export const AdminBulkUpdate: React.FC = () => {
         }
     };
 
-    const handleUpdate = async () => {
+    const handleUpdate = () => {
         if (!targetField) {
             showToast({ variant: 'error', message: 'Target field is required' });
             return;
         }
+        setShowConfirmUpdate(true);
+    };
 
-        const confirmed = window.confirm(`Are you sure you want to update ${affectedRows} rows?`);
-        if (!confirmed) return;
-
+    const executeBulkUpdate = async () => {
+        setShowConfirmUpdate(false);
         setIsUpdating(true);
         try {
             const data = await bulkUpdateMutation.mutateAsync({ filters, targetField, targetValue });
@@ -315,6 +318,17 @@ export const AdminBulkUpdate: React.FC = () => {
                     </div>
                 </div>
             </div>
+
+            <ConfirmDialog
+                isOpen={showConfirmUpdate}
+                onClose={() => setShowConfirmUpdate(false)}
+                onConfirm={() => void executeBulkUpdate()}
+                title="Confirm Bulk Update"
+                message={`Are you sure you want to update ${affectedRows ?? 0} rows (${targetField} -> "${targetValue}")?`}
+                confirmText="Update Rows"
+                confirmStyle="warning"
+                isLoading={isUpdating}
+            />
         </div>
     );
 };

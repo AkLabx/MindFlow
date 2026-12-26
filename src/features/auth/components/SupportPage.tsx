@@ -1,7 +1,6 @@
 import React, { useId, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
   HelpCircle,
   MessageCircle,
@@ -71,19 +70,15 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
   };
 
   const copyToClipboard = async (value: string, successTitle: string, successMessage: string) => {
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Clipboard.write({ string: value });
-      } else {
-        await navigator.clipboard.writeText(value);
-      }
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
       triggerHaptic('light');
       showToast({
         variant: 'success',
         title: successTitle,
         message: successMessage,
       });
-    } catch {
+    } else {
       showToast({
         variant: 'error',
         title: 'Copy Failed',

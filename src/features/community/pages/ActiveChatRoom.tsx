@@ -10,6 +10,7 @@ import type { VirtuosoHandle } from 'react-virtuoso';
 import { useSocialRealtime } from '../hooks/useSocialRealtime';
 import { usePresenceStore } from '../../../stores/usePresenceStore';
 import { ChatTopBar } from '../components/chat/ChatTopBar';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { ChatWallpaper } from '../components/chat/ChatWallpaper';
 import { ChatInputBar, BatchMediaUploadItem } from '../components/chat/ChatInputBar';
 import type { ChatDeleteTarget } from './ChatMessageItem';
@@ -1632,13 +1633,14 @@ export const ActiveChatRoom: React.FC = () => {
       .filter(Boolean)
       .join('\n');
     if (!joined) return;
-    navigator.clipboard
-      ?.writeText(joined)
-      .then(() => {
+    void copyTextToClipboard(joined).then((copied) => {
+      if (copied) {
         showToast({ title: 'Copied', message: 'Selected text copied.', variant: 'success' });
         setSelectedMessageIds([]);
-      })
-      .catch(() => {});
+      } else {
+        showToast({ title: 'Copy Failed', message: 'Could not copy selected text.', variant: 'error' });
+      }
+    });
   }, [selectedMessages, showToast]);
 
   const handleSelectionStar = useCallback(async () => {

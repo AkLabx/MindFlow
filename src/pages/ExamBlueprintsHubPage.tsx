@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { ExamBlueprint } from '@/features/blueprints';
 import { BlueprintBuilder } from '@/features/blueprints';
 import { useNotification } from '@/stores/useNotificationStore';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CookingLoader } from '@/features/quiz';
 
@@ -22,6 +23,8 @@ export const ExamBlueprintsHubPage: React.FC<ExamBlueprintsHubProps> = ({ onBack
   const [isLoading, setIsLoading] = useState(true);
   const [isBuilding, setIsBuilding] = useState(false);
   const [editingBlueprint, setEditingBlueprint] = useState<ExamBlueprint | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -57,17 +60,24 @@ export const ExamBlueprintsHubPage: React.FC<ExamBlueprintsHubProps> = ({ onBack
     }
   };
 
-  const handleDelete = async (id: string, e: React.MouseEvent) => {
+  const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm('Are you sure you want to delete this blueprint?')) return;
+    setPendingDeleteId(id);
+  };
 
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    setIsDeleting(true);
     try {
-      const { error } = await supabase.from('user_exam_blueprints').delete().eq('id', id);
+      const { error } = await supabase.from('user_exam_blueprints').delete().eq('id', pendingDeleteId);
       if (error) throw error;
-      setBlueprints(prev => prev.filter(b => b.id !== id));
+      setBlueprints(prev => prev.filter(b => b.id !== pendingDeleteId));
       showToast({ title: 'Deleted', message: 'Blueprint deleted successfully.', variant: 'success' });
+      setPendingDeleteId(null);
     } catch (err: any) {
       showToast({ title: 'Error', message: err.message, variant: 'error' });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -218,6 +228,17 @@ export const ExamBlueprintsHubPage: React.FC<ExamBlueprintsHubProps> = ({ onBack
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={pendingDeleteId !== null}
+        onClose={() => setPendingDeleteId(null)}
+        onConfirm={() => void confirmDelete()}
+        title="Delete Blueprint?"
+        message="Are you sure you want to delete this exam blueprint? This action cannot be undone."
+        confirmText="Delete"
+        confirmStyle="danger"
+        isLoading={isDeleting}
+      />
     </div>
   );
 };

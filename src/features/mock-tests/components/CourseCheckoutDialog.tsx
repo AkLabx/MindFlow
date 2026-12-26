@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
-import { Clipboard } from '@capacitor/clipboard';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import {
     Check,
     CheckCircle2,
@@ -171,12 +171,8 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
 
     const handleCopy = async (text: string, type: 'student' | 'upi') => {
         if (!text) return;
-        try {
-            if (Capacitor.isNativePlatform()) {
-                await Clipboard.write({ string: text });
-            } else {
-                await navigator.clipboard.writeText(text);
-            }
+        const copied = await copyTextToClipboard(text);
+        if (copied) {
             triggerHaptic('light');
             if (type === 'student') {
                 setCopiedStudentId(true);
@@ -196,7 +192,7 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                 title: type === 'student' ? 'Student ID Copied' : 'UPI ID Copied',
                 message: `${text} copied to clipboard.`,
             });
-        } catch {
+        } else {
             showToast({
                 variant: 'error',
                 title: 'Copy Failed',

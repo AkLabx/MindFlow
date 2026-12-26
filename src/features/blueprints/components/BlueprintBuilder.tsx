@@ -8,6 +8,7 @@ import { useQuestionIndex } from '@/features/quiz/hooks/useQuestionIndex';
 import { Question } from '@/features/quiz/types';
 import { useQuestionMetadata } from '@/features/quiz/hooks/useQuestionMetadata';
 import { CookingLoader } from '@/features/quiz/components/CookingLoader';
+import { useNotification } from '@/stores/useNotificationStore';
 
 interface BlueprintBuilderProps {
   initialData?: ExamBlueprint;
@@ -193,6 +194,7 @@ const NodeItem = ({ node, updateNode, deleteNode, depth = 0, metadataIndex, pare
 };
 
 export const BlueprintBuilder: React.FC<BlueprintBuilderProps> = ({ initialData, onSave, onCancel, onLaunch, metadataIndex }) => {
+  const { showToast } = useNotification();
   const [name, setName] = useState(initialData?.name || '');
   const [totalQuestions, setTotalQuestions] = useState(initialData?.totalQuestions || 100);
   const [nodes, setNodes] = useState<BlueprintNode[]>(initialData?.nodes || []);
@@ -219,8 +221,14 @@ export const BlueprintBuilder: React.FC<BlueprintBuilderProps> = ({ initialData,
   };
 
   const handleSave = () => {
-    if (!name.trim()) return alert('Blueprint needs a name');
-    if (nodes.length === 0) return alert('Add at least one node');
+    if (!name.trim()) {
+      showToast({ variant: 'warning', title: 'Name Required', message: 'Blueprint needs a name.' });
+      return;
+    }
+    if (nodes.length === 0) {
+      showToast({ variant: 'warning', title: 'Node Required', message: 'Add at least one node.' });
+      return;
+    }
     onSave({
       id: initialData?.id,
       name,

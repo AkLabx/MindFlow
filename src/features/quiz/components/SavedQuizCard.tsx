@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Trash2, Play, Clock, BookOpen, Edit2, Check, X, CheckCircle, Loader2, Link, ChevronDown } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNotification } from '@/stores/useNotificationStore';
+import { copyTextToClipboard } from '@/utils/clipboard';
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { SavedQuiz } from '../types';
 import { CANONICAL_EXAMS } from '@/features/dashboard';
@@ -40,15 +41,14 @@ export const SavedQuizCard: React.FC<SavedQuizCardProps> = ({ quiz, index, onRes
 
     const handleShare = async (e: React.MouseEvent) => {
         e.stopPropagation();
-        try {
-            const shareUrl = `${window.location.origin}${window.location.pathname}#/share/${quiz.id}`;
-            await navigator.clipboard.writeText(shareUrl);
+        const shareUrl = `${window.location.origin}${window.location.pathname}#/share/${quiz.id}`;
+        const copied = await copyTextToClipboard(shareUrl);
+        if (copied) {
             showToast({
                 variant: 'success',
                 message: 'Link copied! Share with your friends.',
             });
-        } catch (err) {
-            console.error('Failed to copy text: ', err);
+        } else {
             showToast({ variant: 'error', message: 'Failed to copy link.' });
         }
     };
