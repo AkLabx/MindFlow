@@ -6,16 +6,15 @@
 
 ## 1. Current Verified Baseline Snapshot
 
-- **Live Version:** `v1.0.386.9.7.8.4` (`package.json`: `1.0.386.9.7.8.4`, `android/app/build.gradle`: `versionCode 48`, `versionName "1.48"`)
-- **Completed Release:** `v1.0.386.9.7.8.4` — **App-Wide Centralization Sweep (`DEC-0098`, `OLD-077`)**: consolidated all **22** web + Capacitor clipboard call sites onto [`src/utils/clipboard.ts`](../../src/utils/clipboard.ts) (`copyTextToClipboard` / `copyTextWithFeedback`, `0` remaining direct clipboard usages outside SSOT); upgraded [`src/components/ui/ConfirmDialog.tsx`](../../src/components/ui/ConfirmDialog.tsx) with React `useId()` unique DOM IDs + optional `requiredInputText` typed confirmation and eliminated **100%** of remaining `window.alert` / `window.confirm` / `window.prompt` calls across **20** files (`0` remaining app-wide); standardized `<DedicatedPageHeader />` + `overflow-x-clip` + `>=44x44px` controls across `MistakeNotebookPage`, `TodaysPlanPage`, `DailyMissionPage`, and `SubjectsPage` (adding `'/dashboard/subjects'` to `MainLayout.isHeaderHiddenRoute`); and fixed explicit `id`/`name`/`htmlFor` + non-form `<label>` + `hidden sm:flex` hygiene in `AIChatPage.tsx` and `ChatInput.tsx`.
+- **Live Version:** `v1.0.386.9.7.8.5` (`package.json`: `1.0.386.9.7.8.5`, `android/app/build.gradle`: `versionCode 49`, `versionName "1.49"`)
+- **Completed Release:** `v1.0.386.9.7.8.5` — **Result TDZ Circular-Chunk Fix & 3-Tier Returning-User Cold-Device Hydration (`DEC-0099`, `OLD-078`)**: eliminated the bidirectional `vendor-markdown <-> vendor-syntax` Rollup ESM circular chunk causing `ReferenceError: Cannot access 'lo' before initialization` on `#/result/:quizId` after clearing site data by introducing dynamic [`src/components/ui/LazySyntaxHighlighter.tsx`](../../src/components/ui/LazySyntaxHighlighter.tsx) (wired into `ChatMessage.tsx` and `TextExporter.tsx`) and extracting deterministic [`vite.vendorChunks.ts`](../../vite.vendorChunks.ts) (`0` circular chunk warnings, `0` static ESM cycles across 239 chunks); hardened `ResultGuard.tsx` (`isFullyHydratedQuestionList()`, 0ms warm cache, deduplicated write-through `db.saveQuiz`) and `QuizSessionGuard.tsx` against `{ id }` and sliding-window stubs; and aligned cold-login hydration across `syncService.ts` (`quiz_id` preservation, immediate `useBookmarkStore` load + `saveBookmarksBatch()`, query invalidations), `useExamContextStore.ts` (`hydrateFromRemoteTargetExam()`), `ProfilePage.tsx` (`profiles.target_exam` dual-write), `AuthContext.tsx` (reload-free `handleTakeoverSession` `upsert`), `useProfileStats.ts` (`'mindflow-sync-complete'` + one-shot remote `quiz_session_results` fallback), and `DashboardPage.tsx`.
 - **Live Edge / Worker Infrastructure:**
   - Supabase `chat-ai`: **`version 36`** (`ACTIVE`, `verify_jwt: false`, self-authenticated, strict CORS verified).
   - Cloudflare `mindflow-live-proxy`: **`version 1.0.386.9.7.8.1`** (`hasSecrets: true`).
 - **Verification Proof:**
-  - `npx.cmd tsc --noEmit`: `0` errors
-  - Vitest (`v10386_9_7_8_4_centralizationSweep.test.tsx` + `v10385_8_5_headerDarkModeAudit.test.tsx` + `v10386_9_7_7_languageExportOnboarding.test.tsx`): `3 / 3` files, `22 / 22` passed (`6` + `5` + `11`)
-  - `npx.cmd vite build`: `5,593` modules, `227` PWA precache entries (`6087.68 KiB`)
-  - Live Chrome DevTools QA (`#/ai/chat`, `#/mistake-notebook`, `#/todays-plan`, `#/daily-mission`, `#/dashboard/subjects`, `#/profile`): Desktop `1280x800` Light & Dark + Mobile `390x844` Light & Dark (`0px` horizontal overflow, `0` sub-44px header controls, `0` missing `id`/`name` or orphan `<label>` controls, `0` console errors / DevTools issues).
+  - `npx.cmd vite build`: `5,594` modules, `228` PWA precache entries (`6137.94 KiB`), **`0` `Circular chunk` warnings**, `0` ESM cycles (`vendor-syntax-Btb6U_2d.js` referenced solely by `LazySyntaxHighlighter-DojMinyT.js`).
+  - Vitest: `v10386_9_7_8_5_resultCrashAndColdHydration.test.tsx` (`8/8`), `customQuizTimersAndRetake.test.tsx` (`14/14`), `quizLibraryLongPressDelete.test.tsx` (`3/3`).
+  - Production `vite preview` Chrome DevTools QA (`cold-qa` isolated context): `vendor-markdown -> vendor-syntax` dynamic import (`0` TDZ errors); `UnifiedResultHubView`/`QuizLibrary`/`AIChatPage`/`TextExporter` load with `loadedVendorSyntax: []`, `0` console errors/issues, `0px` horizontal overflow, `0` sub-44px buttons (Desktop `1280x800` & Mobile `390x844` dark).
 - **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
@@ -25,7 +24,7 @@
 - **Single Local Checkout (Solo Standard):** Always work in **Local** workspace mode on the repository root (`port 3000`: `npm.cmd run dev` → `http://localhost:3000/`). Never create persistent `worker-*` worktrees.
 - **Windows Shell:** PowerShell 5.1 (`;` instead of `&&`, `npx.cmd tsc --noEmit`, `npx.cmd vitest --run --pool=forks --maxWorkers=1`, `npx.cmd vite build`). GitHub CLI at `C:\Program Files\GitHub CLI\gh.exe` (run `gh auth setup-git` before pushing).
 - **Android Build Policy:** `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only; never trigger automatically unless explicitly requested.
-- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95` touch targets, `0px` horizontal overflow, zero `window.alert`/`window.confirm`/`window.prompt` (`DEC-0098`), route all clipboard writes through `src/utils/clipboard.ts` (`DEC-0098`), keep `ConfirmDialog` IDs scoped via `useId()`, never combine `thinkingLevel` + `functionDeclarations` on `gemini-4-live` (`DEC-0088`), keep `chat-ai` backwards-compatible with `{ role, content }` callers (`DEC-0096`), keep `/progress` & `/quiz/analytics` unified (`DEC-0097`), and strict Zero-Leak privacy.
+- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95` touch targets, `0px` horizontal overflow, zero `window.alert`/`window.confirm`/`window.prompt` & route clipboard writes through `src/utils/clipboard.ts` (`DEC-0098`), keep `vite.vendorChunks.ts` one-way (`vendor-syntax -> vendor-markdown`, `0` ESM cycles), load `react-syntax-highlighter` strictly dynamically via `<LazySyntaxHighlighter />`, validate hydrated quizzes via `isFullyHydratedQuestionList()`, never trigger `window.location.reload()` in `handleTakeoverSession`, preserve `quiz_id` on `quiz_history` hydration (`DEC-0099`), and strict Zero-Leak privacy.
 
 ---
 
@@ -46,10 +45,10 @@
 
 ## 4. Mandatory 7-Step Closeout Checklist (`version-ritual`)
 
-- [ ] Bump `package.json` (`1.0.387`) and `android/app/build.gradle` (`versionCode 49`, `versionName "1.49"`).
-- [ ] Run `npx.cmd tsc --noEmit`, targeted Vitest suites, `npx.cmd vite build`, `supabase_mcp.get_advisors` (`0` ERRORs), and live Chrome DevTools QA (Desktop `1280x800` + Mobile `390x844`, Light & Dark, `0` console errors, `0px` overflow).
+- [ ] Bump `package.json` (`1.0.387`) and `android/app/build.gradle` (`versionCode 50`, `versionName "1.50"`).
+- [ ] Run `npx.cmd tsc --noEmit`, targeted Vitest suites, `npx.cmd vite build` (`0` ESM cycles), `supabase_mcp.get_advisors` (`0` ERRORs), and live Chrome DevTools QA (Desktop `1280x800` + Mobile `390x844`, Light & Dark, `0` console errors, `0px` overflow).
 - [ ] Create `docs/versions/v1.0.387.md`.
-- [ ] Append `DEC-0099` (and any `OLD-078`) to `docs/DECISIONS_MASTER.md`.
+- [ ] Append `DEC-0100` (and any `OLD-079`) to `docs/DECISIONS_MASTER.md`.
 - [ ] Prepend IST release entry to `docs/APP_JOURNEY_LOG.md`.
 - [ ] Update `docs/blueprint/v2.0_blueprint.md` (mark `Step 7` `[x] DONE`, promote `Step 8` `v1.0.388` to High-Def NEXT).
 - [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), run Zero-Leak scan, commit scoped files, open PR, watch CI checks, squash-merge (`--delete-branch`), watch `deploy.yml` on `main` to `success`, and run local post-merge sync/cleanup.

@@ -57,18 +57,26 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
   useEffect(() => {
     let isMounted = true;
     db.enforceStorageQuota().catch(() => {});
-    db.getAllSavedQuizzes().then(quizzes => {
-      if (!isMounted) return;
-      if (quizzes && quizzes.length > 0) {
-        const paused = quizzes
-          .filter(q => (q as any).status !== 'result' && !(q as any).deleted_at)
-          .sort((a, b) => ((b.createdAt || 0) - (a.createdAt || 0)))[0];
-        if (paused) {
-          setLocalLatestQuiz(paused);
+    const loadLocalLatestQuiz = () => {
+      db.getAllSavedQuizzes().then(quizzes => {
+        if (!isMounted) return;
+        if (quizzes && quizzes.length > 0) {
+          const paused = quizzes
+            .filter(q => (q as any).status !== 'result' && !(q as any).deleted_at)
+            .sort((a, b) => ((b.createdAt || 0) - (a.createdAt || 0)))[0];
+          if (paused) {
+            setLocalLatestQuiz(paused);
+          }
         }
-      }
-    }).catch(console.error);
-    return () => { isMounted = false; };
+      }).catch(console.error);
+    };
+    loadLocalLatestQuiz();
+    const handleSyncComplete = () => loadLocalLatestQuiz();
+    window.addEventListener('mindflow-sync-complete', handleSyncComplete);
+    return () => {
+      isMounted = false;
+      window.removeEventListener('mindflow-sync-complete', handleSyncComplete);
+    };
   }, []);
 
   useEffect(() => {

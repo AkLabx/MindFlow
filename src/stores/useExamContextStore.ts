@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import { CANONICAL_EXAMS } from '@/features/dashboard/constants/examRegistry';
+import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard/constants/examRegistry';
 import { telemetry } from '@/lib/telemetry';
+
+const EXAM_CONTEXT_STORAGE_KEY = 'mindflow_exam_context_v1';
 
 export interface ExamContextState {
   /** Active single exam focus (e.g., 'ssc_cgl') */
@@ -10,6 +12,8 @@ export interface ExamContextState {
   pinnedExamIds: string[];
 
   setActiveExam: (examId: string, source?: 'strip' | 'modal' | 'banner' | 'hub' | 'config' | 'onboarding') => void;
+  /** Restores exam context from remote profile metadata only when local storage has no explicit choice yet. */
+  hydrateFromRemoteTargetExam: (rawTargetExam: string | null | undefined) => boolean;
   pinExam: (examId: string) => void;
   unpinExam: (examId: string) => void;
   togglePinExam: (examId: string) => void;
@@ -39,6 +43,36 @@ export const useExamContextStore = create<ExamContextState>()(
           examId,
           source: source === 'onboarding' ? 'config' : source,
         });
+      },
+
+      hydrateFromRemoteTargetExam: (rawTargetExam: string | null | undefined) => {
+        const trimmed = String(rawTargetExam ?? '').trim();
+        if (!trimmed) return false;
+        try {
+          if (typeof window !== 'undefined' && window.localStorage.getItem(EXAM_CONTEXT_STORAGE_KEY)) {
+            return false;
+          }
+        } catch {
+          // Proceed in memory if localStorage is unavailable
+        }
+        const normalized = trimmed.toLowerCase();
+        const matched = CANONICAL_EXAMS.find(
+          (exam) =>
+            exam.id.toLowerCase() === normalized ||
+            exam.displayName.toLowerCase() === normalized ||
+            exam.shortCode.toLowerCase() === normalized ||
+            matchesCanonicalExam(exam, trimmed)
+        );
+        if (!matched) return false;
+        const { pinnedExamIds } = get();
+        const nextPinned = pinnedExamIds.includes(matched.id)
+          ? pinnedExamIds
+          : [...pinnedExamIds, matched.id];
+        set({
+          activeExamId: matched.id,
+          pinnedExamIds: nextPinned,
+        });
+        return true;
       },
 
       pinExam: (examId: string) => {
@@ -92,7 +126,7 @@ export const useExamContextStore = create<ExamContextState>()(
       },
     }),
     {
-      name: 'mindflow_exam_context_v1',
+      name: EXAM_CONTEXT_STORAGE_KEY,
       storage: createJSONStorage(() => localStorage),
     }
   )
