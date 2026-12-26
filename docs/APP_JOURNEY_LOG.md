@@ -24,6 +24,30 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.1] - 27 December 2026, 02:35 AM IST
+
+Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **3-Tier Least-Privilege Foundation, Realtime Sync Engine, Audit/Rollback Schema & `BrandSpinner` Fix**. Establishes the security, schema validation, optimistic locking, and revision logging backbone for `/admin/app-config` before resuming Gen 3 Step 3 (`v1.0.394`).
+
+### 🔒 Security & Architecture
+- **3-Tier Least-Privilege Supabase Split (`supabase/migrations/20261227022000_v1_0_393_1_remote_config_three_tier.sql`):**
+  - Hardened Tier 1 `public.app_ui_config` (`REVOKE` write grants from `anon`; added non-destructive `system_ops` & `announcements` JSONB columns).
+  - Created Tier 2 `public.app_runtime_config` (backfilled `onboarding` & `live_talk` idempotently) and `public.app_feature_flags` (seeded 6 flags) strictly `authenticated`-only `SELECT` and `is_admin()` writes (`REVOKE ALL FROM PUBLIC, anon`).
+  - Created Tier 3 `public.app_config_revisions` append-only `is_admin()`-only audit log powering diff inspection & 1-click rollback.
+  - Hardened `branding` storage bucket (`1 MB` limit + PNG/WebP/JPEG/SVG MIME allowlist) and added `app_ui_config`, `app_runtime_config`, and `app_feature_flags` to `supabase_realtime`.
+- **Table Registry & Pure-TS Config Schema (`src/config/dbTables.ts`, `src/config/remoteConfigSchema.ts`):** Added `DB_TABLES.CONFIG` and zero-dependency validators (hex/WCAG contrast, safe URL, UPI ID, font allowlist, clamped durations, and legacy dual-read mergers).
+
+### ⚡ Performance & Refactoring
+- **Unified `useAppConfigStore.ts`:** Added `0ms` cached Tier 1 + Tier 2 hydration, `updated_at` stale-cache detection, singleton `subscribeRealtime()`, optimistic `version` locking, automatic Tier 3 revision snapshots, `rollbackRevision()`, sign-out cache clearing, and backward-compatible legacy mirrors for older APKs.
+
+### 🐛 Bug Fixes
+- **`BrandSpinner` Global Variant Fix (`src/components/brand/BrandSpinner.tsx`):** Removed default `variant = 'synaptic'` parameter so `<SynapticLoader />` actually honors remote DB `activeVariant: "morphing"`, replaced hardcoded SVG gradient ID with `React.useId()`, and honored `prefers-reduced-motion: reduce`.
+- **Type-Safety Hygiene (`ThemeConfigPanel.tsx`):** Wired `normalizeFontFamily()` on font selector `onChange`.
+
+### 🧪 Verification
+- Added `src/config/__tests__/remoteConfigFoundation.test.tsx` (`8/8` passed; `4/4` suites / `38/38` tests green), `tsc --noEmit` `0` errors, `vite build` `5,602` modules / `251` chunks / `0` ESM cycles / `19` KaTeX fonts precached, live Chrome DevTools MCP QA (`0px` overflow, `0` console errors, `hasRuntimeCacheBeforeAuth: false`), and Supabase security advisors (`0` findings on new/modified tables).
+
+---
+
 ## [v1.0.393] - 27 December 2026, 01:37 AM IST
 
 Gen 3 Step 2 — **Smart Weak-Topic & Mistake Mastery Drills**. Upgraded `useVulnerabilityEngine`, `masteryService`, `MasteryDrillBar`, `MistakeNotebookPage`, `CognitiveSummaryDeck`, `/progress` (`PerformanceAnalytics`), and `AIAdaptiveQuizModal` to run `0ms` offline-first `10 / 15 / 25 Q` adaptive micro-drills ranked by FSRS v5 retrievability and mistake urgency, unified through `<CreateQuizModeSheet />` (`Learning Mode` vs `Mock Exam Mode` with custom timers) under strict canonical 15-subject taxonomy (`DEC-0078`) with zero `"Unknown"` launchers (`DEC-0097`).

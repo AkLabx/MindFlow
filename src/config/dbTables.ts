@@ -71,6 +71,13 @@ export const DB_TABLES = {
     RESET_EVENTS: 'ai_quota_reset_events',
     REQUEST_LOGS: 'ai_request_logs',
   },
+  /** Remote App Administration & Config (3-Tier Least-Privilege) */
+  CONFIG: {
+    UI_CONFIG: 'app_ui_config',
+    RUNTIME_CONFIG: 'app_runtime_config',
+    FEATURE_FLAGS: 'app_feature_flags',
+    REVISIONS: 'app_config_revisions',
+  },
 } as const;
 
 export const DB_RPCS = {

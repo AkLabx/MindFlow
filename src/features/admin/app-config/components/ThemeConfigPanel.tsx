@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Play, Loader2 } from 'lucide-react';
 import { ThemeConfig, useAppConfigStore } from '@/stores/useAppConfigStore';
+import { normalizeFontFamily } from '@/config/remoteConfigSchema';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 
 export const ThemeConfigPanel: React.FC = () => {
@@ -56,7 +57,7 @@ export const ThemeConfigPanel: React.FC = () => {
                     <select
                         id="theme-typography"
                         value={theme.fontFamily}
-                        onChange={e => setTheme({ ...theme, fontFamily: e.target.value })}
+                        onChange={e => setTheme({ ...theme, fontFamily: normalizeFontFamily(e.target.value) })}
                         className="w-full px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500"
                     >
                         <option value="sans">System Default (Inter)</option>

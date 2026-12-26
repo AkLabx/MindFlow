@@ -43,13 +43,16 @@ const MORPHING_SIZES: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl', { box: string; ic
 };
 
 export const BrandSpinner: React.FC<BrandSpinnerProps> = ({
-  variant = 'synaptic',
+  variant,
   size = 'md',
   speed,
   showEmblem,
   label,
   className = '',
 }) => {
+  // Unique SVG gradient ID per mounted instance prevents hidden-ID collisions
+  const gradientId = React.useId().replace(/:/g, '');
+
   // Read remote/local config overrides if not explicitly passed as props
   const configLoading = useAppConfigStore((state) => state.config?.loading) as {
     activeVariant?: BrandSpinnerVariant;
@@ -57,10 +60,14 @@ export const BrandSpinner: React.FC<BrandSpinnerProps> = ({
     showEmblem?: boolean;
   } | undefined;
 
-  const effectiveVariant = variant || configLoading?.activeVariant || 'synaptic';
-  const activeSpeed = speed || configLoading?.speed || 'normal';
+  const effectiveVariant = variant ?? configLoading?.activeVariant ?? 'synaptic';
+  const activeSpeed = speed ?? configLoading?.speed ?? 'normal';
   const duration = SPEED_DURATIONS[activeSpeed] || '1.5s';
   const morphDuration = MORPH_DURATIONS[activeSpeed] || '4s';
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // Variant 1: Inline Button / Chip Spinner (Single-Stroke Geometric Arc)
   if (effectiveVariant === 'inline') {
@@ -115,13 +122,16 @@ export const BrandSpinner: React.FC<BrandSpinnerProps> = ({
         <div className={`relative flex items-center justify-center ${morphConfig.box}`}>
           {/* Outer spinning gradient ring (Google Play Morphing Style) */}
           <svg
-            className="w-full h-full text-indigo-600 dark:text-indigo-400 google-spinner-group"
+            className={`w-full h-full text-indigo-600 dark:text-indigo-400 ${
+              prefersReducedMotion ? 'opacity-80' : 'google-spinner-group'
+            }`}
             viewBox="0 0 140 140"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
+            data-brand-spinner-variant="morphing"
           >
             <defs>
-              <linearGradient id="synaptic-morph-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop offset="0%" stopColor="currentColor" stopOpacity="1" />
                 <stop offset="50%" stopColor="#EC4899" stopOpacity="0.8" />
                 <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
@@ -143,17 +153,19 @@ export const BrandSpinner: React.FC<BrandSpinnerProps> = ({
             <path
               d={MORPHING_SYNAPSE_PATHS.d}
               fill="none"
-              stroke="url(#synaptic-morph-gradient)"
+              stroke={`url(#${gradientId})`}
               strokeLinecap="round"
-              className="google-spinner-circle"
+              className={prefersReducedMotion ? undefined : 'google-spinner-circle'}
             >
-              <animate
-                attributeName="d"
-                dur={morphDuration}
-                repeatCount="indefinite"
-                values={MORPHING_SYNAPSE_PATHS.values}
-                keyTimes="0;0.2;0.6;0.8;1"
-              />
+              {!prefersReducedMotion && (
+                <animate
+                  attributeName="d"
+                  dur={morphDuration}
+                  repeatCount="indefinite"
+                  values={MORPHING_SYNAPSE_PATHS.values}
+                  keyTimes="0;0.2;0.6;0.8;1"
+                />
+              )}
             </path>
           </svg>
 
@@ -191,12 +203,13 @@ export const BrandSpinner: React.FC<BrandSpinnerProps> = ({
         {/* Glowing Orbital Halo Ring */}
         <div
           className="absolute inset-0 rounded-full pointer-events-none"
+          data-brand-spinner-variant="synaptic"
           style={{
             background:
               'conic-gradient(from 0deg, transparent 0%, transparent 30%, rgba(168, 85, 247, 0.5) 60%, rgba(79, 70, 229, 0.9) 80%, #4f46e5 100%)',
             WebkitMask: 'radial-gradient(circle, transparent 62%, black 64%)',
             mask: 'radial-gradient(circle, transparent 62%, black 64%)',
-            animation: `brand-spin-halo ${duration} linear infinite`,
+            animation: prefersReducedMotion ? 'none' : `brand-spin-halo ${duration} linear infinite`,
           }}
         />
 
