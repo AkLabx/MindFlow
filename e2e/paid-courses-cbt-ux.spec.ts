@@ -470,6 +470,60 @@ async function setupMockBackend(
       return;
     }
 
+    if (pathname.endsWith('/rest/v1/rpc/get_exam_questions_for_attempt')) {
+      questionsFetchCount += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(QUESTIONS),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rest/v1/rpc/get_exam_solutions_for_attempt')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(QUESTIONS),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rest/v1/rpc/submit_mock_test_attempt')) {
+      const body = route.request().postDataJSON() ?? {};
+      const nowIso = new Date().toISOString();
+      const attemptRow = {
+        id: String(body.p_attempt_id || 'e2e-attempt-383'),
+        test_id: String(body.p_test_id || TEST_SSC_LOCKED_ID),
+        user_id: MOCK_USER_ID,
+        attempt_mode: body.p_attempt_mode || 'mock',
+        start_time: body.p_started_at || nowIso,
+        end_time: nowIso,
+        time_taken_seconds: Number(body.p_client_elapsed_seconds ?? 120),
+        score: 200,
+        accuracy: 100,
+        status: 'completed',
+        answers: body.p_answers || {},
+        question_times: body.p_question_times || {},
+        created_at: body.p_started_at || nowIso,
+      };
+      attemptPostCalls.push(attemptRow);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          attempt_id: attemptRow.id,
+          test_id: attemptRow.test_id,
+          score: attemptRow.score,
+          accuracy: attemptRow.accuracy,
+          status: 'completed',
+          end_time: nowIso,
+          time_taken_seconds: attemptRow.time_taken_seconds,
+        }),
+      });
+      return;
+    }
+
     const accept = route.request().headers()['accept'] ?? '';
     await route.fulfill({
       status: 200,
@@ -508,6 +562,7 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+    serviceWorkers: 'block',
   });
   const mPage = await mobileCtx.newPage();
   const consoleErrors: string[] = [];
@@ -654,7 +709,10 @@ test('Desktop (1280x800) & Mobile (390x844) v1.0.383 E2E UX, Paid Guard & Layout
   await mobileCtx.close();
 
   // --- PART 2: Desktop (1280x800) with Active Purchase Receipt & Eduquity Pattern ---
-  const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const desktopCtx = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    serviceWorkers: 'block',
+  });
   const dPage = await desktopCtx.newPage();
   dPage.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
   dPage.on('pageerror', (e) => pageErrors.push(e.message));
@@ -693,11 +751,25 @@ test('v1.0.386 offline reload, expired entitlement locked-payload purge & duplic
     viewport: { width: 390, height: 844 },
     hasTouch: true,
     isMobile: true,
+    serviceWorkers: 'block',
   });
   const page = await ctx.newPage();
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
-  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  let isSimulatedOffline = false;
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (
+      isSimulatedOffline &&
+      /TypeError:\s*Failed to fetch|Failed to sync app UI config|Error fetching active session/i.test(
+        text
+      )
+    ) {
+      return;
+    }
+    consoleErrors.push(text);
+  });
   page.on('pageerror', (e) => pageErrors.push(e.message));
 
   const mockControls = await setupMockBackend(page, { withPurchase: true, expiredPurchase: false });
@@ -715,6 +787,7 @@ test('v1.0.386 offline reload, expired entitlement locked-payload purge & duplic
   expect(mockControls.getQuestionsFetchCount()).toBe(1);
 
   // 2. Simulate offline reload: My Purchase & Paid Mock render cleanly from cache with 0 network question fetches
+  isSimulatedOffline = true;
   await page.evaluate(() => {
     sessionStorage.setItem('__e2e_offline', '1');
     window.dispatchEvent(new Event('offline'));
@@ -752,6 +825,7 @@ test('v1.0.386 offline reload, expired entitlement locked-payload purge & duplic
   expect(queuedLenOffline).toBe(1);
 
   // 4. Reconnect -> replays exactly 1 submission & clears queue
+  isSimulatedOffline = false;
   await page.evaluate(() => {
     sessionStorage.setItem('__e2e_offline', '0');
     window.dispatchEvent(new Event('online'));

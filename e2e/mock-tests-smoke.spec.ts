@@ -363,6 +363,67 @@ async function setupMockSupabase(page: Page) {
       return;
     }
 
+    if (pathname.endsWith('/rest/v1/rpc/get_exam_questions_for_attempt')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(MOCK_QUESTIONS),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rest/v1/rpc/get_exam_solutions_for_attempt')) {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(MOCK_QUESTIONS),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/rest/v1/rpc/submit_mock_test_attempt')) {
+      const body = request.postDataJSON() ?? {};
+      const answers = body.p_answers && typeof body.p_answers === 'object' ? body.p_answers : {};
+      const correctCount = MOCK_QUESTIONS.filter((q) => answers[q.id] === q.correct).length;
+      const attemptedCount = MOCK_QUESTIONS.filter((q) => typeof answers[q.id] === 'string' && answers[q.id].length > 0).length;
+      const incorrectCount = Math.max(0, attemptedCount - correctCount);
+      const score = Number((correctCount - incorrectCount * MOCK_TEST.negative_marks).toFixed(2));
+      const accuracy = attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(1)) : 0;
+      const nowIso = new Date().toISOString();
+      const attemptRow = {
+        id: String(body.p_attempt_id || 'e2e-attempt-1'),
+        test_id: String(body.p_test_id || TEST_ID),
+        user_id: MOCK_USER_ID,
+        attempt_mode: body.p_attempt_mode || 'mock',
+        start_time: body.p_started_at || nowIso,
+        end_time: nowIso,
+        time_taken_seconds: Number(body.p_client_elapsed_seconds ?? 60),
+        score,
+        accuracy,
+        status: 'completed',
+        answers,
+        question_times: body.p_question_times || {},
+        created_at: body.p_started_at || nowIso,
+      };
+      const existingIdx = attemptsStore.findIndex((a) => a.id === attemptRow.id);
+      if (existingIdx >= 0) attemptsStore[existingIdx] = attemptRow;
+      else attemptsStore.push(attemptRow);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          attempt_id: attemptRow.id,
+          test_id: attemptRow.test_id,
+          score,
+          accuracy,
+          status: 'completed',
+          end_time: nowIso,
+          time_taken_seconds: attemptRow.time_taken_seconds,
+        }),
+      });
+      return;
+    }
+
     if (pathname.endsWith('/rest/v1/user_active_sessions')) {
       const sessionRow = {
         user_id: MOCK_USER_ID,

@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.388] - 26 December 2026, 01:03 PM IST
+
+Completed Gen 2 `Step 8` (**Automated Vitest & Playwright Paid Course & Assessment E2E Suite**): expanded full Desktop (`1280x800`) and Mobile (`390x844`) Playwright E2E coverage and closed remaining Vitest integration gaps across Admin bulk CMS controls, payment idempotency/offline UTR preservation, bundle renewals, modular CBT skin switching, and RBAC redirects, syncing legacy E2E specs to `v1.0.386.9.7.6` exam RPC contracts.
+
+### ✨ Features Added
+- **Gen 2 Playwright E2E Suite (`e2e/gen2-paid-rbac-and-admin-e2e.spec.ts`):** Added 6 deterministic Desktop (`1280x800`) & Mobile (`390x844`) tests covering guest auth portal (`0` Guest Mode buttons), unauthenticated & student RBAC redirects (`#/admin/financials`, `#/admin/test-series`, `#/purchased`), Admin bulk demo/lock/publish (skipping incomplete 0-Q drafts) & `MIND-100042` revoke diagnostics, expiring bundle renewal with offline UTR preservation and online idempotent retry (`Request Already Recorded`), and modular CBT switching (`TCS iON`, `Eduquity`, `BPSC` default).
+- **Vitest Gen 2 Integration Matrix (`src/features/mock-tests/__tests__/v10388_gen2PaidAndAssessmentMatrix.test.tsx`):** Added 6 integration tests closing coverage gaps on `AdminTestSeriesDashboard` bulk controls & partial failure resilience, `CourseCheckoutDialog` offline UTR & idempotent vs fresh UI banners, `PurchasedCoursesPage` bundle renewals (`>14d`, `<=14d`, expired, `ENT-*` fallback), and `PreparedMockExamPage` CBT switching.
+
+### 🐛 Bug Fixes & Test Hardening
+- **Legacy E2E RPC & SW Parity (`e2e/mock-tests-smoke.spec.ts`, `e2e/paid-courses-cbt-ux.spec.ts`):** Added `get_exam_questions_for_attempt`, `get_exam_solutions_for_attempt`, and `submit_mock_test_attempt` mock handlers, added `serviceWorkers: 'block'` in mocked Playwright contexts to eliminate Workbox `net::ERR_ABORTED` races against `vite preview`, and scoped expected `UX-26` offline short-circuit error filtering strictly to the simulated offline window.
+
+### ⚡ Verification Summary
+- `npx.cmd tsc --noEmit`: `0` errors; `npx.cmd vite build`: `5,594` modules, `228` PWA precache entries (`6142.66 KiB`), `0` ESM cycles across `239` chunks.
+- Full Vitest (`--pool=forks --maxWorkers=1`): `99/99` files, `709/709` tests passed.
+- Full Playwright (`--workers=1 --trace=off` on `vite preview`): `9/9` tests passed (`mock-tests-smoke` `1/1`, `paid-courses-cbt-ux` `2/2`, `gen2-paid-rbac-and-admin-e2e` `6/6`).
+- Chrome DevTools MCP QA (`1280x800` & `390x844`): `0px` horizontal overflow, `0` sub-44px targets, `0` console errors/issues, and clean RBAC redirects.
+
 ## [v1.0.387] - 26 December 2026, 11:12 AM IST
 
 Completed Gen 2 `Step 7` (**Admin Enrollment Audit, Edge-Case Payment Recovery & Hardened RLS Verification**): revoked unsafe `anon`/write privileges on `public.payments`, added paid-access enforcement on direct `mock_test_attempts` `INSERT`, shipped idempotent UPI retry recovery, built Admin `MIND-*` revoke/extend diagnostics and bulk CMS demo/lock controls, and closed two real revocation edge cases on `PurchasedCoursesPage` and `PreparedMockExamPage`.
