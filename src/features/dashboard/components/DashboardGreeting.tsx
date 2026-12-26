@@ -198,6 +198,7 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
             onClick={() => {
               if (isFlyingRef.current) return;
               triggerHaptic('selection');
+              prefetchRoute('ai');
               const btnEl = mindyBtnRef.current;
               const avatarEl = btnEl?.querySelector<HTMLElement>('[data-testid="mindy-avatar-portrait"]') ?? btnEl;
               if (!avatarEl) {

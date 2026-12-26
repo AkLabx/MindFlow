@@ -17,12 +17,12 @@ export interface VivaButterflyTransitionRequest {
 }
 
 export const VIVA_BUTTERFLY_TRANSITION_EVENT = 'mindflow:viva-butterfly-transition';
-export const VIVA_BUTTERFLY_EXPAND_MS = 380;
-export const VIVA_BUTTERFLY_SHATTER_MS = 670;
+export const VIVA_BUTTERFLY_EXPAND_MS = 700;
+export const VIVA_BUTTERFLY_SHATTER_MS = 1400;
 export const VIVA_BUTTERFLY_TOTAL_MS = VIVA_BUTTERFLY_EXPAND_MS + VIVA_BUTTERFLY_SHATTER_MS;
 export const VIVA_BUTTERFLY_COUNT = 26;
 
-const WATCHDOG_MS = 3500;
+const WATCHDOG_MS = 5500;
 
 let isOverlayMounted = false;
 let isTransitionLocked = false;
@@ -292,7 +292,7 @@ export const VivaButterflyTransitionOverlay: React.FC = () => {
             }
 
             // Wait until React commits the shatter butterfly nodes, then advance with capped frame delta
-            // so heavy route/Three.js mount pauses NEVER skip the visible 670ms butterfly flight!
+            // so heavy route/Three.js mount pauses NEVER skip the visible 1400ms butterfly flight!
             if (!shardRefs.current[0]) {
                 rafRef.current = requestAnimationFrame(tick);
                 return;

@@ -231,12 +231,9 @@ export const MindyAiOrbFlightOverlay: React.FC = () => {
         rafRef.current = null;
         triggerHaptic('medium');
         window.dispatchEvent(new CustomEvent(MINDY_ORB_MERGE_EVENT));
-
-        mergeTimerRef.current = window.setTimeout(() => {
-          mergeTimerRef.current = null;
-          setActiveFlight(null);
-          activeFlight.onComplete();
-        }, MERGE_PULSE_DURATION_MS);
+        setActiveFlight(null);
+        // Open /ai immediately on orb merge — merge pulse runs non-blocking on the footer orb
+        activeFlight.onComplete();
       }
     };
 

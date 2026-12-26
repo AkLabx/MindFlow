@@ -9,7 +9,6 @@ import {
     Loader2,
     Captions,
     ArrowLeft,
-    SlidersHorizontal,
     Eye,
     EyeOff,
     RotateCcw,
@@ -52,8 +51,10 @@ import { MindyAvatar } from '@/features/ai/components/MindyAvatar';
 import type { MindyEmoteRequest } from '@/features/ai/components/CrewAvatar3D';
 import { CREW_PERSONAS, MINDY_NAME } from '@/features/ai/config/crewPersonas';
 import {
-    AiQuotaBadge,
     AiQuotaExhaustedBanner,
+    computeQuotaUtilization,
+    formatQuotaAmount,
+    getQuotaHealthTone,
     useAiQuotaOverview,
 } from '@/features/ai/quota';
 import { ROUTES } from '@/config/routes';
@@ -62,6 +63,7 @@ import {
     buildVivaSystemInstruction,
     formatSingleVivaQuestionPayload,
     getExplanationSummary,
+    hasMeaningfulVivaSpeech,
     resolveQuestionOptionKey,
     stripHtmlAndMarkdown,
     verifyVivaToolVerdict,
@@ -614,8 +616,11 @@ export const LiveQuizRoom: React.FC = () => {
                 return;
             }
 
-            // 3. Deterministic Client-Side Ground-Truth Verification
-            const decision = verifyVivaToolVerdict(currentQ, call.args || {});
+            // 3. Deterministic Client-Side Ground-Truth Verification + Anti-Humming Gate
+            const decision = verifyVivaToolVerdict(currentQ, call.args || {}, {
+                questionStyle: activePrefs.questionStyle,
+                rawUserTranscript: call.rawUserTranscript,
+            });
             const correctLabel = [
                 decision.resolvedKey.correctLetter ? `${decision.resolvedKey.correctLetter})` : '',
                 decision.resolvedKey.englishAnswer,
@@ -640,7 +645,11 @@ export const LiveQuizRoom: React.FC = () => {
 
             // Repeat -> zero score mutation, re-send current question cleanly
             if (decision.action === 'repeat') {
-                const payload = formatSingleVivaQuestionPayload(currentQ, idx + 1, total, activePrefs);
+                const payload = formatSingleVivaQuestionPayload(currentQ, idx + 1, total, activePrefs, {
+                    includeAnswerKey:
+                        !activeSessionUsesNativeToolRef.current ||
+                        activePrefs.questionStyle !== 'with_options',
+                });
                 sendToolResponse(call.id, call.name, {
                     status: 'repeat',
                     question_number: idx + 1,
@@ -718,7 +727,12 @@ export const LiveQuizRoom: React.FC = () => {
                 questions[nextIdx],
                 nextIdx + 1,
                 total,
-                activePrefs
+                activePrefs,
+                {
+                    includeAnswerKey:
+                        !activeSessionUsesNativeToolRef.current ||
+                        activePrefs.questionStyle !== 'with_options',
+                }
             );
 
             const antiRepetitionInstruction = decision.wasOverriddenByGroundTruth
@@ -751,7 +765,7 @@ export const LiveQuizRoom: React.FC = () => {
                 return;
             }
 
-            if (userText.trim().length > 0) {
+            if (hasMeaningfulVivaSpeech(userText)) {
                 userSpokeOnQuestionRef.current = true;
             }
 
@@ -863,7 +877,11 @@ export const LiveQuizRoom: React.FC = () => {
                 activeList[startIdx],
                 startIdx + 1,
                 activeList.length,
-                prefsRef.current
+                prefsRef.current,
+                {
+                    includeAnswerKey:
+                        !useNativeTool || prefsRef.current.questionStyle !== 'with_options',
+                }
             );
 
             const greetingPrefix = studentFirstName
@@ -1358,11 +1376,6 @@ export const LiveQuizRoom: React.FC = () => {
 
             {/* Status Headline + Pre-Start Quick Mode/Order Strip OR Live Last-Q Feedback Pill */}
             <div className="w-full max-w-xl px-1 text-center z-20 mt-1 shrink-0 space-y-1.5" aria-live="polite">
-                {connectionState !== 'connected' && (
-                    <div className="flex justify-center">
-                        <AiQuotaBadge featureName="live_talk" />
-                    </div>
-                )}
                 {connectionState === 'connected' && quotaWarningSeconds !== null && (
                     <div
                         role="status"
@@ -1700,34 +1713,30 @@ export const LiveQuizRoom: React.FC = () => {
                         </button>
                     </div>
                 ) : (
-                    <div className="w-full max-w-[380px] flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                triggerHaptic('light');
-                                setIsSettingsOpen(true);
-                            }}
-                            className="min-h-[52px] px-4 rounded-full bg-white/95 hover:bg-white border border-indigo-200 text-indigo-950 font-bold text-xs inline-flex items-center gap-1.5 active:scale-95 shadow-sm shrink-0 cursor-pointer"
-                        >
-                            <SlidersHorizontal className="w-4 h-4" />
-                            Customize
-                        </button>
+                    <div className="w-full max-w-[340px] flex items-center justify-center">
                         <button
                             type="button"
                             data-testid="live-viva-start-btn"
                             onClick={handleToggleConnection}
                             disabled={connectionState === 'connecting' || isQuotaExhausted || isFeaturePaused}
-                            className="min-h-[52px] flex-1 px-5 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-lg active:scale-95 transition-transform disabled:opacity-60 disabled:bg-slate-400 disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
+                            className="mf-silver-shimmer min-h-[54px] w-full px-6 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[0_10px_28px_rgba(79,70,229,0.42)] ring-1 ring-white/45 active:scale-95 transition-transform disabled:opacity-60 disabled:bg-slate-400 disabled:shadow-none disabled:cursor-not-allowed bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-600 hover:from-indigo-500 hover:via-violet-500 hover:to-indigo-500 inline-flex items-center justify-center gap-2.5 cursor-pointer"
                         >
-                            {connectionState === 'connecting'
-                                ? 'Connecting…'
-                                : isFeaturePaused
-                                  ? 'Currently Paused'
-                                  : isQuotaExhausted
-                                    ? 'Limit Reached'
-                                    : connectionState === 'error'
-                                      ? 'Retry Live Viva'
-                                      : 'Start Hands-Free Viva'}
+                            {connectionState === 'connecting' ? (
+                                <Loader2 className="w-5 h-5 animate-spin shrink-0 relative z-10" aria-hidden="true" />
+                            ) : (
+                                <Mic className="w-5 h-5 stroke-[2.3] shrink-0 relative z-10" aria-hidden="true" />
+                            )}
+                            <span className="relative z-10">
+                                {connectionState === 'connecting'
+                                    ? 'Connecting…'
+                                    : isFeaturePaused
+                                      ? 'Currently Paused'
+                                      : isQuotaExhausted
+                                        ? 'Limit Reached'
+                                        : connectionState === 'error'
+                                          ? 'Retry Live Viva'
+                                          : 'Start Hands-Free Viva'}
+                            </span>
                         </button>
                     </div>
                 )}
@@ -1754,6 +1763,70 @@ export const LiveQuizRoom: React.FC = () => {
                         <X className="w-5 h-5" />
                     </button>
                 </div>
+
+                {/* Compact Voice Quota Progress Bar (moved off main canvas) */}
+                {liveTalkQuota && (() => {
+                    const util = computeQuotaUtilization(liveTalkQuota.daily_used, liveTalkQuota.daily_limit);
+                    const tone = getQuotaHealthTone(liveTalkQuota);
+                    const barColor =
+                        tone === 'exhausted' || tone === 'critical'
+                            ? 'bg-rose-500'
+                            : tone === 'warn'
+                              ? 'bg-amber-500'
+                              : tone === 'disabled'
+                                ? 'bg-slate-400'
+                                : 'bg-indigo-600';
+                    const usedLabel = formatQuotaAmount(liveTalkQuota.daily_used, liveTalkQuota.quota_unit, { compact: true });
+                    const limitLabel = formatQuotaAmount(liveTalkQuota.daily_limit, liveTalkQuota.quota_unit, { compact: true });
+                    const remainingLabel = formatQuotaAmount(liveTalkQuota.daily_remaining, liveTalkQuota.quota_unit, { compact: true });
+                    return (
+                        <div
+                            data-testid="live-viva-settings-quota-card"
+                            className="rounded-2xl bg-slate-50 border border-slate-200/90 p-3 space-y-2"
+                        >
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                                    Daily Voice Quota
+                                </span>
+                                <span className="text-[11px] font-bold text-slate-900 tabular-nums">
+                                    {remainingLabel} left
+                                </span>
+                            </div>
+                            <div
+                                className="w-full h-2 rounded-full bg-slate-200 overflow-hidden"
+                                role="progressbar"
+                                aria-valuenow={util.usedPct}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-label={`Voice quota used: ${usedLabel} of ${limitLabel}`}
+                            >
+                                <div
+                                    className={cn('h-full rounded-full transition-all duration-300', barColor)}
+                                    style={{ width: `${Math.max(liveTalkQuota.daily_used > 0 ? 4 : 0, util.usedPct)}%` }}
+                                />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                                <span className="tabular-nums">
+                                    Used {usedLabel} / {limitLabel}
+                                    {liveTalkQuota.weekly_limit !== null && liveTalkQuota.weekly_remaining !== null
+                                        ? ` · Weekly ${formatQuotaAmount(liveTalkQuota.weekly_remaining, liveTalkQuota.quota_unit, { compact: true })} left`
+                                        : ''}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        triggerHaptic('light');
+                                        setIsSettingsOpen(false);
+                                        navigate(ROUTES.PROFILE.AI_USAGE);
+                                    }}
+                                    className="min-h-[44px] -my-2 px-2 text-[11px] font-extrabold text-indigo-600 hover:text-indigo-700 active:scale-95 shrink-0 cursor-pointer"
+                                >
+                                    Details
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* Language */}
                 <div className="space-y-1.5">

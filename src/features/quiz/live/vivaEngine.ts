@@ -210,16 +210,72 @@ export function resolveSelectedOption(
     };
 }
 
+const SINGLE_OPTION_TOKEN_RE = /^(?:[a-f]|option\s+[a-f])$/i;
+const NOISE_TAG_RE = /\[(?:noise|silence|music|laughter|cough|inaudible|applause|breathing|sigh|hum|humming)\]|<(?:noise|silence|music|laughter|cough|inaudible|hum)>/gi;
+const FILLER_WORDS = new Set([
+    'hmm', 'hm', 'hmmm', 'hmmmm', 'mhm', 'mhmm', 'uh', 'uhh', 'uhhh', 'um', 'umm', 'ummm',
+    'ah', 'aah', 'aaah', 'eh', 'er', 'err', 'oh', 'ooh', 'aha', 'oho', 'ha', 'haa', 'haan',
+    'hun', 'hum', 'shh', 'tsk', 'huh', 'heh', 'la', 'lalala', 'na', 'nanana',
+    'ok', 'okay', 'wait', 'waiting', 'hold', 'on', 'sec', 'second', 'minute', 'min',
+    'one', 'just', 'ek', 'ruk', 'ruko', 'rukiye', 'soch', 'sochne', 'do', 'thinking', 'think',
+    'noise', 'background', 'silence', 'silent', 'unclear', 'inaudible', 'nothing', 'none', 'blank',
+    'spoken', 'answer', 'humming', 'throat', 'cough', 'laughter', 'breathe', 'breathing', 'sigh',
+    'हम्म', 'हम', 'ह्म्म', 'अं', 'अँ', 'उम्', 'उम', 'आह', 'आ', 'ओह', 'ओ', 'ए', 'अरे',
+    'हां', 'हाँ', 'हूँ', 'रुको', 'रुकिए', 'रुक', 'एक', 'मिनट', 'सेकंड', 'सोच', 'सोचने', 'ओके', 'ठीक',
+]);
+
+/**
+ * Returns true when an utterance or summary contains only silence, punctuation,
+ * noise markers (`[noise]`), humming, hesitation fillers (`hmm`, `uh`, `um`, `wait`),
+ * or generic placeholder labels rather than a committed answer.
+ */
+export function isFillerOrNoiseUtterance(raw?: string | null): boolean {
+    if (!raw) return true;
+    const stripped = stripHtmlAndMarkdown(raw).replace(NOISE_TAG_RE, ' ').trim();
+    if (!stripped) return true;
+    const lower = stripped.toLowerCase();
+    if (SINGLE_OPTION_TOKEN_RE.test(lower)) return false;
+
+    const tokens = lower
+        .replace(/[.,!?;:"'`~()[\]{}<>|/\\—–-]+/g, ' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+    if (tokens.length === 0) return true;
+
+    // Preserve short numeric/alphanumeric answers such as "17", "1947", or "b)"
+    const meaningfulTokens = tokens.filter((t) => {
+        if (/^\d+$/.test(t)) return true;
+        if (SINGLE_OPTION_TOKEN_RE.test(t)) return true;
+        if (FILLER_WORDS.has(t)) return false;
+        // Repeated vowel/nasal humming like "hmmmmm", "uuuuu", "mmm", "aaa"
+        if (/^[hmuaeion]{2,}$/.test(t) && new Set(t.split('')).size <= 2) return false;
+        return t.length >= 2;
+    });
+
+    return meaningfulTokens.length === 0;
+}
+
+export function hasMeaningfulVivaSpeech(raw?: string | null): boolean {
+    return !isFillerOrNoiseUtterance(raw);
+}
+
 /**
  * Deterministic + Strict Semantic Verifier for `advance_viva_question` tool calls.
  * - Eliminates AI sycophancy: whenever the student selected an option letter A-F OR
  *   spoke exact option text matching a distractor/correct option, JavaScript computes
  *   the ground-truth verdict against `q.correct` and overrides any mistaken AI verdict.
- * - Guards noise/hesitation/off-topic speech via `unclear` / `clarify` (zero score mutation).
+ * - Blocks humming, filler words, silence, noise tags, and ungrounded MCQ "correct" claims
+ *   via `unclear` / `clarify` (zero score mutation).
  */
 export function verifyVivaToolVerdict(
     question: Question,
-    args: Record<string, any> = {}
+    args: Record<string, any> = {},
+    options?: {
+        questionStyle?: VivaQuestionStyle;
+        rawUserTranscript?: string | null;
+    }
 ): VerifiedVivaToolDecision {
     const resolvedKey = resolveQuestionOptionKey(question);
     const maxOpts = Math.max(resolvedKey.englishOptions.length, resolvedKey.hindiOptions.length, 4);
@@ -296,6 +352,42 @@ export function verifyVivaToolVerdict(
         };
     }
 
+    // Anti-Humming Gate A: If live inputTranscription already arrived and contains ONLY filler/noise,
+    // NEVER grade the question even if the model hallucinated an option letter or "correct".
+    const rawUserTranscript = options?.rawUserTranscript;
+    if (
+        typeof rawUserTranscript === 'string' &&
+        rawUserTranscript.trim().length > 0 &&
+        isFillerOrNoiseUtterance(rawUserTranscript)
+    ) {
+        return {
+            shouldScore: false,
+            action: 'clarify',
+            verifiedVerdict: null,
+            verifiedBy: 'ai_semantic',
+            selectedLetter: null,
+            studentAnswerSummary: studentAnswerSummary || stripHtmlAndMarkdown(rawUserTranscript).slice(0, 80),
+            targetQuestionNumber: null,
+            wasOverriddenByGroundTruth: false,
+            resolvedKey,
+        };
+    }
+
+    // Anti-Humming Gate B: Empty/filler summary with no explicit option letter cannot be graded
+    if (!selectedLetter && isFillerOrNoiseUtterance(studentAnswerSummary)) {
+        return {
+            shouldScore: false,
+            action: 'clarify',
+            verifiedVerdict: null,
+            verifiedBy: 'ai_semantic',
+            selectedLetter: null,
+            studentAnswerSummary,
+            targetQuestionNumber: null,
+            wasOverriddenByGroundTruth: false,
+            resolvedKey,
+        };
+    }
+
     // Deterministic Check 1: Explicit Option Letter (A-F)
     if (selectedLetter && resolvedKey.correctLetter) {
         const deterministicVerdict: VivaVerdict =
@@ -351,6 +443,22 @@ export function verifyVivaToolVerdict(
                 };
             }
         }
+    }
+
+    // Anti-Humming Gate C (MCQ Mode): Never accept unverified semantic "correct"/"wrong"
+    // in `with_options` mode when neither an option letter nor a unique option text matched.
+    if (options?.questionStyle === 'with_options' && !selectedLetter) {
+        return {
+            shouldScore: false,
+            action: 'clarify',
+            verifiedVerdict: null,
+            verifiedBy: 'ai_semantic',
+            selectedLetter: null,
+            studentAnswerSummary,
+            targetQuestionNumber: null,
+            wasOverriddenByGroundTruth: false,
+            resolvedKey,
+        };
     }
 
     // Semantic Fallback (e.g. Blind Viva descriptive oral answer) — never default unrecognized to 'correct'
@@ -415,8 +523,8 @@ export function buildVivaSystemInstruction(
               : 'State right/wrong clearly, name the exact correct answer, and give a crisp 2-3 sentence exam explanation.';
 
     const strictGradingRule =
-        'STRICT EXAMINER RULE: NEVER flatter or mark a wrong, vague, off-topic, or random guess as correct! ' +
-        'If the student pauses, says filler ("hmm/wait"), asks a question, or background noise happens, do NOT grade or advance — ask them for their answer.';
+        'STRICT EXAMINER RULE: NEVER flatter or mark a wrong, vague, off-topic, humming ("hmm", "uh", "um"), throat-clearing, laughter, silence, or random sound as correct! ' +
+        'If the student pauses, hums, says filler ("hmm/wait/ruko"), asks a question, or background noise happens, do NOT grade or say "correct/sahi" — call `clarify` (or stay silent/wait) and politely ask for their clear answer.';
 
     const progressionRule = useNativeTool
         ? `CALL-TOOL-FIRST & ZERO-REPETITION PROTOCOL:
@@ -447,8 +555,10 @@ export function formatSingleVivaQuestionPayload(
     q: Question,
     questionNumber1Based: number,
     totalQuestions: number,
-    prefs: VivaPreferences
+    prefs: VivaPreferences,
+    options?: { includeAnswerKey?: boolean }
 ): string {
+    const includeAnswerKey = options?.includeAnswerKey !== false;
     const key = resolveQuestionOptionKey(q);
     const stemEn = stripHtmlAndMarkdown(q.question);
     const stemHi = stripHtmlAndMarkdown(q.question_hi);
@@ -494,17 +604,19 @@ export function formatSingleVivaQuestionPayload(
     }
     const correctLabel = correctLabelParts.join(' ') || stripHtmlAndMarkdown(q.correct);
 
-    const explanation = getExplanationSummary(q, 380);
+    const explanation = includeAnswerKey ? getExplanationSummary(q, 380) : '';
     const askDirective =
         prefs.questionStyle === 'with_options'
-            ? `Ask Question ${questionNumber1Based} clearly along with ALL options (${OPTION_LETTERS.slice(0, optCount).join(', ')}), then STOP and wait for the student's answer.`
-            : `Ask ONLY Question ${questionNumber1Based} stem (no options unless asked), then STOP and wait for the student's answer.`;
+            ? `Ask Question ${questionNumber1Based} clearly along with ALL options (${OPTION_LETTERS.slice(0, optCount).join(', ')}), then STOP and wait for the student's committed answer.`
+            : `Ask ONLY Question ${questionNumber1Based} stem (no options unless asked), then STOP and wait for the student's committed answer.`;
 
     return [
         `[LIVE VIVA QUESTION ${questionNumber1Based} OF ${totalQuestions}]`,
         questionBlock,
         optionsBlock,
-        `[CONFIDENTIAL ANSWER_KEY — DO NOT REVEAL BEFORE STUDENT ANSWERS]: ${correctLabel}`,
+        includeAnswerKey
+            ? `[CONFIDENTIAL ANSWER_KEY — DO NOT REVEAL BEFORE STUDENT ANSWERS]: ${correctLabel}`
+            : '[ANSWER KEY WITHHELD]: Do NOT guess or congratulate until the student speaks a real option/answer and `advance_viva_question` returns `verified_verdict`.',
         explanation ? `[EXPLANATION NOTES]: ${explanation}` : '',
         askDirective,
     ]

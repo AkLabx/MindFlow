@@ -9,6 +9,8 @@ import {
     buildSingleQuestionLiveDoubtPrompt,
     buildVivaSystemInstruction,
     formatSingleVivaQuestionPayload,
+    hasMeaningfulVivaSpeech,
+    isFillerOrNoiseUtterance,
     resolveQuestionOptionKey,
     verifyVivaToolVerdict,
     type VivaPreferences,
@@ -241,10 +243,54 @@ describe('v1.0.390.1 — Live Viva Engine, Anti-Sycophancy Verifier, Butterfly T
         expect(unclear.shouldScore).toBe(false);
         expect(unclear.action).toBe('clarify');
         expect(unclear.verifiedVerdict).toBeNull();
+
+        // v1.0.392.2 Anti-Humming Gates: humming/filler must NEVER be graded "correct"
+        expect(isFillerOrNoiseUtterance('hmm')).toBe(true);
+        expect(isFillerOrNoiseUtterance('uh um [noise]')).toBe(true);
+        expect(isFillerOrNoiseUtterance('हम्म रुको')).toBe(true);
+        expect(hasMeaningfulVivaSpeech('A')).toBe(true);
+        expect(hasMeaningfulVivaSpeech('Option C')).toBe(true);
+        expect(hasMeaningfulVivaSpeech('Article 17')).toBe(true);
+        expect(hasMeaningfulVivaSpeech('1947')).toBe(true);
+
+        const hummingHallucinatedCorrect = verifyVivaToolVerdict(
+            Q1,
+            {
+                question_number: 1,
+                student_choice_letter: 'C',
+                student_answer_summary: 'hmm',
+                verdict: 'correct',
+                action: 'next',
+            },
+            { questionStyle: 'with_options', rawUserTranscript: 'hmm...' }
+        );
+        expect(hummingHallucinatedCorrect.shouldScore).toBe(false);
+        expect(hummingHallucinatedCorrect.action).toBe('clarify');
+
+        const ungroundedMcqCorrect = verifyVivaToolVerdict(
+            Q1,
+            {
+                question_number: 1,
+                student_choice_letter: 'NONE',
+                student_answer_summary: 'some unrelated sentence',
+                verdict: 'correct',
+                action: 'next',
+            },
+            { questionStyle: 'with_options' }
+        );
+        expect(ungroundedMcqCorrect.shouldScore).toBe(false);
+        expect(ungroundedMcqCorrect.action).toBe('clarify');
+
+        // Withholding answer key in native tool MCQ payload
+        const withheldPayload = formatSingleVivaQuestionPayload(Q1, 1, 10, BASE_PREFS, {
+            includeAnswerKey: false,
+        });
+        expect(withheldPayload).toContain('[ANSWER KEY WITHHELD]');
+        expect(withheldPayload).not.toContain('CONFIDENTIAL ANSWER_KEY');
     });
 
     it('3. Builds compact (<2200 chars) Call-Tool-First system prompt with profile name & updated Worker schema', () => {
-        expect(WORKER_VERSION).toBe('1.0.392.1');
+        expect(WORKER_VERSION).toBe('1.0.392.2');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('question_number');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_choice_letter');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_answer_summary');
@@ -437,8 +483,8 @@ describe('v1.0.390.1 — Live Viva Engine, Anti-Sycophancy Verifier, Butterfly T
     it('7. Slows Dashboard Mindy flight to half speed (840ms) and validates Butterfly Shatter shards + reduced motion', () => {
         expect(FLIGHT_DURATION_MS).toBe(840);
         expect(MERGE_PULSE_DURATION_MS).toBe(360);
-        expect(VIVA_BUTTERFLY_EXPAND_MS).toBe(380);
-        expect(VIVA_BUTTERFLY_SHATTER_MS).toBe(670);
+        expect(VIVA_BUTTERFLY_EXPAND_MS).toBe(700);
+        expect(VIVA_BUTTERFLY_SHATTER_MS).toBe(1400);
 
         const shards = buildButterflyShards(390, 844);
         expect(shards).toHaveLength(VIVA_BUTTERFLY_COUNT);
@@ -498,12 +544,20 @@ describe('v1.0.390.1 — Live Viva Engine, Anti-Sycophancy Verifier, Butterfly T
 
         fireEvent.click(askLiveBtn);
         expect(onLiveDoubtOpenChange).toHaveBeenCalledWith(true);
+        expect(askLiveBtn.getAttribute('aria-pressed')).toBe('true');
 
         await waitFor(() => {
             expect(screen.getByTestId('question-live-doubt-root')).toBeTruthy();
         });
+        // Non-blocking floating mini-pill (no fullscreen dialog overlay)
+        expect(screen.queryByTestId('question-live-doubt-dialog')).toBeNull();
         expect(screen.getByTestId('question-live-doubt-context-card').textContent).toContain('Your Attempt: Wrong');
-        expect(screen.getByTestId('question-live-doubt-context-card').textContent).toContain('Article 17');
+
+        // Expand sheet to verify grounded correct answer & settings
+        fireEvent.click(screen.getByTestId('question-live-doubt-expand-btn'));
+        await waitFor(() => {
+            expect(screen.getByTestId('question-live-doubt-sheet').textContent).toContain('Article 17');
+        });
 
         fireEvent.click(screen.getByTestId('question-live-doubt-close-btn'));
         expect(onLiveDoubtOpenChange).toHaveBeenLastCalledWith(false);

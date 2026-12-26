@@ -87,7 +87,7 @@ const THINKING_OPTIONS: Array<{
 export const AITalkPage: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
-    const { user, profile } = useAuth();
+    const { user, profile, isAdmin } = useAuth();
     const { stats } = useProfileStats();
     const activeExamId = useExamContextStore((s) => s.activeExamId);
     const activeExam = useMemo(
@@ -449,10 +449,14 @@ export const AITalkPage: React.FC = () => {
                                     LIVE | {formatTime(secondsElapsed)}
                                 </span>
                             </div>
-                            {(activeBackend || activeModel) && (
-                                <span className="text-[10px] font-semibold text-slate-600 tracking-wide">
-                                    {activeBackend === 'cloudflare' ? 'Cloudflare Edge' : activeBackend === 'render' ? 'Render Proxy' : 'Live Edge'}
-                                    {activeModel ? ` · ${activeModel}` : ''}
+                            {(isAdmin ? (activeBackend || activeModel) : activeModel) && (
+                                <span
+                                    data-testid="ai-talk-connection-meta"
+                                    className="text-[10px] font-semibold text-slate-600 tracking-wide"
+                                >
+                                    {isAdmin && activeBackend
+                                        ? `${activeBackend === 'cloudflare' ? 'Cloudflare Edge' : activeBackend === 'render' ? 'Render Proxy' : 'Live Edge'}${activeModel ? ` · ${activeModel}` : ''}`
+                                        : activeModel || 'Mindy Live'}
                                     {typeof connectionLatencyMs === 'number' ? ` · ${connectionLatencyMs}ms` : ''}
                                 </span>
                             )}

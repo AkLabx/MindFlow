@@ -530,7 +530,10 @@ export function useLiveSession() {
                         }));
                     },
                     onClientToolCall: (call) => {
-                        onClientToolCallRef.current?.(call);
+                        const rawTranscript = pendingUserTurnTextRef.current.trim();
+                        onClientToolCallRef.current?.(
+                            rawTranscript ? { ...call, rawUserTranscript: rawTranscript } : call
+                        );
                     },
                     onMessage: (msg) => {
                         const newHandle = msg?.sessionResumptionUpdate?.newHandle;
