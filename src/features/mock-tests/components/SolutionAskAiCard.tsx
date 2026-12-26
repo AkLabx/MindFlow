@@ -97,6 +97,11 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
     const [isStreaming, setIsStreaming] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [isLiveDoubtOpen, setIsLiveDoubtOpen] = useState(false);
+    const [liveDoubtStatus, setLiveDoubtStatus] = useState<{
+        connectionState: string;
+        isSpeaking: boolean;
+        isMuted: boolean;
+    } | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     const streamRafRef = useRef<number | null>(null);
     const onLiveDoubtOpenChangeRef = useRef(onLiveDoubtOpenChange);
@@ -332,18 +337,61 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                     <button
                         type="button"
                         data-testid="solution-ask-live-btn"
+                        aria-pressed={isLiveDoubtOpen}
                         onClick={() => {
                             triggerHaptic('medium');
-                            setLiveDoubtOpenSynced(true);
+                            if (isLiveDoubtOpen) {
+                                setLiveDoubtStatus(null);
+                                setLiveDoubtOpenSynced(false);
+                            } else {
+                                setLiveDoubtOpenSynced(true);
+                            }
                         }}
-                        aria-label="Ask MindFlow AI live by voice about this question"
-                        className="min-h-[44px] px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 hover:from-indigo-500 hover:to-fuchsia-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-all touch-manipulation shrink-0 cursor-pointer"
+                        aria-label={
+                            isLiveDoubtOpen
+                                ? 'Stop live voice doubt with MindFlow AI'
+                                : 'Ask MindFlow AI live by voice about this question'
+                        }
+                        className={
+                            isLiveDoubtOpen
+                                ? 'min-h-[44px] px-3.5 py-2 rounded-full bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-md ring-2 ring-emerald-300/70 active:scale-95 transition-all touch-manipulation shrink-0 cursor-pointer'
+                                : 'min-h-[44px] px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 hover:from-indigo-500 hover:to-fuchsia-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition-all touch-manipulation shrink-0 cursor-pointer'
+                        }
                     >
-                        <span className="relative inline-flex items-center justify-center">
-                            <Mic className="w-3.5 h-3.5 stroke-[2.4]" aria-hidden="true" />
-                            <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
-                        </span>
-                        <span>Ask Live</span>
+                        {isLiveDoubtOpen ? (
+                            <>
+                                <span className="inline-flex items-center gap-0.5 h-4" aria-hidden="true">
+                                    {[0, 140, 280, 90].map((delayMs, i) => (
+                                        <span
+                                            key={i}
+                                            className="mf-live-btn-wave-bar w-0.5 rounded-full bg-white"
+                                            style={{
+                                                height: liveDoubtStatus?.isMuted ? '4px' : i % 2 === 0 ? '12px' : '16px',
+                                                animationDelay: `${delayMs}ms`,
+                                                animationPlayState: liveDoubtStatus?.isMuted ? 'paused' : 'running',
+                                            }}
+                                        />
+                                    ))}
+                                </span>
+                                <span>
+                                    {liveDoubtStatus?.connectionState === 'connecting'
+                                        ? 'Connecting…'
+                                        : liveDoubtStatus?.isSpeaking
+                                          ? 'Speaking…'
+                                          : liveDoubtStatus?.isMuted
+                                            ? 'Muted'
+                                            : 'Live · Stop'}
+                                </span>
+                            </>
+                        ) : (
+                            <>
+                                <span className="relative inline-flex items-center justify-center">
+                                    <Mic className="w-3.5 h-3.5 stroke-[2.4]" aria-hidden="true" />
+                                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+                                </span>
+                                <span>Ask Live</span>
+                            </>
+                        )}
                     </button>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
@@ -460,11 +508,15 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                 <Suspense fallback={null}>
                     <LazyQuestionLiveDoubtDialog
                         isOpen={isLiveDoubtOpen}
-                        onClose={() => setLiveDoubtOpenSynced(false)}
+                        onClose={() => {
+                            setLiveDoubtStatus(null);
+                            setLiveDoubtOpenSynced(false);
+                        }}
                         question={question}
                         userSelectedAnswer={userSelectedAnswer}
                         correctOptionNumber={correctOptionNumber}
                         languageMode={languageMode}
+                        onStatusChange={setLiveDoubtStatus}
                     />
                 </Suspense>
             )}

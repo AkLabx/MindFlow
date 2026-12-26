@@ -781,3 +781,74 @@ input, textarea, [contenteditable] {
   }
 }
 
+/* Premium periodic silver shimmer sweep (Start Hands-Free Viva CTA) */
+@keyframes mf-silver-shimmer {
+  0%, 58% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  64% {
+    opacity: 0.72;
+  }
+  84% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.mf-silver-shimmer {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.mf-silver-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.16) 25%,
+    rgba(255, 255, 255, 0.62) 50%,
+    rgba(226, 232, 240, 0.25) 75%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mf-silver-shimmer:not(:disabled)::after {
+    animation: mf-silver-shimmer 4.2s ease-in-out infinite;
+  }
+}
+
+/* Inline wave bars inside active Ask Live button */
+@keyframes mf-live-btn-wave {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.75;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.mf-live-btn-wave-bar {
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mf-live-btn-wave-bar {
+    animation: mf-live-btn-wave 0.9s ease-in-out infinite;
+  }
+}
+

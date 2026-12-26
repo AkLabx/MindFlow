@@ -8,7 +8,7 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.392.1';
+export const WORKER_VERSION = '1.0.392.2';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
@@ -31,7 +31,7 @@ export const DEFAULT_SYSTEM_INSTRUCTION =
 export const VIVA_TOOL_DECLARATION = {
   name: 'advance_viva_question',
   description:
-    'Verify the student answer for the current live quiz question against ground truth and immediately receive the authoritative verified_verdict + next question payload (or clarify, repeat, jump, or finish). Call this FIRST as soon as the student responds, before giving full feedback, to guarantee accurate scoring and zero repetition.',
+    'Verify the student answer for the current live quiz question against ground truth and immediately receive the authoritative verified_verdict + next question payload (or clarify, repeat, jump, or finish). Call this FIRST as soon as the student commits a clear answer, BEFORE giving full feedback. If the student hums ("hmm"/"uh"/"um"), pauses, coughs, laughs, or makes meaningless background noise, call with verdict="unclear" and action="clarify" — NEVER call "correct" or congratulate without a clear answer.',
   parameters: {
     type: 'OBJECT',
     properties: {
@@ -42,16 +42,17 @@ export const VIVA_TOOL_DECLARATION = {
       student_choice_letter: {
         type: 'STRING',
         description:
-          'Option letter chosen by the student ("A", "B", "C", "D", "E", "F"), or "NONE" if Blind Viva / descriptive / unclear / skipped.',
+          'Option letter explicitly spoken by the student ("A", "B", "C", "D", "E", "F"), or "NONE" if Blind Viva / descriptive / unclear / humming / skipped.',
       },
       student_answer_summary: {
         type: 'STRING',
-        description: 'Short verbatim summary (<=120 chars) of what the student actually said.',
+        description:
+          'Short verbatim transcription (<=120 chars) of what the student actually spoke. Do NOT invent an answer when audio is humming, silence, or noise.',
       },
       verdict: {
         type: 'STRING',
         description:
-          'Strict examiner verdict for the current question: "correct", "wrong", "skipped", "unclear", or "repeat". NEVER use "correct" for vague, random, or off-topic speech.',
+          'Strict examiner verdict for the current question: "correct", "wrong", "skipped", "unclear", or "repeat". Use "unclear" for humming, fillers, silence, or noise. NEVER use "correct" for vague, random, humming, or off-topic sound.',
       },
       action: {
         type: 'STRING',

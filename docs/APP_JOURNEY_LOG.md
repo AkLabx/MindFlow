@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.392.2] - 27 December 2026, 12:40 AM IST
+
+Mobile QA polish and reliability release for MindFlow Live Voice & Viva modes plus deferred database cleanups. Hardened Live Viva against humming/noise false-"correct" grading, replaced the fullscreen **Ask Live** doubt overlay with a non-blocking floating mini-pill and inline animated wave button, removed the post-merge `/ai` launch delay, slowed the Quiz Library butterfly shatter reveal, decluttered Live Viva's bottom controls with a single shimmering `Start Hands-Free Viva` button and Customization-sheet quota bar, hid proxy provider names from non-admins, and fixed `pg_cron` job #3 + disabled broken `enrich-ques-api_v1` runtime rows.
+
+### 🐛 Bug Fixes
+- **Anti-Humming Live Viva Verifier (`src/features/quiz/live/vivaEngine.ts`, `LiveQuizRoom.tsx`, `useLiveSession.ts`, `LiveConnection.ts`, `cloudflare-live-proxy/src/workerCore.js`):** Added `isFillerOrNoiseUtterance()` / `hasMeaningfulVivaSpeech()`, optional `rawUserTranscript` snapshot on tool calls, strict MCQ-mode rejection of ungrounded semantic verdicts, withheld `[CONFIDENTIAL ANSWER_KEY]` in MCQ native-tool payloads until student answers, and meaningful-speech gating on Layer-2 `turnComplete`.
+- **Instant `/ai` Open After Mindy Orb Flight (`src/features/ai/components/MindyAiOrbFlightOverlay.tsx`, `DashboardGreeting.tsx`):** Preserved the slow `840ms` curved flight while removing the extra `360ms` blocking delay before `activeFlight.onComplete()` and prefetching the `AIHome` route chunk on click.
+- **Deferred DB Cleanups (`cron.job` & `public.ai_model_runtime`):** Retargeted `delete_old_quizzes` (`jobid = 3`) from retired `public.saved_quizzes` to `public.quiz_sessions`, and disabled the two HTTP `400` (`API key not valid`) `enrich-ques-api_v1` rows (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`) until the secret key is rotated.
+
+### ✨ Features Added
+- **Gemini-Live-Style Floating Ask Live Mini-Pill (`src/features/ai/components/QuestionLiveDoubtDialog.tsx`, `SolutionAskAiCard.tsx`):** Replaced the blocking fullscreen overlay with a non-blocking bottom floating pill (`pointer-events-none` dock) + expandable subtitles/settings bottom-sheet, and added live animated waveform bars inside the `Ask Live` button while active.
+- **Premium Live Viva Start CTA & Sheet Quota Bar (`src/features/quiz/live/LiveQuizRoom.tsx`, `src/index.css`):** Removed duplicate bottom-left `Customize` and main-canvas quota badge; introduced a single full-width `Start Hands-Free Viva` button with `<Mic />` icon and reduced-motion-safe silver shimmer sweep, plus a compact daily/weekly Voice Quota progress bar inside the Customization sheet.
+
+### ⚡ Performance & Refactoring
+- **Natural Butterfly Transition Speed (`src/features/ai/components/VivaButterflyTransitionOverlay.tsx`):** Slowed expand/shatter timing from `380ms / 670ms` to `700ms / 1400ms` (`2.1s` total, `5500ms` watchdog).
+
+### 🔒 Security & Architecture
+- **Admin-Only Backend Provider Label (`src/features/ai/talk/AITalkPage.tsx`):** Restricted `Cloudflare Edge` / `Render Proxy` display strictly to `isAdmin`; normal users see only the active AI model name and latency.
+
+---
+
 ## [v1.0.392.1] - 26 December 2026, 11:25 PM IST
 
 Root-cause investigation and complete overhaul of MindFlow's **AI Quota Engine** following a daily voice limit report (confirmed as per-user quota rather than Gemini API exhaustion). Upgraded all current and future AI features to exact cumulative seconds (`live_talk`), midnight **IST (`Asia/Kolkata`)** resets, non-destructive reset credits with audit logging, staff-gets-premium caps, a centralized `/profile/ai-usage` daily & weekly hub, in-context badges/recovery UX across Live Talk/Viva/Doubt/Chat, and Admin per-user + `super_admin` Reset-All controls.

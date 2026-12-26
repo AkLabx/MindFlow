@@ -20,6 +20,8 @@ export interface LiveClientToolCall {
     id: string;
     name: string;
     args: Record<string, any>;
+    /** Optional snapshot of in-flight inputTranscription text captured when the tool call arrived. */
+    rawUserTranscript?: string;
 }
 
 export interface LiveConnectionSetup {
