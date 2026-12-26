@@ -74,11 +74,11 @@ Whenever a new version cycle begins, bump the version:
 
 ## Phase 3: Comprehensive Verification
 
-### 3.1 Static Verification
-Run static validation (use `npx.cmd` on Windows):
-1. **TypeScript Typecheck:** `npx.cmd tsc --noEmit` (Must pass with 0 errors).
-2. **Vite Production Build:** `npx.cmd vite build` (Must complete cleanly).
-3. **Unit Tests (when applicable):** `npx.cmd vitest --run --pool=forks`.
+### 3.1 Static Verification (Fast & Safe Split Standard — Strictly Sequential)
+Run static validation **sequentially** (never overlap Vitest and `vite build` on the same machine; use `npx.cmd` on Windows):
+1. **TypeScript Typecheck:** `npx.cmd tsc --noEmit` (warm incremental cache via `node_modules/.tmp/tsconfig.tsbuildinfo`, must pass with 0 errors).
+2. **Scoped Local Unit Tests:** Run targeted Vitest files (`npx.cmd vitest --run --pool=forks --maxWorkers=2 <affected-tests>`) for feature work, or `--changed main` when modifying shared core files (`src/lib/*`, `db.ts`, `dbTables.ts`, `AuthContext`, `MainLayout`). Leave the full 101-file regression run to the fast GitHub Actions PR CI gate (`gh pr checks <PR_NUM> --watch`) unless explicitly requested.
+3. **Vite Production Build:** `npx.cmd vite build` (must complete cleanly with `0` ESM cycles).
 
 ### 3.2 Real-World Runtime Verification
 Never declare a task done based solely on passing unit tests or static builds:

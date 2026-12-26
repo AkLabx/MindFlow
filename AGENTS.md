@@ -77,10 +77,13 @@ Before executing planned changes, **STOP and ask the user for confirmation** if:
   - **High:** Verified against codebase patterns and validated via project scripts.
   - **Medium:** Works conceptually, but edge cases or platform quirks remain unverified.
   - **Low:** Uncertain about behavior or dependencies. **Explain what remains uncertain to the user instead of guessing or fabricating a solution.**
-- **Pre-Commit Verification (Run Sequentially — Never Concurrently):**
-  - Run typecheck: `npm run typecheck` / `npx.cmd tsc --noEmit` (uses incremental cache in `node_modules/.tmp/tsconfig.tsbuildinfo`; must pass with 0 errors).
-  - Run build: `npx.cmd vite build` (or `npm run build`).
-  - Run tests: `npm run test` / `npx.cmd vitest --run --pool=forks --maxWorkers=2` (matches 2 physical cores on local workstation & CI runners without `waitFor` CPU starvation; use `--maxWorkers=3` only on 4+ physical-core hosts). **NEVER run full Vitest and `vite build` concurrently on the same machine** — parallel CPU/RAM contention causes 30s+ test timeouts and multi-minute build slowdowns.
+- **Pre-Commit Verification (Fast & Safe Split Standard — Strictly Sequential, Never Concurrent):**
+  - **Local Fast Gate (~2–3 min; NEVER overlap Vitest and `vite build` on this 2-core workstation):**
+    1. Typecheck: `npm run typecheck` / `npx.cmd tsc --noEmit` (incremental cache in `node_modules/.tmp/tsconfig.tsbuildinfo`, ~22s warm; must pass with 0 errors).
+    2. Scoped Tests: Run **targeted Vitest files** (`npx.cmd vitest --run --pool=forks --maxWorkers=2 <affected-tests>`, ~20–40s) for feature work, or `--changed main` (`npx.cmd vitest --run --pool=forks --maxWorkers=2 --changed main`) whenever modifying shared core files (`src/lib/*`, `db.ts`, `dbTables.ts`, `AuthContext`, `MainLayout`). Avoid running the full 101-file local suite (~13m on 2 cores) on routine iterations unless explicitly requested.
+    3. Build & Visual QA: Run `npx.cmd vite build` (0 errors, 0 ESM cycles) and real browser QA (`vite preview` / `localhost:3000`).
+  - **Cloud Full Regression Gate (GitHub Actions PR CI — ~2.5–3 min):**
+    - Every PR automatically runs clean cold `npm run typecheck`, the **full `101/101` Vitest suite** (`npm run test` → `--pool=forks --maxWorkers=2`), and `vite build`. Never merge before `gh pr checks <PR_NUM> --watch` is 100% green.
 - **Mandatory Version Bump & App Journey Logging Ritual:**
   - Every time a version bump is performed in `package.json` (or `android/app/build.gradle`), you MUST record an entry in `docs/APP_JOURNEY_LOG.md`.
   - Required format: `## [vX.Y.Z] - DD MMMM YYYY, HH:MM AM/PM IST` (Always use Indian Standard Time, UTC+5:30).
@@ -220,7 +223,7 @@ If the user prompt instructs or prefers a different workflow (e.g., creating a t
    - Make changes directly in the workspace. Test with the local dev server: `npm run dev` (`http://localhost:3000/`).
    - Verify live in browser BEFORE committing. Vite HMR reloads in milliseconds without committing.
 3. **Step 3: Verification, Version Bump & PR Creation Ritual**:
-   - Verification (strictly sequential — never overlap Vitest and `vite build`): Run `npx.cmd tsc --noEmit`, `npx.cmd vitest --run --pool=forks --maxWorkers=2` (when applicable), and `npx.cmd vite build` to guarantee 0 errors.
+   - Verification (Fast & Safe Split Standard — strictly sequential, never overlap Vitest and `vite build`): Locally run `npx.cmd tsc --noEmit`, targeted (or `--changed main`) `npx.cmd vitest --run --pool=forks --maxWorkers=2`, `npx.cmd vite build`, and real browser QA; rely on GitHub Actions PR CI (`gh pr checks <PR_NUM> --watch`) for the fast ~2.5m full cold `tsc` + full `101/101` Vitest regression gate before merging.
    - Version Bump: Increase version by 0.0.1 (`npm version patch --no-git-tag-version`), and append an entry in `docs/APP_JOURNEY_LOG.md` with the current IST timestamp.
    - Commit and push via the GitHub CLI bridge (stage only explicitly scoped files — never `git add .` when unrelated local edits exist):
      ```powershell
