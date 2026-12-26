@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, FileText, FileCode, Eye, Edit3 } from 'lucide-react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
+import { KeyboardAwareBottomBar } from '../../../components/ui/KeyboardAwareBottomBar';
 import { LazySyntaxHighlighter } from '../../../components/ui/LazySyntaxHighlighter';
 import { useNotification } from '../../../stores/useNotificationStore';
 
@@ -135,18 +136,20 @@ const TextExporter: React.FC = () => {
     };
 
     return (
-        <div className="flex flex-col min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-700 relative overflow-hidden">
+        <div className="flex flex-col h-full min-h-[100dvh] bg-gray-50 dark:bg-slate-900 transition-colors duration-700 relative overflow-y-auto overflow-x-clip">
             {/* Background effects */}
             <div className="absolute top-0 left-0 w-full h-96 bg-gradient-to-br from-rose-50 via-rose-100/50 to-transparent dark:from-rose-950/20 dark:via-rose-900/10 dark:to-transparent z-0 blur-3xl opacity-70 pointer-events-none transition-colors duration-700"></div>
 
-            <div className="flex-1 flex flex-col relative z-10 w-full max-w-7xl mx-auto p-2 sm:p-4 lg:p-6 space-y-2 animate-fade-in pb-24">
+            <div className="flex-1 flex flex-col relative z-10 w-full max-w-7xl mx-auto p-2 sm:p-4 lg:p-6 space-y-2 animate-fade-in pb-40 sm:pb-28 scroll-mb-28">
 
                 {/* Header */}
-                <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-4">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                         <button
+                            type="button"
+                            aria-label="Back to Tools"
                             onClick={() => navigate('/tools')}
-                            className="p-2.5 hover:bg-white/60 dark:hover:bg-slate-800/60 backdrop-blur-md rounded-2xl text-gray-600 dark:text-gray-400 transition-all active:scale-95 shadow-sm border border-black/5 dark:border-white/5"
+                            className="min-w-[44px] min-h-[44px] shrink-0 flex items-center justify-center p-2.5 hover:bg-white/60 dark:hover:bg-slate-800/60 backdrop-blur-md rounded-2xl text-gray-600 dark:text-gray-400 transition-colors active:scale-95 touch-manipulation shadow-sm border border-black/5 dark:border-white/5"
                         >
                             <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6" />
                         </button>
@@ -162,16 +165,22 @@ const TextExporter: React.FC = () => {
                     </div>
 
                     {/* View Toggle */}
-                    <div className="flex bg-gray-200 dark:bg-slate-800 p-1 rounded-xl">
+                    <div className="flex bg-gray-200 dark:bg-slate-800 p-1 rounded-xl shrink-0">
                         <button
+                            type="button"
+                            aria-label="Editor view"
+                            aria-pressed={viewMode === 'edit'}
                             onClick={() => setViewMode('edit')}
-                            className={`flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm font-semibold transition-all ${viewMode === 'edit' ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
+                            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm font-semibold transition-colors active:scale-95 touch-manipulation ${viewMode === 'edit' ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
                         >
                             <Edit3 className="w-4 h-4" /> <span className="hidden sm:inline">Editor</span>
                         </button>
                         <button
+                            type="button"
+                            aria-label="Preview view"
+                            aria-pressed={viewMode === 'preview'}
                             onClick={() => setViewMode('preview')}
-                            className={`flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm font-semibold transition-all ${viewMode === 'preview' ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
+                            className={`min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm font-semibold transition-colors active:scale-95 touch-manipulation ${viewMode === 'preview' ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
                         >
                             <Eye className="w-4 h-4" /> <span className="hidden sm:inline">Preview</span>
                         </button>
@@ -219,39 +228,48 @@ const TextExporter: React.FC = () => {
             </div>
 
             {/* Footer / Status Bar - Fixed at Bottom */}
-            <div className="fixed bottom-0 left-0 right-0 z-50 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border-t border-gray-200 dark:border-slate-800 p-3 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
-                {/* Stats */}
-                <div className="flex items-center gap-4 text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-slate-900 px-4 py-2 rounded-xl w-full sm:w-auto justify-center">
-                    <span>{stats.words.toLocaleString()} Words</span>
-                    <div className="w-1 h-1 rounded-full bg-gray-300 dark:bg-slate-600"></div>
-                    <span>{stats.characters.toLocaleString()} Chars</span>
-                    <div className="w-1 h-1 rounded-full bg-gray-300 dark:bg-slate-600"></div>
-                    <span>~{stats.readingTime} min read</span>
-                </div>
+            <KeyboardAwareBottomBar
+                hasGlobalFooter={false}
+                fullWidth
+                className="!z-50 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl !px-3 !pt-3 sm:!px-4 sm:!pt-3.5 !pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(0,0,0,0.05)]"
+            >
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 max-w-7xl mx-auto">
+                    {/* Stats */}
+                    <div className="flex items-center gap-4 text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-slate-900 px-4 py-2 rounded-xl w-full sm:w-auto justify-center">
+                        <span>{stats.words.toLocaleString()} Words</span>
+                        <div className="w-1 h-1 rounded-full bg-gray-300 dark:bg-slate-600"></div>
+                        <span>{stats.characters.toLocaleString()} Chars</span>
+                        <div className="w-1 h-1 rounded-full bg-gray-300 dark:bg-slate-600"></div>
+                        <span>~{stats.readingTime} min read</span>
+                    </div>
 
-                {/* Export Actions */}
-                <div className="flex items-center justify-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-300 mr-2 shrink-0">Export as:</span>
-                    <button
-                        onClick={() => handleDownload('txt')}
-                        className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-semibold transition-colors active:scale-95 shrink-0"
-                    >
-                        <FileText className="w-4 h-4" /> .TXT
-                    </button>
-                    <button
-                        onClick={() => handleDownload('md')}
-                        className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl font-semibold transition-colors active:scale-95 shrink-0"
-                    >
-                        <FileCode className="w-4 h-4" /> .MD
-                    </button>
-                    <button
-                        onClick={() => handleDownload('html')}
-                        className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-semibold transition-colors shadow-md shadow-rose-500/20 active:scale-95 shrink-0"
-                    >
-                        <Download className="w-4 h-4" /> HTML
-                    </button>
+                    {/* Export Actions */}
+                    <div className="flex items-center justify-center gap-2 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
+                        <span className="text-sm font-semibold text-gray-600 dark:text-gray-300 mr-2 shrink-0 hidden sm:inline">Export as:</span>
+                        <button
+                            type="button"
+                            onClick={() => handleDownload('txt')}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 rounded-xl font-semibold transition-colors active:scale-95 touch-manipulation shrink-0"
+                        >
+                            <FileText className="w-4 h-4" /> .TXT
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleDownload('md')}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400 rounded-xl font-semibold transition-colors active:scale-95 touch-manipulation shrink-0"
+                        >
+                            <FileCode className="w-4 h-4" /> .MD
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleDownload('html')}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center gap-2 px-3 sm:px-4 py-2 bg-rose-500 hover:bg-rose-600 text-white rounded-xl font-semibold transition-colors shadow-md shadow-rose-500/20 active:scale-95 touch-manipulation shrink-0"
+                        >
+                            <Download className="w-4 h-4" /> HTML
+                        </button>
+                    </div>
                 </div>
-            </div>
+            </KeyboardAwareBottomBar>
         </div>
 
     );

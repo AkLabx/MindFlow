@@ -1353,7 +1353,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
         <KeyboardAwareBottomBar
           hasGlobalFooter={false}
           fullWidth
-          className="z-[60] border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3.5 py-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+0.65rem)] md:px-6 md:py-3 shadow-[0_-4px_15px_-5px_rgba(0,0,0,0.08)] dark:shadow-none select-none"
+          className="z-[60] border-t border-slate-200/90 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md !px-3.5 !pt-2.5 !pb-[calc(env(safe-area-inset-bottom,0px)+0.65rem)] md:!px-6 md:!pt-3 md:!pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] shadow-[0_-4px_15px_-5px_rgba(0,0,0,0.08)] dark:shadow-none select-none"
         >
           <div className="max-w-6xl mx-auto flex flex-col gap-2 w-full">
             {/* Row 1: All (N) + Presets + Custom [1-300] */}

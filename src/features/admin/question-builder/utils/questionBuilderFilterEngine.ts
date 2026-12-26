@@ -2,6 +2,7 @@ import { resolveCanonicalExamNames } from '@/features/dashboard/constants/examRe
 import type { Question } from '@/types/models';
 import { db } from '@/lib/db';
 import { fetchQuestionMetadata } from '@/features/quiz/services/questionService';
+import { yieldToMain } from '@/utils/yieldToMain';
 import type { FilterOptions, QuestionFilterParams } from '../types/questionBuilder.types';
 
 export interface FacetOptionWithCount {
@@ -26,14 +27,7 @@ export interface CascadingFilterCatalog {
     questionTypeOptions: FacetOptionWithCount[];
 }
 
-export const yieldToMainThread = async (): Promise<void> => {
-    const navScheduler = (globalThis as any)?.scheduler;
-    if (navScheduler && typeof navScheduler.yield === 'function') {
-        await navScheduler.yield();
-        return;
-    }
-    await Promise.resolve();
-};
+export const yieldToMainThread = yieldToMain;
 
 export const stripHtmlPlainText = (raw: unknown, maxLength?: number): string => {
     if (typeof raw !== 'string') return '';

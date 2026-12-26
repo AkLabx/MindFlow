@@ -161,7 +161,6 @@ import { QuizSessionGuard } from '@/features/quiz/components/QuizSessionGuard';
 import { ResultGuard } from '@/features/quiz/components/ResultGuard';
 import { supabase } from '../lib/supabase';
 import { ShareGatekeeper } from '@/features/quiz/components/ShareGatekeeper';
-import { quizCreationService } from '@/features/quiz/services/quizCreationService';
 import { resolveCustomLearningTimerPolicy } from '@/features/quiz/utils/customQuizTimer';
 
 const AppRoutesContent: React.FC = () => {
@@ -221,6 +220,7 @@ const AppRoutesContent: React.FC = () => {
                 message: 'Starting a fresh attempt...'
             });
 
+            const { quizCreationService } = await import('@/features/quiz/services/quizCreationService');
             const result = await quizCreationService.retakeQuiz({
                 originalQuizId: quizId,
                 fallbackQuiz:
@@ -446,7 +446,7 @@ const AppRoutesContent: React.FC = () => {
 
 
 
-                    <Route path={ROUTES.SHARE.ROOT} element={<Suspense fallback={<SynapticLoader />}><ShareGatekeeper /></Suspense>} />
+                    <Route path={ROUTES.SHARE.ROOT} element={<ShareGatekeeper />} />
 
                     <Route path={ROUTES.QUIZ.CONFIG} element={
                         <Suspense fallback={<SynapticLoader />}><QuizConfig

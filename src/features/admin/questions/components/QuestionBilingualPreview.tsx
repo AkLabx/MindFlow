@@ -1,6 +1,5 @@
 import React from 'react';
 import { CheckCircle2, Languages, Tag } from 'lucide-react';
-import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 
 export type BilingualMode = 'both' | 'en' | 'hi';

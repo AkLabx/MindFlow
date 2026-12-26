@@ -100,8 +100,11 @@ describe('SwipeableTabViewport', () => {
 
     const slides = document.querySelectorAll('[data-tab-id]');
     expect(slides[0].getAttribute('aria-hidden')).toBeNull();
+    expect(slides[0].hasAttribute('inert')).toBe(false);
     expect(slides[1].getAttribute('aria-hidden')).toBe('true');
+    expect(slides[1].hasAttribute('inert')).toBe(true);
     expect(slides[2].getAttribute('aria-hidden')).toBe('true');
+    expect(slides[2].hasAttribute('inert')).toBe(true);
   });
 
   it('syncs translate3d when activeTabId changes externally without bouncing onTabChange and unmounts outgoing slide after 260ms transition', () => {

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo, useDeferredValue, useRef, useCallback } from 'react';
-import 'katex/dist/katex.min.css';
 import {
   ArrowLeft,
   Star,

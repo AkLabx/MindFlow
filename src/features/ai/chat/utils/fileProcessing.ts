@@ -1,5 +1,3 @@
-import mammoth from 'mammoth';
-
 export const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB per file
 export const MAX_TOTAL_ATTACHMENT_BYTES = 7 * 1024 * 1024; // 7 MB combined decoded binary cap per message (~9.3 MB base64)
 export const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5 MB per image
@@ -220,6 +218,8 @@ export const processFile = async (file: File): Promise<ProcessedDocument> => {
       reader.onloadend = async () => {
         try {
           const arrayBuffer = reader.result as ArrayBuffer;
+          const mammothModule = await import('mammoth');
+          const mammoth = mammothModule.default ?? mammothModule;
           const result = await mammoth.extractRawText({ arrayBuffer });
           const textValue = (result.value || '').trim();
           if (!textValue) {

@@ -1,8 +1,6 @@
 
 import React, { useCallback, useRef, useState, useMemo, useEffect } from 'react';
 import { Upload, FileJson, ClipboardPaste, X, CheckCircle, AlertCircle, ChevronLeft, ChevronRight, Image as ImageIcon, RectangleHorizontal, RectangleVertical, Package, Loader2 } from 'lucide-react';
-// @ts-ignore
-import JSZip from 'jszip';
 import { EditorProps, FlashcardData, CardTemplate, Orientation } from '../types';
 import { drawCard } from '../utils/canvasDrawing';
 import { Button } from '../../../../components/Button/Button';
@@ -192,7 +190,12 @@ export const Editor: React.FC<EditorProps> = ({
     setBatchProgress({ current: 0, total: batchItems.length });
 
     try {
-      const zip = new JSZip();
+      const jszipModule = await import('jszip');
+      const JSZipCtor =
+        (typeof jszipModule.default === 'function'
+          ? jszipModule.default
+          : jszipModule) as unknown as new () => import('jszip');
+      const zip = new JSZipCtor();
       const folderName = `batch_${index + 1}_images`;
       const folder = zip.folder(folderName);
 

@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { QuestionLightweight } from '../types/questionBuilder.types';
 import { Trash2, AlertTriangle, ChevronDown, ChevronRight, CheckCircle2, Loader2, RefreshCw, GripVertical, CheckSquare, ListFilter, Undo2, Eye, Layers } from 'lucide-react';
-import 'katex/dist/katex.min.css';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import {
     BPSC_TRE_SECTION_TEMPLATES,

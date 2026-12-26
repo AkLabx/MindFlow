@@ -1,7 +1,6 @@
 import { supabase } from '../../../lib/supabase';
 import { Question } from '../types';
 import { fetchQuestionsByIds } from './questionService';
-import { quizCreationService } from './quizCreationService';
 
 export type MasteryTier = 
   | 'CRITICAL_ERROR' 
@@ -369,6 +368,7 @@ class MasteryService {
       difficulty: 'all'
     };
 
+    const { quizCreationService } = await import('./quizCreationService');
     const result = await quizCreationService.createQuiz(
       questions,
       filters as any,

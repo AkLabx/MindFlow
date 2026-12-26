@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.389] - 26 December 2026, 06:07 PM IST
+
+Completed Gen 2 `Step 9` (**Mobile WebView Performance, Bundle Budget & Supabase Security/Performance Advisor Audit**): cut entry chunk by `-128.81 KiB` raw (`-33.44 KiB` gz), eliminated `vendor-export` static importers (`0`), trimmed PWA precache by `-971.38 KiB` while adding all `19` `KaTeX_*.woff2` fonts, fixed `SwipeableTabViewport` focus leakage, `useHardwareBackButton`, `KeyboardAwareBottomBar` `68px` clearance, `QuizConfig`, `QuizReview`, `TextExporter`, and macrotask `yieldToMain`, and applied live Supabase Gen 2 hardening migration `20261226113814`.
+
+### ⚡ Performance & Bundle Budget
+- **Entry Chunk & `vendor-export` Isolation:** Switched `MainLayout` to direct `@/features/community/stores/useSocialStore` import (isolating `tus-js-client` inside `CommunityFeed`), dynamically imported `mammoth`, `jszip`, and `quizCreationService` (`vendor-export` now `0` static importers, `0` ESM cycles across `248` chunks), and dropped dead `<Suspense>` around static `ShareGatekeeper`.
+- **KaTeX CSS Split & Selective SW Precache:** Moved `katex/dist/katex.min.css` out of `src/index.css` into `MarkdownRenderer.tsx` (`0` KaTeX `@font-face` rules in `index.css`), removed duplicate `googlef2cc72f43f58845a.html` precache entry, added all `19` `KaTeX_*.woff2` fonts, and excluded `CrewAvatar3D`, deferred dynamic chunks, and truly admin-only chunks while keeping student-imported `AdminQuestionImage`, `AdminQuestionSortControl`, and `adminMaterialUtils` precached (`5,171.28 KiB`, `240` entries, `0` duplicates).
+- **Macrotask Yielding:** Replaced microtask `Promise.resolve()` fallback in `questionBuilderFilterEngine.ts` with SSOT `yieldToMain` (`setTimeout(resolve, 0)`).
+
+### 🐛 Bug Fixes & Mobile Ergonomics
+- **Tabs & Back Navigation:** Added native React 19 `inert={!isActive}` to inactive `SwipeableTabViewport` panels (fixing the `paid-courses-cbt-ux.spec.ts` flake), split `lastExitPress` vs `lastBackPress` timestamps in `useHardwareBackButton.ts`, validated `/quiz/config` `returnTo`/`from` via `resolveSafeReturnPath`, and navigated safely before early `return;` after `quizStore.goHome()`.
+- **Bottom Bars & Touch Targets:** Updated `KeyboardAwareBottomBar` `hasGlobalFooter` offset from `56px` → `68px` (matching `MainLayout`'s live `68px` bar) and `transition-all` → `transition-colors`; fixed `QuizConfig.tsx` `!px-3.5 !pt-2.5` padding override without adding `tailwind-merge`; migrated `QuizReview.tsx` and `TextExporter.tsx` onto `<KeyboardAwareBottomBar>` with `>=44x44px` `type="button"` controls and `scroll-mb-28`.
+
+### 🔒 Security & Supabase Hardening
+- **Live Migration `20261226113814`:** Revoked `PUBLIC`/`anon` privileges and stripped `TRUNCATE`/`REFERENCES`/`TRIGGER` on `exam_catalog`, `exam_cycles`, `mock_categories`, and `question_taxonomy` (keeping RLS-gated Admin writes), revoked `EXECUTE` on `enforce_question_taxonomy_on_write()` (`DEC-0078`), and pinned `search_path = public, pg_temp` on `prevent_mass_delete()`.
+- **Pending Manual 3-Line Cleanup:** Saved `20261226170600_v1_0_389_drop_dup_idx_and_policies.sql` (`DROP INDEX questions_v1_id_idx` + 2 redundant `questions` policies) for Dashboard SQL Editor execution; avoided buggy legacy `20261113000001`.
+
+### ✅ Verification Summary
+- `npx.cmd tsc --noEmit`: `0` errors; Full Vitest: `99/99` files (`711/711` tests) + post-edit `4/4` (`29/29` incl. new `QuizReview.test.tsx`); Playwright on `vite preview`: `9/9` passed (`2.0m`).
+- Chrome DevTools MCP (`390x844` & `1280x800`): `LCP 1,476 ms`, `CLS 0.00`, `INP 249 ms` (`220 ms` presentation delay noted for Gen 3), `0px` horizontal overflow, `0` sub-44px controls, `0` console errors, live `mammoth`/`jszip` interop verified, and `navHeight: 68px` / `inert` / `!px-3.5 !pt-2.5` verified.
+
 ## [v1.0.388] - 26 December 2026, 01:03 PM IST
 
 Completed Gen 2 `Step 8` (**Automated Vitest & Playwright Paid Course & Assessment E2E Suite**): expanded full Desktop (`1280x800`) and Mobile (`390x844`) Playwright E2E coverage and closed remaining Vitest integration gaps across Admin bulk CMS controls, payment idempotency/offline UTR preservation, bundle renewals, modular CBT skin switching, and RBAC redirects, syncing legacy E2E specs to `v1.0.386.9.7.6` exam RPC contracts.

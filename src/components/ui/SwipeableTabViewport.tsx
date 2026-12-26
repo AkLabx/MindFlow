@@ -522,6 +522,7 @@ export const SwipeableTabViewport: React.FC<SwipeableTabViewportProps> = ({
               role={isActive ? 'tabpanel' : undefined}
               aria-labelledby={isActive ? labelledBy : undefined}
               aria-hidden={!isActive ? 'true' : undefined}
+              inert={!isActive}
               data-tab-id={tab.id}
               className={cn('w-full shrink-0 basis-full min-w-0', panelClassName)}
               style={{

@@ -1,9 +1,50 @@
 /**
  * @vitest-environment jsdom
  */
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ROUTES } from '../config/routes';
-import { resolveHardwareBackTarget, dismissTopmostOverlay } from './useHardwareBackButton';
+import { resolveHardwareBackTarget, dismissTopmostOverlay, useHardwareBackButton } from './useHardwareBackButton';
+
+const mockNavigate = vi.fn();
+const mockLocation = { pathname: '/dashboard', state: undefined as unknown };
+const mockExitApp = vi.fn();
+const mockShowToast = vi.fn();
+const mockGoHome = vi.fn().mockResolvedValue(undefined);
+const mockPauseQuiz = vi.fn().mockResolvedValue(undefined);
+let backListener: (() => Promise<void>) | null = null;
+let mockQuizState = { status: 'idle', isPaused: false };
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: vi.fn((event: string, cb: () => Promise<void>) => {
+      if (event === 'backButton') backListener = cb;
+      return Promise.resolve({ remove: vi.fn() });
+    }),
+    exitApp: () => mockExitApp(),
+  },
+}));
+
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => mockNavigate,
+  useLocation: () => mockLocation,
+}));
+
+vi.mock('../stores/useNotificationStore', () => ({
+  useNotificationStore: {
+    getState: () => ({ showToast: mockShowToast }),
+  },
+}));
+
+vi.mock('../features/quiz/stores/useQuizSessionStore', () => ({
+  useQuizSessionStore: {
+    getState: () => ({
+      ...mockQuizState,
+      goHome: mockGoHome,
+      pauseQuizLocalDurable: mockPauseQuiz,
+    }),
+  },
+}));
 
 describe('resolveHardwareBackTarget (Phase 9 Hierarchical Back Navigation)', () => {
   it('routes /quiz/subject/:name/topics back to /quiz/subject/:name', () => {
@@ -158,6 +199,180 @@ describe('resolveHardwareBackTarget (Phase 9 Hierarchical Back Navigation)', () 
         initialFilters: { subject: ['Indian Polity'] },
       })
     ).toBe('/dashboard');
+
+    // Reject open-redirect returnTo / from values on /quiz/config
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        returnTo: '//evil.com',
+        from: '/mcqs',
+      })
+    ).toBe('/dashboard');
+
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        returnTo: 'https://evil.com/phish',
+        fixedSubjectContext: true,
+        initialFilters: { subject: ['History'] },
+      })
+    ).toBe(ROUTES.SUBJECT.view('History'));
+
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        from: '//evil.com',
+      })
+    ).toBe('/dashboard');
+
+    // Reject backslash-relative and control-character paths, and fall back when returnTo is empty
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        returnTo: '/\\evil.com',
+        from: '/mcqs',
+      })
+    ).toBe('/dashboard');
+
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        returnTo: '/dashboard\n',
+        from: '/mcqs',
+      })
+    ).toBe('/dashboard');
+
+    expect(
+      resolveHardwareBackTarget('/quiz/config', {
+        returnTo: '',
+        from: '/mcqs',
+      })
+    ).toBe('/mcqs');
+  });
+});
+
+describe('useHardwareBackButton lifecycle & timestamps', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-26T12:00:00Z'));
+    mockNavigate.mockReset();
+    mockExitApp.mockReset();
+    mockShowToast.mockReset();
+    mockGoHome.mockClear();
+    mockPauseQuiz.mockClear();
+    backListener = null;
+    mockLocation.pathname = '/profile';
+    mockLocation.state = undefined;
+    mockQuizState = { status: 'idle', isPaused: false };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('does not exit app immediately on /dashboard after navigating back from a sub-route within 2s', async () => {
+    const { rerender } = renderHook(() => useHardwareBackButton());
+    expect(backListener).toBeTruthy();
+
+    // First press on /profile navigates to /dashboard
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard', { replace: true });
+    expect(mockExitApp).not.toHaveBeenCalled();
+
+    // Move to /dashboard and press back 500ms later (>300ms debounce, <2000ms window)
+    mockLocation.pathname = '/dashboard';
+    rerender();
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockExitApp).not.toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledTimes(1);
+
+    // Pressing back again within 2s exits the app
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockExitApp).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls goHome(), navigates to parent target, and returns early when quiz is paused', async () => {
+    mockLocation.pathname = '/quiz/session/learning/quiz-123';
+    mockQuizState = { status: 'quiz', isPaused: true };
+
+    renderHook(() => useHardwareBackButton());
+    await act(async () => {
+      await backListener!();
+    });
+
+    expect(mockGoHome).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard', { replace: true });
+    expect(mockExitApp).not.toHaveBeenCalled();
+  });
+
+  it('resets lastExitPress when leaving /dashboard via in-app navigation and returning within 2s', async () => {
+    mockLocation.pathname = '/dashboard';
+    const { rerender } = renderHook(() => useHardwareBackButton());
+
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockExitApp).not.toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledTimes(1);
+
+    // Navigate via UI link to /profile and return to /dashboard within 2s
+    mockLocation.pathname = '/profile';
+    rerender();
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    mockLocation.pathname = '/dashboard';
+    rerender();
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockExitApp).not.toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledTimes(2);
+  });
+
+  it('debounces rapid duplicate back press 150ms after pausing an active quiz', async () => {
+    mockLocation.pathname = '/quiz/session/learning/quiz-123';
+    mockQuizState = { status: 'quiz', isPaused: false };
+
+    renderHook(() => useHardwareBackButton());
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockPauseQuiz).toHaveBeenCalledTimes(1);
+    expect(mockGoHome).not.toHaveBeenCalled();
+
+    // Simulate store transitioning to paused and a bounce firing 150ms later
+    mockQuizState = { status: 'quiz', isPaused: true };
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockGoHome).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // Pressing back again after 300ms debounce window exits cleanly
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    await act(async () => {
+      await backListener!();
+    });
+    expect(mockGoHome).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard', { replace: true });
   });
 });
 

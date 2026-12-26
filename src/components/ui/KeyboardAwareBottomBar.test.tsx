@@ -76,6 +76,9 @@ describe('KeyboardAwareBottomBar', () => {
       </KeyboardAwareBottomBar>
     );
     const bar = container.firstChild as HTMLElement;
+    expect(bar.className).toContain('bottom-[calc(68px_+_env(safe-area-inset-bottom))]');
+    expect(bar.className).not.toContain('transition-all');
+    expect(bar.className).toContain('transition-colors');
     expect(bar.style.bottom).toBe('');
 
     // Simulate soft keyboard opening (~300px height)
