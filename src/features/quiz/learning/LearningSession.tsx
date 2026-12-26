@@ -202,6 +202,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isNavOpen, setIsNavOpen] = useState(false);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+    const [isLiveDoubtOpen, setIsLiveDoubtOpen] = useState(false);
     const [zoomedExplanationImageUrl, setZoomedExplanationImageUrl] = useState<string | null>(null);
 
     const storeReorderActiveQuestions = useQuizSessionStore((s) => s.reorderActiveQuestions);
@@ -484,7 +485,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         onBlockedNext: () => {
             if (isHapticEnabled) triggerHaptic('selection');
         },
-        disabled: isPaused || isSettingsOpen || isNavOpen || isEditModalOpen,
+        disabled: isPaused || isSettingsOpen || isNavOpen || isEditModalOpen || isLiveDoubtOpen,
         contentVersion: `${isAnswered}-${languageMode}`,
     });
 
@@ -579,7 +580,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const { timeLeft, timeLeftRef, formatTime } = useLearningTimer({
         initialTime: resolvedInitialTime,
         questionId: currentQuestion.id,
-        isPaused: isPaused || isAnswered || !effectiveTimerEnabled || isEditModalOpen,
+        isPaused: isPaused || isAnswered || !effectiveTimerEnabled || isEditModalOpen || isLiveDoubtOpen,
         onTimeUp: handleTimeUp,
         onTick: (time) => {
             if (time <= 5 && time > 0) playTick();
@@ -704,6 +705,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             isSettingsOpen ||
             isNavOpen ||
             isEditModalOpen ||
+            isLiveDoubtOpen ||
             Boolean(zoomedExplanationImageUrl) ||
             showTimeUpModal,
         optionCount: currentQuestion.options?.length ?? 0,
@@ -1354,6 +1356,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             question={slideQuestion}
                             correctOptionNumber={slideCorrectNumber}
                             languageMode={resolvedExplanationLanguage}
+                            userSelectedAnswer={slideAnswer ?? null}
+                            onLiveDoubtOpenChange={setIsLiveDoubtOpen}
                         />
                     </div>
                 )}

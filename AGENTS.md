@@ -77,10 +77,10 @@ Before executing planned changes, **STOP and ask the user for confirmation** if:
   - **High:** Verified against codebase patterns and validated via project scripts.
   - **Medium:** Works conceptually, but edge cases or platform quirks remain unverified.
   - **Low:** Uncertain about behavior or dependencies. **Explain what remains uncertain to the user instead of guessing or fabricating a solution.**
-- **Pre-Commit Verification:**
-  - Run typecheck: `npm run typecheck` / `npx.cmd tsc --noEmit` (Must pass with 0 errors).
+- **Pre-Commit Verification (Run Sequentially — Never Concurrently):**
+  - Run typecheck: `npm run typecheck` / `npx.cmd tsc --noEmit` (uses incremental cache in `node_modules/.tmp/tsconfig.tsbuildinfo`; must pass with 0 errors).
   - Run build: `npx.cmd vite build` (or `npm run build`).
-  - Run tests: `npm run test` / `npx.cmd vitest --run --pool=forks --maxWorkers=1`.
+  - Run tests: `npm run test` / `npx.cmd vitest --run --pool=forks --maxWorkers=2` (matches 2 physical cores on local workstation & CI runners without `waitFor` CPU starvation; use `--maxWorkers=3` only on 4+ physical-core hosts). **NEVER run full Vitest and `vite build` concurrently on the same machine** — parallel CPU/RAM contention causes 30s+ test timeouts and multi-minute build slowdowns.
 - **Mandatory Version Bump & App Journey Logging Ritual:**
   - Every time a version bump is performed in `package.json` (or `android/app/build.gradle`), you MUST record an entry in `docs/APP_JOURNEY_LOG.md`.
   - Required format: `## [vX.Y.Z] - DD MMMM YYYY, HH:MM AM/PM IST` (Always use Indian Standard Time, UTC+5:30).
@@ -220,7 +220,7 @@ If the user prompt instructs or prefers a different workflow (e.g., creating a t
    - Make changes directly in the workspace. Test with the local dev server: `npm run dev` (`http://localhost:3000/`).
    - Verify live in browser BEFORE committing. Vite HMR reloads in milliseconds without committing.
 3. **Step 3: Verification, Version Bump & PR Creation Ritual**:
-   - Verification: Run `npx.cmd tsc --noEmit` and `npx.cmd vite build` (and `npx.cmd vitest --run --pool=forks` when applicable) to guarantee 0 errors.
+   - Verification (strictly sequential — never overlap Vitest and `vite build`): Run `npx.cmd tsc --noEmit`, `npx.cmd vitest --run --pool=forks --maxWorkers=2` (when applicable), and `npx.cmd vite build` to guarantee 0 errors.
    - Version Bump: Increase version by 0.0.1 (`npm version patch --no-git-tag-version`), and append an entry in `docs/APP_JOURNEY_LOG.md` with the current IST timestamp.
    - Commit and push via the GitHub CLI bridge (stage only explicitly scoped files — never `git add .` when unrelated local edits exist):
      ```powershell

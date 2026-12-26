@@ -8,7 +8,7 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.386.9.7.8.1';
+export const WORKER_VERSION = '1.0.390.1';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
@@ -31,17 +31,31 @@ export const DEFAULT_SYSTEM_INSTRUCTION =
 export const VIVA_TOOL_DECLARATION = {
   name: 'advance_viva_question',
   description:
-    'Record the student answer verdict for the current live quiz question and immediately receive the next question payload (or repeat, jump to a question number, or finish the viva). Call this ONLY AFTER verifying the student answer and finishing your explanation for the current question.',
+    'Verify the student answer for the current live quiz question against ground truth and immediately receive the authoritative verified_verdict + next question payload (or clarify, repeat, jump, or finish). Call this FIRST as soon as the student responds, before giving full feedback, to guarantee accurate scoring and zero repetition.',
   parameters: {
     type: 'OBJECT',
     properties: {
+      question_number: {
+        type: 'INTEGER',
+        description: '1-based question number currently being answered or navigated from (e.g. 1, 2, 3).',
+      },
+      student_choice_letter: {
+        type: 'STRING',
+        description:
+          'Option letter chosen by the student ("A", "B", "C", "D", "E", "F"), or "NONE" if Blind Viva / descriptive / unclear / skipped.',
+      },
+      student_answer_summary: {
+        type: 'STRING',
+        description: 'Short verbatim summary (<=120 chars) of what the student actually said.',
+      },
       verdict: {
         type: 'STRING',
-        description: 'Outcome for the current question: "correct", "wrong", "skipped", or "repeat".',
+        description:
+          'Strict examiner verdict for the current question: "correct", "wrong", "skipped", "unclear", or "repeat". NEVER use "correct" for vague, random, or off-topic speech.',
       },
       action: {
         type: 'STRING',
-        description: 'Navigation action: "next", "repeat", "jump", or "end".',
+        description: 'Navigation action: "next", "repeat", "jump", "end", or "clarify".',
       },
       target_question_number: {
         type: 'INTEGER',

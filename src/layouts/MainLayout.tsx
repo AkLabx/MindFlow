@@ -194,7 +194,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       resetTimer = window.setTimeout(() => {
         setIsAiOrbMerging(false);
         resetTimer = null;
-      }, 420);
+      }, 600);
     };
     window.addEventListener(MINDY_ORB_MERGE_EVENT, handleMergePulse);
     return () => {

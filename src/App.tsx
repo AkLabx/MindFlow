@@ -12,6 +12,7 @@ import { IntroEngine } from './features/intro/IntroEngine';
 import { VersionBanner } from './components/common/VersionBanner';
 import { RecoveryBanner } from './components/common/RecoveryBanner';
 import { ErrorBoundary } from './providers/ErrorBoundary';
+import { VivaButterflyTransitionOverlay } from './features/ai/components/VivaButterflyTransitionOverlay';
 
 const AppVisibilityWrapper = () => {
   useAppVisibilityReawakening();
@@ -102,6 +103,7 @@ const App: React.FC = () => {
                 <PWAUpdateManager />
                 <VersionBanner />
                 <RecoveryBanner />
+                <VivaButterflyTransitionOverlay />
                 <AppRoutes />
               </PresenceProvider>
             </AppProvider>

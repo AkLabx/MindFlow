@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.390.1] - 26 December 2026, 09:04 PM IST
+
+Overhauled **Hands-Free Live Viva** (`/quiz/live/:id`) from first principles to eliminate scrambled ordering, false-"correct" AI verdicts, double repetition, missing option reading, and half-screen collapse; halved the Dashboard Mindy-to-orb flight speed; added a root-mounted **Expand + 26-Butterfly Shatter Reveal** into Live Viva; shipped a reusable **"Ask Live"** single-question voice doubt dialog inside Learning Mode & Full Solution Review; deployed live Cloudflare Worker `v1.0.390.1`; and enabled incremental TypeScript + sequential `--maxWorkers=2` Vitest verification.
+
+### ✨ Features Added
+- **Deterministic Live Viva Engine & Auditable Scorecard (`src/features/quiz/live/vivaEngine.ts`, `LiveQuizRoom.tsx`):** Added deterministic client-side verdict verification against canonical English/Hindi option indices (eliminating AI sycophancy on wrong or unclear answers), explicit 1-tap `With Options (A–D)` vs `Blind Viva` mode toggle, visible `Test Order` badge, full `100dvh` non-truncated expandable HUD over the 3D Sunrise stage, and an auditable Viva Scorecard with **"You said" vs "Correct Answer"** breakdown and 1-tap **"Retry Wrong Questions Only"** (keeping written quiz progress untouched).
+- **Cross-Route Butterfly Shatter Viva Reveal (`src/features/ai/components/VivaButterflyTransitionOverlay.tsx`, `App.tsx`, `SavedQuizCard.tsx`, `AttemptedQuizCard.tsx`):** Built a GPU-composited `380ms` orb bloom $\rightarrow$ silent route swap behind veil $\rightarrow$ `670ms` 26 fluttering iridescent SVG butterflies transition (`prefers-reduced-motion` safe, capped-`dt` shatter clock, `LiveQuizRoom` chunk prefetch) triggered from both Created Custom and Completed quiz cards.
+- **Reusable "Ask Live" Single-Question Voice Doubt (`src/features/ai/components/QuestionLiveDoubtDialog.tsx`, `SolutionAskAiCard.tsx`, `LearningSession.tsx`, `UnifiedSolutionViewerView.tsx`):** Added a lazy-loaded fullscreen MWG `<NativeDialog>` voice doubt button inside `SolutionAskAiCard` (pausing `LearningSession` timer, keyboard shortcuts, and 1:1 swipe while open) that auto-connects 3D Mindy with the exact bilingual stem, bilingual options, correct answer, structured 5-key explanation, user's selected attempt, and profile name.
+- **Half-Speed Dashboard Mindy Flight (`MindyAiOrbFlightOverlay.tsx`, `MainLayout.tsx`):** Slowed the curved Dashboard Greeting $\rightarrow$ bottom nav orb flight to exact half speed (`420ms` $\rightarrow$ `840ms`, merge pulse `360ms`, orb glow `600ms`).
+- **Cloudflare & Render Live Proxy Upgrade (`v1.0.390.1` Live):** Upgraded `advance_viva_question` tool schema with `question_number`, `student_choice_letter`, `student_answer_summary`, and `unclear`/`clarify` options and deployed live to Cloudflare Worker `mindflow-live-proxy`.
+
+### 🐛 Bug Fixes
+- **Live Viva Hydration, Double-Speaking & Layout Fixes (`LiveQuizRoom.tsx`, `useLiveSession.ts`):** Gated IndexedDB cache reads with `isFullyHydratedQuestionList()`, fixed broken Supabase fallback columns (`quiz_name` $\rightarrow$ `name`, `question_order` $\rightarrow$ `sort_order`, `source_quiz_id` retakes, `v1_id` fallback), made Layer-1 tool calling and Layer-2 `turnComplete` strictly mutually exclusive with `processedToolCallIdsRef` + `question_number` epoch guards, deduplicated `modelTurn` + `outputTranscription` subtitles, froze session order during active/completed sessions, fixed `auth-immersive` half-screen collapse via `h-[100dvh] min-h-[100dvh] flex-1`, and replaced invalid Tailwind v3 `/88`/`/92` opacity utilities with `/90`/`/95`.
+
+### ⚡ Performance & Verification Tooling
+- **Incremental `tsc` & Sequential `--maxWorkers=2` Vitest (`tsconfig.json`, `.gitignore`, `package.json`, `AGENTS.md`):** Enabled `incremental: true` (`node_modules/.tmp/tsconfig.tsbuildinfo`, `*.tsbuildinfo` gitignored), cutting repeat `tsc --noEmit` from `126.27s` $\rightarrow$ `22.21s` (`5.7x` faster), and standardized sequential `--pool=forks --maxWorkers=2` (`101/101` files, `722/722` tests passed, `0` flakes).
+
+### ✅ Verification Summary
+- `npx.cmd tsc --noEmit`: `0` errors (`126.27s` cold / `22.21s` warm); Full Vitest (`--maxWorkers=2`): `101/101` files (`722/722` tests); `npx.cmd vite build`: `5,593` modules, `0` ESM cycles across `250` chunks, `242` PWA entries (`5,217.15 KiB`); Cloudflare `/health`: `v1.0.390.1` (`hasSecrets: true`); Real Chromium `vite preview` (`390x844` + `1280x800`): `100%` fullscreen Viva (`844/844`, `800/800`), `26` butterflies verified across expand/shatter, `44px` Ask Live doubt verified (`0px` overflow, `0` console errors).
+
 ## [v1.0.389] - 26 December 2026, 06:07 PM IST
 
 Completed Gen 2 `Step 9` (**Mobile WebView Performance, Bundle Budget & Supabase Security/Performance Advisor Audit**): cut entry chunk by `-128.81 KiB` raw (`-33.44 KiB` gz), eliminated `vendor-export` static importers (`0`), trimmed PWA precache by `-971.38 KiB` while adding all `19` `KaTeX_*.woff2` fonts, fixed `SwipeableTabViewport` focus leakage, `useHardwareBackButton`, `KeyboardAwareBottomBar` `68px` clearance, `QuizConfig`, `QuizReview`, `TextExporter`, and macrotask `yieldToMain`, and applied live Supabase Gen 2 hardening migration `20261226113814`.
