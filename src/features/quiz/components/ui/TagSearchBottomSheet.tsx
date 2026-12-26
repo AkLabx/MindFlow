@@ -50,6 +50,7 @@ export const TagSearchBottomSheet: React.FC<TagSearchBottomSheetProps> = ({
   onToggleSubTopic,
 }) => {
   const titleId = useId();
+  const searchInputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -192,12 +193,19 @@ export const TagSearchBottomSheet: React.FC<TagSearchBottomSheetProps> = ({
             className="w-4 h-4 text-violet-500 dark:text-violet-400 absolute left-3.5 pointer-events-none"
             aria-hidden="true"
           />
+          <label htmlFor={searchInputId} className="sr-only">
+            Search tags and keywords
+          </label>
           <input
             ref={inputRef}
+            id={searchInputId}
+            name="tagSearchQuery"
             type="search"
             inputMode="search"
             enterKeyHint="search"
             autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
             spellCheck={false}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

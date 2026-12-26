@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.391] - 26 December 2026, 09:57 PM IST
+
+Completed **Gen 2 Step 10 (Gen 2 Release Sign-Off & Gen 3 Handoff)**, graduating Generation 2 (`v1.0.381` → `v1.0.391`) with full end-to-end automated, live database/edge, and real-browser verification, landing MWG font-loading & `#/quiz/config` form-hygiene micro-fixes, and scaffolding **Gen 3 (`v3.0_blueprint.md`)** anchored on **Adaptive Learning & AI Mastery Engine**.
+
+### ⚡ Performance & Accessibility
+- **Non-Blocking Primary Font Loading (`index.html`):** Switched primary `Inter` Google Fonts CSS to `media="print" onload="this.media='all'"` (with `<link rel="preload">` and `<noscript>` fallback) and added MWG `font-size-adjust: from-font` on `body`, eliminating `373 ms` Google Fonts render-blocking and cutting cold Mobile `390x844` LCP from `1,476 ms` → **`1,062 ms`** (`-414 ms`) while keeping **`CLS: 0.00`**.
+- **Custom Quiz Studio Form Hygiene (`QuizConfig.tsx`, `TagSearchBottomSheet.tsx`, `CreateQuizModeSheet.tsx`):** Added React `useId()` `id`, semantic `name`, and `sr-only` `<label htmlFor>` associations across all `#/quiz/config` inputs, eliminating the remaining `2` Chrome DevTools form notices (`2` → **`0`**).
+
+### 🔒 Security, Governance & Gen 3 Handoff
+- **Gen 2 Graduation & Gen 3 Scaffolding (`docs/blueprint/main_blueprint.md`, `v2.0_blueprint.md`, `v3.0_blueprint.md`, `DECISIONS_MASTER.md`):** Marked Gen 2 `COMPLETED`, initialized the 10-step Gen 3 **Adaptive Learning & AI Mastery Engine** blueprint (`v1.0.392` → `v1.0.401`), bumped manifests (`package.json` `1.0.391`, `android/app/build.gradle` `versionCode 54` / `"1.54"`), and carried pending 3-line SQL (`20261226170600`), 19 pure-`.ts` node-env Vitest candidates, and legacy DB/INP items cleanly into Gen 3.
+
+### ✅ Verification Summary
+- `npx.cmd tsc --noEmit`: `0` errors (`64.01s`); Full Vitest (`--maxWorkers=2`): `101/101` files (`722/722` tests, `0` flakes); `npx.cmd vite build`: `5,593` modules, `0` ESM cycles across `250` chunks, `0` static importers on `vendor-export`/`vendor-syntax`, `242` PWA entries (`5,217.75 KiB`, `19` `KaTeX_*.woff2`); Full Playwright E2E on `vite preview`: `9/9` passed (`2.1m`); Supabase Advisors: `0` ERRORs; Cloudflare `/health`: `v1.0.390.1` (`hasSecrets: true`); Chrome DevTools MCP (`390x844` + `1280x800`): `0` console errors/warnings/issues, `0px` overflow, `0` sub-44px targets.
+
+---
+
 ## [v1.0.390.1] - 26 December 2026, 09:04 PM IST
 
 Overhauled **Hands-Free Live Viva** (`/quiz/live/:id`) from first principles to eliminate scrambled ordering, false-"correct" AI verdicts, double repetition, missing option reading, and half-screen collapse; halved the Dashboard Mindy-to-orb flight speed; added a root-mounted **Expand + 26-Butterfly Shatter Reveal** into Live Viva; shipped a reusable **"Ask Live"** single-question voice doubt dialog inside Learning Mode & Full Solution Review; deployed live Cloudflare Worker `v1.0.390.1`; and enabled incremental TypeScript + sequential `--maxWorkers=2` Vitest verification.
