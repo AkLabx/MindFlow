@@ -268,7 +268,15 @@ export const SwipeableTabViewport: React.FC<SwipeableTabViewportProps> = ({
       const rail = (target?.closest?.('[data-h-rail="true"], .mf-h-rail') as HTMLElement | null) ?? null;
       nestedRailRef.current = rail;
 
-      if (e.touches.length !== 1 || tabs.length <= 1) {
+      const hasActiveSelection = (() => {
+        if (typeof window === 'undefined' || typeof window.getSelection !== 'function') {
+          return false;
+        }
+        const sel = window.getSelection();
+        return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+      })();
+
+      if (e.touches.length !== 1 || tabs.length <= 1 || hasActiveSelection) {
         isTrackingTouchRef.current = false;
         return;
       }
@@ -297,6 +305,15 @@ export const SwipeableTabViewport: React.FC<SwipeableTabViewportProps> = ({
   const handleTouchMove = useCallback(
     (e: React.TouchEvent<HTMLDivElement>) => {
       if (!isTrackingTouchRef.current) return;
+      if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+          resetTouchTracking();
+          applyTrackTransform(activeIndexRef.current, 0, false);
+          setPreWarm(false);
+          return;
+        }
+      }
       if (e.touches.length !== 1) {
         resetTouchTracking();
         applyTrackTransform(activeIndexRef.current, 0, false);

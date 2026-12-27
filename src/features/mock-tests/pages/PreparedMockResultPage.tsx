@@ -353,7 +353,11 @@ export const PreparedMockResultPage: React.FC = () => {
     );
 
     const openDedicatedSolution = useCallback(
-        (questionId?: string, overrideFilter?: QuestionFilterMode) => {
+        (
+            questionId?: string,
+            overrideFilter?: QuestionFilterMode,
+            overrideLanguage?: 'bilingual' | 'english' | 'hindi'
+        ) => {
             if (!testId || !attemptId) return;
             triggerHaptic('light');
             const locState = location.state as { returnTo?: unknown; from?: unknown } | null;
@@ -365,6 +369,7 @@ export const PreparedMockResultPage: React.FC = () => {
                 state: {
                     initialQuestionId: questionId ?? activeQuestions[0]?.id,
                     initialFilter: overrideFilter ?? 'all',
+                    ...(overrideLanguage ? { initialLanguage: overrideLanguage } : {}),
                     returnTo: ROUTES.TEST_SERIES.RESULT(testId, attemptId),
                     ...(preservedResultReturnTo
                         ? { resultReturnTo: preservedResultReturnTo }

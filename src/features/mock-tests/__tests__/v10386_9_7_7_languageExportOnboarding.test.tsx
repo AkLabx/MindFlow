@@ -583,3 +583,109 @@ describe('v1.0.386.9.7.7 — MockOnboardingOverlay Declaration Auto-Scroll & Bon
         expect(screen.getByTestId('onboarding-lang-hi')).toHaveAttribute('aria-checked', 'true');
     });
 });
+
+describe('v1.0.393.6 — Solution Language Toggle Restoration & Text Selection / Copy UX', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('shows language toggle on English-only paper with Hindi explanations, forwards selected language, makes compact stems selectable, and suppresses click navigation during active text selection', () => {
+        const onOpenSolution = vi.fn();
+
+        render(
+            <UnifiedResultHubView
+                title="BPSC TRE English Mock"
+                questions={[englishLegacyQuestion]}
+                userAnswers={{ 'q-en-1': 'He go' }}
+                timeSpentSecondsByQId={{ 'q-en-1': 12 }}
+                totalTimeSeconds={12}
+                totalMarks={1}
+                negativeMarks={0}
+                showLeaderboard={false}
+                initialTab="solutions"
+                onBack={vi.fn()}
+                onReattempt={vi.fn()}
+                onOpenSolution={onOpenSolution}
+            />
+        );
+
+        // Toggle MUST be visible because explanation has Hindi content (DEC-0093 regression fix)
+        const langToggle = screen.getByTestId('solutions-list-lang-toggle');
+        expect(langToggle).toBeInTheDocument();
+        expect(langToggle).toHaveTextContent('EN+हिं');
+
+        // Cycle EN+हिं -> EN -> हिं and verify selected language forwards to Full Solution Viewer
+        fireEvent.click(langToggle);
+        expect(langToggle).toHaveTextContent('EN');
+        fireEvent.click(langToggle);
+        expect(langToggle).toHaveTextContent('हिं');
+
+        fireEvent.click(screen.getByTestId('open-full-solution-viewer-btn'));
+        expect(onOpenSolution).toHaveBeenCalledWith('q-en-1', 'all', 'hindi');
+
+        // Compact question stem MUST be inside .selectable-text
+        const stemEl = screen.getByText(/Spot the error/i);
+        expect(stemEl.closest('.selectable-text')).not.toBeNull();
+
+        // Active text selection must prevent card click from navigating away
+        onOpenSolution.mockClear();
+        vi.spyOn(window, 'getSelection').mockReturnValue({
+            isCollapsed: false,
+            toString: () => 'Spot the error',
+        } as Selection);
+        fireEvent.click(screen.getByTestId('compact-solution-card-1'));
+        expect(onOpenSolution).not.toHaveBeenCalled();
+
+        // Once selection collapses, clicking the card navigates with forwarded language
+        vi.spyOn(window, 'getSelection').mockReturnValue({
+            isCollapsed: true,
+            toString: () => '',
+        } as Selection);
+        fireEvent.click(screen.getByTestId('compact-solution-card-1'));
+        expect(onOpenSolution).toHaveBeenCalledWith('q-en-1', 'all', 'hindi');
+    });
+
+    it('makes English stem, Hindi stem, revealed options, answer summary, and fallback Hindi explanation selectable in Full Solution Viewer and ignores swipe while text is selected', () => {
+        const questionWithFallbackHi = makeQuestion({
+            ...gkBilingualQuestion,
+            id: 'q-gk-hi-exp',
+            explanation_hi: 'अनुच्छेद 14 सभी नागरिकों को कानून के समक्ष समानता प्रदान करता है।',
+        } as any);
+
+        render(
+            <UnifiedSolutionViewerView
+                sessionKey="sess-select-1"
+                title="BPSC Prelims Mock"
+                questions={[questionWithFallbackHi, historyMissingHindiQuestion]}
+                userAnswers={{ 'q-gk-hi-exp': 'Article 19' }}
+                timeSpentSecondsByQId={{ 'q-gk-hi-exp': 20 }}
+                totalMarks={2}
+                negativeMarks={0.33}
+                initialLanguage="bilingual"
+                onBack={vi.fn()}
+            />
+        );
+
+        expect(screen.getByTestId('solution-language-toggle')).toBeInTheDocument();
+        expect(screen.getByText(/Which Article deals with Equality before Law/i).closest('.selectable-text')).not.toBeNull();
+        expect(screen.getByText(/कौन-सा अनुच्छेद विधि के समक्ष समता से संबंधित है/i).closest('.selectable-text')).not.toBeNull();
+        expect(screen.getByText('Article 14').closest('.selectable-text')).not.toBeNull();
+        expect(screen.getByText('अनुच्छेद 14').closest('.selectable-text')).not.toBeNull();
+        expect(
+            screen.getByTestId('solution-summary-bar').querySelector('.selectable-text')
+        ).not.toBeNull();
+        expect(screen.getByText(/सभी नागरिकों को कानून के समक्ष समानता/i).closest('.selectable-text')).not.toBeNull();
+
+        // Horizontal swipe must be ignored while user has an active non-collapsed selection
+        vi.spyOn(window, 'getSelection').mockReturnValue({
+            isCollapsed: false,
+            toString: () => 'Article 14',
+        } as Selection);
+        const viewport = screen.getByTestId('solution-swipe-viewport');
+        const track = screen.getByTestId('solution-swipe-track');
+        fireEvent.touchStart(viewport, { touches: [{ clientX: 300, clientY: 200 }] });
+        fireEvent.touchMove(viewport, { touches: [{ clientX: 180, clientY: 200 }] });
+        expect(track.style.transform).not.toContain('-120px');
+    });
+});
+

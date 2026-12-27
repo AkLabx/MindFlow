@@ -39,6 +39,7 @@ import { TestLeaderboardCard } from './TestLeaderboardCard';
 import {
     hasAnySwitchableHindiContent,
     resolveQuestionLanguagePresentation,
+    toExplanationLanguageMode,
 } from '@/features/quiz/utils/questionLanguagePolicy';
 import {
     classifyQuestionPace,
@@ -115,7 +116,11 @@ export interface UnifiedResultHubViewProps {
     onBack: () => void;
     onReattempt: () => void;
     onSwitchMode?: (targetMode: 'mock' | 'instant') => void;
-    onOpenSolution: (questionId?: string, overrideFilter?: QuestionFilterMode) => void;
+    onOpenSolution: (
+        questionId?: string,
+        overrideFilter?: QuestionFilterMode,
+        overrideLanguage?: 'bilingual' | 'english' | 'hindi'
+    ) => void;
 }
 
 const formatCompactClock = (seconds: number | null | undefined): string => {
@@ -446,9 +451,10 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     );
 
     const hasAnyHindiInQuestions = useMemo(
-        () => hasAnySwitchableHindiContent(questions, { includeExplanations: false }),
+        () => hasAnySwitchableHindiContent(questions, { includeExplanations: true }),
         [questions]
     );
+    const selectedSolutionLanguage = toExplanationLanguageMode(solutionsLangMode);
 
     const paceSummary = useMemo(() => {
         let fastCorrect = 0;
@@ -1325,7 +1331,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             className="min-h-[44px] min-w-[44px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 touch-manipulation cursor-pointer shrink-0 shadow-2xs"
                         >
                             <Languages className="w-3.5 h-3.5 text-indigo-500 shrink-0" aria-hidden="true" />
-                            <span>
+                            <span className="whitespace-nowrap">
                                 {solutionsLangMode === 'bilingual'
                                     ? 'EN+हिं'
                                     : solutionsLangMode === 'en'
@@ -1396,7 +1402,13 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     <button
                         type="button"
                         data-testid="open-full-solution-viewer-btn"
-                        onClick={() => onOpenSolution(filteredQuestions[0].id, filterMode)}
+                        onClick={() =>
+                            onOpenSolution(
+                                filteredQuestions[0].id,
+                                filterMode,
+                                selectedSolutionLanguage
+                            )
+                        }
                         className="min-h-[44px] px-3.5 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/60 text-xs font-extrabold inline-flex items-center gap-1 active:scale-95 touch-manipulation cursor-pointer"
                     >
                         <span>Full Solution Viewer</span>
@@ -1468,7 +1480,22 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                             <article
                                 key={q.id}
                                 data-testid={`compact-solution-card-${globalNumber}`}
-                                onClick={() => onOpenSolution(q.id, filterMode)}
+                                onClick={() => {
+                                    if (
+                                        typeof window !== 'undefined' &&
+                                        typeof window.getSelection === 'function'
+                                    ) {
+                                        const sel = window.getSelection();
+                                        if (
+                                            sel &&
+                                            !sel.isCollapsed &&
+                                            sel.toString().trim().length > 0
+                                        ) {
+                                            return;
+                                        }
+                                    }
+                                    onOpenSolution(q.id, filterMode, selectedSolutionLanguage);
+                                }}
                                 className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200/90 dark:border-slate-800 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all cursor-pointer space-y-3"
                                 style={{
                                     contentVisibility: 'auto',
@@ -1552,7 +1579,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                     </button>
                                 </div>
 
-                                <div className="space-y-1">
+                                <div className="space-y-1 selectable-text">
                                     <p
                                         lang={showHiPreview ? 'hi' : undefined}
                                         className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug line-clamp-2"
@@ -1575,7 +1602,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         data-testid={`view-solution-card-btn-${globalNumber}`}
                                         onClick={(e) => {
                                             e.stopPropagation();
-                                            onOpenSolution(q.id, filterMode);
+                                            onOpenSolution(q.id, filterMode, selectedSolutionLanguage);
                                         }}
                                         className="min-h-[44px] -ml-1 px-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 text-xs font-extrabold inline-flex items-center gap-0.5 active:scale-95 touch-manipulation cursor-pointer"
                                     >
@@ -1881,7 +1908,11 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                                         type="button"
                                                         onClick={() => {
                                                             setIsPaletteOpen(false);
-                                                            onOpenSolution(q.id, 'all');
+                                                            onOpenSolution(
+                                                                q.id,
+                                                                'all',
+                                                                selectedSolutionLanguage
+                                                            );
                                                         }}
                                                         className={`relative h-11 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold transition-all active:scale-95 touch-manipulation flex items-center justify-center cursor-pointer ${btnStyle}`}
                                                     >
@@ -1925,7 +1956,11 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         type="button"
                                         onClick={() => {
                                             setIsPaletteOpen(false);
-                                            onOpenSolution(q.id, 'all');
+                                            onOpenSolution(
+                                                q.id,
+                                                'all',
+                                                selectedSolutionLanguage
+                                            );
                                         }}
                                         className={`relative h-11 min-h-[44px] min-w-[44px] rounded-xl text-xs font-bold transition-all active:scale-95 touch-manipulation flex items-center justify-center cursor-pointer ${btnStyle}`}
                                     >

@@ -779,6 +779,13 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
 
     const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
         if (e.touches.length !== 1 || isAnimatingRef.current || isEditModalOpen) return;
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+                swipeRef.current = null;
+                return;
+            }
+        }
         const target = e.target as HTMLElement | null;
         const hasHorizontalOverflow = isHorizontalScrollTarget(e.target);
         const isFormField = Boolean(
@@ -800,6 +807,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const handleTouchMove = (e: React.TouchEvent<HTMLElement>) => {
         const st = swipeRef.current;
         if (!st || st.ignore || e.touches.length !== 1) return;
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+                swipeRef.current = null;
+                if (trackRef.current) {
+                    trackRef.current.style.transition = 'none';
+                    trackRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+                }
+                return;
+            }
+        }
 
         const rawDx = e.touches[0].clientX - st.startX;
         const rawDy = e.touches[0].clientY - st.startY;
@@ -1001,48 +1019,50 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                         : 'px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800'
                 }
             >
-                {showEnglishStem && (
-                    <div
-                        data-testid={
-                            activePassage && isActiveSlide ? 'passage-question-stem' : undefined
-                        }
-                        className={
-                            activePassage
-                                ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed selectable-text'
-                                : 'text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed selectable-text'
-                        }
-                    >
-                        <MarkdownRenderer
-                            content={formatQuestionText(englishStemText)}
-                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
-                        />
-                    </div>
-                )}
+                <div className="space-y-2.5 selectable-text">
+                    {showEnglishStem && (
+                        <div
+                            data-testid={
+                                activePassage && isActiveSlide ? 'passage-question-stem' : undefined
+                            }
+                            className={
+                                activePassage
+                                    ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed'
+                                    : 'text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed'
+                            }
+                        >
+                            <MarkdownRenderer
+                                content={formatQuestionText(englishStemText)}
+                                className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                            />
+                        </div>
+                    )}
 
-                {showHindiStem && q.question_hi && (
-                    <div
-                        lang="hi"
-                        data-testid={
-                            activePassage && !showEnglishStem && isActiveSlide
-                                ? 'passage-question-stem'
-                                : undefined
-                        }
-                        className={
-                            activePassage
-                                ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed selectable-text'
-                                : `text-sm leading-relaxed ${
-                                      !showEnglishStem || languageMode === 'hindi'
-                                          ? 'text-[15px] text-slate-900 dark:text-slate-100'
-                                          : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
-                                  }`
-                        }
-                    >
-                        <MarkdownRenderer
-                            content={formatQuestionText(hindiStemText)}
-                            className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
-                        />
-                    </div>
-                )}
+                    {showHindiStem && q.question_hi && (
+                        <div
+                            lang="hi"
+                            data-testid={
+                                activePassage && !showEnglishStem && isActiveSlide
+                                    ? 'passage-question-stem'
+                                    : undefined
+                            }
+                            className={
+                                activePassage
+                                    ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed'
+                                    : `text-sm leading-relaxed ${
+                                          !showEnglishStem || languageMode === 'hindi'
+                                              ? 'text-[15px] text-slate-900 dark:text-slate-100'
+                                              : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
+                                      }`
+                            }
+                        >
+                            <MarkdownRenderer
+                                content={formatQuestionText(hindiStemText)}
+                                className={activePassage ? PASSAGE_STEM_MARKDOWN_CLASS : undefined}
+                            />
+                        </div>
+                    )}
+                </div>
 
                 {q.question_image_url && (
                     <button
@@ -1153,7 +1173,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                 key={idx}
                                 className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border flex items-center justify-between gap-3 ${rowCls}`}
                             >
-                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <div className="flex items-start gap-3 min-w-0 flex-1 selectable-text">
                                     <span
                                         aria-hidden="true"
                                         className={`w-6 h-6 rounded-md border text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 ${letterBadgeCls}`}
@@ -1238,7 +1258,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                     : 'px-4 py-3.5 bg-white dark:bg-slate-950 border-t border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-sm'
                             }
                         >
-                            <div className="font-bold text-slate-900 dark:text-white">
+                            <div className="font-bold text-slate-900 dark:text-white selectable-text">
                                 Correct Answer Is:{' '}
                                 <span className="font-extrabold">
                                     {correctOptionLetter ?? String(q.correct ?? '')}
@@ -1297,7 +1317,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
 
                                     {(languageMode === 'bilingual' || languageMode === 'hindi') &&
                                         (q as any).explanation_hi && (
-                                            <div className="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/40 text-slate-800 dark:text-slate-200 text-sm leading-relaxed">
+                                            <div className="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/40 text-slate-800 dark:text-slate-200 text-sm leading-relaxed selectable-text">
                                                 <strong className="block text-[11px] uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
                                                     Hindi Explanation
                                                 </strong>

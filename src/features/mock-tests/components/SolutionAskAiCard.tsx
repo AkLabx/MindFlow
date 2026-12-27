@@ -480,7 +480,7 @@ export const SolutionAskAiCard: React.FC<SolutionAskAiCardProps> = React.memo(({
                         </div>
                     )}
                     {responseText && (
-                        <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
+                        <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-100 leading-relaxed selectable-text">
                             <MarkdownRenderer content={responseText} />
                         </div>
                     )}

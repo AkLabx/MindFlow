@@ -91,12 +91,17 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
     );
 
     const handleOpenSolution = useCallback(
-        (questionId?: string, overrideFilter?: QuestionFilterMode) => {
+        (
+            questionId?: string,
+            overrideFilter?: QuestionFilterMode,
+            overrideLanguage?: 'bilingual' | 'english' | 'hindi'
+        ) => {
             triggerHaptic('light');
             navigate(ROUTES.RESULT.solution(resolvedQuizId), {
                 state: {
                     initialQuestionId: questionId ?? activeQuestions[0]?.id,
                     initialFilter: overrideFilter ?? 'all',
+                    ...(overrideLanguage ? { initialLanguage: overrideLanguage } : {}),
                     returnTo: ROUTES.RESULT.view(resolvedQuizId),
                     ...(safeReturnTo ? { resultReturnTo: safeReturnTo } : {}),
                 },
