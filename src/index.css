@@ -46,6 +46,12 @@ body {
   -webkit-touch-callout: default !important; /* Re-enable Copy menu on iOS */
   cursor: text;
 }
+.selectable-text button,
+.selectable-text button *,
+.selectable-text [role="button"],
+.selectable-text [role="button"] * {
+  cursor: pointer;
+}
 
 /* Always allow interaction with inputs */
 input, textarea, [contenteditable] {

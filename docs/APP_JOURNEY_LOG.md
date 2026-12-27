@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.6] - 27 December 2026, 02:39 PM IST
+
+Side-track fix restoring the missing Solutions tab language toggle on English/explanation-only Hindi tests, preserving language selection into the Full Solution Viewer, and enabling native text selection & copy-paste across all solution content without accidental swipes or navigation. *(Gen 3 Audit Wave `W1` handover brief remains preserved untouched).*
+
+### 🐛 Bug Fixes
+- Restored `solutions-list-lang-toggle` visibility in `UnifiedResultHubView.tsx` by switching `hasAnySwitchableHindiContent` from `{ includeExplanations: false }` to `{ includeExplanations: true }` (matching `LearningSession.tsx` and `BookmarksPage.tsx`), fixing the `v1.0.386.9.7.7` regression while strictly keeping `DEC-0093` English stem/option locks intact, and added `whitespace-nowrap` to prevent wrapping on narrow phones.
+- Forwarded the user's selected Results Hub language (`toExplanationLanguageMode(solutionsLangMode)`) via optional 3rd `overrideLanguage` arg through `PreparedMockResultPage.tsx` and `CustomQuizResultPage.tsx` into `Full Solution Viewer` (`initialLanguage`).
+- Enabled `.selectable-text` (`user-select: text`, `-webkit-touch-callout: default`) across non-passage Hindi stems, revealed answer options, `"Correct Answer Is:"` summary bar, fallback `explanation_hi` cards (`UnifiedSolutionViewerView.tsx`), compact solution card stems (`UnifiedResultHubView.tsx`), and AI response output (`SolutionAskAiCard.tsx`), while keeping `cursor: pointer` on nested buttons (`src/index.css`).
+- Added active non-collapsed `window.getSelection()` guards in `UnifiedSolutionViewerView.tsx`, `SwipeableTabViewport.tsx`, and `UnifiedResultHubView.tsx` compact card `onClick` so dragging text-selection handles never triggers question swipes, tab switches, or accidental navigation.
+
+### 🧪 Impacted Scope & Verification
+- `src/features/mock-tests/`, `src/features/quiz/pages/CustomQuizResultPage.tsx`, `src/components/ui/SwipeableTabViewport.tsx`, `src/index.css`.
+- Verified `npm run typecheck` (`0` errors), `6` targeted Vitest suites (`54/54` passed incl. `2` new `v1.0.393.6` tests), `npx vite build` (`251` precache entries, `0` ESM cycles), and headless Chrome QA (`390x844` & `1280x800`, `0px` overflow, `0` console errors).
+
+---
+
 ## [v1.0.393.5] - 27 December 2026, 12:06 PM IST
 
 Consolidated Remote Config Side-Track (**Batch 2 of 2 — Side-Track COMPLETE `v1.0.393.1`–`v1.0.393.5`**). Delivered the final 3 Tier-2 admin panels (`DashboardConfigPanel`, `PaymentsConfigPanel`, `SupportLegalConfigPanel`), brought **`AppConfigHub` to `13/13` live** (zero `"Soon"` badges, `UpcomingSectionPanel` removed), and wired all 6 student consumers (`DashboardPage`, `DashboardGreeting`, `QuickActionsGrid`, `CourseCheckoutDialog`, `SupportPage`, `MainLayout`) to `0ms` store state.
