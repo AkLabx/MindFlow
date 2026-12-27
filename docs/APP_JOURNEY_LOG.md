@@ -24,6 +24,30 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.5] - 27 December 2026, 12:06 PM IST
+
+Consolidated Remote Config Side-Track (**Batch 2 of 2 — Side-Track COMPLETE `v1.0.393.1`–`v1.0.393.5`**). Delivered the final 3 Tier-2 admin panels (`DashboardConfigPanel`, `PaymentsConfigPanel`, `SupportLegalConfigPanel`), brought **`AppConfigHub` to `13/13` live** (zero `"Soon"` badges, `UpcomingSectionPanel` removed), and wired all 6 student consumers (`DashboardPage`, `DashboardGreeting`, `QuickActionsGrid`, `CourseCheckoutDialog`, `SupportPage`, `MainLayout`) to `0ms` store state.
+
+### ✨ Features Added
+- Built `DashboardConfigPanel.tsx` (guarded 4-section Home reordering/visibility blocking hiding the last visible section, greeting subtitle, linked campaign announcement picker, and 4 quick-action overrides).
+- Built `PaymentsConfigPanel.tsx` (`isValidUpiId` UPI handle, payee name, verification SLA, checkout instructions, safe refund/help URLs, inline checkout preview — strictly Tier-2).
+- Built `SupportLegalConfigPanel.tsx` (optional support email with `APP.CONTACT_EMAIL` fallback, 5 optional official channel URLs, Terms/Privacy/Deletion routes with `isSafeHttpOrInternalUrl()` validation).
+- Wired `DashboardPage`, `DashboardGreeting`, and `QuickActionsGrid` to `runtimeConfig.dashboard` (preserving `DEC-0029` 4-section Home ceiling and matching overrides by `item.action`), `CourseCheckoutDialog` to `0ms` `runtimeConfig.payments`, `SupportPage` to `runtimeConfig.support_legal` (with `Official Channels` and `Account Deletion`), and `MainLayout` header branding to `config.branding` (`isPreviewing` + `onError` icon fallback).
+
+### 🐛 Bug Fixes
+- Removed legacy `supabase.from('app_ui_config')` `upi_id` fetch from `CourseCheckoutDialog.tsx` and updated the obsolete async UPI test in `paidCoursesAndCbtUX.test.tsx`.
+- Added `resolveLegalRoute()` in `SupportPage.tsx` mapping default `/terms-of-use` and `/delete-account` aliases to canonical routes (`/about/terms-of-use`, `/settings/deleteaccount`) while rejecting unsafe URLs.
+- Upgraded `MainLayout` header branding wrapper to a semantic `>=44px` `<button type="button">` with truncation protection at `390px`.
+
+### ⚡ Performance & Refactoring
+- Cleared all remaining `targetRelease` / `"Soon"` UI and removed `UpcomingSectionPanel` from `AppConfigHub.tsx`.
+- Verified `0` `tsc` errors, `107/107` Vitest coverage (`106/107` on `--changed main` + `2/2` / `32/32` targeted after updating the legacy test), `259` JS chunks (`0` ESM cycles), and `251` SW precache entries (`5,393.34 KiB`).
+
+### 🔒 Security & Architecture
+- Kept all sensitive payment/support/layout config strictly in Tier-2 `app_runtime_config` (never mirrored to Tier-1 `app_ui_config`), validated all dynamic URLs with `isSafeHttpOrInternalUrl()`, and finalized `DEC-0113` / `OLD-092`.
+
+---
+
 ## [v1.0.393.4] - 27 December 2026, 11:26 AM IST
 
 Consolidated Remote Config Side-Track (**Batch 1 of 2** — `10/13` sections live). Delivered full admin controls for **System Ops**, **Feature Flags**, and **Scheduled Announcements**, an offline-safe **`useFeatureFlag`** hook, **Tier-2 `AuthContext` hydration/Realtime/sign-out purge**, and a non-lockout **`<SystemOpsAndAnnouncementsGate />`** mounted inside `<AppProvider>`.

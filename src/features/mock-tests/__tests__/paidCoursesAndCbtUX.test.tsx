@@ -4,6 +4,7 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
+    act,
     render,
     screen,
     fireEvent,
@@ -15,6 +16,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DB_RPCS, DB_TABLES } from '@/config/dbTables';
 import { ROUTES } from '@/config/routes';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import {
     clearPreparedMockTestsCache,
     fetchPreparedMockTestsByExam,
@@ -1154,58 +1156,76 @@ describe('v1.0.383 Paid Courses, Student ID, My Purchase, Inside-Series Filter &
         expect(headings.some((h) => /SSC CGL Rankers Pass/i.test(h.textContent ?? ''))).toBe(true);
     });
 
-    it('preserves typed UTR input in CourseCheckoutDialog when app_ui_config resolves asynchronously', async () => {
-        let resolveConfig!: (val: any) => void;
-        const pendingConfigPromise = new Promise((resolve) => {
-            resolveConfig = resolve;
-        });
+    it('preserves typed UTR input in CourseCheckoutDialog when runtimeConfig.payments hydrates asynchronously', async () => {
+        const previousPayments = useAppConfigStore.getState().runtimeConfig.payments;
 
         fromMock.mockImplementation((table: string) => {
             if (table === DB_TABLES.BILLING.PAYMENTS) {
                 return { select: vi.fn(() => createChain([])) };
             }
-            if (table === 'app_ui_config') {
-                return {
-                    select: vi.fn(() => ({
-                        eq: vi.fn(() => ({
-                            maybeSingle: vi.fn(() => pendingConfigPromise),
-                        })),
-                    })),
-                };
-            }
             return { select: vi.fn(() => createChain([])) };
         });
 
-        render(
-            <MemoryRouter>
-                <CourseCheckoutDialog
-                    isOpen={true}
-                    onClose={vi.fn()}
-                    userId="student-v383-1"
-                    studentId="MIND-100042"
-                    series={{
-                        id: 'ser-upi-test',
-                        name: 'BPSC Test Course',
-                        price_inr: 499,
-                        validity_days: 365,
-                    }}
-                />
-            </MemoryRouter>
-        );
+        useAppConfigStore.setState((state) => ({
+            runtimeConfig: {
+                ...state.runtimeConfig,
+                payments: {
+                    ...state.runtimeConfig.payments,
+                    upiId: '',
+                },
+            },
+        }));
 
-        const utrInput = screen.getByLabelText(/UPI Transaction Reference/i) as HTMLInputElement;
-        fireEvent.change(utrInput, { target: { value: 'UTR_IN_PROGRESS_777' } });
-        expect(utrInput.value).toBe('UTR_IN_PROGRESS_777');
+        try {
+            render(
+                <MemoryRouter>
+                    <CourseCheckoutDialog
+                        isOpen={true}
+                        onClose={vi.fn()}
+                        userId="student-v383-1"
+                        studentId="MIND-100042"
+                        series={{
+                            id: 'ser-upi-test',
+                            name: 'BPSC Test Course',
+                            price_inr: 499,
+                            validity_days: 365,
+                        }}
+                    />
+                </MemoryRouter>
+            );
 
-        // Resolve app_ui_config UPI ID while user has already typed UTR
-        resolveConfig({ data: { branding: { upi_id: 'mindflow.test@upi' } }, error: null });
+            const utrInput = screen.getByLabelText(/UPI Transaction Reference/i) as HTMLInputElement;
+            fireEvent.change(utrInput, { target: { value: 'UTR_IN_PROGRESS_777' } });
+            expect(utrInput.value).toBe('UTR_IN_PROGRESS_777');
 
-        await waitFor(() => {
-            expect(screen.getByText(/mindflow\.test@upi/i)).toBeTruthy();
-        });
-        expect((screen.getByLabelText(/UPI Transaction Reference/i) as HTMLInputElement).value).toBe(
-            'UTR_IN_PROGRESS_777'
-        );
+            // Simulate async Tier-2 hydration / Realtime push updating UPI ID while user has typed UTR
+            act(() => {
+                useAppConfigStore.setState((state) => ({
+                    runtimeConfig: {
+                        ...state.runtimeConfig,
+                        payments: {
+                            ...state.runtimeConfig.payments,
+                            upiId: 'mindflow.test@upi',
+                        },
+                    },
+                }));
+            });
+
+            await waitFor(() => {
+                expect(screen.getByText(/mindflow\.test@upi/i)).toBeTruthy();
+            });
+            expect((screen.getByLabelText(/UPI Transaction Reference/i) as HTMLInputElement).value).toBe(
+                'UTR_IN_PROGRESS_777'
+            );
+            expect(fromMock).not.toHaveBeenCalledWith('app_ui_config');
+        } finally {
+            useAppConfigStore.setState((state) => ({
+                runtimeConfig: {
+                    ...state.runtimeConfig,
+                    payments: previousPayments,
+                },
+            }));
+        }
     });
 
     it('shows active section count and treats empty-string answers as unanswered in TcsIonExamShell', () => {

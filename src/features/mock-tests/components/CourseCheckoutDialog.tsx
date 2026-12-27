@@ -7,15 +7,22 @@ import {
     CheckCircle2,
     Clock,
     Copy,
+    ExternalLink,
     Lock,
     ShieldCheck,
     Sparkles,
     X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { useNotification } from '@/hooks/useNotification';
 import { ROUTES } from '@/config/routes';
-import { supabase } from '@/lib/supabase';
+import {
+    isSafeHttpOrInternalUrl,
+    isValidUpiId,
+    mergePaymentsConfig,
+} from '@/config/remoteConfigSchema';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { triggerHaptic } from '@/lib/haptics';
 import { useAuth } from '@/features/auth/context/AuthContext';
 import { hasVerifiedRealEmail } from '@/features/auth/utils/usernameUtils';
@@ -83,10 +90,24 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
     const [reconcilingStatus, setReconcilingStatus] = useState(false);
     const isSubmittingRef = useRef(false);
     const isMountedRef = useRef(true);
-    const [configuredUpiId, setConfiguredUpiId] = useState<string | null>(() => {
-        const envUpi = import.meta.env.VITE_MINDFLOW_UPI_ID;
-        return typeof envUpi === 'string' && envUpi.trim() ? envUpi.trim() : null;
-    });
+    const runtimePayments = useAppConfigStore(
+        useShallow((state) => state.runtimeConfig.payments)
+    );
+    const paymentsConfig = mergePaymentsConfig(runtimePayments);
+    const rawEnvUpi =
+        typeof import.meta.env.VITE_MINDFLOW_UPI_ID === 'string'
+            ? import.meta.env.VITE_MINDFLOW_UPI_ID.trim()
+            : '';
+    const effectiveUpiId =
+        paymentsConfig.upiId || (rawEnvUpi && isValidUpiId(rawEnvUpi) ? rawEnvUpi : '');
+    const safeRefundUrl =
+        paymentsConfig.refundPolicyUrl && isSafeHttpOrInternalUrl(paymentsConfig.refundPolicyUrl)
+            ? paymentsConfig.refundPolicyUrl.trim()
+            : '';
+    const safeHelpUrl =
+        paymentsConfig.paymentHelpUrl && isSafeHttpOrInternalUrl(paymentsConfig.paymentHelpUrl)
+            ? paymentsConfig.paymentHelpUrl.trim()
+            : '';
 
     const studentCopyTimerRef = useRef<number | null>(null);
     const upiCopyTimerRef = useRef<number | null>(null);
@@ -141,31 +162,6 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
             cancelled = true;
         };
     }, [isOpen, seriesId, userId]);
-
-    useEffect(() => {
-        if (!isOpen || configuredUpiId || typeof (supabase as any)?.from !== 'function') {
-            return;
-        }
-        let cancelled = false;
-        supabase
-            .from('app_ui_config')
-            .select('branding')
-            .eq('id', 1)
-            .maybeSingle()
-            .then(
-                ({ data }) => {
-                    if (cancelled) return;
-                    const upi = (data as any)?.branding?.upi_id;
-                    if (typeof upi === 'string' && upi.trim()) {
-                        setConfiguredUpiId(upi.trim());
-                    }
-                },
-                () => {}
-            );
-        return () => {
-            cancelled = true;
-        };
-    }, [isOpen, configuredUpiId]);
 
     if (!series) return null;
 
@@ -461,6 +457,11 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                                 (UTR: <strong className="font-mono">{activePending.upi_reference}</strong>) is awaiting Admin verification for Student ID{' '}
                                 <strong className="font-mono">{studentId || 'your account'}</strong>.
                             </p>
+                            {paymentsConfig.verificationSlaText && (
+                                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 mt-1">
+                                    {paymentsConfig.verificationSlaText}
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -496,14 +497,19 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                                 Renewing extends your course access validity for {validityDays} days upon Admin verification (e.g., Student ID <strong className="font-mono">MIND-100042</strong>).
                             </p>
                         )}
-                        {configuredUpiId ? (
+                        {paymentsConfig.payeeName && (
+                            <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                Payee: {paymentsConfig.payeeName}
+                            </p>
+                        )}
+                        {effectiveUpiId ? (
                             <div className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2">
                                 <span className="font-mono font-bold text-slate-900 dark:text-white truncate">
-                                    UPI: {configuredUpiId}
+                                    UPI: {effectiveUpiId}
                                 </span>
                                 <button
                                     type="button"
-                                    onClick={() => handleCopy(configuredUpiId, 'upi')}
+                                    onClick={() => handleCopy(effectiveUpiId, 'upi')}
                                     className="min-h-[44px] min-w-[44px] px-2.5 rounded-lg text-indigo-600 dark:text-indigo-400 font-bold text-xs inline-flex items-center gap-1 active:scale-95 touch-manipulation cursor-pointer shrink-0"
                                 >
                                     {copiedUpiId ? 'Copied' : 'Copy UPI'}
@@ -513,6 +519,51 @@ export const CourseCheckoutDialog: React.FC<CourseCheckoutDialogProps> = ({
                             <p>
                                 Complete the ₹{priceInr} UPI transfer using MindFlow official UPI details (or share your Student ID with support), then enter your UPI Reference / UTR below.
                             </p>
+                        )}
+                        {paymentsConfig.instructions && (
+                            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                                {paymentsConfig.instructions}
+                            </p>
+                        )}
+                        {paymentsConfig.verificationSlaText && (
+                            <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                {paymentsConfig.verificationSlaText}
+                            </p>
+                        )}
+                        {(safeRefundUrl || safeHelpUrl) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                                {[
+                                    { label: 'Refund Policy', url: safeRefundUrl },
+                                    { label: 'Payment Help', url: safeHelpUrl },
+                                ]
+                                    .filter((link) => Boolean(link.url))
+                                    .map((link) =>
+                                        link.url.startsWith('/') && !link.url.startsWith('//') ? (
+                                            <button
+                                                key={link.label}
+                                                type="button"
+                                                onClick={() => {
+                                                    onClose();
+                                                    navigate(link.url);
+                                                }}
+                                                className="min-h-[44px] px-2.5 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center gap-1 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                                            >
+                                                <span>{link.label}</span>
+                                            </button>
+                                        ) : (
+                                            <a
+                                                key={link.label}
+                                                href={link.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="min-h-[44px] px-2.5 rounded-lg text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center gap-1 active:scale-95 transition-all touch-manipulation"
+                                            >
+                                                <span>{link.label}</span>
+                                                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                            </a>
+                                        )
+                                    )}
+                            </div>
                         )}
                     </div>
 

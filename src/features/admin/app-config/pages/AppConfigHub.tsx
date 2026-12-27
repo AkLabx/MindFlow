@@ -16,7 +16,6 @@ import {
   LifeBuoy,
   History,
   ShieldCheck,
-  Clock,
 } from 'lucide-react';
 import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -30,6 +29,9 @@ import { ConfigHistoryPanel } from '../components/ConfigHistoryPanel';
 import { SystemOpsConfigPanel } from '../components/SystemOpsConfigPanel';
 import { FeatureFlagsConfigPanel } from '../components/FeatureFlagsConfigPanel';
 import { AnnouncementsConfigPanel } from '../components/AnnouncementsConfigPanel';
+import { DashboardConfigPanel } from '../components/DashboardConfigPanel';
+import { PaymentsConfigPanel } from '../components/PaymentsConfigPanel';
+import { SupportLegalConfigPanel } from '../components/SupportLegalConfigPanel';
 
 export type AppConfigGroupId = 'experience' | 'layout-comms' | 'platform-ops' | 'governance';
 
@@ -57,7 +59,6 @@ interface SectionMeta {
   description: string;
   icon: React.ComponentType<{ className?: string }>;
   tier: TierBadgeType;
-  targetRelease?: string;
 }
 
 interface GroupMeta {
@@ -122,7 +123,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Guarded 4-section Home ordering, visibility, and quick actions.',
     icon: Layout,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'announcements',
@@ -156,7 +156,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'UPI handle, payee name, SLA message, and payment help links.',
     icon: CreditCard,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'support-legal',
@@ -165,7 +164,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Support email, social links, Terms, Privacy, and Deletion URLs.',
     icon: LifeBuoy,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'live-ai',
@@ -207,48 +205,6 @@ function resolveValidSection(raw: string | null): AppConfigSectionId {
   if (raw && VALID_SECTION_IDS.has(raw)) return raw as AppConfigSectionId;
   return 'intro';
 }
-
-const UpcomingSectionPanel: React.FC<{ meta: SectionMeta; stats: Array<{ label: string; value: string }> }> = ({
-  meta,
-  stats,
-}) => {
-  const Icon = meta.icon;
-  return (
-    <div className="py-10 px-4 sm:px-6 text-center max-w-xl mx-auto space-y-5">
-      <div className="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-300">
-        <Icon className="w-7 h-7" aria-hidden="true" />
-      </div>
-      <div className="space-y-2">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-          Editor scheduled for {meta.targetRelease}
-        </div>
-        <h3 className="text-xl font-bold text-slate-800 dark:text-slate-100">{meta.label}</h3>
-        <p className="text-sm text-slate-500 dark:text-slate-400">{meta.description}</p>
-      </div>
-
-      <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left pt-2">
-        {stats.map((stat) => (
-          <div
-            key={stat.label}
-            className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700"
-          >
-            <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {stat.label}
-            </dt>
-            <dd className="text-sm font-bold text-slate-800 dark:text-slate-100 mt-0.5">
-              {stat.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-
-      <p className="text-xs text-slate-500 dark:text-slate-400">
-        Underlying 3-tier schema, RLS policies, and JSON Export/Import support are already live in Governance → History & Rollback.
-      </p>
-    </div>
-  );
-};
 
 export const AppConfigHub: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -341,28 +297,15 @@ export const AppConfigHub: React.FC = () => {
     [activeMeta.groupId]
   );
 
-  const upcomingStats = useMemo<Record<string, Array<{ label: string; value: string }>>>(() => {
-    return {
-      dashboard: [
-        { label: 'Visible Home Sections', value: `${4 - (runtimeConfig.dashboard.hiddenSections?.length ?? 0)} / 4` },
-        { label: 'Quick Actions Enabled', value: `${runtimeConfig.dashboard.quickActions.filter((q) => q.enabled).length} / 4` },
-      ],
-      payments: [
-        { label: 'UPI ID Configured', value: runtimeConfig.payments.upiId ? 'Yes' : 'Not set' },
-        { label: 'Payee Name', value: runtimeConfig.payments.payeeName || 'Not set' },
-      ],
-      'support-legal': [
-        { label: 'Support Email', value: runtimeConfig.support_legal.supportEmail ? 'Configured' : 'Not set' },
-        { label: 'Legal Routes', value: 'Terms / Privacy / Delete' },
-      ],
-    };
-  }, [runtimeConfig]);
-
   const introDirtyCb = useCallback((d: boolean) => handleDirtyChange('intro', d), [handleDirtyChange]);
   const onboardingDirtyCb = useCallback((d: boolean) => handleDirtyChange('onboarding', d), [handleDirtyChange]);
   const themeDirtyCb = useCallback((d: boolean) => handleDirtyChange('theme', d), [handleDirtyChange]);
   const loadingDirtyCb = useCallback((d: boolean) => handleDirtyChange('loading', d), [handleDirtyChange]);
   const brandingDirtyCb = useCallback((d: boolean) => handleDirtyChange('branding', d), [handleDirtyChange]);
+  const dashboardDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('dashboard', d),
+    [handleDirtyChange]
+  );
   const announcementsDirtyCb = useCallback(
     (d: boolean) => handleDirtyChange('announcements', d),
     [handleDirtyChange]
@@ -373,6 +316,14 @@ export const AppConfigHub: React.FC = () => {
   );
   const featureFlagsDirtyCb = useCallback(
     (d: boolean) => handleDirtyChange('feature-flags', d),
+    [handleDirtyChange]
+  );
+  const paymentsDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('payments', d),
+    [handleDirtyChange]
+  );
+  const supportLegalDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('support-legal', d),
     [handleDirtyChange]
   );
 
@@ -496,19 +447,12 @@ export const AppConfigHub: React.FC = () => {
                           <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
                           <span className="truncate">{section.label}</span>
                         </span>
-                        <span className="flex items-center gap-1.5 shrink-0">
-                          {isDirty && (
-                            <span
-                              className="w-2 h-2 rounded-full bg-amber-400"
-                              aria-label="Unsaved changes"
-                            />
-                          )}
-                          {section.targetRelease && !isActive && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                              Soon
-                            </span>
-                          )}
-                        </span>
+                        {isDirty && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                            aria-label="Unsaved changes"
+                          />
+                        )}
                       </button>
                     );
                   })}
@@ -559,6 +503,9 @@ export const AppConfigHub: React.FC = () => {
               {activeSectionId === 'branding' && (
                 <BrandingConfigPanel onDirtyChange={brandingDirtyCb} />
               )}
+              {activeSectionId === 'dashboard' && (
+                <DashboardConfigPanel onDirtyChange={dashboardDirtyCb} />
+              )}
               {activeSectionId === 'announcements' && (
                 <AnnouncementsConfigPanel onDirtyChange={announcementsDirtyCb} />
               )}
@@ -568,15 +515,14 @@ export const AppConfigHub: React.FC = () => {
               {activeSectionId === 'feature-flags' && (
                 <FeatureFlagsConfigPanel onDirtyChange={featureFlagsDirtyCb} />
               )}
+              {activeSectionId === 'payments' && (
+                <PaymentsConfigPanel onDirtyChange={paymentsDirtyCb} />
+              )}
+              {activeSectionId === 'support-legal' && (
+                <SupportLegalConfigPanel onDirtyChange={supportLegalDirtyCb} />
+              )}
               {activeSectionId === 'live-ai' && <LiveTalkConfigPanel />}
               {activeSectionId === 'history' && <ConfigHistoryPanel />}
-
-              {activeMeta.targetRelease && (
-                <UpcomingSectionPanel
-                  meta={activeMeta}
-                  stats={upcomingStats[activeSectionId] ?? []}
-                />
-              )}
             </motion.div>
           </AnimatePresence>
         </section>
