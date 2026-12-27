@@ -8,10 +8,12 @@ export const VersionBanner: React.FC = () => {
     const { config, previewConfig, isPreviewing } = useAppConfigStore(useShallow((state) => ({
         config: state.config,
         previewConfig: state.previewConfig,
-        isPreviewing: state.previewNonce > 0
+        isPreviewing: state.isPreviewing,
     })));
 
-    const activeConfig = (isPreviewing && previewConfig) ? previewConfig as typeof config : config;
+    const activeConfig = isPreviewing && previewConfig
+        ? { ...config, ...previewConfig }
+        : config;
     const banner = activeConfig.branding?.versionNotice;
 
     const [isDismissed, setIsDismissed] = useState(false);

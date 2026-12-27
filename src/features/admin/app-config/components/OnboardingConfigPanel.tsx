@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, Loader2 } from 'lucide-react';
+import { Play, Loader2, RefreshCw } from 'lucide-react';
 import {
   OnboardingConfig,
   OnboardingStepId,
@@ -10,17 +10,70 @@ import {
 import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 
-export const OnboardingConfigPanel: React.FC = () => {
-  const { config, previewConfig, updateOnboardingConfig, startPreview, isLoading } =
+export interface OnboardingConfigPanelProps {
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+export const OnboardingConfigPanel: React.FC<OnboardingConfigPanelProps> = ({
+  onDirtyChange,
+}) => {
+  const { config, runtimeConfig, previewConfig, updateOnboardingConfig, startPreview, isLoading } =
     useAppConfigStore();
   const showToast = useNotificationStore((state) => state.showToast);
   const navigate = useNavigate();
 
-  const initialOnboarding = mergeOnboardingConfig(
-    previewConfig?.branding?.onboarding ?? config.branding?.onboarding
+  const remoteOnboarding = useMemo(
+    () =>
+      mergeOnboardingConfig(
+        runtimeConfig?.onboarding ?? config.branding?.onboarding
+      ),
+    [runtimeConfig?.onboarding, config.branding?.onboarding]
+  );
+
+  const initialOnboarding = useMemo(
+    () =>
+      mergeOnboardingConfig(
+        previewConfig?.branding?.onboarding ?? remoteOnboarding
+      ),
+    [previewConfig?.branding?.onboarding, remoteOnboarding]
   );
 
   const [draft, setDraft] = useState<OnboardingConfig>(initialOnboarding);
+  const [hasRemoteUpdateWhileDirty, setHasRemoteUpdateWhileDirty] = useState(false);
+
+  const savedSnapshot = useMemo(() => JSON.stringify(remoteOnboarding), [remoteOnboarding]);
+  const [syncedSnapshot, setSyncedSnapshot] = useState(savedSnapshot);
+  const draftSnapshot = useMemo(() => JSON.stringify(mergeOnboardingConfig(draft)), [draft]);
+  const isDirty = draftSnapshot !== syncedSnapshot;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  // Hydrate draft from Tier 2 runtimeConfig (or legacy mirror) only when draft matches last synced baseline
+  useEffect(() => {
+    if (savedSnapshot === syncedSnapshot) return;
+    if (draftSnapshot === syncedSnapshot || draftSnapshot === savedSnapshot) {
+      setDraft(remoteOnboarding);
+      setSyncedSnapshot(savedSnapshot);
+      setHasRemoteUpdateWhileDirty(false);
+    } else {
+      setHasRemoteUpdateWhileDirty(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSnapshot]);
+
+  const handleReloadLatest = () => {
+    setDraft(remoteOnboarding);
+    setSyncedSnapshot(savedSnapshot);
+    setHasRemoteUpdateWhileDirty(false);
+  };
 
   const toggleableSteps: Array<{ id: OnboardingStepId; label: string; desc: string }> = [
     {
@@ -108,6 +161,8 @@ export const OnboardingConfigPanel: React.FC = () => {
   const handlePublish = async () => {
     try {
       await updateOnboardingConfig(draft);
+      setSyncedSnapshot(draftSnapshot);
+      setHasRemoteUpdateWhileDirty(false);
       showToast({
         title: 'Published',
         message: 'Onboarding experience updated remotely for Web & Android APK',
@@ -136,11 +191,28 @@ export const OnboardingConfigPanel: React.FC = () => {
         <button
           type="button"
           onClick={handleReset}
-          className="text-sm text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 underline self-start sm:self-auto"
+          className="min-h-[44px] px-3 rounded-xl text-sm text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 underline self-start sm:self-auto active:scale-95 transition-all touch-manipulation cursor-pointer"
         >
           Reset to defaults
         </button>
       </div>
+
+      {hasRemoteUpdateWhileDirty && isDirty && (
+        <div
+          role="status"
+          className="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span>Remote onboarding settings updated while you were editing. Your local draft is preserved.</span>
+          <button
+            type="button"
+            onClick={handleReloadLatest}
+            className="min-h-[44px] px-3 rounded-lg font-bold bg-amber-200/80 dark:bg-amber-900/60 hover:bg-amber-300 dark:hover:bg-amber-800 flex items-center gap-1.5 active:scale-95 transition-all"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            Reload latest
+          </button>
+        </div>
+      )}
 
       {/* Hero Stage Copy */}
       <div className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-4">
@@ -340,10 +412,19 @@ export const OnboardingConfigPanel: React.FC = () => {
 
       {/* Action Buttons */}
       <div className="flex flex-wrap justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+        {isDirty && (
+          <button
+            type="button"
+            onClick={handleReloadLatest}
+            className="min-h-[44px] px-4 rounded-xl text-sm font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all touch-manipulation cursor-pointer"
+          >
+            Discard Draft
+          </button>
+        )}
         <button
           type="button"
           onClick={handleLivePreview}
-          className="px-5 py-2.5 rounded-xl font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-2 text-sm"
+          className="min-h-[44px] px-5 py-2.5 rounded-xl font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center gap-2 text-sm active:scale-95 transition-all touch-manipulation cursor-pointer"
         >
           <Play className="w-4 h-4" /> Live Sandbox Preview
         </button>
@@ -351,7 +432,7 @@ export const OnboardingConfigPanel: React.FC = () => {
           type="button"
           onClick={handlePublish}
           disabled={isLoading}
-          className="px-6 py-2.5 rounded-xl font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 text-sm shadow-md shadow-indigo-500/20"
+          className="min-h-[44px] px-6 py-2.5 rounded-xl font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 text-sm shadow-md shadow-indigo-500/20 active:scale-95 transition-all touch-manipulation cursor-pointer"
         >
           {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
           Publish Config

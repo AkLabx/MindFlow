@@ -619,11 +619,16 @@ export const useAppConfigStore = create<AppConfigState>((set, get) => ({
 
   startPreview: (previewConfigUpdates) => {
     set((state) => ({
+      // Keep previewConfig scoped to explicitly previewed sections (never spread state.config.intro)
+      // so Theme/Branding/Onboarding previews never trigger IntroEngine's fullscreen splash.
       previewConfig: {
-        ...state.config,
+        ...(state.isPreviewing && state.previewConfig ? state.previewConfig : {}),
         ...previewConfigUpdates,
       },
-      previewNonce: state.previewNonce + 1,
+      previewNonce:
+        previewConfigUpdates.intro !== undefined
+          ? state.previewNonce + 1
+          : state.previewNonce,
       isPreviewing: true,
     }));
   },

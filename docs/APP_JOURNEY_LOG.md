@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.2] - 27 December 2026, 03:08 AM IST
+
+Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **Hub Shell Overhaul, 13 Grouped Sections Navigation, Global Preview Banner & Tier 3 Config History/Rollback**. Transforms `/admin/app-config` into a responsive, least-privilege governance hub while preserving Gen 3 Step 3 (`v1.0.394` Voice Coach) cleanly ahead.
+
+### ✨ Features Added
+- **4-Group / 13-Section `AppConfigHub.tsx`:** Rebuilt navigation into `Experience` (`Intro`, `Onboarding`, `Theme`, `Loading`, `Branding`), `Layout & Comms` (`Dashboard`, `Announcements`), `Platform & Ops` (`System Ops`, `Feature Flags`, `Payments & UPI`, `Support & Legal`, `Live AI`), and `Governance` (`History & Rollback`) with a `240px` Desktop vertical rail, Mobile sticky 2-row switcher, `?section=` URL sync (`replace: true`), Tier blast-radius pill, live-state upcoming cards (`v1.0.393.4`–`.8`), and `beforeunload` + `<ConfirmDialog>` dirty guards.
+- **Global `RemoteConfigPreviewBanner.tsx`:** Mounted inside `App.tsx` (`<PresenceProvider>`) across Student, Admin, and `/onboarding?preview=1` routes showing active preview sections and a `>=44x44px` `Exit Preview` button.
+- **`ConfigHistoryPanel.tsx` (Tier 3 Governance):** Wired to `fetchRevisions()` and `rollbackRevision()` with scope filters (`All`, `UI Config`, `Runtime Config`, `Feature Flags`), responsive leaf-path visual diff (stacked cards on `< sm`, table on `sm+`), collapsible raw JSON viewer, 1-click `<ConfirmDialog>` rollback, and validated `512 KB` 3-tier JSON Export/Import with `<NativeDialog>` section selection and optimistic-locked store writes.
+
+### 🐛 Bug Fixes
+- **Scoped `useAppConfigStore.startPreview()`:** Stopped spreading `state.config.intro` into `previewConfig` and only bumped `previewNonce` for `intro` previews, fixing a splash-screen hijack bug where Theme/Branding/Onboarding previews launched `IntroEngine` and prematurely cleared preview mode.
+- **Preview Flag Drift (`VersionBanner.tsx`, `ThemeAndBrandingInjector.tsx`):** Switched `state.previewNonce > 0` to `state.isPreviewing` with defensive `{ ...config, ...previewConfig }` merging so `Exit Preview` fully restores live config.
+- **`syncedSnapshot` Hydration Sync (5 Editable Panels):** Added explicit `syncedSnapshot` tracking + `onDirtyChange` across `IntroConfigPanel`, `ThemeConfigPanel`, `BrandingConfigPanel`, `LoadingConfigPanel`, and `OnboardingConfigPanel` (canonical Tier 2 `runtimeConfig.onboarding` read) so clean remote updates hydrate immediately while dirty drafts stay protected with a `Reload latest` prompt.
+- **Dead Font Option & Touch Ergonomics (`ThemeConfigPanel.tsx`, etc.):** Replaced dead `<option value="serif">` with `"hindi"` (`Devanagari (Hindi)`), added live WCAG contrast-ratio indicator, linked `useId()` `htmlFor`/`id`/`name` labels, and upgraded touched buttons to `>=44x44px` `type="button"` `active:scale-95`.
+
+---
+
 ## [v1.0.393.1] - 27 December 2026, 02:35 AM IST
 
 Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **3-Tier Least-Privilege Foundation, Realtime Sync Engine, Audit/Rollback Schema & `BrandSpinner` Fix**. Establishes the security, schema validation, optimistic locking, and revision logging backbone for `/admin/app-config` before resuming Gen 3 Step 3 (`v1.0.394`).
