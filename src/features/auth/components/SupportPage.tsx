@@ -13,15 +13,45 @@ import {
   Mail,
   Copy,
   X,
+  Trash2,
+  Globe,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { DedicatedPageHeader } from '@/components/ui/DedicatedPageHeader';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { ROUTES } from '@/config/routes';
 import { APP } from '@/config/app';
+import {
+  isSafeHttpOrInternalUrl,
+  mergeSupportLegalConfig,
+} from '@/config/remoteConfigSchema';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
 import { useAuth } from '../context/AuthContext';
 import { useNotificationStore } from '@/stores/useNotificationStore';
 import { resolveSafeReturnPath } from '@/hooks/useHardwareBackButton';
 import { triggerHaptic } from '@/lib/haptics';
+
+function isInternalRoute(url: string): boolean {
+  return url.startsWith('/') && !url.startsWith('//');
+}
+
+export function resolveLegalRoute(
+  rawUrl: string,
+  fallbackRoute: string
+): { url: string; isExternal: boolean } {
+  const trimmed = rawUrl.trim();
+  const candidate = trimmed && isSafeHttpOrInternalUrl(trimmed) ? trimmed : fallbackRoute;
+  if (candidate === '/terms-of-use') {
+    return { url: ROUTES.ABOUT.TERMS_OF_USE, isExternal: false };
+  }
+  if (candidate === '/delete-account') {
+    return { url: ROUTES.SETTINGS.DELETE_ACCOUNT, isExternal: false };
+  }
+  if (isInternalRoute(candidate)) {
+    return { url: candidate, isExternal: false };
+  }
+  return { url: candidate, isExternal: true };
+}
 
 interface SupportPageProps {
   onBack?: () => void;
@@ -51,6 +81,32 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
   const location = useLocation();
   const { profile } = useAuth();
   const { showToast } = useNotificationStore();
+  const rawSupportLegal = useAppConfigStore(
+    useShallow((state) => state.runtimeConfig.support_legal)
+  );
+  const supportLegal = mergeSupportLegalConfig(rawSupportLegal);
+  const effectiveSupportEmail = supportLegal.supportEmail || APP.CONTACT_EMAIL;
+
+  const officialChannels = [
+    { label: 'Telegram', url: supportLegal.telegramUrl },
+    { label: 'YouTube', url: supportLegal.youtubeUrl },
+    { label: 'Instagram', url: supportLegal.instagramUrl },
+    { label: 'WhatsApp', url: supportLegal.whatsappUrl },
+    { label: 'Play Store', url: supportLegal.playStoreUrl },
+  ].filter((item) => Boolean(item.url.trim()) && isSafeHttpOrInternalUrl(item.url));
+
+  const privacyTarget = resolveLegalRoute(supportLegal.privacyUrl, ROUTES.ABOUT.PRIVACY_POLICY);
+  const termsTarget = resolveLegalRoute(supportLegal.termsUrl, ROUTES.ABOUT.TERMS_OF_USE);
+  const deletionTarget = resolveLegalRoute(supportLegal.deletionUrl, ROUTES.SETTINGS.DELETE_ACCOUNT);
+
+  const handleLegalNavigate = (target: { url: string; isExternal: boolean }) => {
+    triggerHaptic('light');
+    if (target.isExternal) {
+      window.open(target.url, '_blank', 'noopener,noreferrer');
+    } else {
+      navigate(target.url);
+    }
+  };
 
   const [isFaqOpen, setIsFaqOpen] = useState(false);
   const [isContactOpen, setIsContactOpen] = useState(false);
@@ -100,7 +156,7 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
   const supportSubject = profile?.student_id
     ? `MindFlow Support [${profile.student_id}]`
     : 'MindFlow Support Request';
-  const mailtoHref = `mailto:${APP.CONTACT_EMAIL}?subject=${encodeURIComponent(supportSubject)}`;
+  const mailtoHref = `mailto:${effectiveSupportEmail}?subject=${encodeURIComponent(supportSubject)}`;
 
   return (
     <div className="min-h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 pb-28 scroll-mb-28 overflow-x-clip transition-colors">
@@ -216,6 +272,52 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
           </div>
         </section>
 
+        {/* Official Channels (rendered only when at least one safe URL is configured) */}
+        {officialChannels.length > 0 && (
+          <section
+            aria-labelledby="support-channels-heading"
+            data-testid="support-official-channels"
+            className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-4"
+          >
+            <h2
+              id="support-channels-heading"
+              className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2.5"
+            >
+              <Globe className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden="true" />
+              <span>Official Channels</span>
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {officialChannels.map((channel) => {
+                const url = channel.url.trim();
+                return isInternalRoute(url) ? (
+                  <button
+                    key={channel.label}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      navigate(url);
+                    }}
+                    className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-indigo-400 dark:hover:border-indigo-600 flex items-center justify-center gap-1.5 active:scale-95 transition-all touch-manipulation cursor-pointer"
+                  >
+                    <span>{channel.label}</span>
+                  </button>
+                ) : (
+                  <a
+                    key={channel.label}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-indigo-400 dark:hover:border-indigo-600 flex items-center justify-center gap-1.5 active:scale-95 transition-all touch-manipulation"
+                  >
+                    <span>{channel.label}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  </a>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Share Achievements */}
         <section
           aria-labelledby="support-share-heading"
@@ -247,13 +349,10 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
 
         {/* Legal & Policies */}
         <footer className="pt-4 pb-4">
-          <div className="flex flex-wrap items-center justify-center gap-3 text-sm font-bold text-slate-600 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-sm font-bold text-slate-600 dark:text-slate-400">
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                navigate(ROUTES.ABOUT.PRIVACY_POLICY);
-              }}
+              onClick={() => handleLegalNavigate(privacyTarget)}
               className="min-h-[44px] px-3 py-2 inline-flex items-center gap-2 rounded-xl hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -262,14 +361,20 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
             <span className="w-1.5 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full" aria-hidden="true" />
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                navigate(ROUTES.ABOUT.TERMS_OF_USE);
-              }}
+              onClick={() => handleLegalNavigate(termsTarget)}
               className="min-h-[44px] px-3 py-2 inline-flex items-center gap-2 rounded-xl hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
               <FileText className="w-4 h-4" aria-hidden="true" />
               <span>Terms of Service</span>
+            </button>
+            <span className="w-1.5 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => handleLegalNavigate(deletionTarget)}
+              className="min-h-[44px] px-3 py-2 inline-flex items-center gap-2 rounded-xl hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors active:scale-95 touch-manipulation cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              <span>Account Deletion</span>
             </button>
           </div>
           <p className="text-center text-xs text-slate-500 dark:text-slate-400 mt-3 font-medium">
@@ -346,16 +451,16 @@ const SupportPage: React.FC<SupportPageProps> = ({ onBack }) => {
                 Support Email
               </div>
               <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                {APP.CONTACT_EMAIL}
+                {effectiveSupportEmail}
               </div>
             </div>
             <button
               type="button"
               onClick={() =>
                 copyToClipboard(
-                  APP.CONTACT_EMAIL,
+                  effectiveSupportEmail,
                   'Support Email Copied',
-                  `${APP.CONTACT_EMAIL} copied to clipboard.`
+                  `${effectiveSupportEmail} copied to clipboard.`
                 )
               }
               className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 touch-manipulation cursor-pointer shrink-0"

@@ -1,7 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { fetchQuestionsByIds } from '@/features/quiz/services/questionService';
 import React from "react";
-import { Play, Calendar, Bookmark, FolderClock } from "lucide-react";
+import { Play, Calendar, Bookmark, FolderClock, Megaphone, ChevronRight } from "lucide-react";
+import { AnnouncementItem, isSafeHttpOrInternalUrl } from "@/config/remoteConfigSchema";
 import { User } from "@supabase/supabase-js";
 import { SavedQuiz } from "@/features/quiz/types";
 import { ContinueLearningItem } from "@/features/mock-tests/api/mockTestsApi";
@@ -25,6 +26,8 @@ interface DashboardGreetingProps {
   onResumeQuiz: (quiz: SavedQuiz) => void;
   latestMockAttempt?: ContinueLearningItem | null;
   onResumeMockAttempt?: (item: ContinueLearningItem) => void;
+  subtitle?: string;
+  campaignAnnouncement?: AnnouncementItem | null;
 }
 
 export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
@@ -34,6 +37,8 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
   onResumeQuiz,
   latestMockAttempt,
   onResumeMockAttempt,
+  subtitle,
+  campaignAnnouncement,
 }) => {
   const navigate = useNavigate();
   const prefetchRoute = useIntentPrefetch();
@@ -182,13 +187,23 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
       <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)] dark:shadow-none p-3.5 sm:p-4.5">
         {/* Compact Greeting + Subtle Mindy Companion Presence (DEC-0029 4-Section Home Preserved) */}
         <div className="flex items-center justify-between gap-2 mb-2.5 sm:mb-3 pl-0.5">
-          <h2 className="text-[13px] sm:text-base font-bold text-slate-700 dark:text-slate-300 tracking-tight truncate">
-            {getGreeting()},{" "}
-            <span className="font-bold text-slate-800 dark:text-white">
-              {displayName}
-            </span>{" "}
-            👋
-          </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[13px] sm:text-base font-bold text-slate-700 dark:text-slate-300 tracking-tight truncate">
+              {getGreeting()},{" "}
+              <span className="font-bold text-slate-800 dark:text-white">
+                {displayName}
+              </span>{" "}
+              👋
+            </h2>
+            {subtitle?.trim() && (
+              <p
+                data-testid="dashboard-greeting-subtitle"
+                className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5"
+              >
+                {subtitle.trim()}
+              </p>
+            )}
+          </div>
           <button
             ref={mindyBtnRef}
             type="button"
@@ -248,6 +263,58 @@ export const DashboardGreeting: React.FC<DashboardGreetingProps> = ({
             <span className="hidden xs:inline sm:inline">Ask Mindy</span>
           </button>
         </div>
+
+        {/* Linked Campaign Announcement Highlight (stays inside Section 1, DEC-0029) */}
+        {campaignAnnouncement && (() => {
+          const rawRoute = campaignAnnouncement.targetRoute?.trim() || '';
+          const safeRoute = rawRoute && isSafeHttpOrInternalUrl(rawRoute) ? rawRoute : '';
+          const isInternal = safeRoute.startsWith('/') && !safeRoute.startsWith('//');
+          const content = (
+            <>
+              <span className="w-7 h-7 rounded-lg bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <Megaphone className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block text-[11px] sm:text-xs font-bold text-amber-950 dark:text-amber-100 truncate">
+                  {campaignAnnouncement.title || 'Campaign Highlight'}
+                </span>
+                {campaignAnnouncement.message && (
+                  <span className="block text-[10px] sm:text-[11px] text-amber-800/90 dark:text-amber-200/80 truncate">
+                    {campaignAnnouncement.message}
+                  </span>
+                )}
+              </span>
+              {safeRoute && (
+                <ChevronRight className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
+              )}
+            </>
+          );
+
+          return safeRoute ? (
+            <button
+              type="button"
+              data-testid="dashboard-campaign-highlight"
+              onClick={() => {
+                triggerHaptic('light');
+                if (isInternal) {
+                  navigate(safeRoute);
+                } else {
+                  window.open(safeRoute, '_blank', 'noopener,noreferrer');
+                }
+              }}
+              className="w-full min-h-[44px] mb-2.5 sm:mb-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/60 flex items-center gap-2.5 hover:bg-amber-100/80 dark:hover:bg-amber-900/40 active:scale-95 transition-all touch-manipulation cursor-pointer"
+            >
+              {content}
+            </button>
+          ) : (
+            <div
+              data-testid="dashboard-campaign-highlight"
+              className="w-full min-h-[44px] mb-2.5 sm:mb-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/60 flex items-center gap-2.5"
+            >
+              {content}
+            </div>
+          );
+        })()}
 
         {/* Action Buttons Grid — inside the hero strip */}
         <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">

@@ -5,7 +5,10 @@ import { useDebugStore } from '../stores/useDebugStore';
 import { PresenceAvatar } from '../components/ui/PresenceAvatar';
 import { getCanonicalAvatarUrl } from '../utils/avatar';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useShallow } from 'zustand/react/shallow';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
+import { isSafeHttpOrInternalUrl } from '@/config/remoteConfigSchema';
 import { LayoutDashboard, ClipboardCheck, ShoppingBag, User, Settings, Menu, Search, Play, MessageSquare, ArrowLeft } from 'lucide-react';
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { MindyAiOrbFlightOverlay, MINDY_ORB_MERGE_EVENT } from '@/features/ai/components/MindyAiOrbFlightOverlay';
@@ -72,6 +75,25 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   onOpenSettings 
 , maxWidthClass = "max-w-3xl" }) => {
   const { user, profile } = useAuth();
+  const { brandingConfig, previewBranding, isPreviewingConfig } = useAppConfigStore(
+    useShallow((state) => ({
+      brandingConfig: state.config.branding,
+      previewBranding: state.previewConfig?.branding,
+      isPreviewingConfig: state.isPreviewing,
+    }))
+  );
+  const activeBranding =
+    isPreviewingConfig && previewBranding ? previewBranding : brandingConfig;
+  const brandAppName = activeBranding?.appName?.trim() || 'MindFlow';
+  const rawLogoUrl =
+    typeof activeBranding?.logoUrl === 'string' ? activeBranding.logoUrl.trim() : '';
+  const brandLogoUrl =
+    rawLogoUrl && isSafeHttpOrInternalUrl(rawLogoUrl) ? rawLogoUrl : null;
+  const [logoLoadError, setLogoLoadError] = useState(false);
+
+  useEffect(() => {
+    setLogoLoadError(false);
+  }, [brandLogoUrl]);
   useEffect(() => {
     useDebugStore.getState().logEvent('MainLayout rendered', { profileExists: !!profile, metadataUrl: user?.user_metadata?.avatar_url });
   }, [user, profile]);
@@ -504,16 +526,36 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
         <div className={cn(`${maxWidthClass} mx-auto px-4 h-14 flex items-center justify-between relative z-20`)}>
 
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 cursor-pointer" onClick={() => onTabChange('home')}>
-            <div className="bg-indigo-600 p-1.5 rounded-lg">
-              <MindFlowAiIcon variant="brand" size="sm" className="text-white" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-lg font-black tracking-tight text-gray-900 dark:text-white transition-colors duration-300 leading-none">MindFlow</span>
-              <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 leading-none mt-0.5">v{import.meta.env.VITE_APP_VERSION}</span>
-            </div>
-          </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => onTabChange('home')}
+              aria-label={`${brandAppName} Home`}
+              className="min-h-[44px] flex items-center gap-2 text-left cursor-pointer active:scale-95 transition-transform touch-manipulation min-w-0"
+            >
+              {brandLogoUrl && !logoLoadError ? (
+                <div className="w-8 h-8 rounded-lg bg-white/80 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70 overflow-hidden flex items-center justify-center shrink-0">
+                  <img
+                    src={brandLogoUrl}
+                    alt={`${brandAppName} logo`}
+                    className="w-6 h-6 object-contain"
+                    onError={() => setLogoLoadError(true)}
+                  />
+                </div>
+              ) : (
+                <div className="bg-indigo-600 p-1.5 rounded-lg shrink-0">
+                  <MindFlowAiIcon variant="brand" size="sm" className="text-white" />
+                </div>
+              )}
+              <div className="flex flex-col min-w-0">
+                <span className="text-lg font-black tracking-tight text-gray-900 dark:text-white transition-colors duration-300 leading-none truncate max-w-[140px] sm:max-w-[200px]">
+                  {brandAppName}
+                </span>
+                <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 leading-none mt-0.5">
+                  v{import.meta.env.VITE_APP_VERSION}
+                </span>
+              </div>
+            </button>
           </div>
           
           <div className="flex items-center gap-2">

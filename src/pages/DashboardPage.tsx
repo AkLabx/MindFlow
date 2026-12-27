@@ -1,9 +1,18 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useShallow } from "zustand/react/shallow";
 import { useAuth, useProfileStats } from "@/features/auth";
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
+import {
+  DEFAULT_DASHBOARD_LAYOUT_CONFIG,
+  HomeSectionId,
+  mergeAnnouncements,
+  mergeDashboardLayoutConfig,
+} from '@/config/remoteConfigSchema';
+import { useAppConfigStore } from '@/stores/useAppConfigStore';
+import { isAnnouncementActiveNow } from '@/components/common/SystemOpsAndAnnouncementsGate';
 import { SavedQuiz } from '@/features/quiz/types';
 import { db } from '@/lib/db';
 import { parseCreatedAtMs } from '@/lib/syncService';
@@ -32,6 +41,32 @@ interface DashboardProps {
 export const DashboardPage: React.FC<DashboardProps> = () => {
   const navigate = useNavigate();
   const { user, profile } = useAuth();
+  const { dashboardConfig, announcements } = useAppConfigStore(
+    useShallow((state) => ({
+      dashboardConfig: state.runtimeConfig.dashboard,
+      announcements: state.config.announcements,
+    }))
+  );
+
+  const dashboardLayout = useMemo(
+    () => mergeDashboardLayoutConfig(dashboardConfig),
+    [dashboardConfig]
+  );
+
+  const visibleSections = useMemo<HomeSectionId[]>(() => {
+    const filtered = dashboardLayout.sectionOrder.filter(
+      (id) => !dashboardLayout.hiddenSections.includes(id)
+    );
+    return filtered.length > 0 ? filtered : DEFAULT_DASHBOARD_LAYOUT_CONFIG.sectionOrder;
+  }, [dashboardLayout]);
+
+  const linkedCampaign = useMemo(() => {
+    if (!dashboardLayout.campaignAnnouncementId) return null;
+    const match = mergeAnnouncements(announcements).find(
+      (item) => item.id === dashboardLayout.campaignAnnouncementId
+    );
+    return match && isAnnouncementActiveNow(match) ? match : null;
+  }, [dashboardLayout.campaignAnnouncementId, announcements]);
 
   // Dynamic stats
   const { stats } = useProfileStats();
@@ -272,34 +307,57 @@ export const DashboardPage: React.FC<DashboardProps> = () => {
         {/* Soft, session-dismissible verification nudge for basic_username accounts */}
         <UnverifiedAccountBanner user={user} profile={profile} placement="dashboard" />
 
-        {/* 1. Greeting & Immediate Resume / Saved Questions / History */}
-        <DashboardGreeting
-          user={user}
-          profile={profile}
-          latestQuiz={activeLatestQuiz}
-          onResumeQuiz={handleResumeQuiz}
-          latestMockAttempt={activeLatestMockAttempt}
-          onResumeMockAttempt={handleResumeMockAttempt}
-        />
-
-        {/* 2. Admin-Prepared Mock Tests Shortcut */}
-        <PreparedMockTestsShortcutCard source="dashboard" returnTo={ROUTES.DASHBOARD} />
-
-        {/* 3. Quick Actions (4 Systematic Study Paths) */}
-        <QuickActionsGrid onActionClick={handleQuickAction} />
-
-        {/* 4. User Progress */}
-        <div className="z-10 relative">
-          <UserProgressCard
-            averageScore={stats.averageScore}
-            quizzesCompleted={stats.quizzesCompleted}
-            correctAnswers={stats.correctAnswers}
-            totalTimeSpentFormatted={stats.totalTimeSpentFormatted}
-            onDetailsClick={() =>
-              navigate(ROUTES.PROGRESS, { state: { returnTo: ROUTES.DASHBOARD } })
-            }
-          />
-        </div>
+        {/* Guarded 4-Section Home (DEC-0029) ordered & configured via Tier 2 runtimeConfig.dashboard */}
+        {visibleSections.map((sectionId) => {
+          switch (sectionId) {
+            case 'greeting':
+              return (
+                <DashboardGreeting
+                  key="greeting"
+                  user={user}
+                  profile={profile}
+                  latestQuiz={activeLatestQuiz}
+                  onResumeQuiz={handleResumeQuiz}
+                  latestMockAttempt={activeLatestMockAttempt}
+                  onResumeMockAttempt={handleResumeMockAttempt}
+                  subtitle={dashboardLayout.greetingSubtitle}
+                  campaignAnnouncement={linkedCampaign}
+                />
+              );
+            case 'prepared_mocks':
+              return (
+                <PreparedMockTestsShortcutCard
+                  key="prepared_mocks"
+                  source="dashboard"
+                  returnTo={ROUTES.DASHBOARD}
+                />
+              );
+            case 'quick_actions':
+              return (
+                <QuickActionsGrid
+                  key="quick_actions"
+                  onActionClick={handleQuickAction}
+                  overrides={dashboardLayout.quickActions}
+                />
+              );
+            case 'progress':
+              return (
+                <div key="progress" className="z-10 relative">
+                  <UserProgressCard
+                    averageScore={stats.averageScore}
+                    quizzesCompleted={stats.quizzesCompleted}
+                    correctAnswers={stats.correctAnswers}
+                    totalTimeSpentFormatted={stats.totalTimeSpentFormatted}
+                    onDetailsClick={() =>
+                      navigate(ROUTES.PROGRESS, { state: { returnTo: ROUTES.DASHBOARD } })
+                    }
+                  />
+                </div>
+              );
+            default:
+              return null;
+          }
+        })}
       </div>
     </div>
   );
