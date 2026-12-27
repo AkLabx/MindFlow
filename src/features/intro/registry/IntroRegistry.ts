@@ -25,55 +25,55 @@ export const introRegistry: Record<string, IntroModuleDef> = {
     isAvailable: true,
     load: () => import('../modules/particle/ParticleIntro'),
   },
-  // Placeholders
+  // Approved & registered lazy-loaded modules (v1.0.393.3)
   liquid: {
     id: 'liquid',
     name: 'Liquid Morph',
     description: 'Fluid, morphing shapes that settle into the interface.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    isAvailable: true,
+    load: () => import('../modules/liquid/LiquidMorphIntro'),
   },
   glass: {
     id: 'glass',
     name: 'Glass Blur Reveal',
     description: 'Frosted glass clearing away to reveal the app.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    isAvailable: true,
+    load: () => import('../modules/glass/GlassBlurIntro'),
   },
   ripple: {
     id: 'ripple',
     name: 'Material Ripple',
-    description: 'A clean material-design style ripple expansion.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    description: 'Golden-ratio harmonic wavefront ripples with an optical iris reveal.',
+    isAvailable: true,
+    load: () => import('../modules/ripple/MaterialRippleIntro'),
   },
   gradient: {
     id: 'gradient',
     name: 'Gradient Wave',
-    description: 'A smooth, flowing gradient wave transition.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    description: 'Five-layer Fourier silk ribbons drifting upward to reveal the workspace.',
+    isAvailable: true,
+    load: () => import('../modules/gradient/GradientWaveIntro'),
   },
   'logo-explosion': {
     id: 'logo-explosion',
     name: 'Logo Explosion',
     description: 'High-energy logo dispersion effect.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    isAvailable: true,
+    load: () => import('../modules/logo-explosion/LogoExplosionIntro'),
   },
   'circular-mask': {
     id: 'circular-mask',
     name: 'Circular Mask Reveal',
     description: 'Precise geometry revealing the interface.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    isAvailable: true,
+    load: () => import('../modules/circular-mask/CircularMaskIntro'),
   },
   'premium-dark': {
     id: 'premium-dark',
     name: 'Premium Dark Intro',
     description: 'A sleek, luxury dark-mode exclusive intro.',
-    isAvailable: false,
-    load: () => import('../modules/blue/BlueIntro'), // Fallback
+    isAvailable: true,
+    load: () => import('../modules/premium-dark/PremiumDarkIntro'),
   }
 };
 

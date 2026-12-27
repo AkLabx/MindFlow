@@ -24,6 +24,29 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.3] - 27 December 2026, 09:15 AM IST
+
+Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **Approved Startup Intro Modules (`liquid`, `glass`, `ripple`, `gradient`, `logo-explosion`, `circular-mask`, `premium-dark`)**. Implemented and registered all 7 approved lazy-loaded `IntroEngine` modules with zero external assets, `prefers-reduced-motion: reduce` safety, and full `AppConfigHub?section=intro` selection & live preview.
+
+### ✨ Features Added
+- Built 4 pure-CSS GPU-composited intro modules: **Liquid Morph** (`liquid`), **Glass Blur Reveal** (`glass`), **Circular Mask Reveal** (`circular-mask`), and **Premium Dark Intro** (`premium-dark`).
+- Built 3 responsive DPR-clamped HTML5 Canvas intro modules: **Material Ripple** (`ripple`, golden-ratio harmonic wavefront + optical iris reveal), **Gradient Wave** (`gradient`, 5-layer Fourier silk ribbons + dust motes), and **Logo Explosion** (`logo-explosion`, shockwave + 64 viewport-scaled sparks).
+- Added shared zero-dependency lifecycle helper (`src/features/intro/modules/shared/introMotion.tsx`) providing `<IntroBrandGlyph />` (`SMOOTH_BRAIN_PATHS`), `<ReducedMotionIntroFrame />` (`<= 600ms` static fade, zero `rAF`), `ResizeObserver` sizing, and `canvas.width/height = 0` teardown.
+- Flipped `isAvailable: true` across all 10 entries in `src/features/intro/registry/IntroRegistry.ts` with distinct lazy dynamic imports (`IntroConfigPanel` now enables all 10 cards with zero `"Soon"` pills).
+
+### 🐛 Bug Fixes
+- Replaced CSS `mask-size: 0vmax` `no-repeat` in `CircularMaskIntro` (caught in Playwright screenshot QA as a centered dark square) with a full-viewport `<svg viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice">` + `useId()` iris mask.
+- Eliminated `BrandLogo` hardcoded indigo stroke mismatch when `showSquircle={false}` by reusing `SMOOTH_BRAIN_PATHS` inside `<IntroBrandGlyph />`.
+
+### ⚡ Performance & Refactoring
+- Replaced per-frame Canvas `ctx.shadowBlur` in `GradientWaveIntro` with lightweight layered caustic glow strokes and normalized `LogoExplosionIntro` spark displacement by elapsed time and viewport diagonal for consistent 60/90/120Hz Android WebView pacing.
+- Expanded `src/features/intro/IntroEngine.test.tsx` (`9/9` tests) covering registry availability, distinct loaders, `onComplete` ref stability, `rAF`/canvas unmount cleanup, `prefers-reduced-motion: reduce`, and `IntroConfigPanel` live preview.
+
+### 🔒 Security & Architecture
+- Preserved live `public.app_ui_config` (`version: 9`, `intro.active: "particle"`), `DEC-0109`/`DEC-0110` invariants, `0` ESM cycles across `259` chunks, and Gen 3 Step 3 (`v1.0.394` Voice Coach) cleanly ahead.
+
+---
+
 ## [v1.0.393.2] - 27 December 2026, 03:08 AM IST
 
 Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **Hub Shell Overhaul, 13 Grouped Sections Navigation, Global Preview Banner & Tier 3 Config History/Rollback**. Transforms `/admin/app-config` into a responsive, least-privilege governance hub while preserving Gen 3 Step 3 (`v1.0.394` Voice Coach) cleanly ahead.
