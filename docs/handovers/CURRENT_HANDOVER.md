@@ -1,70 +1,65 @@
 # MindFlow Live Handover Baton (`CURRENT_HANDOVER.md`)
 
-> **Cold-Start Budget:** Strictly `< 10 KB`. Overwritten at the close of every version chat per `version-ritual`.
+> **Cold-Start Budget:** Strictly `< 10 KB`. Overwritten at the close of every version/wave chat per `version-ritual`.
 
 ---
 
 ## 1. Current Verified Baseline Snapshot
 
 - **Live Version:** `v1.0.393.3` (`package.json` / `package-lock.json`: `1.0.393.3`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"` — unchanged).
-- **Completed Release:** `v1.0.393.3` — **Implement & Register All 7 Approved Startup Intro Modules** (`DEC-0111`, `OLD-090`).
-  - **Active Side-Track:** `v1.0.393.1` → `v1.0.393.9` (Remote App Admin & Config Overhaul), paused cleanly ahead of **Gen 3 Step 3 (`v1.0.394` — Mindy Voice Coach)** (brief preserved in Section 3B below).
-  - **Delivered Code (`10` code files):**
-    - `src/features/intro/modules/shared/introMotion.tsx` (`getSafeIntroDuration`, `usePrefersReducedMotion`, `useIntroLifecycle`, `attachResponsiveCanvas`, `<IntroBrandGlyph />` via `SMOOTH_BRAIN_PATHS`, `<ReducedMotionIntroFrame />`).
-    - 4 pure-CSS modules: `liquid/LiquidMorphIntro.tsx`, `glass/GlassBlurIntro.tsx`, `circular-mask/CircularMaskIntro.tsx` (full-viewport `<svg preserveAspectRatio="xMidYMid slice">` + `useId()` iris mask), `premium-dark/PremiumDarkIntro.tsx`.
-    - 3 Canvas modules (`dpr <= 2`, `ResizeObserver`, `canvas.width/height = 0` cleanup, zero `rAF` under reduced motion): `ripple/MaterialRippleIntro.tsx` (φ-harmonic wavefront), `gradient/GradientWaveIntro.tsx` (5-layer Fourier silk ribbons with layered glow strokes), `logo-explosion/LogoExplosionIntro.tsx` (shockwave + 64 elapsed-time normalized sparks).
-    - `src/features/intro/registry/IntroRegistry.ts`: All **10** intros (`3` existing + `7` new) registered with `isAvailable: true` and distinct lazy `import()` targets.
-    - `src/features/intro/IntroEngine.test.tsx`: Expanded to `9/9` tests (registry, ref stability, `rAF`/canvas teardown, `prefers-reduced-motion: reduce`, `IntroConfigPanel` live preview).
-  - **Supabase Live (`sjcfagpjstbfxuiwhlps`):** Unchanged (`app_ui_config` `version: 9`, `intro.active: "particle"`, `DEC-0109` 3-tier schema, `branding` `1 MB` MIME bucket, Realtime publication, `0` Security Advisor ERRORs).
-- **Live Edge / Worker / DB Infrastructure:**
-  - Supabase `chat-ai`: **`version 36`** (`ACTIVE`, `verify_jwt: false`).
-  - Cloudflare `mindflow-live-proxy`: **`1.0.392.2` LIVE** (`edge: SIN`, Version ID `e920486a-f84b-43df-be1d-ccf970892f7e`).
-  - Reminder: rotate `enrich-ques-api_v1` secret key in Supabase Dashboard when ready (`enabled: false`).
-- **Verification Proof (`v1.0.393.3`):**
-  - `npx.cmd tsc --noEmit`: **`0` errors**.
-  - Targeted Vitest (`--pool=forks --maxWorkers=2`): **`3/3` files, `23/23` tests passed** (`IntroEngine.test.tsx` `9/9`, `appConfigHub.test.tsx` `6/6`, `remoteConfigFoundation.test.tsx` `8/8`).
-  - `npx.cmd vite build`: `5,612` modules, **`259` JS chunks (`7` lazy intro chunks `3.59–7.71 kB` raw + `3.23 kB` `introMotion`), `0` ESM cycles, `vendor-export`/`vendor-syntax` static importers `[]`**, `19` `KaTeX_*.woff2` (`dist/sw.js`: `251` entries, `5,370.12 KiB`).
-  - Playwright Chrome QA (`vite preview`, `serviceWorkers: 'block'`): `390x844` & `1280x800` Light/Dark across `#/admin/app-config?section=intro` (`disabledIntroBtns: 0`, `untyped: []`, `sub44: []` on mobile; pre-existing desktop `AdminHeader` `"Healthy · 0 Pending"` pill `138x34px` noted outside scope) and `10` live preview captures (`7` desktop + `3` mobile incl. `ripple`, `gradient`, fixed `circular-mask`): `overflowX: 0`, `Skip intro` `44x61px`, `hasCanvas: 0` on `prefers-reduced-motion: reduce`, `consoleErrors: []`, `pageErrors: []`.
+- **Latest Code Release:** `v1.0.393.3` — **Implement & Register All 7 Approved Startup Intro Modules** (`DEC-0111`, `OLD-090`; `10/10` intros live in `IntroRegistry.ts`, `0` `tsc` errors, `23/23` targeted Vitest, `259` JS chunks / `0` ESM cycles, `5,370.12 KiB` SW precache).
+- **Latest Governance Replan (Docs-Only PR):**
+  1. **Consolidated Remaining Remote Config Side-Track (`6` steps $\rightarrow$ `2` surgical releases):** `v1.0.393.4` (`10` files: Ops/Flags/Announcements + safe inside-`<AppProvider>` gate + `AuthContext` Tier-2 hydration) and `v1.0.393.5` (`<=11` pre-approved files: Guarded 4-Section Dashboard + `0ms` UPI Checkout + Support + Header Branding + `13/13` Hub cleanup & sign-off).
+  2. **Replanned `docs/blueprint/v3.0_blueprint.md` (`12` Steps):** Preserved `v1.0.392` (`DEC-0105`) & `v1.0.393` (`DEC-0108`), replacing feature Steps 3–10 with **10 Read-Only, Docs-Only Full-Platform Audit Waves (`W1`–`W10`)** across all 20 features, 15 shared `src/` dirs, Android/PWA, Edge/Cloudflare AI (folding in `v1.0.394` Mindy Voice Coach), and live Supabase DB/RLS/Free-Tier limits, feeding into **Gen 4 Hardening (`v1.0.394+`)**.
+- **Supabase & Edge Live (`sjcfagpjstbfxuiwhlps`):** `app_ui_config` `version: 9` (`intro.active: "particle"`), `DEC-0109` 3-tier schema + Realtime + `branding` `1 MB` MIME bucket, `chat-ai` `v36`, Cloudflare `mindflow-live-proxy` `1.0.392.2`, `0` Security Advisor ERRORs. *(Reminder: rotate disabled `enrich-ques-api_v1` secret key in Supabase Dashboard when ready).*
 - **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
 
 ## 2. Workstation & Runtime Testing Rules
 
-- **Single Local Checkout:** Local workspace mode on repository root (`port 3000`: `npm.cmd run dev`). Never create persistent `worker-*` worktrees.
-- **4-Part Version Rule:** Update `package.json` / `package-lock.json` directly (do NOT run `npm version 1.0.393.x` — npm misparses 4-part versions as `1.0.39-3.x`).
+- **Single Local Checkout:** Local mode on repository root (`port 3000`: `npm.cmd run dev`). Never create persistent `worker-*` worktrees.
+- **4-Part Version Rule:** Update `package.json` & `package-lock.json` directly for `1.0.393.x` (do NOT run `npm version 1.0.393.x`). *(Note: Pure docs-only Gen 3 Audit Waves `W1`–`W10` skip `package.json`/`build.gradle` bumps when `0` runtime files change).*
 - **Windows Shell & Sequential Verification:** PowerShell 5.1 (`;` instead of `&&`). **NEVER overlap Vitest and `vite build`**:
-  1. Local Fast Gate: `npx.cmd tsc --noEmit` -> targeted Vitest (`--pool=forks --maxWorkers=2`) -> `npx.cmd vite build` (`0` ESM cycles) -> browser/Playwright QA (`390x844` + `1280x800` Light/Dark).
+  1. Local Fast Gate: `npx.cmd tsc --noEmit` $\rightarrow$ targeted/`--changed main` Vitest (`--pool=forks --maxWorkers=2`) $\rightarrow$ `npx.cmd vite build` (`0` ESM cycles) $\rightarrow$ Playwright/Browser QA (`390x844` + `1280x800` Light/Dark).
   2. Cloud Full Regression Gate: Watch `gh pr checks <PR_NUM> --watch` before squash-merge; watch `deploy.yml` on `main` to `success`.
-- **Android Build Policy:** `.github/workflows/android-build.yml` is manual `workflow_dispatch`-only.
-- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, `0px` overflow, zero `window.alert`/`confirm`/`prompt` (`DEC-0098`), `0` ESM cycles, `DEC-0105`–`DEC-0111`, and strict Zero-Leak privacy.
+- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, `0px` overflow, zero `window.alert`/`confirm`/`prompt` (`DEC-0098`), `0` ESM cycles, `DEC-0105`–`DEC-0111`, and Zero-Leak privacy.
 
 ---
 
 ## 3. Execution Briefs
 
-### 3A. Immediate Next Version (`v1.0.393.4` — Remote Config Side-Track Step 4)
-**Target:** **System Ops Panel, Maintenance Mode Gate & Force-Update Wiring (`AppConfigHub?section=system-ops`)**
-1. Build `SystemOpsConfigPanel.tsx` backed by Tier 1 `app_ui_config.system_ops` (`mergeSystemOpsConfig()` in `remoteConfigSchema.ts`): Maintenance toggle, title/message/ETA, admin bypass toggle, `minWebVersion`, `minAndroidVersionCode`, `updateMessage`, safe `updateUrl`, and `offlineGraceEnabled`, with `syncedSnapshot` hydration guard, `onDirtyChange`, `>=44x44px` `type="button"` `active:scale-95`, `useId()` labels, and `<ConfirmDialog>` confirmation before enabling live Maintenance Mode.
-2. Wire live `App.tsx` / `useAppBootstrap.ts` `MAINTENANCE` and `UPDATE_REQUIRED` checks to `useAppConfigStore.config.system_ops` (honoring `allowAdminBypass` for verified admins, preserving `offlineGraceEnabled`, never locking out `/auth` or admin recovery during accidental misconfig, and honoring `DEC-0005`/`DEC-0006`).
-3. Replace the `System Ops` upcoming card in `AppConfigHub.tsx` with `<SystemOpsConfigPanel />`, remove its `"Soon"` pill, and add unit + Playwright QA tests (`390x844` & `1280x800` Light/Dark).
-4. Keep `<=10` files (check Circuit Breaker before editing; do NOT touch `app_ui_config` live maintenance toggle on prod).
+### 3A. Immediate Next Version (`v1.0.393.4` — Consolidated Remote Config Side-Track Batch 1 of 2, `10` Files)
+**Target:** **System Ops, Feature Flags, Scheduled Announcements, Non-Lockout `<AppProvider>` Gate & `AuthContext` Tier-2 Hydration**
+1. **3 Admin Panels (`src/features/admin/app-config/components/`):**
+   - `[NEW]` `SystemOpsConfigPanel.tsx` (Tier 1 `system_ops` via `mergeSystemOpsConfig`: Maintenance toggle guarded by `<ConfirmDialog>`, title/message/ETA, `allowAdminBypass`, `minWebVersion`, `minAndroidVersionCode`, `updateMessage`, safe `updateUrl`, `offlineGraceEnabled`).
+   - `[NEW]` `FeatureFlagsConfigPanel.tsx` (Tier 2 `app_feature_flags`: search, `is_enabled`, `admin_only_beta`, `starts_at`/`ends_at`).
+   - `[NEW]` `AnnouncementsConfigPanel.tsx` (Tier 1 `announcements` CRUD + preview: `banner`/`modal`, severity, `startsAt`/`endsAt`, `isSafeHttpOrInternalUrl` `targetRoute` & `ctaLabel`).
+   - Enforce `syncedSnapshot` hydration sync (`DEC-0110`), `onDirtyChange`, `useId()` labels, and `>=44x44px` `type="button"` `active:scale-95`.
+2. **Feature Flag Hook & Safe App-Provider Ops/Comms Gate:**
+   - `[NEW]` `src/hooks/useFeatureFlag.ts` (`useFeatureFlag(flagKey, fallback)` evaluating `is_enabled`, `admin_only_beta` vs `isAdmin`, and `starts_at`/`ends_at` offline-safely).
+   - `[NEW]` `src/components/common/SystemOpsAndAnnouncementsGate.tsx` + `[MODIFY]` `src/App.tsx`: Mount **inside `<AppProvider>`** (after `DEC-0005` OAuth hash interception and `AuthContext` role resolution — **avoiding `App.tsx`'s pre-router lockout trap!**) so `MAINTENANCE` and `UPDATE_REQUIRED` (3/4-part web version + native Android `versionCode` check) **never** brick `/`, `/reset-password`, `offlineGraceEnabled` offline launches, or `allowAdminBypass` verified admins visiting `/admin*`; suppress `announcements` banners/modals during active `/exam/*` and `/quiz/session/*` routes.
+3. **Tier-2 Runtime Lifecycle & Hub Mounting:**
+   - `[MODIFY]` `src/features/auth/context/AuthContext.tsx` (**Explicitly state & confirm `CB#5` review before editing!**): Call `initializeRuntimeConfig()` + `subscribeRealtime(Boolean(session?.user))` once auth state resolves, and call `clearRuntimeConfigOnSignOut()` during sign-out / `clearUserLocalStorage()` (`DEC-0109`).
+   - `[MODIFY]` `AppConfigHub.tsx`: Mount all 3 panels and clear their `targetRelease` / `"Soon"` tags (`10/13` live).
+4. **Tests (`10` Files Total, Never Enable Prod Maintenance):**
+   - `[MODIFY]` `appConfigHub.test.tsx` + `[NEW]` `src/config/__tests__/systemOpsFlagsAnnouncements.test.tsx`, plus `--changed main` Vitest (for `AuthContext`/`App.tsx`) and `390x844` & `1280x800` Light/Dark QA.
 
-*(Remaining Side-Track Sequence: `v1.0.393.5` Feature Flags → `v1.0.393.6` Announcements & Campaigns → `v1.0.393.7` Guarded 4-Section Dashboard Config & Loading Polish → `v1.0.393.8` Branding/Theme/Payments/Support Live Wiring → `v1.0.393.9` Legacy Parity Cleanup & Sign-Off.)*
+*(Next & Final Side-Track Release: **`v1.0.393.5`** [`<=11` pre-approved files] — `DashboardConfigPanel`, `PaymentsConfigPanel`, `SupportLegalConfigPanel`, `AppConfigHub` `13/13` `"Soon"` cleanup, guarded 4-section `DashboardPage`/`DashboardGreeting`/`QuickActionsGrid` wiring, `0ms` `CourseCheckoutDialog` `runtimeConfig.payments` store read + legacy `upi_id` cleanup, `SupportPage` `support_legal`, and `MainLayout` branding).*
 
-### 3B. Preserved Main-Track Brief (`v1.0.394` — Gen 3 Step 3, resumes after `v1.0.393.9`)
-**Mindy Voice Coach `AudioWorklet`, Mobile Audio-Focus & Low-Bandwidth Reconnect Hardening** (`docs/blueprint/v3.0_blueprint.md`): Audit `audio-helpers.ts`, `LiveConnection.ts`, `useLiveSession.ts`, `AITalkPage.tsx`, `LiveQuizRoom.tsx`, `QuestionLiveDoubtDialog.tsx` preserving `DEC-0088`, `DEC-0106`, and `DEC-0107`.
+### 3B. Preserved Main-Track Brief (`Gen 3 Step 3 / Audit Wave W1` — Resumes Immediately After `v1.0.393.5`)
+**Read-Only, Docs-Only Full-Platform Audit Wave `W1`: App Shell, Boot, Offline `MindFlowDB`/Sync, Navigation, Build/PWA & Android Native Core** (`docs/blueprint/v3.0_blueprint.md`): Inspect all `15` shared `src/` dirs, `App.tsx`, `MainLayout`/`SidePanel`, `features/intro`, `index.html`/Vite/Workbox SW, and `android/` Capacitor plugins across all 10 lenses (`0` `src/` edits, no `package.json` bump, outputs `docs/audit/gen3/wave-01-core-shell-pwa-android.md` + `00_FINDINGS_INDEX.md`).
 
 ---
 
-## 4. Mandatory 7-Step Closeout Checklist (`version-ritual`)
+## 4. Mandatory 7-Step Closeout Checklist (`version-ritual` for `v1.0.393.4`)
 
 - [ ] Bump `package.json` & `package-lock.json` directly (`1.0.393.4`).
-- [ ] Run sequentially: `npx.cmd tsc --noEmit`, targeted Vitest (`--pool=forks --maxWorkers=2`), `npx.cmd vite build` (`0` ESM cycles), visual QA (`390x844` + `1280x800` Light/Dark), and full PR CI.
+- [ ] Run sequentially: `npx.cmd tsc --noEmit`, targeted + `--changed main` Vitest (`--pool=forks --maxWorkers=2`), `npx.cmd vite build` (`0` ESM cycles), visual QA (`390x844` + `1280x800` Light/Dark), and full PR CI.
 - [ ] Create `docs/versions/v1.0.393.4.md`.
-- [ ] Append `DEC-0112` (and any `OLD-091`) to `docs/DECISIONS_MASTER.md`.
+- [ ] Append `DEC-0112` to `docs/DECISIONS_MASTER.md`.
 - [ ] Prepend IST release entry to `docs/APP_JOURNEY_LOG.md`.
-- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), preserving Section 3B (`v1.0.394`).
+- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`), promoting `v1.0.393.5` (Batch 2 of 2) to Section 3A and preserving Section 3B (`Gen 3 Step 3 / W1`).
 - [ ] Run Zero-Leak scan, commit scoped files, open PR, watch CI checks, squash-merge (`--delete-branch`), watch `deploy.yml` on `main` to `success`, and clean local branch.
 
 ---
@@ -72,5 +67,5 @@
 ## 5. Exact Copy-Paste Starter Prompt for Next Fresh Chat
 
 ```text
-Start MindFlow Remote Config Side-Track v1.0.393.4 (System Ops Panel, Maintenance Mode Gate & Force-Update Wiring) following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> active blueprint). Build SystemOpsConfigPanel backed by Tier 1 app_ui_config.system_ops with syncedSnapshot hydration sync, dirty guard, >=44px type="button" active:scale-95 controls, ConfirmDialog before enabling Maintenance Mode, and wire live MAINTENANCE/UPDATE_REQUIRED checks (preserving allowAdminBypass, offlineGraceEnabled, DEC-0005/DEC-0006, DEC-0109/DEC-0110/DEC-0111, and Section 3B v1.0.394). Check <=10 file Circuit Breaker before editing, run sequential local fast gate (tsc -> targeted Vitest -> vite build -> 390x844 & 1280x800 Light/Dark QA) + full GitHub Actions PR CI, complete the 7-step version-ritual closeout, squash-merge PR, and verify deploy.yml on main.
+Start MindFlow Consolidated Remote Config Side-Track v1.0.393.4 (Batch 1 of 2: System Ops, Feature Flags, Announcements, Safe <AppProvider> Gate & AuthContext Tier-2 Hydration — 10 files) following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v3.0_blueprint.md). Note CB#5 before wiring AuthContext Tier-2 initializeRuntimeConfig/subscribeRealtime/clearRuntimeConfigOnSignOut; build SystemOpsConfigPanel (with ConfirmDialog), FeatureFlagsConfigPanel, AnnouncementsConfigPanel, useFeatureFlag, and SystemOpsAndAnnouncementsGate mounted INSIDE <AppProvider> after DEC-0005 OAuth hash extraction & role resolution (never locking out /, /reset-password, offlineGraceEnabled, or allowAdminBypass admins on /admin*, and suppressing announcements on /exam/* & /quiz/session/*). Keep <=10 files (never enable prod maintenance), run sequential tsc -> --changed main & targeted Vitest -> vite build -> 390x844 & 1280x800 Light/Dark QA + full PR CI, complete the 7-step version-ritual closeout (queuing v1.0.393.5 Batch 2 in Section 3A and preserving Gen 3 Audit Wave W1 in Section 3B), squash-merge PR, and verify deploy.yml on main.
 ```
