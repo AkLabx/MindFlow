@@ -24,6 +24,31 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.4] - 27 December 2026, 11:26 AM IST
+
+Consolidated Remote Config Side-Track (**Batch 1 of 2** — `10/13` sections live). Delivered full admin controls for **System Ops**, **Feature Flags**, and **Scheduled Announcements**, an offline-safe **`useFeatureFlag`** hook, **Tier-2 `AuthContext` hydration/Realtime/sign-out purge**, and a non-lockout **`<SystemOpsAndAnnouncementsGate />`** mounted inside `<AppProvider>`.
+
+### ✨ Features Added
+- Built `SystemOpsConfigPanel` (maintenance toggle `<ConfirmDialog>`, typed `"MAINTENANCE"` live-publish confirmation, `allowAdminBypass`, 3/4-part `minWebVersion` + `minAndroidVersionCode`, safe `updateUrl`, `offlineGraceEnabled`, and inline `<NativeDialog>` lock-screen previews).
+- Built `FeatureFlagsConfigPanel` (`<search>` filtering, status pills, `datetime-local` schedule window validation matching DB constraints, per-flag and bulk save).
+- Built `AnnouncementsConfigPanel` (full CRUD, reorder up/down, `banner`/`modal`, severity styles, schedule windows, safe URL check, `<ConfirmDialog>` delete guard, inline preview, and live `startPreview()`).
+- Added `src/hooks/useFeatureFlag.ts` (`evaluateFeatureFlag` + bounded 24h boundary re-evaluation, safe outside `<AuthProvider>`) and `src/components/common/SystemOpsAndAnnouncementsGate.tsx` mounted inside `<AppProvider>` wrapping `<AppRoutes />`.
+- Mounted all 3 panels in `AppConfigHub.tsx` (`10/13` live; only `dashboard`, `payments`, and `support-legal` remain scheduled for `v1.0.393.5`).
+
+### 🐛 Bug Fixes
+- Avoided pre-router `App.tsx` maintenance lockouts by enforcing remote ops gates after `DEC-0005` OAuth hash extraction and `AuthContext` role resolution, exempting `/`, `/login`, `/signup`, `/reset-password`, legal/deletion routes, `offlineGraceEnabled` offline launches, and `allowAdminBypass` admins on `/admin*`.
+- Suppressed announcement banners and modals during active `/exam/*` and `/quiz/session/*` test runs.
+- Removed dead `featureFlags` store destructuring from `AppConfigHub.tsx` after mounting `FeatureFlagsConfigPanel`.
+
+### ⚡ Performance & Refactoring
+- Added `src/config/__tests__/systemOpsFlagsAnnouncements.test.tsx` and expanded `appConfigHub.test.tsx`; verified `0` `tsc` errors, `107/107` changed-scope Vitest files (`767/767` tests), `259` JS chunks (`0` ESM cycles), and `251` SW precache entries (`5,385.02 KiB`).
+
+### 🔒 Security & Architecture
+- Completed `CB#5`-approved `AuthContext.tsx` Tier-2 lifecycle integration (`subscribeRealtime`, `initializeRuntimeConfig`, and `clearRuntimeConfigOnSignOut` inside `clearUserLocalStorage()`) with zero changes to auth/OAuth/role-resolution logic.
+- Enforced `isSafeHttpOrInternalUrl()` on update and announcement CTAs (`javascript:` and `//` blocked).
+
+---
+
 ## [v1.0.393.3] - 27 December 2026, 09:15 AM IST
 
 Side-Track Remote Config Overhaul (`v1.0.393.1` → `v1.0.393.9`) — **Approved Startup Intro Modules (`liquid`, `glass`, `ripple`, `gradient`, `logo-explosion`, `circular-mask`, `premium-dark`)**. Implemented and registered all 7 approved lazy-loaded `IntroEngine` modules with zero external assets, `prefers-reduced-motion: reduce` safety, and full `AppConfigHub?section=intro` selection & live preview.
