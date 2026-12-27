@@ -584,12 +584,12 @@ describe('v1.0.386.9.7.7 — MockOnboardingOverlay Declaration Auto-Scroll & Bon
     });
 });
 
-describe('v1.0.393.6 — Solution Language Toggle Restoration & Text Selection / Copy UX', () => {
+describe('v1.0.393.6 — Result Hub Toggle Scope (DEC-0093) & Text Selection / Copy UX', () => {
     afterEach(() => {
         vi.restoreAllMocks();
     });
 
-    it('shows language toggle on English-only paper with Hindi explanations, forwards selected language, makes compact stems selectable, and suppresses click navigation during active text selection', () => {
+    it('hides solutions-list-lang-toggle on pure English-only papers while keeping compact stems selectable and suppressing click navigation during active text selection', () => {
         const onOpenSolution = vi.fn();
 
         render(
@@ -609,26 +609,14 @@ describe('v1.0.393.6 — Solution Language Toggle Restoration & Text Selection /
             />
         );
 
-        // Toggle MUST be visible because explanation has Hindi content (DEC-0093 regression fix)
-        const langToggle = screen.getByTestId('solutions-list-lang-toggle');
-        expect(langToggle).toBeInTheDocument();
-        expect(langToggle).toHaveTextContent('EN+हिं');
+        // Toggle stays hidden on pure English papers (original v1.0.386.9.7.7 DEC-0093 design)
+        expect(screen.queryByTestId('solutions-list-lang-toggle')).not.toBeInTheDocument();
 
-        // Cycle EN+हिं -> EN -> हिं and verify selected language forwards to Full Solution Viewer
-        fireEvent.click(langToggle);
-        expect(langToggle).toHaveTextContent('EN');
-        fireEvent.click(langToggle);
-        expect(langToggle).toHaveTextContent('हिं');
-
-        fireEvent.click(screen.getByTestId('open-full-solution-viewer-btn'));
-        expect(onOpenSolution).toHaveBeenCalledWith('q-en-1', 'all', 'hindi');
-
-        // Compact question stem MUST be inside .selectable-text
+        // Compact question stem MUST still be inside .selectable-text
         const stemEl = screen.getByText(/Spot the error/i);
         expect(stemEl.closest('.selectable-text')).not.toBeNull();
 
         // Active text selection must prevent card click from navigating away
-        onOpenSolution.mockClear();
         vi.spyOn(window, 'getSelection').mockReturnValue({
             isCollapsed: false,
             toString: () => 'Spot the error',
@@ -636,12 +624,45 @@ describe('v1.0.393.6 — Solution Language Toggle Restoration & Text Selection /
         fireEvent.click(screen.getByTestId('compact-solution-card-1'));
         expect(onOpenSolution).not.toHaveBeenCalled();
 
-        // Once selection collapses, clicking the card navigates with forwarded language
+        // Once selection collapses, clicking the card navigates cleanly
         vi.spyOn(window, 'getSelection').mockReturnValue({
             isCollapsed: true,
             toString: () => '',
         } as Selection);
         fireEvent.click(screen.getByTestId('compact-solution-card-1'));
+        expect(onOpenSolution).toHaveBeenCalledWith('q-en-1', 'all', 'bilingual');
+    });
+
+    it('shows solutions-list-lang-toggle on bilingual/mixed papers and forwards selected language to Full Solution Viewer', () => {
+        const onOpenSolution = vi.fn();
+
+        render(
+            <UnifiedResultHubView
+                title="SSC CGL Mixed Mock"
+                questions={[englishLegacyQuestion, gkBilingualQuestion]}
+                userAnswers={{ 'q-en-1': 'He go', 'q-gk-1': 'Article 14' }}
+                timeSpentSecondsByQId={{ 'q-en-1': 12, 'q-gk-1': 18 }}
+                totalTimeSeconds={30}
+                totalMarks={2}
+                negativeMarks={0}
+                showLeaderboard={false}
+                initialTab="solutions"
+                onBack={vi.fn()}
+                onReattempt={vi.fn()}
+                onOpenSolution={onOpenSolution}
+            />
+        );
+
+        const langToggle = screen.getByTestId('solutions-list-lang-toggle');
+        expect(langToggle).toBeInTheDocument();
+        expect(langToggle).toHaveTextContent('EN+हिं');
+
+        fireEvent.click(langToggle);
+        expect(langToggle).toHaveTextContent('EN');
+        fireEvent.click(langToggle);
+        expect(langToggle).toHaveTextContent('हिं');
+
+        fireEvent.click(screen.getByTestId('open-full-solution-viewer-btn'));
         expect(onOpenSolution).toHaveBeenCalledWith('q-en-1', 'all', 'hindi');
     });
 

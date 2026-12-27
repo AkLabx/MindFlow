@@ -451,7 +451,7 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
     );
 
     const hasAnyHindiInQuestions = useMemo(
-        () => hasAnySwitchableHindiContent(questions, { includeExplanations: true }),
+        () => hasAnySwitchableHindiContent(questions, { includeExplanations: false }),
         [questions]
     );
     const selectedSolutionLanguage = toExplanationLanguageMode(solutionsLangMode);
