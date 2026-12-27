@@ -11,6 +11,7 @@ import { useAppVisibilityReawakening } from './hooks/useAppVisibilityReawakening
 import { IntroEngine } from './features/intro/IntroEngine';
 import { VersionBanner } from './components/common/VersionBanner';
 import { RemoteConfigPreviewBanner } from './components/common/RemoteConfigPreviewBanner';
+import { SystemOpsAndAnnouncementsGate } from './components/common/SystemOpsAndAnnouncementsGate';
 import { RecoveryBanner } from './components/common/RecoveryBanner';
 import { ErrorBoundary } from './providers/ErrorBoundary';
 import { VivaButterflyTransitionOverlay } from './features/ai/components/VivaButterflyTransitionOverlay';
@@ -106,7 +107,9 @@ const App: React.FC = () => {
                 <VersionBanner />
                 <RecoveryBanner />
                 <VivaButterflyTransitionOverlay />
-                <AppRoutes />
+                <SystemOpsAndAnnouncementsGate>
+                  <AppRoutes />
+                </SystemOpsAndAnnouncementsGate>
               </PresenceProvider>
             </AppProvider>
           </HashRouter>

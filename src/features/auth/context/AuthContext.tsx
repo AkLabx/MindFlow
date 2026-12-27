@@ -20,6 +20,7 @@ import { revokeNativeChatPushToken } from '../../community/services/nativePushSe
 import { signOutNativeGoogle } from '../services/nativeGoogleAuthService';
 import { clearPreparedMockTestsCache } from '../../mock-tests/api/mockCacheAndSync';
 import { useExamContextStore } from '../../../stores/useExamContextStore';
+import { useAppConfigStore } from '../../../stores/useAppConfigStore';
 
 
 /**
@@ -436,6 +437,31 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
+  // Tier-2 remote config & Realtime lifecycle (CB#5 approved; waits until auth hydration resolves)
+  useEffect(() => {
+    if (loading) return;
+
+    const isAuthenticated = Boolean(session?.user?.id);
+    let unsubscribe: (() => void) | undefined;
+
+    try {
+      unsubscribe = useAppConfigStore.getState().subscribeRealtime(isAuthenticated);
+      if (isAuthenticated) {
+        void useAppConfigStore.getState().initializeRuntimeConfig();
+      }
+    } catch (err) {
+      console.warn('[AuthContext] Runtime config lifecycle warning:', err);
+    }
+
+    return () => {
+      try {
+        unsubscribe?.();
+      } catch {
+        // Ignore cleanup errors during teardown
+      }
+    };
+  }, [loading, session?.user?.id]);
+
   const clearUserLocalStorage = () => {
     const keysToRemove = [
       'mindflow-social-mode',
@@ -490,6 +516,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {}
     try {
       clearPreparedMockTestsCache();
+    } catch {}
+    try {
+      useAppConfigStore.getState().clearRuntimeConfigOnSignOut();
     } catch {}
     try {
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

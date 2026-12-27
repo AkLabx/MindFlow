@@ -27,6 +27,9 @@ import { LoadingConfigPanel } from '../components/LoadingConfigPanel';
 import { OnboardingConfigPanel } from '../components/OnboardingConfigPanel';
 import { LiveTalkConfigPanel } from '../components/LiveTalkConfigPanel';
 import { ConfigHistoryPanel } from '../components/ConfigHistoryPanel';
+import { SystemOpsConfigPanel } from '../components/SystemOpsConfigPanel';
+import { FeatureFlagsConfigPanel } from '../components/FeatureFlagsConfigPanel';
+import { AnnouncementsConfigPanel } from '../components/AnnouncementsConfigPanel';
 
 export type AppConfigGroupId = 'experience' | 'layout-comms' | 'platform-ops' | 'governance';
 
@@ -119,7 +122,7 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Guarded 4-section Home ordering, visibility, and quick actions.',
     icon: Layout,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.7',
+    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'announcements',
@@ -128,7 +131,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Scheduled campaign banners and dismissible in-app notices.',
     icon: Megaphone,
     tier: 'tier1',
-    targetRelease: 'v1.0.393.6',
   },
   // Group 3: Platform & Ops (5)
   {
@@ -138,7 +140,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Maintenance lock screen, admin bypass, and force-update gates.',
     icon: ServerCrash,
     tier: 'tier1',
-    targetRelease: 'v1.0.393.4',
   },
   {
     id: 'feature-flags',
@@ -147,7 +148,6 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Authenticated module toggles, beta gates, and launch windows.',
     icon: Flag,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'payments',
@@ -156,7 +156,7 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'UPI handle, payee name, SLA message, and payment help links.',
     icon: CreditCard,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.8',
+    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'support-legal',
@@ -165,7 +165,7 @@ export const APP_CONFIG_SECTIONS: readonly SectionMeta[] = [
     description: 'Support email, social links, Terms, Privacy, and Deletion URLs.',
     icon: LifeBuoy,
     tier: 'tier2',
-    targetRelease: 'v1.0.393.8',
+    targetRelease: 'v1.0.393.5',
   },
   {
     id: 'live-ai',
@@ -252,7 +252,7 @@ const UpcomingSectionPanel: React.FC<{ meta: SectionMeta; stats: Array<{ label: 
 
 export const AppConfigHub: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { config, runtimeConfig, featureFlags, isRuntimeInitialized, initializeRuntimeConfig } =
+  const { config, runtimeConfig, isRuntimeInitialized, initializeRuntimeConfig } =
     useAppConfigStore();
 
   const activeSectionId = resolveValidSection(searchParams.get('section'));
@@ -342,26 +342,10 @@ export const AppConfigHub: React.FC = () => {
   );
 
   const upcomingStats = useMemo<Record<string, Array<{ label: string; value: string }>>>(() => {
-    const flagList = Object.values(featureFlags);
-    const enabledFlags = flagList.filter((f) => f.is_enabled).length;
-    const announcements = config.announcements ?? [];
-    const activeAnnouncements = announcements.filter((a) => a.enabled).length;
     return {
       dashboard: [
         { label: 'Visible Home Sections', value: `${4 - (runtimeConfig.dashboard.hiddenSections?.length ?? 0)} / 4` },
         { label: 'Quick Actions Enabled', value: `${runtimeConfig.dashboard.quickActions.filter((q) => q.enabled).length} / 4` },
-      ],
-      announcements: [
-        { label: 'Active Campaigns', value: String(activeAnnouncements) },
-        { label: 'Total Saved', value: String(announcements.length) },
-      ],
-      'system-ops': [
-        { label: 'Maintenance Mode', value: config.system_ops?.maintenanceEnabled ? 'Enabled' : 'Off' },
-        { label: 'Min Android Code', value: String(config.system_ops?.minAndroidVersionCode ?? 1) },
-      ],
-      'feature-flags': [
-        { label: 'Flags Enabled', value: `${enabledFlags} / ${flagList.length}` },
-        { label: 'DB Access Tier', value: 'Authenticated Only' },
       ],
       payments: [
         { label: 'UPI ID Configured', value: runtimeConfig.payments.upiId ? 'Yes' : 'Not set' },
@@ -372,13 +356,25 @@ export const AppConfigHub: React.FC = () => {
         { label: 'Legal Routes', value: 'Terms / Privacy / Delete' },
       ],
     };
-  }, [config.announcements, config.system_ops, featureFlags, runtimeConfig]);
+  }, [runtimeConfig]);
 
   const introDirtyCb = useCallback((d: boolean) => handleDirtyChange('intro', d), [handleDirtyChange]);
   const onboardingDirtyCb = useCallback((d: boolean) => handleDirtyChange('onboarding', d), [handleDirtyChange]);
   const themeDirtyCb = useCallback((d: boolean) => handleDirtyChange('theme', d), [handleDirtyChange]);
   const loadingDirtyCb = useCallback((d: boolean) => handleDirtyChange('loading', d), [handleDirtyChange]);
   const brandingDirtyCb = useCallback((d: boolean) => handleDirtyChange('branding', d), [handleDirtyChange]);
+  const announcementsDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('announcements', d),
+    [handleDirtyChange]
+  );
+  const systemOpsDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('system-ops', d),
+    [handleDirtyChange]
+  );
+  const featureFlagsDirtyCb = useCallback(
+    (d: boolean) => handleDirtyChange('feature-flags', d),
+    [handleDirtyChange]
+  );
 
   const tierBadge = TIER_BADGE_MAP[activeMeta.tier];
 
@@ -562,6 +558,15 @@ export const AppConfigHub: React.FC = () => {
               )}
               {activeSectionId === 'branding' && (
                 <BrandingConfigPanel onDirtyChange={brandingDirtyCb} />
+              )}
+              {activeSectionId === 'announcements' && (
+                <AnnouncementsConfigPanel onDirtyChange={announcementsDirtyCb} />
+              )}
+              {activeSectionId === 'system-ops' && (
+                <SystemOpsConfigPanel onDirtyChange={systemOpsDirtyCb} />
+              )}
+              {activeSectionId === 'feature-flags' && (
+                <FeatureFlagsConfigPanel onDirtyChange={featureFlagsDirtyCb} />
               )}
               {activeSectionId === 'live-ai' && <LiveTalkConfigPanel />}
               {activeSectionId === 'history' && <ConfigHistoryPanel />}

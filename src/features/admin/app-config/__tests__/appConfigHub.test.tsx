@@ -404,4 +404,37 @@ describe('v1.0.393.2 AppConfigHub, Preview Banner & ConfigHistoryPanel', () => {
       expect(mockRollbackRevision).toHaveBeenCalledWith(sampleRevision);
     });
   });
+
+  it('mounts System Ops, Feature Flags, and Announcements live (10/13) with only 3 Soon badges remaining', async () => {
+    const upcomingIds = APP_CONFIG_SECTIONS.filter((s) => Boolean(s.targetRelease)).map((s) => s.id);
+    expect(upcomingIds.sort()).toEqual(['dashboard', 'payments', 'support-legal']);
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/admin/app-config?section=system-ops']}>
+        <AppConfigHub />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('System Ops & Version Gates')).toBeTruthy();
+    const desktopNav = screen.getByRole('navigation', { name: 'Remote configuration sections' });
+    expect(within(desktopNav).getAllByText('Soon')).toHaveLength(3);
+
+    // Dirty guard triggers when editing System Ops and switching away
+    const etaInput = screen.getByLabelText('Estimated Return (ETA)') as HTMLInputElement;
+    fireEvent.change(etaInput, { target: { value: '12:00 PM IST' } });
+    fireEvent.click(within(desktopNav).getByRole('button', { name: /Feature Flags/i }));
+    expect(screen.getByText('Discard unsaved changes?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard & Switch' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Feature Flags & Beta Gates')).toBeTruthy();
+    });
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/admin/app-config?section=announcements']}>
+        <AppConfigHub />
+      </MemoryRouter>
+    );
+    expect(screen.getByText('Scheduled Announcements')).toBeTruthy();
+  });
 });
