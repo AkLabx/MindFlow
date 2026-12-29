@@ -216,6 +216,45 @@ describe('passageParser and bilingual explanation helpers', () => {
     it('does not treat short blockquotes or ordinary stems as RC passages', () => {
         const shortQuote = parsePassageQuestion('> Always speak the truth.\n\nWho said this proverb?');
         expect(shortQuote).toBeNull();
+        const shortLazyQuote = parsePassageQuestion('> Always speak the truth.\nWho said this proverb?');
+        expect(shortLazyQuote).toBeNull();
+    });
+
+    it('keeps CommonMark lazy blockquote continuations inside the passage and stops at Question/statement markers', () => {
+        const day06Malformed = [
+            'Direction: Read the passage carefully and answer the following question:',
+            '',
+            '> Mist rose waist-high off the swollen Kosi as twilight swallowed the mud bank near Kursela ferry. Seated upon an upturned sal plank, old Bhola trimmed the smoked chimney of his kerosene lantern while his granddaughter, Tara, tied two willow baskets beneath the stern. All afternoon, motorised barges had churned past without pausing at the western bend, their steel hulls scattering flocks of river terns.',
+            '>',
+            '> "Will anyone cross after dark today, Dada?" Tara asked, tucking a stray braid under her cotton scarf.',
+            '"Not the hasty merchants with woollen bundles," Bhola murmured, eyeing the slate-grey current. "They trust the new concrete span six miles upriver now. Still, a postman from the island hamlet or a midwife late from market always looks for a steady wick before midnight."',
+            '>',
+            '> He hung the brass hook upon the bamboo mast. Twenty monsoons earlier, thirty flatboats had jostled at this very landing amid shouting carters and brass bells. Today only cricket song and the muffled thump of water against reed roots answered their oars. Yet neither spoke of dismantling the mooring post; some promises to a river outlast both noise and profit.',
+            '',
+            'Question: Which details establish the eerie, quiet atmosphere at Kursela ferry at dusk?',
+        ].join('\n');
+
+        const parsed = parsePassageQuestion(day06Malformed);
+        expect(parsed).not.toBeNull();
+        expect(parsed?.passageWordCount).toBe(185);
+        expect(parsed?.passageText).toContain('"Not the hasty merchants with woollen bundles,"');
+        expect(parsed?.passageText).toContain('He hung the brass hook upon the bamboo mast.');
+        expect(parsed?.questionStem).toBe(
+            'Which details establish the eerie, quiet atmosphere at Kursela ferry at dusk?'
+        );
+
+        const tightQuestionMarker = `Direction: Read the passage carefully:\n\n> ${SHARED_PASSAGE_A}\nQuestion: Evaluate the statements below:\nI. First claim.\nII. Second claim.`;
+        const parsedTight = parsePassageQuestion(tightQuestionMarker);
+        expect(parsedTight).not.toBeNull();
+        expect(parsedTight?.passageText).toBe(SHARED_PASSAGE_A);
+        expect(parsedTight?.questionStem).toContain('Evaluate the statements below:');
+        expect(parsedTight?.questionStem).not.toMatch(/^Question:/i);
+
+        const tightStatementList = `Direction: Read the passage carefully:\n\n> ${SHARED_PASSAGE_A}\nI. First claim.\nII. Second claim.`;
+        const parsedList = parsePassageQuestion(tightStatementList);
+        expect(parsedList).not.toBeNull();
+        expect(parsedList?.passageText).toBe(SHARED_PASSAGE_A);
+        expect(parsedList?.questionStem).toBe('I. First claim.\nII. Second claim.');
     });
 
     it('detects Devanagari bilingual summaries even when the 4 secondary explanation keys are empty', () => {

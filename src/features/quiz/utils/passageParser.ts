@@ -12,6 +12,8 @@ const DEVANAGARI_CHAR_REGEX = /[\u0900-\u097F]/;
 
 const DIRECTION_PREFIX_REGEX = /^(?:\*\*)?Directions?:(?:\*\*)?\s*/i;
 const QUESTION_MARKER_REGEX = /^(?:\*\*)?Question:(?:\*\*)?\s*(.*)$/i;
+const LAZY_CONTINUATION_STOP_REGEX =
+    /^(?:\*\*)?(?:Questions?|प्रश्न|Directions?|निर्देश|Statements?\s*(?:I|II|III|IV|V|\d+)?|कथन\s*(?:I|II|III|IV|V|\d+)?|Assertion(?:\s*\(?A\)?)?|अभिकथन(?:\s*\(?A\)?)?|Reason(?:\s*\(?R\)?)?|कारण(?:\s*\(?R\)?)?)\s*:(?:\*\*)?|^(?:[-*+]|\d+[.)]|[IVX]+\.)\s+|^(?:#{1,6}\s|---|===|\*\*\*|```)/i;
 const DIRECTION_HINT_REGEX =
     /(?:^|\b)(?:directions?|read the (?:passage|following|extract|poem)|निम्नलिखित\s+(?:गद्यांश|अवतरण|काव्यांश)|निर्देश)/i;
 
@@ -50,6 +52,10 @@ export function hasDevanagariInExplanation(explanation: unknown): boolean {
  * - Format A: `**Direction:** ... \n\n> passage...\n\n**Question:** stem`
  * - Format B: `Direction: ... \n\n> passage...\n\nQuestion: stem`
  * - Format C: Leading blockquote passage + explicit Question marker or Direction-hinted long blockquote
+ *
+ * Also handles CommonMark lazy blockquote continuations (non-empty lines immediately
+ * following a `>` line without an intervening blank line) so a missing `>` prefix mid-passage
+ * never spills paragraphs into the question stem.
  *
  * Safely rejects non-passage stems such as math inequality expressions (`k>0`) or
  * trailing quoted snippets inside regular stems (like `**Question:** ...\n\n> quote`).
@@ -92,23 +98,39 @@ export function parsePassageQuestion(rawQuestion?: string | null): ParsedPassage
     }
 
     // Collect the passage blockquote block; allow blank bridge lines only if the next line continues '>'
+    // and accept CommonMark lazy continuation lines immediately following a non-empty quoted/lazy line.
     let quoteEndIdx = quoteStartIdx;
+    let canLazyContinue = false;
     const passageLines: string[] = [];
 
     for (let i = quoteStartIdx; i < lines.length; i += 1) {
         const line = lines[i];
+        const trimmed = line.trim();
         if (/^\s*>/.test(line)) {
-            passageLines.push(line.replace(/^\s*>[ \t]?/, ''));
+            const stripped = line.replace(/^\s*>[ \t]?/, '');
+            passageLines.push(stripped);
             quoteEndIdx = i;
+            canLazyContinue = stripped.trim().length > 0;
             continue;
         }
         if (
-            line.trim() === '' &&
+            trimmed === '' &&
             i + 1 < lines.length &&
             /^\s*>/.test(lines[i + 1]) &&
             !QUESTION_MARKER_REGEX.test(lines[i + 1].trim())
         ) {
             passageLines.push('');
+            quoteEndIdx = i;
+            canLazyContinue = false;
+            continue;
+        }
+        if (
+            canLazyContinue &&
+            trimmed !== '' &&
+            !QUESTION_MARKER_REGEX.test(trimmed) &&
+            !LAZY_CONTINUATION_STOP_REGEX.test(trimmed)
+        ) {
+            passageLines.push(trimmed);
             quoteEndIdx = i;
             continue;
         }

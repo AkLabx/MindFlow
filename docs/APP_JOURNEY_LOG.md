@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.7] - 29 December 2026, 12:49 PM IST
+
+Hotfix repairing malformed Reading Comprehension passage breaks on BPSC TRE 4 Daily RC Day 06 (`ENG261`–`ENG267`), realigning `examDateShift` across all 22 Daily RC tests (`147` questions) to match each test's day and IST release date, and hardening `parsePassageQuestion()` to keep CommonMark lazy blockquote continuations inside the passage card. *(Daily RC `duration_minutes` preserved at `48`/`51` min per `DEC-0076`; Gen 3 Audit Wave `W1` handover brief remains untouched).*
+
+### 🐛 Bug Fixes
+- Restored the missing `\n>\n> ` blockquote paragraph break before `"Not the hasty merchants with woollen bundles,"` across all 7 Day 06 questions (`ENG261`–`ENG267`) in live Supabase (`public.questions`), fixing the truncated `81 words` card and paragraph 3–4 bleed into the bold question stem (now renders all `185 words` cleanly).
+- Realigned `examDateShift` on all `147/147` active Daily RC questions (`Day 01`–`Day 22`) from legacy pre-reindex `RC Day 09..30` labels to `BPSC TRE 4 • RC Day NN (DD Mon YYYY)` in IST (verified `0` remaining broken mid-passage quotes across the entire active bank).
+- Hardened `parsePassageQuestion()` (`src/features/quiz/utils/passageParser.ts`) with CommonMark lazy blockquote continuation handling and `LAZY_CONTINUATION_STOP_REGEX` so an unquoted mid-passage line never splits a passage while explicit `Question:` / statement / block markers still break cleanly into the stem.
+
+### 🧪 Impacted Scope & Verification
+- `src/features/quiz/utils/passageParser.ts`, `src/features/quiz/__tests__/passageReaderAndParser.test.tsx`, `package.json`, `package-lock.json`, `docs/APP_JOURNEY_LOG.md`.
+- Verified `npm run typecheck` (`0` errors), `3/3` targeted Vitest suites (`27/27` passed incl. lazy-continuation & stop-boundary regression tests), and `npx vite build` (`251` precache entries, `5394.61 KiB`, `0` ESM cycles).
+
+---
+
 ## [v1.0.393.6] - 27 December 2026, 02:39 PM IST
 
 Side-track fix preserving language selection from Result Hub into the Full Solution Viewer on bilingual/mixed papers (keeping original `v1.0.386.9.7.7` `includeExplanations: false` on Result Hub per user confirmation so pure English papers show no no-op toggle), and enabling native text selection & copy-paste across all solution content without accidental swipes or navigation. *(Gen 3 Audit Wave `W1` handover brief remains preserved untouched).*
