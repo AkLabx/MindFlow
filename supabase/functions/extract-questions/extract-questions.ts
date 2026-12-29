@@ -3,6 +3,15 @@ import postgres from "npm:postgres@3.4.4";
 import { createClient } from "npm:@supabase/supabase-js@2.39.3";
 import { PDFDocument } from "npm:pdf-lib@1.17.1";
 import { encodeBase64 } from "jsr:@std/encoding/base64";
+import {
+    classifyOpenRouterError,
+    extractJsonObjectFromText,
+    fetchOpenRouter,
+    geminiContentsToOpenRouterMessages,
+    isFreeOpenRouterModel,
+    isOpenRouterProvider,
+    parseOpenRouterNonStreamResponse,
+} from "../_shared/ai/providers/openrouter.ts";
 
 const databaseUrl = Deno.env.get('SUPABASE_DB_POOLER_URL') ?? Deno.env.get('SUPABASE_DB_URL')!;
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -40,15 +49,25 @@ async function callSchedulerRpc(sql: postgres.Sql, p_task: string) {
     throw new Error("Scheduler returned no data for task: " + p_task);
 }
 
-async function reportExecution(sql: postgres.Sql, p_model: string, p_api_key_name: string, p_status_code: number, p_latency_ms: number, p_provider_reason: string | null, p_provider_message: string | null) {
+async function reportExecution(
+    sql: postgres.Sql,
+    p_model: string,
+    p_api_key_name: string,
+    p_status_code: number,
+    p_latency_ms: number,
+    p_error_class: string | null,
+    p_provider_message: string | null,
+    p_retry_after: number = 60
+) {
     await sql`
         SELECT public.report_execution_result(
             ${p_model}, 
             ${p_api_key_name}, 
             ${p_status_code}, 
             ${p_latency_ms}, 
-            ${p_provider_reason}, 
-            ${p_provider_message}
+            ${p_error_class}, 
+            ${p_provider_message},
+            ${p_retry_after}
         )
     `;
 }
@@ -72,116 +91,221 @@ async function callGeminiWithScheduler(
     for (const candidate of candidates) {
         const model = candidate.model;
         const keyName = candidate.api_key_name;
+        const isOpenRouter = isOpenRouterProvider(candidate.provider);
+
+        if (isOpenRouter && !isFreeOpenRouterModel(model)) {
+            console.warn(`[OpenRouter] Skipping non-free model: ${model}`);
+            continue;
+        }
+        if (isOpenRouter && (!keyName || /GEMINI|GOOGLE/i.test(String(keyName)))) {
+            console.warn(`[OpenRouter] Refusing invalid/non-OpenRouter key binding: ${keyName}`);
+            continue;
+        }
+        if (!keyName) {
+            console.warn(`API Key logical name missing for model: ${model}`);
+            continue;
+        }
+
         const apiKey = Deno.env.get(keyName);
-        
         if (!apiKey) {
              console.warn(`API Key mapping not found for logical name: ${keyName}`);
              continue;
         }
 
+        const openRouterInput = isOpenRouter
+            ? geminiContentsToOpenRouterMessages(contents, systemInstruction)
+            : null;
+        if (isOpenRouter && (!openRouterInput || openRouterInput.hasUnsupportedBinary || openRouterInput.messages.length === 0)) {
+            console.warn(`[OpenRouter] Skipping ${model}: unsupported binary or empty text payload.`);
+            continue;
+        }
+
         const reqStart = performance.now();
         let resStatus = 500;
-        let providerReason = null;
-        let providerMessage = null;
+        let errorClass: string | null = null;
+        let providerMessage: string | null = null;
+        let retryAfter = 60;
 
         try {
-            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-            const geminiPayload = {
-                contents: contents,
-                systemInstruction: systemInstruction,
-                generationConfig: {
-                    responseMimeType: "application/json",
-                    responseSchema: schema
-                }
-            };
-
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-            let res: Response;
-            try {
-                res = await fetch(geminiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(geminiPayload),
-                    signal: controller.signal
-                });
-            } catch (fetchErr: any) {
-                if (fetchErr?.name === 'AbortError') {
-                    resStatus = 504;
-                    providerReason = 'TIMEOUT';
-                    providerMessage = `Gemini API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
-                    throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
-                }
-                throw fetchErr;
-            } finally {
-                clearTimeout(timeoutId);
-            }
-
-            resStatus = res.status;
-
-            if (res.ok) {
-                const aiResponse = await res.json();
-                const textOutput = aiResponse.candidates?.[0]?.content?.parts?.[0]?.text;
-                
-                if (!textOutput) {
-                    resStatus = 502;
-                    providerMessage = "Model returned no output candidates.";
-                    throw new Error(`Model ${model} returned no output`);
-                }
-
-                let parsedJson;
-                try { 
-                    parsedJson = JSON.parse(textOutput); 
-                } catch(e) { 
-                    resStatus = 502;
-                    providerMessage = "Failed to parse JSON.";
-                    throw new Error("Failed to parse JSON."); 
-                }
-
-                // Report Success
-                await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null);
-
-                return {
-                    success: true,
-                    model,
-                    data: parsedJson,
-                    inputTokens: aiResponse.usageMetadata?.promptTokenCount || 0,
-                    outputTokens: aiResponse.usageMetadata?.candidatesTokenCount || 0,
-                    latency: Math.round(performance.now() - reqStart),
-                    error: null
-                };
-            } else {
-                const errBodyText = await res.text();
-                let errBody = null;
+            if (isOpenRouter) {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+                let res: Response;
                 try {
-                     errBody = JSON.parse(errBodyText);
-                } catch (e) {
-                     providerMessage = errBodyText;
+                    res = await fetchOpenRouter({
+                        apiKey,
+                        model,
+                        messages: openRouterInput!.messages,
+                        jsonMode: Boolean(schema) && String(schema?.type ?? '').toUpperCase() !== 'ARRAY',
+                        jsonSchema: schema,
+                        freeOnly: true,
+                        signal: controller.signal
+                    });
+
+                    resStatus = res.status;
+
+                    if (res.ok) {
+                        const aiResponse = await res.json();
+                        const parsed = parseOpenRouterNonStreamResponse(aiResponse);
+                        const textOutput = parsed.text;
+
+                        if (!textOutput) {
+                            resStatus = 502;
+                            errorClass = 'SERVER_ERROR';
+                            providerMessage = "Model returned no output candidates.";
+                            throw new Error(`Model ${model} returned no output`);
+                        }
+
+                        let parsedJson;
+                        try {
+                            parsedJson = JSON.parse(extractJsonObjectFromText(textOutput));
+                        } catch (e) {
+                            resStatus = 502;
+                            errorClass = 'SERVER_ERROR';
+                            providerMessage = "Failed to parse JSON.";
+                            throw new Error("Failed to parse JSON.");
+                        }
+
+                        // Report Success
+                        await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null, 0);
+
+                        return {
+                            success: true,
+                            model: parsed.resolvedModel || model,
+                            provider: 'openrouter' as const,
+                            data: parsedJson,
+                            inputTokens: parsed.inputTokens,
+                            outputTokens: parsed.outputTokens,
+                            latency: Math.round(performance.now() - reqStart),
+                            error: null
+                        };
+                    } else {
+                        const errBodyText = await res.text();
+                        const classification = classifyOpenRouterError(resStatus, errBodyText, res.headers);
+                        providerMessage = classification.message;
+                        errorClass = classification.errorClass;
+                        retryAfter = classification.retryAfterSeconds;
+
+                        if (res.status === 429) {
+                            console.warn(`[429] OpenRouter rate limit hit on ${keyName} for model ${model}. Class: ${errorClass}`);
+                        }
+                        throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
+                    }
+                } catch (fetchErr: any) {
+                    if (fetchErr?.name === 'AbortError') {
+                        resStatus = 504;
+                        errorClass = 'TIMEOUT';
+                        retryAfter = 60;
+                        providerMessage = `OpenRouter API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
+                        throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
+                    }
+                    throw fetchErr;
+                } finally {
+                    clearTimeout(timeoutId);
                 }
-                
-                if (errBody && errBody.error) {
-                     providerMessage = errBody.error.message;
-                     providerReason = errBody.error.status;
+            } else {
+                const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+                const geminiPayload = {
+                    contents: contents,
+                    systemInstruction: systemInstruction,
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: schema
+                    }
+                };
+
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+                let res: Response;
+                try {
+                    res = await fetch(geminiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(geminiPayload),
+                        signal: controller.signal
+                    });
+                } catch (fetchErr: any) {
+                    if (fetchErr?.name === 'AbortError') {
+                        resStatus = 504;
+                        errorClass = 'TIMEOUT';
+                        retryAfter = 60;
+                        providerMessage = `Gemini API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
+                        throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
+                    }
+                    throw fetchErr;
+                } finally {
+                    clearTimeout(timeoutId);
                 }
 
-                if (res.status === 429) {
-                    console.warn(`[429] Rate limit hit on ${keyName} for model ${model}. Reason: ${providerReason}`);
+                resStatus = res.status;
+
+                if (res.ok) {
+                    const aiResponse = await res.json();
+                    const textOutput = aiResponse.candidates?.[0]?.content?.parts?.[0]?.text;
+                    
+                    if (!textOutput) {
+                        resStatus = 502;
+                        errorClass = 'SERVER_ERROR';
+                        providerMessage = "Model returned no output candidates.";
+                        throw new Error(`Model ${model} returned no output`);
+                    }
+
+                    let parsedJson;
+                    try { 
+                        parsedJson = JSON.parse(textOutput); 
+                    } catch(e) { 
+                        resStatus = 502;
+                        errorClass = 'SERVER_ERROR';
+                        providerMessage = "Failed to parse JSON.";
+                        throw new Error("Failed to parse JSON."); 
+                    }
+
+                    // Report Success
+                    await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null, 0);
+
+                    return {
+                        success: true,
+                        model,
+                        provider: 'google' as const,
+                        data: parsedJson,
+                        inputTokens: aiResponse.usageMetadata?.promptTokenCount || 0,
+                        outputTokens: aiResponse.usageMetadata?.candidatesTokenCount || 0,
+                        latency: Math.round(performance.now() - reqStart),
+                        error: null
+                    };
+                } else {
+                    const errBodyText = await res.text();
+                    let errBody = null;
+                    try {
+                         errBody = JSON.parse(errBodyText);
+                    } catch (e) {
+                         providerMessage = errBodyText;
+                    }
+                    
+                    if (errBody && errBody.error) {
+                         providerMessage = errBody.error.message;
+                         errorClass = errBody.error.status;
+                    }
+
+                    if (res.status === 429) {
+                        console.warn(`[429] Rate limit hit on ${keyName} for model ${model}. Reason: ${errorClass}`);
+                    }
+                    throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
                 }
-                throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
             }
         } catch (err: any) {
             console.error(`Fallback triggered from ${model}. Error: ${err.message}`);
             lastError = err;
             
             // Report Failure
-            await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), providerReason, providerMessage);
+            await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), errorClass, providerMessage, retryAfter);
             
             continue; // Try next model from the scheduler
         }
     }
     
-    return { success: false, model: null, data: null, inputTokens: 0, outputTokens: 0, latency: 0, error: lastError || new Error(`MODEL_FAILURE: All scheduled models failed for ${taskName}.`) };
+    return { success: false, model: null, provider: null, data: null, inputTokens: 0, outputTokens: 0, latency: 0, error: lastError || new Error(`MODEL_FAILURE: All scheduled models failed for ${taskName}.`) };
 }
 
 // ---------------------------------------------------------------------------
@@ -549,8 +673,8 @@ Deno.serve(async (req: Request) => {
                 const batchLatency = performance.now() - batchStartTime;
                 
                 await sql`
-                    INSERT INTO public.ai_request_logs (feature, model, prompt_version, input_tokens, output_tokens, latency_ms, status_code, message) 
-                    VALUES ('extract-questions', ${executionResult.model}, ${`question_extract_v1_v${promptDef.version}`}, ${executionResult.inputTokens}, ${executionResult.outputTokens}, ${Math.round(batchLatency)}, 200, ${sql.json({ batch: progress.last_completed_batch, pages: endPage - startPage + 1, questions_extracted: batchQuestionsAdded })});
+                    INSERT INTO public.ai_request_logs (feature, provider, model, prompt_version, input_tokens, output_tokens, latency_ms, status_code, message) 
+                    VALUES ('extract-questions', ${executionResult.provider}, ${executionResult.model}, ${`question_extract_v1_v${promptDef.version}`}, ${executionResult.inputTokens}, ${executionResult.outputTokens}, ${Math.round(batchLatency)}, 200, ${sql.json({ batch: progress.last_completed_batch, pages: endPage - startPage + 1, questions_extracted: batchQuestionsAdded })});
                 `;
 
                 await sql`UPDATE public.source_documents SET extraction_progress = ${sql.json(progress)} WHERE id = ${sourceDocumentId}`;
@@ -563,8 +687,8 @@ Deno.serve(async (req: Request) => {
                 await sql`UPDATE public.source_documents SET status = 'FAILED', failed_at = NOW(), error_message = ${batchErr.message}, extraction_progress = ${sql.json(progress)} WHERE id = ${sourceDocumentId}`;
                 
                 await sql`
-                    INSERT INTO public.ai_request_logs (feature, model, prompt_version, latency_ms, status_code, error_message, message) 
-                    VALUES ('extract-questions', 'unknown', ${`question_extract_v1_v${promptDef.version}`}, ${Math.round(performance.now() - batchStartTime)}, 500, ${batchErr.message}, ${sql.json({ batch: progress.current_batch })});
+                    INSERT INTO public.ai_request_logs (feature, provider, model, prompt_version, latency_ms, status_code, error_message, message) 
+                    VALUES ('extract-questions', ${null}, 'unknown', ${`question_extract_v1_v${promptDef.version}`}, ${Math.round(performance.now() - batchStartTime)}, 500, ${batchErr.message}, ${sql.json({ batch: progress.current_batch })});
                 `;
                 
                 break; 

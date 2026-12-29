@@ -24,6 +24,28 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.10] - 29 December 2026, 06:19 PM IST
+
+Side-track release introducing a strictly **zero-cost OpenRouter (`openrouter/free` / `:free`) secondary fallback** behind Gemini primary across all 6 text, JSON, and chat Edge Functions, backed by an additive SQL migration (`ai_model_runtime` RPM/RPD limits + UTC-midnight auto-recovery) and new Admin runtime/`Model Chain` controls (`DEC-0116`). Live Supabase secret setup, migration execution, and Edge Function deployments remain manual post-merge user steps. *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*
+
+### ✨ Features Added
+- **Pure Web-Standard OpenRouter Adapter (`openrouter.ts`):** Added shared adapter (`0` `Deno.*` / Node / `esm.sh` imports) with strict `:free`/`openrouter/free` guard, PII redaction preserving exam facts/years, camelCase & snake_case binary-part detection, safe JSON extraction, `Retry-After` clamping (`60..120`s, default `90`s), and a `parseChatSseLine`-compatible OpenAI→Gemini SSE stream adapter with `pull()` backpressure and UTF-8 `{ stream: true }` decoding (zero APK breakage).
+- **6-Function Secondary Fallback:** Wired zero-cost OpenRouter secondary fallback into `ask-ai-tutor`, `chat-ai`, `enrich-questions`, `enrich-taxonomy`, `enrich-synonyms`, and `extract-questions` while keeping TTS, Live Talk, Google Search grounding, and binary PDF/image/audio strictly on Gemini.
+- **Additive DB Migration & Admin UI Controls:** Added `20261229183000_v1_0_393_10_openrouter_free_fallback.sql` (nullable `rpm_limit`/`rpd_limit` checks, `openrouter/free` seed, UTC-midnight RPD recovery in `get_execution_plan` & 7-arg `report_execution_result`, `model_chain` append across 8 LLM tasks preserving `batch_size`), registered `DB_TABLES.AI`, and added `AiModelRuntimePanel` + `TaskTuningPanel` `Model Chain` editor with MWG responsive tables and `>=44x44px` controls.
+
+### 🐛 Bug Fixes
+- **Top-Level JSON Array Schema Safety:** Switched `enrich-synonyms` to `jsonMode: false` and `extract-questions` to `jsonMode: Boolean(schema) && String(schema?.type ?? '').toUpperCase() !== 'ARRAY'` (keeping `jsonSchema`) so OpenRouter returns top-level JSON arrays instead of `{...}` object wrappers, and kept `extract-questions` timeout covering body reads.
+- **Embedded HTTP `200` Error Classification & Test Selectors:** Updated `chat-ai` to parse numeric `error.code` (`400..599`, default `502`) on HTTP `200` JSON responses before `classifyOpenRouterError`, and resolved 4 selector collisions in `openrouterAdminUi.test.tsx`.
+
+### 🔒 Security & Architecture
+- Enforced `/GEMINI|GOOGLE/i` `api_key_name` rejection and zero `GEMINI_API_KEY` fallback across all OpenRouter routes so misconfigured DB rows cannot leak Google keys; kept `OPENROUTER_API_KEY` strictly server-side in Supabase Edge Function Secrets (never `VITE_*`).
+- Verified `tsc` (`0` errors), `4/4` Vitest suites (`55/55` passed), `vite build` (`0` errors, `0` ESM cycles, `251` precache entries), `7/7` `esbuild.transform`, Node 22 `stripTypeScriptTypes`, and clean zero-leak scan. Live authenticated `/admin/enrichment` visual QA deferred (remote sandbox lacks interactive sign-in).
+
+### Impacted Scope
+- `supabase/migrations/20261229183000_v1_0_393_10_openrouter_free_fallback.sql`, `supabase/functions/_shared/ai/providers/openrouter.ts`, `supabase/functions/{ask-ai-tutor,chat-ai,enrich-questions,enrich-taxonomy,enrich-synonyms,extract-questions}/`, `src/config/dbTables.ts`, `src/features/admin/enrichment/`, `src/features/ai/__tests__/openrouterProvider.test.ts`
+
+---
+
 ## [v1.0.393.9] - 29 December 2026, 05:05 PM IST
 
 Side-track release introducing a series-agnostic **Month-Wise | Topic-Wise** dual-view UI for Current Affairs mock test series (matching BPSC TRE 4.0 ergonomics) backed by 12 real Topic-Wise `mock_tests` rows in **`IAS-PCS FACTORY CA 2026`** reusing all `678` existing question UUIDs (`0` duplicate questions; `DEC-0115`). *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*

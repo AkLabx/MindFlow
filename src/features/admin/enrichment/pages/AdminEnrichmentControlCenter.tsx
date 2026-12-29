@@ -13,6 +13,7 @@ import { ProgressMatrix } from '../components/ProgressMatrix';
 import { TokenEconomicsPanel } from '../components/TokenEconomicsPanel';
 import { PhaseLatencyChart } from '../components/PhaseLatencyChart';
 import { TaskTuningPanel } from '../components/TaskTuningPanel';
+import { AiModelRuntimePanel } from '../components/AiModelRuntimePanel';
 import { DLQInspector } from '../components/DLQInspector';
 import { useQuery } from '@tanstack/react-query';
 import { retryDlqJob, archiveDlqJob, archiveAllDlq } from '../services/enrichmentAdminService';
@@ -143,7 +144,12 @@ export const AdminEnrichmentControlCenter: React.FC = () => {
                 {config.supportedWidgets.includes('PhaseLatency') && <PhaseLatencyChart metrics={metrics} />}
                 {config.supportedWidgets.includes('ProgressMatrix') && <ProgressMatrix metrics={metrics} pipelineConfig={config} />}
                 {config.supportedWidgets.includes('TokenEconomics') && <TokenEconomicsPanel metrics={metrics} />}
-                {config.supportedWidgets.includes('TaskTuning') && <TaskTuningPanel />}
+                {config.supportedWidgets.includes('TaskTuning') && (
+                    <>
+                        <TaskTuningPanel />
+                        <AiModelRuntimePanel />
+                    </>
+                )}
                 {config.supportedWidgets.includes('DLQInspector') && (
                     <DLQInspector
                         dlqJobs={dlq || []}

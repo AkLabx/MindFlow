@@ -59,3 +59,22 @@ export interface AiTaskConfig {
     is_enabled: boolean;
     model_chain: string[];
 }
+
+export interface AiModelRuntimeRow {
+    model: string;
+    api_key_name: string;
+    provider: string;
+    priority: number;
+    enabled: boolean;
+    health_score: number;
+    rpm_limit: number | null;
+    rpd_limit: number | null;
+    minute_requests: number;
+    daily_requests: number;
+    rpd_exhausted: boolean;
+    available_after: string | null;
+    last_http_status: number | null;
+    last_error: string | null;
+    updated_at: string | null;
+}
+
