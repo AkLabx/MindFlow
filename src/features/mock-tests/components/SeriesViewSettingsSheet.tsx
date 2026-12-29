@@ -1,9 +1,9 @@
 import React from 'react';
-import { CalendarDays, Layers, SlidersHorizontal, X } from 'lucide-react';
+import { CalendarDays, Clock, Layers, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { triggerHaptic } from '@/lib/haptics';
 import { cn } from '@/utils/cn';
-import type { MockTestType } from '../api/mockTestsApi';
+import type { MockTestType, StudentAttemptMode } from '../api/mockTestsApi';
 import type { ExpertMockViewMode } from '../utils/expertMockTracks';
 import { ExpertMockViewToggle } from './ExpertMockDayRail';
 
@@ -23,6 +23,9 @@ export interface SeriesCategoryBreakdownItem {
 export interface SeriesViewSettingsSheetProps {
     isOpen: boolean;
     onClose: () => void;
+    showAttemptModeSwitch?: boolean;
+    activeAttemptMode?: StudentAttemptMode;
+    onChangeAttemptMode?: (mode: StudentAttemptMode) => void;
     showDualView: boolean;
     activeViewMode: ExpertMockViewMode;
     onChangeViewMode: (mode: ExpertMockViewMode) => void;
@@ -44,6 +47,9 @@ export interface SeriesViewSettingsSheetProps {
 export const SeriesViewSettingsSheet: React.FC<SeriesViewSettingsSheetProps> = ({
     isOpen,
     onClose,
+    showAttemptModeSwitch = false,
+    activeAttemptMode = 'mock',
+    onChangeAttemptMode,
     showDualView,
     activeViewMode,
     onChangeViewMode,
@@ -102,6 +108,99 @@ export const SeriesViewSettingsSheet: React.FC<SeriesViewSettingsSheetProps> = (
             </div>
 
             <div className="px-5 py-4 space-y-5 max-h-[72dvh] overflow-y-auto overscroll-contain">
+                {/* 0. Series-Wide Test Mode (applies to all dual-mode tests together) */}
+                {showAttemptModeSwitch && onChangeAttemptMode && (
+                    <section aria-label="Test mode" className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                {activeAttemptMode === 'instant' ? (
+                                    <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                ) : (
+                                    <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                                )}
+                                <span>Test Mode</span>
+                            </div>
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                                All tests together
+                            </span>
+                        </div>
+                        <div
+                            role="group"
+                            aria-label="Switch test mode for all tests in this series"
+                            data-testid="series-attempt-mode-toggle"
+                            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/70"
+                        >
+                            {(
+                                [
+                                    {
+                                        id: 'mock' as const,
+                                        label: 'Mock Mode',
+                                        hint: 'Timed • Exam Rank',
+                                    },
+                                    {
+                                        id: 'instant' as const,
+                                        label: 'Learning Mode',
+                                        hint: 'Instant Answers',
+                                    },
+                                ] as const
+                            ).map((opt) => {
+                                const isActive = activeAttemptMode === opt.id;
+                                const isInstant = opt.id === 'instant';
+                                return (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        aria-pressed={isActive}
+                                        data-testid={`series-attempt-mode-${opt.id}`}
+                                        onClick={() => {
+                                            if (isActive) return;
+                                            triggerHaptic('light');
+                                            onChangeAttemptMode(opt.id);
+                                        }}
+                                        className={cn(
+                                            'min-h-[52px] min-w-[44px] px-3 py-2 rounded-lg text-center flex flex-col items-center justify-center gap-0.5 transition-all active:scale-95 touch-manipulation cursor-pointer focus:outline-none focus-visible:ring-2',
+                                            isInstant
+                                                ? 'focus-visible:ring-emerald-500'
+                                                : 'focus-visible:ring-indigo-500',
+                                            isActive
+                                                ? isInstant
+                                                    ? 'bg-emerald-600 text-white shadow-xs border border-emerald-500/80'
+                                                    : 'bg-indigo-600 text-white shadow-xs border border-indigo-500/80'
+                                                : 'text-slate-700 dark:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-700/60 border border-transparent'
+                                        )}
+                                    >
+                                        <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-extrabold leading-tight whitespace-nowrap">
+                                            {isInstant ? (
+                                                <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            ) : (
+                                                <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                            )}
+                                            {opt.label}
+                                        </span>
+                                        <span
+                                            className={cn(
+                                                'text-[10px] font-semibold leading-tight whitespace-nowrap',
+                                                isActive
+                                                    ? isInstant
+                                                        ? 'text-emerald-100'
+                                                        : 'text-indigo-100'
+                                                    : 'text-slate-500 dark:text-slate-400'
+                                            )}
+                                        >
+                                            {opt.hint}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400 leading-snug">
+                            {activeAttemptMode === 'instant'
+                                ? 'Every test card shows Learning Mode status (Start, Resume, or View Result).'
+                                : 'Every test card shows Mock Mode status (Start, Resume, or View Result).'}
+                        </p>
+                    </section>
+                )}
+
                 {/* 1. View / Sort Mode (instant apply, keeps sheet open) */}
                 {showDualView && (
                     <section aria-label="View mode" className="space-y-2.5">

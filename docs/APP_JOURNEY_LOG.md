@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.12] - 30 December 2026, 02:18 AM IST
+
+**Executive Summary:** Side-track hotfix simplifying dual-mode Test Series pages (including `BPSC TRE 4.0 English`) by defaulting all tests to **Mock Mode**, hiding confusing per-card `Switch Mode` / opposing-mode paused badges, and relocating the single series-wide **Mock Mode | Learning Mode** switcher inside the `View & Filter` Settings bottom sheet.
+
+### ✨ Features Added
+- **Series-Wide `Test Mode` Switcher (`SeriesViewSettingsSheet.tsx` & `TestsListPage.tsx`):** Added a high-contrast `Mock Mode | Learning Mode` control at the top of the `View & Filter` bottom sheet that switches every dual-mode test card, completion count (`Tests in this Series (X/Y)`), `Your Progress` analytics, and Day rail badge together in 0ms (persisted per series via `localStorage` and `?mode=`, defaulting strictly to `'mock'`).
+- **Flat Dual-Mode Series Settings Access:** Ensured the Settings trigger button remains visible even on single-tab flat dual-mode series so users can always switch modes without cluttering single-mode series.
+
+### 🐛 Bug Fixes
+- **Strict Single-Mode Card Projection (`MockTestListCard.tsx`):** Locked dual-mode test cards inside `TestsListPage` to display only the active mode's status (`Best: X/Y` + `View Result` for completed Mock tests instead of being shadowed by a paused Learning attempt), hid per-card `Switch Mode` buttons and duplicate `Your Progress` mode tabs, matched timer metadata (`15m` vs `Untimed` / `Xs / Q`), and forwarded explicit `attemptMode` into `/exam/:testId`.
+- **Cross-Mode Paused Banner Leak (`PreparedMockExamPage.tsx`):** Prevented onboarding from falling back to an opposite-mode paused local attempt when an explicit `attemptMode` is requested.
+
+### Impacted Scope
+- `src/features/mock-tests/components/MockTestListCard.tsx`, `src/features/mock-tests/components/SeriesViewSettingsSheet.tsx`, `src/features/mock-tests/pages/TestsListPage.tsx`, `src/features/mock-tests/pages/PreparedMockExamPage.tsx`, `src/features/mock-tests/__tests__/v10393_12_seriesDefaultMockMode.test.tsx`.
+- Live Supabase data untouched (`BPSC TRE 4.0 English` keeps `attempt_mode = 'both'` across all `92` published tests so switching to Learning Mode in Settings continues to work).
+
+---
+
 ## [v1.0.393.11] - 29 December 2026, 08:13 PM IST
 
 Side-track hotfix resolving two production bugs caught during live OpenRouter verification after `v1.0.393.10`: dropped the redundant 7-arg `character varying` wrapper overload on `public.report_execution_result` (fixing silent PostgREST `PGRST203` failures in `chat-ai` and `ask-ai-tutor`), preserved active OpenRouter UTC-midnight RPD lockouts when `last_success IS NULL`, and added explicit `{ error }` logging on runtime telemetry RPC calls (`DEC-0117`). *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*

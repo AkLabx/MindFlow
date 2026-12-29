@@ -18,6 +18,7 @@ import { telemetry } from '@/lib/telemetry';
 import { cn } from '@/utils/cn';
 import {
     MockTestAccessResolution,
+    StudentAttemptMode,
     normalizeMockTestAttemptMode,
     normalizeMockTestType,
 } from '../api/mockTestsApi';
@@ -43,6 +44,7 @@ export interface MockTestListCardProps {
     instantInProgressAttemptId?: string | null;
     mockCompletedAttemptId?: string | null;
     instantCompletedAttemptId?: string | null;
+    lockedAttemptMode?: StudentAttemptMode | null;
     bestScore?: number | null;
     isAttempted?: boolean;
     returnTo: string;
@@ -99,6 +101,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
     instantInProgressAttemptId,
     mockCompletedAttemptId,
     instantCompletedAttemptId,
+    lockedAttemptMode = null,
     bestScore,
     isAttempted = false,
     returnTo,
@@ -149,28 +152,45 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
               : shiftInfo.slotLabel
         : null;
 
-    const allowedMockIpId = testAttemptMode === 'instant_only' ? null : (mockInProgressAttemptId ?? null);
-    const allowedInstantIpId = testAttemptMode === 'mock_only' ? null : (instantInProgressAttemptId ?? null);
-    const effectiveInProgressId =
-        allowedMockIpId ??
-        allowedInstantIpId ??
-        (inProgressAttemptId ?? null);
-    const effectiveCompletedId =
-        completedAttemptId ??
-        (testAttemptMode === 'instant_only'
-            ? instantCompletedAttemptId ?? null
-            : mockCompletedAttemptId ?? instantCompletedAttemptId ?? null);
+    const effectiveLockedMode: StudentAttemptMode | null =
+        lockedAttemptMode && testAttemptMode === 'both' ? lockedAttemptMode : null;
 
-    const showInProgress = Boolean(isInProgress || effectiveInProgressId);
+    const allowedMockIpId =
+        testAttemptMode === 'instant_only' || effectiveLockedMode === 'instant'
+            ? null
+            : (mockInProgressAttemptId ?? null);
+    const allowedInstantIpId =
+        testAttemptMode === 'mock_only' || effectiveLockedMode === 'mock'
+            ? null
+            : (instantInProgressAttemptId ?? null);
+    const effectiveInProgressId = effectiveLockedMode
+        ? effectiveLockedMode === 'mock'
+            ? allowedMockIpId
+            : allowedInstantIpId
+        : (allowedMockIpId ?? allowedInstantIpId ?? (inProgressAttemptId ?? null));
+    const effectiveCompletedId = effectiveLockedMode
+        ? effectiveLockedMode === 'mock'
+            ? (mockCompletedAttemptId ?? null)
+            : (instantCompletedAttemptId ?? null)
+        : (completedAttemptId ??
+          (testAttemptMode === 'instant_only'
+              ? (instantCompletedAttemptId ?? null)
+              : (mockCompletedAttemptId ?? instantCompletedAttemptId ?? null)));
+
+    const showInProgress = effectiveLockedMode
+        ? Boolean(effectiveInProgressId)
+        : Boolean(isInProgress || effectiveInProgressId);
     const hasCompleted = Boolean(effectiveCompletedId || isAttempted || bestScore != null);
     const showSwitchModeButton =
         !isUpcomingLocked &&
         access.unlocked &&
+        !effectiveLockedMode &&
         testAttemptMode === 'both' &&
         Boolean(effectiveInProgressId || hasCompleted);
 
     const primaryInProgressMode =
-        allowedMockIpId && !allowedInstantIpId
+        effectiveLockedMode ??
+        (allowedMockIpId && !allowedInstantIpId
             ? 'mock'
             : allowedInstantIpId && !allowedMockIpId
               ? 'instant'
@@ -178,7 +198,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 ? 'instant'
                 : testAttemptMode === 'mock_only'
                   ? 'mock'
-                  : undefined;
+                  : undefined);
 
     const handleOpenDetails = () => {
         if (isUpcomingLocked || !testId) return;
@@ -202,6 +222,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 state: {
                     returnTo,
                     resumeAttemptId: effectiveInProgressId,
+                    ...(effectiveLockedMode ? { attemptMode: effectiveLockedMode } : {}),
                 },
             });
             return;
@@ -219,6 +240,7 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 state: {
                     returnTo,
                     startFresh: true,
+                    ...(effectiveLockedMode ? { attemptMode: effectiveLockedMode } : {}),
                 },
             });
             return;
@@ -375,23 +397,34 @@ const MockTestListCardComponent: React.FC<MockTestListCardProps> = ({
                 </h3>
 
                 <dl className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-                    {testAttemptMode !== 'instant_only' ? (
+                    {effectiveLockedMode === 'instant' ? (
+                        <div
+                            data-testid={`mock-test-learning-timer-${testId}`}
+                            className="flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-md text-emerald-700 dark:text-emerald-300"
+                        >
+                            <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <dt className="sr-only">Learning Timer</dt>
+                            <dd>{formatLearningTimerBadge(learningTimerPolicy)}</dd>
+                        </div>
+                    ) : testAttemptMode !== 'instant_only' ? (
                         <>
                             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/50 px-2.5 py-1 rounded-md">
                                 <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                                 <dt className="sr-only">Duration</dt>
                                 <dd>{durationMinutes}m</dd>
                             </div>
-                            {testAttemptMode === 'both' && learningTimerPolicy.mode === 'per_question' && (
-                                <div
-                                    data-testid={`mock-test-learning-timer-${testId}`}
-                                    className="flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-md text-emerald-700 dark:text-emerald-300"
-                                >
-                                    <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                    <dt className="sr-only">Learning Timer</dt>
-                                    <dd>Learn: {formatLearningTimerBadge(learningTimerPolicy)}</dd>
-                                </div>
-                            )}
+                            {!effectiveLockedMode &&
+                                testAttemptMode === 'both' &&
+                                learningTimerPolicy.mode === 'per_question' && (
+                                    <div
+                                        data-testid={`mock-test-learning-timer-${testId}`}
+                                        className="flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 rounded-md text-emerald-700 dark:text-emerald-300"
+                                    >
+                                        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                        <dt className="sr-only">Learning Timer</dt>
+                                        <dd>Learn: {formatLearningTimerBadge(learningTimerPolicy)}</dd>
+                                    </div>
+                                )}
                         </>
                     ) : learningTimerPolicy.mode === 'per_question' ? (
                         <div

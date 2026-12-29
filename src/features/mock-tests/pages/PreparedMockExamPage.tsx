@@ -1848,8 +1848,7 @@ export const PreparedMockExamPage: React.FC = () => {
                     ? normalizeStudentAttemptMode(a.attemptMode) === effectiveOnboardingMode
                     : normalizeStudentAttemptMode(a.attemptMode) === 'mock'
             ) ??
-            localActives[0] ??
-            null;
+            (effectiveOnboardingMode ? null : (localActives[0] ?? null));
         const pausedOtherForOnboarding: StudentAttemptMode | null = (() => {
             if (!localActives.length) return null;
             const otherLocal = localActives.find(

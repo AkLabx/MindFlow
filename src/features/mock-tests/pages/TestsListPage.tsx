@@ -28,6 +28,7 @@ import {
     isMockSeriesPaid,
     normalizeCourseType,
     normalizeMockSeriesType,
+    normalizeMockTestAttemptMode,
     normalizeMockTestType,
     normalizeStudentAttemptMode,
     readAllPublishedMockSeriesCatalogIndexedDBCache,
@@ -139,6 +140,42 @@ const formatSeriesTimeSpent = (seconds: number): string => {
 
 const EXPERT_VIEW_STORAGE_PREFIX = 'mindflow_expert_view_v1_';
 const CA_VIEW_STORAGE_PREFIX = 'mindflow_ca_view_v1_';
+const SERIES_ATTEMPT_MODE_STORAGE_PREFIX = 'mindflow_series_attempt_mode_v1_';
+
+const readSavedSeriesAttemptModePref = (
+    seriesId: string | undefined,
+    searchParams: URLSearchParams
+): StudentAttemptMode => {
+    const paramMode = searchParams.get('mode');
+    if (paramMode === 'mock' || paramMode === 'instant') return paramMode;
+
+    if (seriesId && typeof window !== 'undefined') {
+        try {
+            const raw = window.localStorage.getItem(
+                `${SERIES_ATTEMPT_MODE_STORAGE_PREFIX}${seriesId}`
+            );
+            if (raw === 'mock' || raw === 'instant') return raw;
+        } catch {
+            // Ignore localStorage unavailability
+        }
+    }
+    return 'mock';
+};
+
+const writeSavedSeriesAttemptModePref = (
+    seriesId: string | undefined,
+    mode: StudentAttemptMode
+): void => {
+    if (!seriesId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(
+            `${SERIES_ATTEMPT_MODE_STORAGE_PREFIX}${seriesId}`,
+            mode
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+};
 
 const ISO_DATE_PARAM_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -273,6 +310,11 @@ export const TestsListPage: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [seriesId]
     );
+    const initialSeriesAttemptMode = useMemo(
+        () => readSavedSeriesAttemptModePref(seriesId, searchParams),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [seriesId]
+    );
 
     const initialBundle = seriesId
         ? getCachedSeriesBundleSnapshot(seriesId, Date.now(), { includeScheduled: isAdminUser })
@@ -296,6 +338,9 @@ export const TestsListPage: React.FC = () => {
     const [caViewMode, setCaViewMode] = useState<CurrentAffairsViewMode>(initialCaViewMode);
     const [selectedCaMonthId, setSelectedCaMonthId] = useState<string>('all');
     const [selectedCaTopicId, setSelectedCaTopicId] = useState<CurrentAffairsTopicId>('all');
+    const [seriesAttemptMode, setSeriesAttemptMode] = useState<StudentAttemptMode>(
+        initialSeriesAttemptMode
+    );
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -515,6 +560,7 @@ export const TestsListPage: React.FC = () => {
         setCaViewMode(readSavedCaViewPref(seriesId, searchParams));
         setSelectedCaMonthId('all');
         setSelectedCaTopicId('all');
+        setSeriesAttemptMode(readSavedSeriesAttemptModePref(seriesId, searchParams));
         setProgressModeFilter('all');
         setIsSearchOpen(false);
         setIsSettingsOpen(false);
@@ -522,6 +568,24 @@ export const TestsListPage: React.FC = () => {
         setUpcomingTests([]);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [seriesId]);
+
+    const handleSelectSeriesAttemptMode = useCallback(
+        (nextMode: StudentAttemptMode) => {
+            if (nextMode === seriesAttemptMode) return;
+            telemetry.emit('attempt_mode_switched', {
+                testId: `series:${seriesId ?? ''}`,
+                fromMode: seriesAttemptMode,
+                toMode: nextMode,
+                resumedExisting: false,
+            });
+            setSeriesAttemptMode(nextMode);
+            writeSavedSeriesAttemptModePref(seriesId, nextMode);
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.set('mode', nextMode);
+            setSearchParams(nextParams, { replace: true });
+        },
+        [searchParams, seriesAttemptMode, seriesId, setSearchParams]
+    );
 
     const handleSelectCaViewMode = useCallback(
         (nextMode: CurrentAffairsViewMode) => {
@@ -871,12 +935,28 @@ export const TestsListPage: React.FC = () => {
         return tests;
     }, [caViewData, caViewMode, effectiveSourceFilter, tests]);
 
+    const hasDualModeTests = useMemo(() => {
+        let supportsMock = false;
+        let supportsInstant = false;
+        for (const t of roadmapTests) {
+            const policy = normalizeMockTestAttemptMode(t?.attempt_mode);
+            if (policy !== 'instant_only') supportsMock = true;
+            if (policy !== 'mock_only') supportsInstant = true;
+            if (supportsMock && supportsInstant) return true;
+        }
+        return false;
+    }, [roadmapTests]);
+
+    const effectiveProgressModeFilter: 'all' | StudentAttemptMode = hasDualModeTests
+        ? seriesAttemptMode
+        : progressModeFilter;
+
     const progressStats: SeriesProgressStats = useMemo(
         () =>
             computeSeriesProgressStats(activeProgressTests, attempts, {
-                modeFilter: progressModeFilter,
+                modeFilter: effectiveProgressModeFilter,
             }),
-        [activeProgressTests, attempts, progressModeFilter]
+        [activeProgressTests, attempts, effectiveProgressModeFilter]
     );
 
     const completedCountByDay = useMemo(() => {
@@ -975,6 +1055,7 @@ export const TestsListPage: React.FC = () => {
     const activeShowCaDualView = effectiveSourceFilter === 'MOCK' && caViewData.showDualView;
     const activeSheetViewMode: ExpertMockViewMode = activeShowDualView ? expertViewMode : 'subject';
     const hasNonDefaultView =
+        (hasDualModeTests && seriesAttemptMode === 'instant') ||
         (activeShowDualView && expertViewMode === 'subject') ||
         (activeShowCaDualView && caViewMode === 'topic') ||
         (visibleSourceTabs.length > 1 && effectiveSourceFilter !== visibleSourceTabs[0].id);
@@ -1035,6 +1116,9 @@ export const TestsListPage: React.FC = () => {
         const active = progressStats.activeInProgressAttempt;
         if (!active) return;
         const matchedAttempt = attempts.find((a) => String(a.id) === active.attemptId);
+        const resumedMode = matchedAttempt
+            ? normalizeStudentAttemptMode(matchedAttempt.attempt_mode)
+            : seriesAttemptMode;
         triggerHaptic('medium');
         telemetry.emit('resume_quiz', {
             quizId: active.testId,
@@ -1043,6 +1127,7 @@ export const TestsListPage: React.FC = () => {
             state: {
                 returnTo: currentReturnTo,
                 resumeAttemptId: active.attemptId,
+                ...(hasDualModeTests ? { attemptMode: resumedMode } : {}),
             },
         });
     };
@@ -1156,10 +1241,14 @@ export const TestsListPage: React.FC = () => {
             !showCaDualView &&
             !showExpertDayRail &&
             !showExpertTrackRail &&
-            visibleSourceTabs.length > 1 ? (
+            (visibleSourceTabs.length > 1 || hasDualModeTests) ? (
                 <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        {tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} ({tabTests.length})
+                        {visibleSourceTabs.length > 1
+                            ? `${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} (${tabTests.length})`
+                            : seriesAttemptMode === 'instant'
+                              ? 'Mode: Learning Mode'
+                              : 'Mode: Mock Mode'}
                     </span>
                     {settingsTriggerButton}
                 </div>
@@ -1397,6 +1486,17 @@ export const TestsListPage: React.FC = () => {
                         const isInProgress = progressStats.inProgressTestIds.includes(t.id);
                         const bestAttempt = progressStats.bestAttemptByTestId[t.id];
                         const attemptIds = attemptLookupByTestId.get(String(t.id));
+                        const cardAttemptPolicy = normalizeMockTestAttemptMode(t?.attempt_mode);
+                        const cardLockedAttemptMode: StudentAttemptMode | null =
+                            hasDualModeTests && cardAttemptPolicy === 'both'
+                                ? seriesAttemptMode
+                                : null;
+                        const cardIsInProgress =
+                            cardLockedAttemptMode === 'mock'
+                                ? Boolean(attemptIds?.mockInProgressAttemptId)
+                                : cardLockedAttemptMode === 'instant'
+                                  ? Boolean(attemptIds?.instantInProgressAttemptId)
+                                  : isInProgress;
                         const isTestPyq =
                             t?.test_type !== undefined &&
                             t?.test_type !== null &&
@@ -1431,7 +1531,7 @@ export const TestsListPage: React.FC = () => {
                                 trackChip={trackChip}
                                 hideTypeBadge={Boolean(trackChip) || isTestPyq === isSeriesPyq}
                                 isSeriesPyq={isSeriesPyq}
-                                isInProgress={isInProgress}
+                                isInProgress={cardIsInProgress}
                                 inProgressAttemptId={attemptIds?.inProgressAttemptId ?? null}
                                 completedAttemptId={attemptIds?.completedAttemptId ?? null}
                                 mockInProgressAttemptId={attemptIds?.mockInProgressAttemptId ?? null}
@@ -1442,6 +1542,7 @@ export const TestsListPage: React.FC = () => {
                                 instantCompletedAttemptId={
                                     attemptIds?.instantCompletedAttemptId ?? null
                                 }
+                                lockedAttemptMode={cardLockedAttemptMode}
                                 bestScore={bestAttempt?.score ?? null}
                                 returnTo={currentReturnTo}
                                 offscreenOptimize={index >= 6}
@@ -1686,12 +1787,28 @@ export const TestsListPage: React.FC = () => {
                                     <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
                                         Your Progress
                                     </h2>
-                                    <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                                        {progressStats.completionPercent}%
-                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {hasDualModeTests && (
+                                            <span
+                                                data-testid="series-progress-active-mode-badge"
+                                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide border ${
+                                                    seriesAttemptMode === 'instant'
+                                                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-200/80 dark:border-emerald-800/60'
+                                                        : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 border-indigo-200/80 dark:border-indigo-800/60'
+                                                }`}
+                                            >
+                                                {seriesAttemptMode === 'instant'
+                                                    ? 'Learning Mode'
+                                                    : 'Mock Mode'}
+                                            </span>
+                                        )}
+                                        <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                                            {progressStats.completionPercent}%
+                                        </span>
+                                    </div>
                                 </div>
 
-                                {(attempts.length > 0 || tests.some((t) => t?.attempt_mode === 'both')) && (
+                                {!hasDualModeTests && attempts.length > 0 && (
                                     <div
                                         role="tablist"
                                         aria-label="Filter series progress by attempt mode"
@@ -1888,6 +2005,9 @@ export const TestsListPage: React.FC = () => {
             <SeriesViewSettingsSheet
                 isOpen={isSettingsOpen}
                 onClose={() => setIsSettingsOpen(false)}
+                showAttemptModeSwitch={hasDualModeTests}
+                activeAttemptMode={seriesAttemptMode}
+                onChangeAttemptMode={handleSelectSeriesAttemptMode}
                 showDualView={activeShowDualView || activeShowCaDualView}
                 activeViewMode={activeSheetViewMode}
                 onChangeViewMode={handleSelectExpertViewMode}
