@@ -247,7 +247,7 @@ async function reportExecution(
     p_retry_after_seconds = 60
 ) {
     try {
-        await supabaseAdmin.rpc("report_execution_result", {
+        const { error } = await supabaseAdmin.rpc("report_execution_result", {
             p_model,
             p_api_key_name,
             p_status_code,
@@ -256,8 +256,11 @@ async function reportExecution(
             p_provider_message,
             p_retry_after_seconds,
         });
+        if (error) {
+            console.error("[chat-ai] report_execution_result RPC error:", error.code, error.message);
+        }
     } catch (e) {
-        console.warn("Failed to report execution result:", e);
+        console.warn("[chat-ai] Failed to report execution result:", e);
     }
 }
 

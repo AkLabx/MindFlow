@@ -29,7 +29,7 @@ async function reportExecution(
   retryAfterSeconds = 60
 ) {
   try {
-    await supabaseAdmin.rpc('report_execution_result', {
+    const { error } = await supabaseAdmin.rpc('report_execution_result', {
       p_model: model,
       p_api_key_name: apiKeyName,
       p_status_code: statusCode,
@@ -38,8 +38,11 @@ async function reportExecution(
       p_provider_message: providerMessage,
       p_retry_after_seconds: retryAfterSeconds,
     });
+    if (error) {
+      console.error('[ask-ai-tutor] report_execution_result RPC error:', error.code, error.message);
+    }
   } catch (error) {
-    console.error('Failed to report execution result:', error);
+    console.error('[ask-ai-tutor] Failed to report execution result:', error);
   }
 }
 
