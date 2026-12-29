@@ -209,6 +209,9 @@ function inferSubjectFromMockMeta(
   if (normalizedTrack && TRACK_KEY_TO_SUBJECT[normalizedTrack]) {
     return TRACK_KEY_TO_SUBJECT[normalizedTrack];
   }
+  if (normalizedTrack.startsWith('ca_')) {
+    return 'Current Affairs';
+  }
 
   const candidates = [sectionTitle, testName, seriesName].filter(Boolean) as string[];
   for (const text of candidates) {

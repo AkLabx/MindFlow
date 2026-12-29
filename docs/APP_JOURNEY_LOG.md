@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.9] - 29 December 2026, 05:05 PM IST
+
+Side-track release introducing a series-agnostic **Month-Wise | Topic-Wise** dual-view UI for Current Affairs mock test series (matching BPSC TRE 4.0 ergonomics) backed by 12 real Topic-Wise `mock_tests` rows in **`IAS-PCS FACTORY CA 2026`** reusing all `678` existing question UUIDs (`0` duplicate questions; `DEC-0115`). *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*
+
+### ✨ Features Added
+- **Current Affairs Dual-View Switcher & Horizontal Rails:** Added `currentAffairsViews.ts` and `CurrentAffairsViewRails.tsx` delivering a 1-tap `Month-Wise | Topic-Wise` segmented toggle above horizontal `.mf-h-rail mf-h-rail-fade` Period/Month and Topic square-box rails with WCAG 1.4.1 non-color active accents, `>=44x44px` touch targets, cross-view search match hints, and `SeriesViewSettingsSheet` sync.
+- **100% 678-Question Topic-Wise Coverage (`IAS-PCS FACTORY CA 2026`):** Non-destructively widened `public.mock_tests.track_key` (`20261229170000_widen_mock_tests_track_key_check.sql`), tagged the 15 existing chronological/special tests (`ca_month` + shared `ca_both_districts`/`ca_both_budget`/`ca_both_survey`), and published 12 real Topic-Wise mock tests (`ca_topic_*`) giving `15` Month-Wise (`678` Qs) and `15` Topic-Wise (`678` Qs) tests with active-view-scoped `Your Progress` (`X/15`).
+- **Analytics Rollup:** Mapped `ca_*` `track_key` prefixes cleanly to `'Current Affairs'` in `usePerformanceAnalytics.ts`.
+
+### Impacted Scope
+- `supabase/migrations/20261229170000_widen_mock_tests_track_key_check.sql`
+- `src/features/mock-tests/utils/currentAffairsViews.ts`
+- `src/features/mock-tests/components/CurrentAffairsViewRails.tsx`
+- `src/features/mock-tests/components/SeriesViewSettingsSheet.tsx`
+- `src/features/mock-tests/pages/TestsListPage.tsx`
+- `src/features/quiz/hooks/usePerformanceAnalytics.ts`
+- `src/features/mock-tests/__tests__/v10393_9_currentAffairsDualView.test.tsx`
+
+---
+
 ## [v1.0.393.8] - 29 December 2026, 02:55 PM IST
 
 Synced offline `FALLBACK_EXAM_CATALOG` in `examCatalogService.ts` with the 8 newly added canonical `public.exam_catalog` rows supporting the BPSC/UPPSC/UPSC PYQ bank expansion (`DEC-0001`).
