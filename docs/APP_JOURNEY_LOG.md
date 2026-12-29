@@ -24,6 +24,18 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.8] - 29 December 2026, 02:55 PM IST
+
+Synced offline `FALLBACK_EXAM_CATALOG` in `examCatalogService.ts` with the 8 newly added canonical `public.exam_catalog` rows supporting the BPSC/UPPSC/UPSC PYQ bank expansion (`DEC-0001`).
+
+### ✨ Features Added
+- Added 8 canonical exam catalog entries (`BPSC ASO`, `BPSC SWMO`, `UPPSC MAINS`, `UP RO/ARO`, `UP LOWER SUBORDINATE`, `UP UDA/LDA`, `UPPSC GIC`, `UPPSC OTHER`) to `FALLBACK_EXAM_CATALOG` for instant offline-first hydration, domain grouping, and display labels matching live `public.exam_catalog`.
+
+### Impacted Scope
+- `src/features/quiz/services/examCatalogService.ts`
+
+---
+
 ## [v1.0.393.7] - 29 December 2026, 12:49 PM IST
 
 Hotfix repairing malformed Reading Comprehension passage breaks on BPSC TRE 4 Daily RC Day 06 (`ENG261`–`ENG267`), realigning `examDateShift` across all 22 Daily RC tests (`147` questions) to match each test's day and IST release date, and hardening `parsePassageQuestion()` to keep CommonMark lazy blockquote continuations inside the passage card. *(Daily RC `duration_minutes` preserved at `48`/`51` min per `DEC-0076`; Gen 3 Audit Wave `W1` handover brief remains untouched).*
