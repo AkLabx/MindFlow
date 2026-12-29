@@ -1,6 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod";
+import {
+  OPENROUTER_FREE_ROUTER_MODEL,
+  classifyOpenRouterError,
+  extractJsonObjectFromText,
+  fetchOpenRouter,
+  parseOpenRouterNonStreamResponse,
+  redactOpenRouterPii,
+} from "../_shared/ai/providers/openrouter.ts";
 
 // --- ZOD SCHEMAS ---
 
@@ -60,6 +68,7 @@ const MODELS = [
   "gemma-4-31b-it"
 ];
 const VISIBILITY_TIMEOUT = 300;
+const PROVIDER_TIMEOUT_MS = 25000;
 
 // We fetch up to 30 from queue. The Seeder guarantees they are uniform task type and appropriately sized.
 const QUEUE_FETCH_LIMIT = 30;
@@ -312,41 +321,107 @@ ${JSON.stringify(inputBatch, null, 2)}
     };
 
     // --- GEMINI CALL ---
-    let geminiData = null;
+    let aiResponseText = "";
     let successfulModel = "";
+    let successfulProvider: "gemini" | "openrouter" = "gemini";
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let gotAiResponse = false;
 
     for (const model of MODELS) {
         console.log(`[${new Date().toISOString()}] GEMINI_REQUEST_START (Model: ${model})`);
         const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
         try {
             const geminiResponse = await fetch(`${apiUrl}?key=${GEMINI_API_KEY}`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
+                signal: controller.signal,
             });
 
             if (geminiResponse.ok) {
-                geminiData = await geminiResponse.json();
+                const geminiData = await geminiResponse.json();
+                const candidateText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (typeof candidateText !== "string" || !candidateText.trim()) {
+                    console.error(`[${new Date().toISOString()}] GEMINI_MALFORMED_STRUCTURE (Model: ${model})`);
+                    continue;
+                }
+                aiResponseText = candidateText;
                 successfulModel = model;
+                successfulProvider = "gemini";
+                const usageMetadata = geminiData.usageMetadata || {};
+                inputTokens = usageMetadata.promptTokenCount || 0;
+                outputTokens = usageMetadata.candidatesTokenCount || 0;
+                gotAiResponse = true;
                 break;
             } else {
                 console.error(`[${new Date().toISOString()}] GEMINI_API_ERROR (Model: ${model}):`, await geminiResponse.text());
             }
-        } catch (fetchError) {
-             console.error(`[${new Date().toISOString()}] GEMINI_FETCH_EXCEPTION (Model: ${model}):`, fetchError);
+        } catch (fetchError: any) {
+             if (fetchError?.name === "AbortError") {
+                 console.error(`[${new Date().toISOString()}] GEMINI_TIMEOUT (Model: ${model}) after ${PROVIDER_TIMEOUT_MS}ms`);
+             } else {
+                 console.error(`[${new Date().toISOString()}] GEMINI_FETCH_EXCEPTION (Model: ${model}):`, fetchError);
+             }
+        } finally {
+             clearTimeout(timeoutId);
         }
     }
 
-    if (!geminiData) {
-        return new Response(JSON.stringify({ error: "All Gemini models failed." }), { status: 502 });
+    if (!gotAiResponse) {
+        const openRouterKey = Deno.env.get("OPENROUTER_API_KEY");
+        if (openRouterKey && openRouterKey.trim()) {
+            console.log(`[${new Date().toISOString()}] OPENROUTER_FALLBACK_START (Model: ${OPENROUTER_FREE_ROUTER_MODEL})`);
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
+            try {
+                const orResponse = await fetchOpenRouter({
+                    apiKey: openRouterKey,
+                    model: OPENROUTER_FREE_ROUTER_MODEL,
+                    messages: [{ role: "user", content: redactOpenRouterPii(promptText) }],
+                    temperature: 0.2,
+                    jsonMode: false,
+                    jsonSchema: geminiResponseSchema,
+                    freeOnly: true,
+                    signal: controller.signal,
+                });
+
+                if (orResponse.ok) {
+                    const orJson = await orResponse.json();
+                    const parsed = parseOpenRouterNonStreamResponse(orJson);
+                    const extractedText = extractJsonObjectFromText(parsed.text);
+                    if (extractedText) {
+                        aiResponseText = extractedText;
+                        successfulModel = parsed.resolvedModel || OPENROUTER_FREE_ROUTER_MODEL;
+                        successfulProvider = "openrouter";
+                        inputTokens = parsed.inputTokens;
+                        outputTokens = parsed.outputTokens;
+                        gotAiResponse = true;
+                    } else {
+                        console.error(`[${new Date().toISOString()}] OPENROUTER_EMPTY_OUTPUT`);
+                    }
+                } else {
+                    const errBodyText = await orResponse.text();
+                    const info = classifyOpenRouterError(orResponse.status, errBodyText, orResponse.headers);
+                    console.error(`[${new Date().toISOString()}] OPENROUTER_API_ERROR (${orResponse.status}, ${info.errorClass}):`, info.message);
+                }
+            } catch (orError: any) {
+                if (orError?.name === "AbortError") {
+                    console.error(`[${new Date().toISOString()}] OPENROUTER_TIMEOUT after ${PROVIDER_TIMEOUT_MS}ms`);
+                } else {
+                    console.error(`[${new Date().toISOString()}] OPENROUTER_FETCH_EXCEPTION:`, orError);
+                }
+            } finally {
+                clearTimeout(timeoutId);
+            }
+        }
     }
 
-    let aiResponseText = "";
-    try {
-        aiResponseText = geminiData.candidates[0].content.parts[0].text;
-    } catch(e) {
-         return new Response(JSON.stringify({ error: "Malformed Gemini structure" }), { status: 502 });
+    if (!gotAiResponse) {
+        return new Response(JSON.stringify({ error: "All AI models failed." }), { status: 502 });
     }
 
     let parsedJson;
@@ -401,13 +476,9 @@ ${JSON.stringify(inputBatch, null, 2)}
     const totalTime = Date.now() - startTime;
 
     // --- TELEMETRY ---
-    const usageMetadata = geminiData.usageMetadata || {};
-    const inputTokens = usageMetadata.promptTokenCount || 0;
-    const outputTokens = usageMetadata.candidatesTokenCount || 0;
-
     const { error: telemetryError } = await supabase.from('ai_request_logs').insert({
         feature: 'enrichment',
-        provider: 'gemini',
+        provider: successfulProvider,
         model: successfulModel,
         input_tokens: inputTokens,
         output_tokens: outputTokens,
@@ -422,7 +493,7 @@ ${JSON.stringify(inputBatch, null, 2)}
         console.error(`[${new Date().toISOString()}] TELEMETRY_INSERT_ERROR:`, telemetryError);
     }
 
-    console.log(`[${new Date().toISOString()}] BATCH_COMPLETE | Task: ${currentTask} | Processed: ${successCount}/${queueData.length} | Time: ${totalTime}ms | Model: ${successfulModel}`);
+    console.log(`[${new Date().toISOString()}] BATCH_COMPLETE | Task: ${currentTask} | Processed: ${successCount}/${queueData.length} | Time: ${totalTime}ms | Provider: ${successfulProvider} | Model: ${successfulModel}`);
 
     return new Response(
       JSON.stringify({ message: "Batch processed successfully.", task: currentTask, processedCount: successCount }),

@@ -1,5 +1,18 @@
 import { supabase } from '@/lib/supabase';
+import { DB_TABLES } from '@/config/dbTables';
 import { PipelineType } from '../constants/pipelineRegistry';
+import type { AiModelRuntimeRow, AiTaskConfig } from '../types/enrichmentAdmin';
+
+export const isFreeOpenRouterModelId = (model: string): boolean => {
+    const normalized = (model ?? '').trim().toLowerCase();
+    if (!normalized) return false;
+    if (normalized === 'openrouter/free') return true;
+    if (normalized.endsWith(':free')) {
+        const prefix = normalized.slice(0, -':free'.length).trim();
+        return prefix.length > 0 && !/\s/.test(prefix);
+    }
+    return false;
+};
 
 export const emergencyFreezePipeline = async (pipeline_type: PipelineType) => {
     const { data, error } = await supabase.rpc('admin_freeze_ai_pipeline', { pipeline_name: pipeline_type });
@@ -71,24 +84,117 @@ export const getPromptRegistryMetrics = async () => {
     return data;
 };
 
-export const getAiTaskConfig = async () => {
+export const getAiTaskConfig = async (): Promise<AiTaskConfig[]> => {
     const { data, error } = await supabase
-        .from('ai_task_config')
+        .from(DB_TABLES.AI.TASK_CONFIG)
         .select('*')
         .order('priority', { ascending: true });
 
     if (error) throw error;
-    return data;
+    return (data ?? []) as AiTaskConfig[];
 };
 
-export const updateAiTaskConfig = async (task: string, updates: any) => {
+export const updateAiTaskConfig = async (
+    task: string,
+    updates: Partial<AiTaskConfig>
+): Promise<AiTaskConfig> => {
     const { data, error } = await supabase
-        .from('ai_task_config')
+        .from(DB_TABLES.AI.TASK_CONFIG)
         .update(updates)
         .eq('task', task)
         .select()
         .single();
 
     if (error) throw error;
-    return data;
+    return data as AiTaskConfig;
 };
+
+export const getAiModelRuntime = async (): Promise<AiModelRuntimeRow[]> => {
+    const { data, error } = await supabase
+        .from(DB_TABLES.AI.MODEL_RUNTIME)
+        .select('*')
+        .order('priority', { ascending: true })
+        .order('provider', { ascending: true })
+        .order('model', { ascending: true });
+
+    if (error) throw error;
+    return (data ?? []) as AiModelRuntimeRow[];
+};
+
+export const upsertAiModelRuntime = async (
+    row: Pick<
+        AiModelRuntimeRow,
+        'model' | 'api_key_name' | 'provider' | 'priority' | 'enabled' | 'rpm_limit' | 'rpd_limit'
+    >
+): Promise<AiModelRuntimeRow> => {
+    const model = row.model.trim();
+    const apiKeyName = row.api_key_name.trim();
+    const provider = row.provider.trim().toLowerCase();
+
+    if (!model) {
+        throw new Error('Model ID is required.');
+    }
+    if (!apiKeyName) {
+        throw new Error('API key environment variable name is required.');
+    }
+    if (provider === 'openrouter' && !isFreeOpenRouterModelId(model)) {
+        throw new Error(
+            'Only zero-cost OpenRouter models ("openrouter/free" or "<vendor>/<model>:free") are allowed.'
+        );
+    }
+    if (row.rpm_limit !== null && (!Number.isInteger(row.rpm_limit) || row.rpm_limit <= 0)) {
+        throw new Error('RPM limit must be a positive integer or null.');
+    }
+    if (row.rpd_limit !== null && (!Number.isInteger(row.rpd_limit) || row.rpd_limit <= 0)) {
+        throw new Error('RPD limit must be a positive integer or null.');
+    }
+
+    const { data, error } = await supabase
+        .from(DB_TABLES.AI.MODEL_RUNTIME)
+        .upsert(
+            {
+                model,
+                api_key_name: apiKeyName,
+                provider,
+                priority: row.priority,
+                enabled: row.enabled,
+                rpm_limit: row.rpm_limit,
+                rpd_limit: row.rpd_limit,
+            },
+            { onConflict: 'model,api_key_name' }
+        )
+        .select()
+        .single();
+
+    if (error) throw error;
+    return data as AiModelRuntimeRow;
+};
+
+export const updateAiModelRuntime = async (
+    model: string,
+    apiKeyName: string,
+    updates: Partial<
+        Pick<
+            AiModelRuntimeRow,
+            | 'enabled'
+            | 'priority'
+            | 'rpm_limit'
+            | 'rpd_limit'
+            | 'rpd_exhausted'
+            | 'available_after'
+            | 'last_error'
+        >
+    >
+): Promise<AiModelRuntimeRow> => {
+    const { data, error } = await supabase
+        .from(DB_TABLES.AI.MODEL_RUNTIME)
+        .update(updates)
+        .eq('model', model)
+        .eq('api_key_name', apiKeyName)
+        .select()
+        .single();
+
+    if (error) throw error;
+    return data as AiModelRuntimeRow;
+};
+

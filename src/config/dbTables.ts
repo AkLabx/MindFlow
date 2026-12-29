@@ -70,6 +70,8 @@ export const DB_TABLES = {
     USER_USAGE_DAILY: 'ai_user_usage_daily',
     RESET_EVENTS: 'ai_quota_reset_events',
     REQUEST_LOGS: 'ai_request_logs',
+    TASK_CONFIG: 'ai_task_config',
+    MODEL_RUNTIME: 'ai_model_runtime',
   },
   /** Remote App Administration & Config (3-Tier Least-Privilege) */
   CONFIG: {
