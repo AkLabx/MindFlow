@@ -26,6 +26,7 @@ export interface SeriesViewSettingsSheetProps {
     showDualView: boolean;
     activeViewMode: ExpertMockViewMode;
     onChangeViewMode: (mode: ExpertMockViewMode) => void;
+    customViewToggle?: React.ReactNode;
     weekRanges: SeriesWeekRange[];
     activeWeek: number;
     onJumpToWeek: (startDay: number) => void;
@@ -46,6 +47,7 @@ export const SeriesViewSettingsSheet: React.FC<SeriesViewSettingsSheetProps> = (
     showDualView,
     activeViewMode,
     onChangeViewMode,
+    customViewToggle,
     weekRanges,
     activeWeek,
     onJumpToWeek,
@@ -56,7 +58,8 @@ export const SeriesViewSettingsSheet: React.FC<SeriesViewSettingsSheetProps> = (
     hasActiveSearch = false,
 }) => {
     const canSwitchCategory = categories.length > 1;
-    const showWeekSelector = showDualView && activeViewMode === 'day' && weekRanges.length > 1;
+    const showWeekSelector =
+        showDualView && !customViewToggle && activeViewMode === 'day' && weekRanges.length > 1;
 
     return (
         <NativeDialog
@@ -106,11 +109,13 @@ export const SeriesViewSettingsSheet: React.FC<SeriesViewSettingsSheetProps> = (
                             <Layers className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>View Mode</span>
                         </div>
-                        <ExpertMockViewToggle
-                            viewMode={activeViewMode}
-                            onChange={onChangeViewMode}
-                            fullWidth
-                        />
+                        {customViewToggle ?? (
+                            <ExpertMockViewToggle
+                                viewMode={activeViewMode}
+                                onChange={onChangeViewMode}
+                                fullWidth
+                            />
+                        )}
                     </section>
                 )}
 

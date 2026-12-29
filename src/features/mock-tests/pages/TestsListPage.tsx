@@ -42,6 +42,11 @@ import {
     type CourseCheckoutSeriesInfo,
 } from '../components/CourseCheckoutDialog';
 import { EmptyState } from '../components/EmptyState';
+import {
+    CurrentAffairsMonthRail,
+    CurrentAffairsTopicRail,
+    CurrentAffairsViewToggle,
+} from '../components/CurrentAffairsViewRails';
 import { ExpertMockDayRail } from '../components/ExpertMockDayRail';
 import { ExpertMockTrackRail } from '../components/ExpertMockTrackRail';
 import { MockTestListCard } from '../components/MockTestListCard';
@@ -52,6 +57,12 @@ import {
     type SeriesWeekRange,
 } from '../components/SeriesViewSettingsSheet';
 import { ListSkeleton } from '../components/Skeletons';
+import {
+    buildCurrentAffairsViewData,
+    getCurrentAffairsCardChip,
+    type CurrentAffairsTopicId,
+    type CurrentAffairsViewMode,
+} from '../utils/currentAffairsViews';
 import {
     EXPERT_MOCK_TRACK_CATALOG,
     EXPERT_MOCK_TRACK_CHIP_CLASSES,
@@ -127,8 +138,47 @@ const formatSeriesTimeSpent = (seconds: number): string => {
 };
 
 const EXPERT_VIEW_STORAGE_PREFIX = 'mindflow_expert_view_v1_';
+const CA_VIEW_STORAGE_PREFIX = 'mindflow_ca_view_v1_';
 
 const ISO_DATE_PARAM_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+const readSavedCaViewPref = (
+    seriesId: string | undefined,
+    searchParams: URLSearchParams
+): CurrentAffairsViewMode => {
+    const paramView = searchParams.get('view');
+    if (paramView === 'month' || paramView === 'topic') return paramView;
+
+    if (seriesId && typeof window !== 'undefined') {
+        try {
+            const raw = window.localStorage.getItem(`${CA_VIEW_STORAGE_PREFIX}${seriesId}`);
+            if (raw) {
+                const parsed = JSON.parse(raw) as { view?: unknown };
+                if (parsed?.view === 'month' || parsed?.view === 'topic') {
+                    return parsed.view;
+                }
+            }
+        } catch {
+            // Ignore localStorage unavailability
+        }
+    }
+    return 'month';
+};
+
+const writeSavedCaViewPref = (
+    seriesId: string | undefined,
+    view: CurrentAffairsViewMode
+): void => {
+    if (!seriesId || typeof window === 'undefined') return;
+    try {
+        window.localStorage.setItem(
+            `${CA_VIEW_STORAGE_PREFIX}${seriesId}`,
+            JSON.stringify({ view })
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+};
 
 const readSavedExpertViewPref = (
     seriesId: string | undefined,
@@ -218,6 +268,11 @@ export const TestsListPage: React.FC = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [seriesId]
     );
+    const initialCaViewMode = useMemo(
+        () => readSavedCaViewPref(seriesId, searchParams),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [seriesId]
+    );
 
     const initialBundle = seriesId
         ? getCachedSeriesBundleSnapshot(seriesId, Date.now(), { includeScheduled: isAdminUser })
@@ -238,6 +293,9 @@ export const TestsListPage: React.FC = () => {
     const [selectedDayNumber, setSelectedDayNumber] = useState<number | null>(initialViewPref.day);
     const [selectedOffDayIso, setSelectedOffDayIso] = useState<string | null>(initialViewPref.offDay);
     const [selectedTrackId, setSelectedTrackId] = useState<ExpertMockTrackId>('all');
+    const [caViewMode, setCaViewMode] = useState<CurrentAffairsViewMode>(initialCaViewMode);
+    const [selectedCaMonthId, setSelectedCaMonthId] = useState<string>('all');
+    const [selectedCaTopicId, setSelectedCaTopicId] = useState<CurrentAffairsTopicId>('all');
     const [progressModeFilter, setProgressModeFilter] = useState<'all' | StudentAttemptMode>('all');
     const [isSearchOpen, setIsSearchOpen] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -454,6 +512,9 @@ export const TestsListPage: React.FC = () => {
         setSelectedDayNumber(pref.day);
         setSelectedOffDayIso(pref.offDay);
         setSelectedTrackId('all');
+        setCaViewMode(readSavedCaViewPref(seriesId, searchParams));
+        setSelectedCaMonthId('all');
+        setSelectedCaTopicId('all');
         setProgressModeFilter('all');
         setIsSearchOpen(false);
         setIsSettingsOpen(false);
@@ -461,6 +522,19 @@ export const TestsListPage: React.FC = () => {
         setUpcomingTests([]);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [seriesId]);
+
+    const handleSelectCaViewMode = useCallback(
+        (nextMode: CurrentAffairsViewMode) => {
+            setCaViewMode(nextMode);
+            writeSavedCaViewPref(seriesId, nextMode);
+            const nextParams = new URLSearchParams(searchParams);
+            nextParams.set('view', nextMode);
+            nextParams.delete('day');
+            nextParams.delete('off');
+            setSearchParams(nextParams, { replace: true });
+        },
+        [searchParams, seriesId, setSearchParams]
+    );
 
     const handleSelectExpertViewMode = useCallback(
         (nextMode: ExpertMockViewMode) => {
@@ -573,11 +647,6 @@ export const TestsListPage: React.FC = () => {
             window.removeEventListener(MOCK_CACHE_INVALIDATED_EVENT, handleCacheInvalidated);
         };
     }, [loadSeriesData, userId]);
-
-    const progressStats: SeriesProgressStats = useMemo(
-        () => computeSeriesProgressStats(tests, attempts, { modeFilter: progressModeFilter }),
-        [tests, attempts, progressModeFilter]
-    );
 
     const category = series?.mock_categories ?? series?.exam_categories;
     const isSeriesPyq = series ? normalizeMockSeriesType(series.series_type) === 'PYQ' : false;
@@ -745,6 +814,14 @@ export const TestsListPage: React.FC = () => {
         [isAdminUser, testsByTab.MOCK]
     );
 
+    const caViewData = useMemo(
+        () =>
+            expertDaySchedule.showDayView
+                ? buildCurrentAffairsViewData([])
+                : buildCurrentAffairsViewData(testsByTab.MOCK),
+        [expertDaySchedule.showDayView, testsByTab.MOCK]
+    );
+
     const effectiveOffDaySlot = useMemo(() => {
         if (!expertDaySchedule.showDayView || expertDaySchedule.offDays.length === 0) return null;
         if (selectedOffDayIso) {
@@ -771,6 +848,37 @@ export const TestsListPage: React.FC = () => {
             ? selectedDayNumber
             : expertDaySchedule.todayDayNumber;
 
+    // Task 1: Conditionally hide empty PYP Papers (or Expert Mocks) tab when count is 0
+    const visibleSourceTabs = useMemo(() => {
+        const nonEmpty = SERIES_SOURCE_TYPE_OPTIONS.filter((opt) => testsByTab[opt.id].length > 0);
+        return nonEmpty.length > 0 ? nonEmpty : SERIES_SOURCE_TYPE_OPTIONS;
+    }, [testsByTab]);
+
+    const effectiveSourceFilter: MockTestType = visibleSourceTabs.some(
+        (opt) => opt.id === sourceFilter
+    )
+        ? sourceFilter
+        : visibleSourceTabs[0].id;
+
+    // Scope Your Progress strictly to the active CA format (Month-Wise vs Topic-Wise)
+    // so students see accurate X/15 progress without double-counting shared question sets.
+    const activeProgressTests = useMemo(() => {
+        if (effectiveSourceFilter === 'MOCK' && caViewData.showDualView) {
+            const scoped = caViewMode === 'topic' ? caViewData.topicTests : caViewData.monthTests;
+            const liveIds = new Set(tests.map((t) => String(t?.id ?? '').trim()));
+            return scoped.filter((t) => liveIds.has(String(t?.id ?? '').trim()));
+        }
+        return tests;
+    }, [caViewData, caViewMode, effectiveSourceFilter, tests]);
+
+    const progressStats: SeriesProgressStats = useMemo(
+        () =>
+            computeSeriesProgressStats(activeProgressTests, attempts, {
+                modeFilter: progressModeFilter,
+            }),
+        [activeProgressTests, attempts, progressModeFilter]
+    );
+
     const completedCountByDay = useMemo(() => {
         if (!expertDaySchedule.showDayView) return undefined;
         const completedSet = new Set(Object.keys(progressStats.bestAttemptByTestId));
@@ -787,18 +895,6 @@ export const TestsListPage: React.FC = () => {
         }
         return counts;
     }, [expertDaySchedule, progressStats.bestAttemptByTestId]);
-
-    // Task 1: Conditionally hide empty PYP Papers (or Expert Mocks) tab when count is 0
-    const visibleSourceTabs = useMemo(() => {
-        const nonEmpty = SERIES_SOURCE_TYPE_OPTIONS.filter((opt) => testsByTab[opt.id].length > 0);
-        return nonEmpty.length > 0 ? nonEmpty : SERIES_SOURCE_TYPE_OPTIONS;
-    }, [testsByTab]);
-
-    const effectiveSourceFilter: MockTestType = visibleSourceTabs.some(
-        (opt) => opt.id === sourceFilter
-    )
-        ? sourceFilter
-        : visibleSourceTabs[0].id;
 
     const effectiveTrackId: ExpertMockTrackId =
         expertTrackData.showRail && expertTrackData.buckets.some((b) => b.id === selectedTrackId)
@@ -837,19 +933,50 @@ export const TestsListPage: React.FC = () => {
 
     const settingsCategories: SeriesCategoryBreakdownItem[] = useMemo(
         () =>
-            visibleSourceTabs.map((opt) => ({
-                id: opt.id,
-                label: opt.label,
-                count: testsByTab[opt.id].length,
-                searchMatchCount: activeSearchTerm ? filteredTestsByTab[opt.id].length : undefined,
-            })),
-        [activeSearchTerm, filteredTestsByTab, testsByTab, visibleSourceTabs]
+            visibleSourceTabs.map((opt) => {
+                if (opt.id === 'MOCK' && caViewData.showDualView) {
+                    const activeList =
+                        caViewMode === 'topic' ? caViewData.topicTests : caViewData.monthTests;
+                    const activeFilteredCount = activeSearchLower
+                        ? activeList.filter((t) =>
+                              `${t.name ?? ''} ${t.description ?? ''} ${t.shift_timing ?? ''}`
+                                  .toLowerCase()
+                                  .includes(activeSearchLower)
+                          ).length
+                        : activeList.length;
+                    return {
+                        id: opt.id,
+                        label: opt.label,
+                        count: activeList.length,
+                        searchMatchCount: activeSearchTerm ? activeFilteredCount : undefined,
+                    };
+                }
+                return {
+                    id: opt.id,
+                    label: opt.label,
+                    count: testsByTab[opt.id].length,
+                    searchMatchCount: activeSearchTerm
+                        ? filteredTestsByTab[opt.id].length
+                        : undefined,
+                };
+            }),
+        [
+            activeSearchLower,
+            activeSearchTerm,
+            caViewData,
+            caViewMode,
+            filteredTestsByTab,
+            testsByTab,
+            visibleSourceTabs,
+        ]
     );
 
     const activeShowDualView = effectiveSourceFilter === 'MOCK' && expertDaySchedule.showDayView;
+    const activeShowCaDualView = effectiveSourceFilter === 'MOCK' && caViewData.showDualView;
     const activeSheetViewMode: ExpertMockViewMode = activeShowDualView ? expertViewMode : 'subject';
     const hasNonDefaultView =
         (activeShowDualView && expertViewMode === 'subject') ||
+        (activeShowCaDualView && caViewMode === 'topic') ||
         (visibleSourceTabs.length > 1 && effectiveSourceFilter !== visibleSourceTabs[0].id);
 
     const settingsTriggerButton = (
@@ -931,6 +1058,7 @@ export const TestsListPage: React.FC = () => {
         const tabFilter = tabId as MockTestType;
         const tabTests = filteredTestsByTab[tabFilter];
         const showDualView = tabFilter === 'MOCK' && expertDaySchedule.showDayView;
+        const showCaDualView = tabFilter === 'MOCK' && caViewData.showDualView;
         const activeExpertView: ExpertMockViewMode = showDualView ? expertViewMode : 'subject';
         const showExpertDayRail = showDualView && activeExpertView === 'day';
         const showExpertTrackRail =
@@ -939,20 +1067,96 @@ export const TestsListPage: React.FC = () => {
             ? expertDaySchedule.days.find((d) => d.dayNumber === effectiveDayNumber) ??
               expertDaySchedule.days[0]
             : null;
-        const displayTests = showExpertDayRail
+
+        const caActivePool = showCaDualView
+            ? caViewMode === 'topic'
+                ? caViewData.topicTests
+                : caViewData.monthTests
+            : [];
+        const caOtherPool = showCaDualView
+            ? caViewMode === 'topic'
+                ? caViewData.monthTests
+                : caViewData.topicTests
+            : [];
+        const filterBySearch = (list: any[]) =>
+            activeSearchLower
+                ? list.filter((t) =>
+                      `${t.name ?? ''} ${t.description ?? ''} ${t.shift_timing ?? ''}`
+                          .toLowerCase()
+                          .includes(activeSearchLower)
+                  )
+                : list;
+        const caSearchedTests = showCaDualView ? filterBySearch(caActivePool) : [];
+        const caOtherViewSearchMatches =
+            showCaDualView && activeSearchLower ? filterBySearch(caOtherPool).length : 0;
+
+        const effectiveCaMonthId =
+            showCaDualView && caViewData.monthBuckets.some((b) => b.id === selectedCaMonthId)
+                ? selectedCaMonthId
+                : 'all';
+        const effectiveCaTopicId: CurrentAffairsTopicId =
+            showCaDualView && caViewData.topicBuckets.some((b) => b.id === selectedCaTopicId)
+                ? selectedCaTopicId
+                : 'all';
+
+        const caSearchCountByMonth =
+            showCaDualView && activeSearchLower && caViewMode === 'month'
+                ? (() => {
+                      const counts: Record<string, number> = { all: caSearchedTests.length };
+                      for (const t of caSearchedTests) {
+                          const bucketId = caViewData.monthBucketByTest.get(t);
+                          if (bucketId) counts[bucketId] = (counts[bucketId] ?? 0) + 1;
+                      }
+                      return counts;
+                  })()
+                : undefined;
+
+        const caSearchCountByTopic =
+            showCaDualView && activeSearchLower && caViewMode === 'topic'
+                ? (() => {
+                      const counts: Partial<Record<CurrentAffairsTopicId, number>> = {
+                          all: caSearchedTests.length,
+                      };
+                      for (const t of caSearchedTests) {
+                          const topicId = caViewData.topicIdByTest.get(t);
+                          if (topicId) counts[topicId] = (counts[topicId] ?? 0) + 1;
+                      }
+                      return counts;
+                  })()
+                : undefined;
+
+        const displayTests = showCaDualView
             ? activeSearchLower
-                ? tabTests
-                : (selectedDaySlot?.tests ?? [])
-            : showExpertTrackRail && effectiveTrackId !== 'all'
-              ? tabTests.filter((t) => expertTrackData.trackByTest.get(t) === effectiveTrackId)
-              : tabTests;
+                ? caSearchedTests
+                : caViewMode === 'month'
+                  ? effectiveCaMonthId !== 'all'
+                      ? caSearchedTests.filter(
+                            (t) => caViewData.monthBucketByTest.get(t) === effectiveCaMonthId
+                        )
+                      : caSearchedTests
+                  : effectiveCaTopicId !== 'all'
+                    ? caSearchedTests.filter(
+                          (t) => caViewData.topicIdByTest.get(t) === effectiveCaTopicId
+                      )
+                    : caSearchedTests
+            : showExpertDayRail
+              ? activeSearchLower
+                  ? tabTests
+                  : (selectedDaySlot?.tests ?? [])
+              : showExpertTrackRail && effectiveTrackId !== 'all'
+                ? tabTests.filter((t) => expertTrackData.trackByTest.get(t) === effectiveTrackId)
+                : tabTests;
+
         const otherTabId: MockTestType = tabFilter === 'PYQ' ? 'MOCK' : 'PYQ';
         const otherTabLabel = otherTabId === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks';
         const otherTabTotal = testsByTab[otherTabId].length;
         const otherTabSearchMatches = filteredTestsByTab[otherTabId].length;
 
         const compactFilterBar =
-            !showExpertDayRail && !showExpertTrackRail && visibleSourceTabs.length > 1 ? (
+            !showCaDualView &&
+            !showExpertDayRail &&
+            !showExpertTrackRail &&
+            visibleSourceTabs.length > 1 ? (
                 <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                         {tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} ({tabTests.length})
@@ -960,6 +1164,37 @@ export const TestsListPage: React.FC = () => {
                     {settingsTriggerButton}
                 </div>
             ) : null;
+
+        const caControlsNode = showCaDualView ? (
+            <div className="space-y-2.5">
+                <CurrentAffairsViewToggle
+                    viewMode={caViewMode}
+                    onChange={handleSelectCaViewMode}
+                    monthCount={caViewData.monthTests.length}
+                    topicCount={caViewData.topicTests.length}
+                    fullWidth
+                />
+                {caViewMode === 'month' ? (
+                    <CurrentAffairsMonthRail
+                        buckets={caViewData.monthBuckets}
+                        selectedMonthId={effectiveCaMonthId}
+                        onSelectMonth={setSelectedCaMonthId}
+                        activeSearchTerm={activeSearchTerm}
+                        searchMatchCountByMonth={caSearchCountByMonth}
+                        rightSlot={settingsTriggerButton}
+                    />
+                ) : (
+                    <CurrentAffairsTopicRail
+                        buckets={caViewData.topicBuckets}
+                        selectedTopicId={effectiveCaTopicId}
+                        onSelectTopic={setSelectedCaTopicId}
+                        activeSearchTerm={activeSearchTerm}
+                        searchMatchCountByTopic={caSearchCountByTopic}
+                        rightSlot={settingsTriggerButton}
+                    />
+                )}
+            </div>
+        ) : null;
 
         if (roadmapTests.length === 0) {
             return offlineNotice ? (
@@ -1061,11 +1296,20 @@ export const TestsListPage: React.FC = () => {
 
             const hasActiveSearch = Boolean(activeSearchTerm);
             const isFilteredByTrack = showExpertTrackRail && effectiveTrackId !== 'all';
+            const isFilteredByCaBucket =
+                showCaDualView &&
+                ((caViewMode === 'month' && effectiveCaMonthId !== 'all') ||
+                    (caViewMode === 'topic' && effectiveCaTopicId !== 'all'));
             const hasOtherTrackMatches = isFilteredByTrack && tabTests.length > 0;
+            const hasOtherCaBucketMatches = isFilteredByCaBucket && caSearchedTests.length > 0;
+            const hasOtherCaViewMatches =
+                showCaDualView && hasActiveSearch && caOtherViewSearchMatches > 0;
+            const otherCaViewLabel = caViewMode === 'month' ? 'Topic-Wise' : 'Month-Wise';
             const hasOtherTabMatches = hasActiveSearch && otherTabSearchMatches > 0;
             return (
                 <div className="space-y-3">
                     {compactFilterBar}
+                    {caControlsNode}
                     {dayRailNode}
                     {trackRailNode}
                     <EmptyState
@@ -1075,30 +1319,43 @@ export const TestsListPage: React.FC = () => {
                                 : `No ${tabFilter === 'PYQ' ? 'PYQ Papers' : 'Expert Mocks'} Found`
                         }
                         description={
-                            hasOtherTrackMatches
-                                ? `Found ${tabTests.length} matching test${tabTests.length === 1 ? '' : 's'} in other tracks.`
-                                : hasOtherTabMatches
-                                  ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
-                                  : hasActiveSearch
-                                    ? 'No tests match that search query in this series.'
-                                    : otherTabTotal > 0
-                                      ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
-                                      : 'Tests for this category will appear here once added.'
+                            hasOtherCaBucketMatches
+                                ? `Found ${caSearchedTests.length} test${caSearchedTests.length === 1 ? '' : 's'} in other ${caViewMode === 'month' ? 'periods' : 'topics'}.`
+                                : hasOtherCaViewMatches
+                                  ? `Found ${caOtherViewSearchMatches} matching test${caOtherViewSearchMatches === 1 ? '' : 's'} in ${otherCaViewLabel} view.`
+                                  : hasOtherTrackMatches
+                                    ? `Found ${tabTests.length} matching test${tabTests.length === 1 ? '' : 's'} in other tracks.`
+                                    : hasOtherTabMatches
+                                      ? `Found ${otherTabSearchMatches} matching test${otherTabSearchMatches === 1 ? '' : 's'} under ${otherTabLabel}.`
+                                      : hasActiveSearch
+                                        ? 'No tests match that search query in this series.'
+                                        : otherTabTotal > 0
+                                          ? `Switch to ${otherTabLabel} to view the ${otherTabTotal} available test${otherTabTotal === 1 ? '' : 's'}.`
+                                          : 'Tests for this category will appear here once added.'
                         }
                         icon={<FileText className="w-8 h-8" />}
                         actionLabel={
-                            hasOtherTrackMatches
-                                ? `Show All Tracks (${tabTests.length})`
-                                : hasOtherTabMatches
-                                  ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
-                                  : hasActiveSearch
-                                    ? 'Clear Search'
-                                    : otherTabTotal > 0
-                                      ? `Show ${otherTabLabel}`
-                                      : undefined
+                            hasOtherCaBucketMatches
+                                ? `Show All (${caSearchedTests.length})`
+                                : hasOtherCaViewMatches
+                                  ? `View ${caOtherViewSearchMatches} in ${otherCaViewLabel}`
+                                  : hasOtherTrackMatches
+                                    ? `Show All Tracks (${tabTests.length})`
+                                    : hasOtherTabMatches
+                                      ? `View ${otherTabSearchMatches} in ${otherTabLabel}`
+                                      : hasActiveSearch
+                                        ? 'Clear Search'
+                                        : otherTabTotal > 0
+                                          ? `Show ${otherTabLabel}`
+                                          : undefined
                         }
                         onAction={() => {
-                            if (hasOtherTrackMatches) {
+                            if (hasOtherCaBucketMatches) {
+                                if (caViewMode === 'month') setSelectedCaMonthId('all');
+                                else setSelectedCaTopicId('all');
+                            } else if (hasOtherCaViewMatches) {
+                                handleSelectCaViewMode(caViewMode === 'month' ? 'topic' : 'month');
+                            } else if (hasOtherTrackMatches) {
                                 setSelectedTrackId('all');
                             } else if (
                                 hasOtherTabMatches ||
@@ -1120,6 +1377,7 @@ export const TestsListPage: React.FC = () => {
         return (
             <div className="space-y-3">
                 {compactFilterBar}
+                {caControlsNode}
                 {dayRailNode}
                 {trackRailNode}
                 <div className="flex flex-col gap-3">
@@ -1155,12 +1413,14 @@ export const TestsListPage: React.FC = () => {
                         const detectedTrack = showExpertDayRail
                             ? detectExpertMockTrack(t)
                             : null;
-                        const trackChip = detectedTrack
-                            ? {
-                                  label: EXPERT_MOCK_TRACK_CATALOG[detectedTrack].label,
-                                  className: EXPERT_MOCK_TRACK_CHIP_CLASSES[detectedTrack],
-                              }
-                            : null;
+                        const trackChip = showCaDualView
+                            ? getCurrentAffairsCardChip(t, caViewMode)
+                            : detectedTrack
+                              ? {
+                                    label: EXPERT_MOCK_TRACK_CATALOG[detectedTrack].label,
+                                    className: EXPERT_MOCK_TRACK_CHIP_CLASSES[detectedTrack],
+                                }
+                              : null;
 
                         return (
                             <MockTestListCard
@@ -1628,9 +1888,21 @@ export const TestsListPage: React.FC = () => {
             <SeriesViewSettingsSheet
                 isOpen={isSettingsOpen}
                 onClose={() => setIsSettingsOpen(false)}
-                showDualView={activeShowDualView}
+                showDualView={activeShowDualView || activeShowCaDualView}
                 activeViewMode={activeSheetViewMode}
                 onChangeViewMode={handleSelectExpertViewMode}
+                customViewToggle={
+                    activeShowCaDualView ? (
+                        <CurrentAffairsViewToggle
+                            viewMode={caViewMode}
+                            onChange={handleSelectCaViewMode}
+                            monthCount={caViewData.monthTests.length}
+                            topicCount={caViewData.topicTests.length}
+                            fullWidth
+                            testIdPrefix="sheet-ca-view"
+                        />
+                    ) : undefined
+                }
                 weekRanges={weekRanges}
                 activeWeek={activeWeek}
                 onJumpToWeek={handleSelectExpertDay}
