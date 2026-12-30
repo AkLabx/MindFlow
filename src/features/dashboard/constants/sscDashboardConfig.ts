@@ -1,3 +1,23 @@
+import React from 'react';
+import {
+  Landmark,
+  Scale,
+  Globe2,
+  TrendingUp,
+  Atom,
+  Award,
+  Sparkles,
+  FlaskConical,
+  Dna,
+  BookOpen,
+  Languages,
+  Monitor,
+  Newspaper,
+  Leaf,
+  Calculator,
+  BrainCircuit,
+} from 'lucide-react';
+
 export interface SscSubjectConfig {
   id: string;
   label: string;
@@ -10,6 +30,25 @@ export interface SscSubjectConfig {
   borderClass: string;
   hoverBorder: string;
 }
+
+export const SUBJECT_ICON_MAP: Record<string, React.ElementType> = {
+  Landmark,
+  Scale,
+  Globe2,
+  TrendingUp,
+  Atom,
+  Award,
+  Sparkles,
+  FlaskConical,
+  Dna,
+  BookOpen,
+  Languages,
+  Monitor,
+  Newspaper,
+  Leaf,
+  Calculator,
+  BrainCircuit,
+};
 
 export const SSC_SUBJECTS: SscSubjectConfig[] = [
   {
@@ -25,18 +64,6 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     hoverBorder: 'hover:border-amber-400 dark:hover:border-amber-600',
   },
   {
-    id: 'Polity',
-    label: 'Polity',
-    dbKey: 'Polity',
-    icon: 'Scale',
-    colorClass: 'bg-blue-50 text-blue-600 border-blue-100',
-    bgClass: 'bg-blue-50 dark:bg-blue-950/50',
-    textClass: 'text-blue-600 dark:text-blue-400',
-    gradient: 'from-blue-500/10 via-indigo-500/5 to-transparent',
-    borderClass: 'border-blue-200/90 dark:border-blue-800/60',
-    hoverBorder: 'hover:border-blue-400 dark:hover:border-blue-600',
-  },
-  {
     id: 'Geography',
     label: 'Geography',
     dbKey: 'Geography',
@@ -49,8 +76,8 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     hoverBorder: 'hover:border-emerald-400 dark:hover:border-emerald-600',
   },
   {
-    id: 'Economy',
-    label: 'Economy',
+    id: 'Economics',
+    label: 'Economics',
     dbKey: 'Economics',
     icon: 'TrendingUp',
     colorClass: 'bg-purple-50 text-purple-600 border-purple-100',
@@ -59,6 +86,18 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     gradient: 'from-purple-500/10 via-violet-500/5 to-transparent',
     borderClass: 'border-purple-200/90 dark:border-purple-800/60',
     hoverBorder: 'hover:border-purple-400 dark:hover:border-purple-600',
+  },
+  {
+    id: 'Polity',
+    label: 'Polity',
+    dbKey: 'Polity',
+    icon: 'Scale',
+    colorClass: 'bg-blue-50 text-blue-600 border-blue-100',
+    bgClass: 'bg-blue-50 dark:bg-blue-950/50',
+    textClass: 'text-blue-600 dark:text-blue-400',
+    gradient: 'from-blue-500/10 via-indigo-500/5 to-transparent',
+    borderClass: 'border-blue-200/90 dark:border-blue-800/60',
+    hoverBorder: 'hover:border-blue-400 dark:hover:border-blue-600',
   },
   {
     id: 'Physics',
@@ -97,6 +136,18 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     hoverBorder: 'hover:border-green-400 dark:hover:border-green-600',
   },
   {
+    id: 'Computer',
+    label: 'Computer',
+    dbKey: 'Computer',
+    icon: 'Monitor',
+    colorClass: 'bg-slate-50 text-slate-700 border-slate-200',
+    bgClass: 'bg-slate-100 dark:bg-slate-800/80',
+    textClass: 'text-slate-700 dark:text-slate-300',
+    gradient: 'from-slate-500/10 via-indigo-500/5 to-transparent',
+    borderClass: 'border-slate-200/90 dark:border-slate-700/70',
+    hoverBorder: 'hover:border-slate-400 dark:hover:border-slate-500',
+  },
+  {
     id: 'Static GK',
     label: 'Static GK',
     dbKey: 'Static GK',
@@ -107,6 +158,54 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     gradient: 'from-rose-500/10 via-red-500/5 to-transparent',
     borderClass: 'border-rose-200/90 dark:border-rose-800/60',
     hoverBorder: 'hover:border-rose-400 dark:hover:border-rose-600',
+  },
+  {
+    id: 'Ecology & Environment',
+    label: 'Ecology & Environment',
+    dbKey: 'Ecology & Environment',
+    icon: 'Leaf',
+    colorClass: 'bg-teal-50 text-teal-600 border-teal-100',
+    bgClass: 'bg-teal-50 dark:bg-teal-950/50',
+    textClass: 'text-teal-600 dark:text-teal-400',
+    gradient: 'from-teal-500/10 via-emerald-500/5 to-transparent',
+    borderClass: 'border-teal-200/90 dark:border-teal-800/60',
+    hoverBorder: 'hover:border-teal-400 dark:hover:border-teal-600',
+  },
+  {
+    id: 'Current Affairs',
+    label: 'Current Affairs',
+    dbKey: 'Current Affairs',
+    icon: 'Newspaper',
+    colorClass: 'bg-red-50 text-red-600 border-red-100',
+    bgClass: 'bg-red-50 dark:bg-red-950/50',
+    textClass: 'text-red-600 dark:text-red-400',
+    gradient: 'from-red-500/10 via-orange-500/5 to-transparent',
+    borderClass: 'border-red-200/90 dark:border-red-800/60',
+    hoverBorder: 'hover:border-red-400 dark:hover:border-red-600',
+  },
+  {
+    id: 'Mathematics',
+    label: 'Mathematics',
+    dbKey: 'Mathematics',
+    icon: 'Calculator',
+    colorClass: 'bg-violet-50 text-violet-600 border-violet-100',
+    bgClass: 'bg-violet-50 dark:bg-violet-950/50',
+    textClass: 'text-violet-600 dark:text-violet-400',
+    gradient: 'from-violet-500/10 via-indigo-500/5 to-transparent',
+    borderClass: 'border-violet-200/90 dark:border-violet-800/60',
+    hoverBorder: 'hover:border-violet-400 dark:hover:border-violet-600',
+  },
+  {
+    id: 'Reasoning',
+    label: 'Reasoning',
+    dbKey: 'Reasoning',
+    icon: 'BrainCircuit',
+    colorClass: 'bg-yellow-50 text-yellow-700 border-yellow-100',
+    bgClass: 'bg-yellow-50 dark:bg-yellow-950/50',
+    textClass: 'text-yellow-700 dark:text-yellow-400',
+    gradient: 'from-yellow-500/10 via-amber-500/5 to-transparent',
+    borderClass: 'border-yellow-200/90 dark:border-yellow-800/60',
+    hoverBorder: 'hover:border-yellow-400 dark:hover:border-yellow-600',
   },
   {
     id: 'English',
@@ -133,6 +232,32 @@ export const SSC_SUBJECTS: SscSubjectConfig[] = [
     hoverBorder: 'hover:border-orange-400 dark:hover:border-orange-600',
   },
 ];
+
+const SUBJECT_VISUAL_MAP = new Map<string, SscSubjectConfig>(
+  SSC_SUBJECTS.map((s) => [s.dbKey.toLowerCase(), s])
+);
+
+/**
+ * Returns visual styling/icon metadata for any canonical or future DB subject.
+ */
+export function getSubjectVisualConfig(dbKey: string): SscSubjectConfig {
+  const clean = (dbKey || '').trim();
+  const matched = SUBJECT_VISUAL_MAP.get(clean.toLowerCase());
+  if (matched) return matched;
+
+  return {
+    id: clean,
+    label: clean,
+    dbKey: clean,
+    icon: 'BookOpen',
+    colorClass: 'bg-indigo-50 text-indigo-600 border-indigo-100',
+    bgClass: 'bg-indigo-50 dark:bg-indigo-950/50',
+    textClass: 'text-indigo-600 dark:text-indigo-400',
+    gradient: 'from-indigo-500/10 via-violet-500/5 to-transparent',
+    borderClass: 'border-indigo-200/90 dark:border-indigo-800/60',
+    hoverBorder: 'hover:border-indigo-400 dark:hover:border-indigo-600',
+  };
+}
 
 export interface QuickActionConfig {
   id: string;

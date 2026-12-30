@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { QuizMode } from "../types";
 import {
   quizProgressService,
   QuizProgressStatus,
@@ -14,14 +13,18 @@ export const useTopicProgress = (
   subject: string,
   topic: string,
   subTopics: string[],
+  examNames?: readonly string[],
 ) => {
   const [statuses, setStatuses] = useState<Record<string, QuizProgressStatus>>(
     {},
   );
   const [isLoading, setIsLoading] = useState(true);
 
-  // Stable stringified array for dependency to prevent infinite loops if subTopics reference changes
   const subTopicsKey = useMemo(() => subTopics.join(","), [subTopics]);
+  const examNamesKey = useMemo(
+    () => (examNames && examNames.length > 0 ? [...examNames].sort().join("|") : ""),
+    [examNames],
+  );
 
   const loadStatuses = useCallback(async () => {
     if (!subject || !topic || subTopics.length === 0) {
@@ -36,6 +39,7 @@ export const useTopicProgress = (
         subject,
         topic,
         subTopics,
+        examNames,
       );
       setStatuses(result);
     } catch (error) {
@@ -43,7 +47,7 @@ export const useTopicProgress = (
     } finally {
       setIsLoading(false);
     }
-  }, [subject, topic, subTopicsKey]);
+  }, [subject, topic, subTopicsKey, examNamesKey]);
 
   useEffect(() => {
     loadStatuses();
@@ -53,13 +57,15 @@ export const useTopicProgress = (
 };
 
 /**
- * Hook to get the specific mode statuses for a single subtopic.
- * Useful for the BottomSheet to display actionable buttons per mode.
+ * Hook to get the specific mode statuses for a single subtopic,
+ * optionally scoped to the active difficulty and canonical exam names.
  */
 export const useSubTopicModeProgress = (
   subject: string,
   topic: string,
   subTopic: string,
+  difficulty?: string,
+  examNames?: readonly string[],
 ) => {
   const [learningStatus, setLearningStatus] = useState<QuizProgressResult>({
     status: "NOT_STARTED",
@@ -69,17 +75,25 @@ export const useSubTopicModeProgress = (
   });
   const [isLoading, setIsLoading] = useState(true);
 
+  const examNamesKey = useMemo(
+    () => (examNames && examNames.length > 0 ? [...examNames].sort().join("|") : ""),
+    [examNames],
+  );
+
   const loadStatuses = useCallback(async () => {
     if (!subject || !topic || !subTopic) {
+      setLearningStatus({ status: "NOT_STARTED" });
+      setMockStatus({ status: "NOT_STARTED" });
       setIsLoading(false);
       return;
     }
 
     setIsLoading(true);
     try {
+      const opts = { difficulty, examNames };
       const [learning, mock] = await Promise.all([
-        quizProgressService.getModeStatus(subject, topic, subTopic, "learning"),
-        quizProgressService.getModeStatus(subject, topic, subTopic, "mock"),
+        quizProgressService.getModeStatus(subject, topic, subTopic, "learning", opts),
+        quizProgressService.getModeStatus(subject, topic, subTopic, "mock", opts),
       ]);
 
       setLearningStatus(learning);
@@ -89,7 +103,7 @@ export const useSubTopicModeProgress = (
     } finally {
       setIsLoading(false);
     }
-  }, [subject, topic, subTopic]);
+  }, [subject, topic, subTopic, difficulty, examNamesKey]);
 
   useEffect(() => {
     loadStatuses();

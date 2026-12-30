@@ -10,8 +10,10 @@ import {
 import { invalidatePreparedMockQuestionCaches } from '@/features/mock-tests/api/mockTestsApi';
 
 const SUBJECT_COUNTS_STORAGE_KEY = 'mindflow_subject_counts';
+const SUBJECT_COUNTS_V2_PREFIX = 'mindflow_subject_counts_v2:';
 const EXAM_COUNTS_STORAGE_KEY = 'mindflow_exam_counts_cache_v1';
 const QUIZ_METADATA_SYNC_KEY = 'quiz_metadata_sync';
+export const SUBTOPIC_JIT_IDB_PREFIX = 'subtopic_jit_v1:';
 
 export interface QuestionBankInvalidationOptions {
   questionIds?: string[];
@@ -63,6 +65,14 @@ export const invalidateQuestionBankCaches = async (
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(SUBJECT_COUNTS_STORAGE_KEY);
       window.localStorage.removeItem(EXAM_COUNTS_STORAGE_KEY);
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith(SUBJECT_COUNTS_V2_PREFIX)) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => window.localStorage.removeItem(key));
     }
   } catch {
     // Ignore storage access errors
@@ -100,7 +110,11 @@ export const invalidateQuestionBankCaches = async (
     }
     if (typeof db?.deleteCacheEntriesByPrefix === 'function') {
       idbOps.push(
-        db.deleteCacheEntriesByPrefix([ADMIN_TEST_ANALYTICS_IDB_PREFIX, QUIZ_METADATA_SYNC_KEY])
+        db.deleteCacheEntriesByPrefix([
+          ADMIN_TEST_ANALYTICS_IDB_PREFIX,
+          QUIZ_METADATA_SYNC_KEY,
+          SUBTOPIC_JIT_IDB_PREFIX,
+        ])
       );
     }
     if (idbOps.length > 0) {

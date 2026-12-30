@@ -1,7 +1,20 @@
 import { supabase } from '@/lib/supabase';
 import { db } from '@/lib/db';
+import { DB_TABLES } from '@/config/dbTables';
 import { Question } from '@/features/quiz/types';
 import { CanonicalExam, matchesCanonicalExam } from '../constants/examRegistry';
+import { buildTaxonomySortMaps, getCachedQuestionTaxonomy } from '@/features/quiz/services/questionTaxonomyService';
+import {
+  buildSubjectTaxonomy,
+  filterSubTopicQuestions,
+  sortTaxonomyHierarchy,
+} from '@/features/quiz/selectors/taxonomyCountEngine';
+import {
+  dedupeQuestions,
+  normalizeDifficulty,
+  normalizeSubTopicValue,
+  normalizeText,
+} from '@/features/quiz/utils/questionNormalizer';
 
 export interface SubjectTopicsHierarchy {
   [topic: string]: Set<string>;
@@ -19,74 +32,58 @@ export interface SubjectTaxonomy {
   totalQuestions: number;
 }
 
+const SUBTOPIC_JIT_PREFIX = 'subtopic_jit_v1:';
+const SUBTOPIC_JIT_TTL_MS = 30 * 60 * 1000;
+const FALLBACK_PAGE_SIZE = 1000;
+const FALLBACK_MAX_ROWS = 20000;
+
+const buildJitKey = (subject: string, topic: string, subTopic: string): string =>
+  `${SUBTOPIC_JIT_PREFIX}${normalizeText(subject)}::${normalizeText(topic)}::${normalizeSubTopicValue(subTopic)}`;
+
 export const subjectService = {
   /**
-   * Fetches the complete aggregated taxonomy (topics, subtopics, question counts)
-   * using a 3-tier strategy: RAM -> Local IndexedDB -> Postgres Summary RPC.
+   * Fetches aggregated taxonomy (topics, subtopics, counts) using a safe 3-tier strategy:
+   * 1. Verified complete `MindFlowDB.quiz_metadata_cache` (requires `quiz_metadata_sync` timestamp)
+   * 2. Postgres Summary RPC (`get_subject_topics_summary`, SECURITY INVOKER) when unfiltered by exam
+   * 3. Paginated PostgREST fallback (fixes silent 1,000-row truncation)
    */
-  async fetchSubjectTaxonomy(subject: string, activeExam?: CanonicalExam | null): Promise<SubjectTaxonomy> {
-    if (!subject) {
+  async fetchSubjectTaxonomy(
+    subject: string,
+    activeExam?: CanonicalExam | null,
+    options?: { forceRefresh?: boolean }
+  ): Promise<SubjectTaxonomy> {
+    const cleanSubject = normalizeText(subject);
+    if (!cleanSubject) {
       return { hierarchy: {}, counts: {}, totalQuestions: 0 };
     }
 
-    // 1. Tier 1: Check Local IndexedDB Cache
-    try {
-      const cachedData = await db.getQuizMetadataCache();
-      if (cachedData && cachedData.length > 0) {
-        const allSubjectQuestions = cachedData.filter(
-          (q) => (q.subject ?? q.classification?.subject) === subject
-        );
+    const sortMaps = buildTaxonomySortMaps(getCachedQuestionTaxonomy());
 
-        if (allSubjectQuestions.length > 0) {
-          const subjectQuestions = activeExam
-            ? allSubjectQuestions.filter((q) =>
-                matchesCanonicalExam(activeExam, q.examName ?? q.sourceInfo?.examName)
-              )
-            : allSubjectQuestions;
-
-          const hierarchy: Record<string, Set<string>> = {};
-          const counts: Record<string, Record<string, number>> = {};
-          let totalQuestions = 0;
-
-          for (const q of subjectQuestions) {
-            const topic = q.topic ?? q.classification?.topic;
-            if (!topic) continue;
-
-            const sub = (q.subTopic ?? q.classification?.subTopic) || 'General';
-
-            if (!hierarchy[topic]) {
-              hierarchy[topic] = new Set<string>();
-            }
-            hierarchy[topic].add(sub);
-
-            if (!counts[topic]) {
-              counts[topic] = {};
-            }
-            counts[topic][sub] = (counts[topic][sub] || 0) + 1;
-            totalQuestions++;
+    // 1. Tier 1: Only trust global quiz_metadata_cache if a full sync timestamp exists
+    if (!options?.forceRefresh) {
+      try {
+        const [syncTs, cachedData] = await Promise.all([
+          db.getSyncTimestamp('quiz_metadata_sync'),
+          db.getQuizMetadataCache(),
+        ]);
+        if (syncTs && cachedData && cachedData.length > 0) {
+          const result = buildSubjectTaxonomy(cachedData, cleanSubject, activeExam, sortMaps);
+          if (result.totalQuestions > 0 || !activeExam) {
+            return result;
           }
-
-          const sortedHierarchy: Record<string, string[]> = {};
-          for (const [top, subSet] of Object.entries(hierarchy)) {
-            sortedHierarchy[top] = Array.from(subSet).sort();
-          }
-
-          return {
-            hierarchy: sortedHierarchy,
-            counts,
-            totalQuestions,
-          };
+          // Even when 0 matches exist for activeExam on a complete cache, return truthful empty state
+          return result;
         }
+      } catch (err) {
+        console.warn('[subjectService] Local IndexedDB read warning:', err);
       }
-    } catch (err) {
-      console.warn('[subjectService] Local IndexedDB read warning:', err);
     }
 
-    // 2. Tier 2: Call Server Aggregation RPC (15ms, ~1.5 KB payload) when unfiltered by exam
+    // 2. Tier 2: Call Server Aggregation RPC when unfiltered by exam
     if (!activeExam) {
       try {
         const { data, error } = await supabase.rpc('get_subject_topics_summary', {
-          p_subject: subject,
+          p_subject: cleanSubject,
         });
 
         if (error) {
@@ -103,152 +100,177 @@ export const subjectService = {
           { total?: number; subtopics?: Record<string, number> }
         >;
 
-        const hierarchy: Record<string, string[]> = {};
+        const rawHierarchy: Record<string, string[]> = {};
         const counts: Record<string, Record<string, number>> = {};
         let totalQuestions = 0;
 
         for (const [topic, info] of Object.entries(rawSummary)) {
-          const subMap = info.subtopics || {};
-          hierarchy[topic] = Object.keys(subMap).sort();
-          counts[topic] = subMap;
-          totalQuestions += info.total || 0;
+          const cleanTopic = normalizeText(topic);
+          if (!cleanTopic) continue;
+          const normalizedSubMap: Record<string, number> = {};
+          for (const [rawSub, cnt] of Object.entries(info.subtopics || {})) {
+            const cleanSub = normalizeSubTopicValue(rawSub);
+            normalizedSubMap[cleanSub] = (normalizedSubMap[cleanSub] || 0) + (Number(cnt) || 0);
+          }
+          rawHierarchy[cleanTopic] = Object.keys(normalizedSubMap);
+          counts[cleanTopic] = normalizedSubMap;
+          totalQuestions += Number(info.total) || 0;
         }
 
         return {
-          hierarchy,
+          hierarchy: sortTaxonomyHierarchy(cleanSubject, rawHierarchy, sortMaps),
           counts,
           totalQuestions,
         };
       } catch (rpcErr) {
-        console.error('[subjectService] RPC failed, falling back to REST query:', rpcErr);
+        console.error('[subjectService] RPC failed, falling back to paginated REST query:', rpcErr);
       }
     }
 
-    // Filtered by activeExam or Fallback: PostgREST query
-    const { data, error } = await supabase
-      .from('questions')
-      .select('topic, subTopic, examName')
-      .eq('subject', subject)
-      .is('deleted_at', null);
+    // 3. Exam-filtered or RPC Fallback: paginated PostgREST query (avoids silent 1,000-row cap)
+    const rows: Array<{
+      id: string;
+      v1_id?: string | null;
+      topic?: string | null;
+      subTopic?: string | null;
+      examName?: string | null;
+    }> = [];
 
-    if (error) throw error;
-    if (!data) return { hierarchy: {}, counts: {}, totalQuestions: 0 };
+    for (let from = 0; from < FALLBACK_MAX_ROWS; from += FALLBACK_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from(DB_TABLES.BANK.QUESTIONS)
+        .select('id, v1_id, topic, subTopic, examName')
+        .eq('subject', cleanSubject)
+        .is('deleted_at', null)
+        .range(from, from + FALLBACK_PAGE_SIZE - 1);
 
-    const hierarchySets: Record<string, Set<string>> = {};
-    const counts: Record<string, Record<string, number>> = {};
-    let total = 0;
+      if (error) throw error;
+      if (!data || data.length === 0) break;
 
-    for (const row of data) {
-      if (activeExam && !matchesCanonicalExam(activeExam, (row as any).examName)) continue;
-      if (!row.topic) continue;
-      const sub = row.subTopic || 'General';
-
-      if (!hierarchySets[row.topic]) {
-        hierarchySets[row.topic] = new Set<string>();
-      }
-      hierarchySets[row.topic].add(sub);
-
-      if (!counts[row.topic]) {
-        counts[row.topic] = {};
-      }
-      counts[row.topic][sub] = (counts[row.topic][sub] || 0) + 1;
-      total++;
+      rows.push(...data);
+      if (data.length < FALLBACK_PAGE_SIZE) break;
     }
 
-    const hierarchy: Record<string, string[]> = {};
-    for (const [t, set] of Object.entries(hierarchySets)) {
-      hierarchy[t] = Array.from(set).sort();
-    }
+    const mapped = rows.map((row) => ({
+      id: row.id,
+      v1_id: row.v1_id ?? '',
+      classification: {
+        subject: cleanSubject,
+        topic: normalizeText(row.topic),
+        subTopic: normalizeSubTopicValue(row.subTopic),
+      },
+      sourceInfo: {
+        examName: normalizeText(row.examName),
+      },
+    }));
 
-    return { hierarchy, counts, totalQuestions: total };
+    return buildSubjectTaxonomy(mapped, cleanSubject, activeExam, sortMaps);
   },
 
   /**
    * Fetches lightweight question metadata for a single specific subtopic.
-   * Enables zero-block JIT quiz initiation for fast tappers or cold-cache visitors.
+   * Stores JIT rows in `MindFlowDB.sync_metadata` (`subtopic_jit_v1:*`) —
+   * NEVER writes partial rows into global `quiz_metadata_cache`.
    */
   async fetchSubtopicMetadata(
     subject: string,
     topic: string,
     subTopic: string,
-    activeExam?: CanonicalExam | null
+    activeExam?: CanonicalExam | null,
+    options?: { forceRefresh?: boolean }
   ): Promise<Question[]> {
-    // 1. Check local IndexedDB first
-    try {
-      const cached = await db.getQuizMetadataCache();
-      if (cached && cached.length > 0) {
-        const matched = cached.filter(
-          (q) =>
-            (q.subject ?? q.classification?.subject) === subject &&
-            (q.topic ?? q.classification?.topic) === topic &&
-            ((q.subTopic ?? q.classification?.subTopic) === subTopic ||
-              (subTopic === 'General' && !(q.subTopic ?? q.classification?.subTopic))) &&
-            (!activeExam || matchesCanonicalExam(activeExam, q.examName ?? q.sourceInfo?.examName))
-        );
-        if (matched.length > 0) {
-          return matched;
+    const cleanSubject = normalizeText(subject);
+    const cleanTopic = normalizeText(topic);
+    const cleanSubTopic = normalizeSubTopicValue(subTopic);
+    const jitKey = buildJitKey(cleanSubject, cleanTopic, cleanSubTopic);
+
+    // 1a. Check verified complete global cache first
+    if (!options?.forceRefresh) {
+      try {
+        const [syncTs, cached] = await Promise.all([
+          db.getSyncTimestamp('quiz_metadata_sync'),
+          db.getQuizMetadataCache(),
+        ]);
+        if (syncTs && cached && cached.length > 0) {
+          const matched = filterSubTopicQuestions(cached, cleanSubject, cleanTopic, cleanSubTopic, activeExam);
+          if (matched.length > 0) {
+            return matched;
+          }
         }
+      } catch (err) {
+        console.warn('[subjectService] Local global subtopic read warning:', err);
       }
-    } catch (err) {
-      console.warn('[subjectService] Local subtopic read warning:', err);
+
+      // 1b. Check isolated JIT subtopic cache in sync_metadata
+      try {
+        const jitEntry = await db.getCacheEntry<Question[]>(jitKey);
+        if (
+          jitEntry &&
+          Array.isArray(jitEntry.data) &&
+          Date.now() - jitEntry.updatedAt < SUBTOPIC_JIT_TTL_MS
+        ) {
+          return activeExam
+            ? dedupeQuestions(
+                jitEntry.data.filter((q) =>
+                  matchesCanonicalExam(activeExam, q.sourceInfo?.examName ?? q.examName)
+                )
+              )
+            : dedupeQuestions(jitEntry.data);
+        }
+      } catch (err) {
+        console.warn('[subjectService] JIT subtopic cache read warning:', err);
+      }
     }
 
-    // 2. Query targeted RPC from server (~30-80 items, ~100ms)
-    try {
-      const { data, error } = await supabase.rpc('get_subtopic_quiz_metadata', {
-        p_subject: subject,
-        p_topic: topic,
-        p_subtopic: subTopic,
-      });
+    // 2. Query targeted RPC from server (SECURITY INVOKER — respects student RLS)
+    const { data, error } = await supabase.rpc('get_subtopic_quiz_metadata', {
+      p_subject: cleanSubject,
+      p_topic: cleanTopic,
+      p_subtopic: cleanSubTopic,
+    });
 
-      if (error) {
-        console.error('[subjectService] Error fetching subtopic metadata RPC:', error);
-        throw error;
-      }
+    if (error) {
+      console.error('[subjectService] Error fetching subtopic metadata RPC:', error);
+      throw error;
+    }
 
-      if (!data || data.length === 0) return [];
+    if (!data || data.length === 0) return [];
 
-      const mapped: Question[] = data.map((row: any) => ({
+    const mapped: Question[] = dedupeQuestions(
+      data.map((row: any) => ({
         id: row.id,
-        v1_id: row.v1_id || '',
-        examName: row.examName || '',
-        subject: row.subject,
-        topic: row.topic,
-        subTopic: row.subTopic,
+        v1_id: normalizeText(row.v1_id),
         sourceInfo: {
-          examName: row.examName || '',
+          examName: normalizeText(row.examName),
           examYear: row.examYear || 0,
-          examDateShift: row.examDateShift,
+          examDateShift: normalizeText(row.examDateShift) || undefined,
         },
         classification: {
-          subject: row.subject || '',
-          topic: row.topic || '',
-          subTopic: row.subTopic,
+          subject: normalizeText(row.subject),
+          topic: normalizeText(row.topic),
+          subTopic: normalizeSubTopicValue(row.subTopic),
         },
         tags: row.tags || [],
         properties: {
-          difficulty: row.difficulty || 'Medium',
-          questionType: row.questionType || 'MCQ',
+          difficulty: normalizeDifficulty(row.difficulty),
+          questionType: normalizeText(row.questionType) || 'MCQ',
         },
         question: '',
         options: [],
         correct: '',
         explanation: {},
         updated_at: row.updated_at,
-      }));
+      }))
+    );
 
-      // Cache the fetched subtopic metadata in IndexedDB so it's permanently available
-      await db.saveQuizMetadataCache(mapped).catch((e) =>
-        console.warn('[subjectService] Failed to cache subtopic metadata in IDB:', e)
-      );
+    // Store strictly in isolated JIT cache (never poisons global quiz_metadata_cache)
+    await db.setCacheEntry(jitKey, mapped).catch((e) =>
+      console.warn('[subjectService] Failed to store isolated JIT subtopic cache:', e)
+    );
 
-      return activeExam
-        ? mapped.filter((q) => matchesCanonicalExam(activeExam, q.examName ?? q.sourceInfo?.examName))
-        : mapped;
-    } catch (err) {
-      console.error('[subjectService] Subtopic metadata fetch error:', err);
-      return [];
-    }
+    return activeExam
+      ? mapped.filter((q) => matchesCanonicalExam(activeExam, q.sourceInfo?.examName ?? q.examName))
+      : mapped;
   },
 
   /**

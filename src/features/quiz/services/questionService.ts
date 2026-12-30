@@ -2,6 +2,11 @@ import { supabase } from '../../../lib/supabase';
 import { db } from '../../../lib/db';
 import { Question, Explanation } from '../types';
 import { compareNaturalV1Ids } from '../../mock-tests/utils/testBlueprint';
+import {
+  dedupeQuestions,
+  normalizeDifficulty,
+  normalizeText,
+} from '../utils/questionNormalizer';
 
 /**
  * Interface mapping the exact shape of a Question row in the Supabase 'questions' table.
@@ -90,25 +95,22 @@ export const fetchQuestionMetadata = async (
   const runSync = async (): Promise<Question[]> => {
     const allRows: Partial<QuestionDBRow>[] = [];
 
-    // 0. Force Cache Wipe when backend SSOT schema/metadata changes
-    const CACHE_WIPE_FLAG = 'quiz_metadata_cache_cleared_v13';
+    // 0. Force Cache Wipe when backend SSOT schema/RLS metadata rules change
+    const CACHE_WIPE_FLAG = 'quiz_metadata_cache_cleared_v14';
     if (typeof window !== 'undefined' && !window.localStorage.getItem(CACHE_WIPE_FLAG)) {
-      console.log('Forcing global cache wipe for standardized exam metadata...');
+      console.log('Forcing global cache wipe for RLS-clean standardized exam metadata...');
       await db.clearQuizMetadataCache();
+      await db.setSyncTimestamp('quiz_metadata_sync', '');
       window.localStorage.setItem(CACHE_WIPE_FLAG, 'true');
     }
 
     // 1. Get last sync timestamp
     let lastSync = forceRefresh ? null : await db.getSyncTimestamp('quiz_metadata_sync');
-
-    if (typeof window !== 'undefined' && window.localStorage.getItem('quiz_metadata_cache_cleared_v13_force_sync') !== 'true') {
+    if (lastSync === '') {
       lastSync = null;
-      window.localStorage.setItem('quiz_metadata_cache_cleared_v13_force_sync', 'true');
     }
 
     // PRO-TIP: 30-Day Auto-Purge Logic
-    // If the user hasn't synced in 30 days, their local cache is too old, and we should just do a full fresh sync
-    // instead of processing 30 days worth of delta updates and tombstones.
     if (lastSync) {
       const lastSyncDate = new Date(lastSync);
       const thirtyDaysAgo = new Date();
@@ -117,20 +119,17 @@ export const fetchQuestionMetadata = async (
       if (lastSyncDate < thirtyDaysAgo) {
         console.log('Last sync was over 30 days ago. Wiping cache for a fresh full sync.');
         await db.clearQuizMetadataCache();
-        lastSync = null; // Forces get_filtered_quiz_metadata to return all active records
+        lastSync = null;
       }
     }
 
     // If offline and we already have cached metadata, return immediately without failing
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const offlineCached = await db.getQuizMetadataCache();
-      return Array.from(
-        new Map(offlineCached.map(item => [item.v1_id && item.v1_id.trim() !== '' ? item.v1_id : item.id, item])).values()
-      );
+      return dedupeQuestions(offlineCached);
     }
 
-    // Estimate total records only on initial full sync (O(1) cached lookup <1ms);
-    // For delta syncs we invoke the keyset RPC directly so pure soft-deletes/tombstones are never skipped.
+    // Estimate total records only on initial full sync (O(1) cached lookup <1ms)
     const estimatedTotalRecords = !lastSync ? await fetchApproxTotalActiveQuestions() : 0;
 
     // 2. Fetch changed/active records via keyset-paginated RPC
@@ -187,32 +186,25 @@ export const fetchQuestionMetadata = async (
       throw error;
     }
 
-    // Advance sync cursor to max server-returned updated_at to eliminate client clock skew
-    if (maxServerUpdatedAt && maxServerUpdatedAt !== lastSync) {
-      await db.setSyncTimestamp('quiz_metadata_sync', maxServerUpdatedAt);
-    }
-
-    // Map the raw DB rows to the internal Question model structure.
-    // Note: Content fields like 'question' and 'options' are left empty/default.
+    // Map raw DB rows to canonical nested Question model structure (normalized, no silent Medium coercion).
     const mappedRows = allRows.map((row) => ({
       id: row.id!,
-      v1_id: row.v1_id || '',
+      v1_id: normalizeText(row.v1_id),
       sourceInfo: {
-        examName: row.examName || '',
+        examName: normalizeText(row.examName),
         examYear: row.examYear || 0,
-        examDateShift: row.examDateShift,
+        examDateShift: normalizeText(row.examDateShift) || undefined,
       },
       classification: {
-        subject: row.subject || '',
-        topic: row.topic || '',
-        subTopic: row.subTopic,
+        subject: normalizeText(row.subject),
+        topic: normalizeText(row.topic),
+        subTopic: normalizeText(row.subTopic) || 'General',
       },
       tags: row.tags || [],
       properties: {
-        difficulty: row.difficulty || 'Medium',
-        questionType: row.questionType || 'MCQ',
+        difficulty: normalizeDifficulty(row.difficulty),
+        questionType: normalizeText(row.questionType) || 'MCQ',
       },
-      // Placeholder values for non-metadata fields
       question: '',
       options: [],
       correct: '',
@@ -221,9 +213,13 @@ export const fetchQuestionMetadata = async (
       deleted_at: row.deleted_at,
     }));
 
-    // Handle Delta Deletions and Upserts
+    // Handle Delta Deletions and Upserts before advancing the sync cursor
     const upsertRows = mappedRows.filter(row => !row.deleted_at);
     const deletedIds = mappedRows.filter(row => row.deleted_at).map(row => row.id);
+
+    if (forceRefresh) {
+      await db.clearQuizMetadataCache();
+    }
 
     if (deletedIds.length > 0) {
       console.log(`Pruning ${deletedIds.length} soft-deleted questions from cache.`);
@@ -234,17 +230,27 @@ export const fetchQuestionMetadata = async (
       await db.saveQuizMetadataCache(upsertRows);
     }
 
-    // Return everything from cache to ensure we have the full set
-    const cachedData = await db.getQuizMetadataCache();
+    // Advance sync cursor only after IndexedDB writes succeed
+    if (maxServerUpdatedAt && maxServerUpdatedAt !== lastSync) {
+      await db.setSyncTimestamp('quiz_metadata_sync', maxServerUpdatedAt);
+    }
 
-    // Deduplicate by v1_id to ensure no duplicate questions in the UI
-    return Array.from(
-      new Map(cachedData.map(item => [item.v1_id && item.v1_id.trim() !== '' ? item.v1_id : item.id, item])).values()
-    );
+    const cachedData = await db.getQuizMetadataCache();
+    return dedupeQuestions(cachedData);
   };
 
-  if (forceRefresh) {
-    return runSync();
+  if (inFlightMetadataPromise) {
+    if (!forceRefresh) {
+      return inFlightMetadataPromise;
+    }
+    // Chain forceRefresh after any in-flight sync completes to avoid cursor races
+    inFlightMetadataPromise = inFlightMetadataPromise
+      .catch(() => undefined)
+      .then(() => runSync())
+      .finally(() => {
+        inFlightMetadataPromise = null;
+      });
+    return inFlightMetadataPromise;
   }
 
   inFlightMetadataPromise = runSync().finally(() => {

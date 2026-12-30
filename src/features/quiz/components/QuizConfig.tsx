@@ -19,6 +19,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { CANONICAL_EXAMS, CanonicalExam } from '@/features/dashboard';
+import { resolveCanonicalExamNames } from '@/features/dashboard/constants/examRegistry';
 import { useExamContextStore } from '@/stores/useExamContextStore';
 import { Button } from '../../../components/Button/Button';
 import { Question, InitialFilters, QuizMode } from '../types';
@@ -253,7 +254,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
   const routeLockedExamNames = useMemo<string[]>(() => {
     if (examQueryParam) {
       const match = CANONICAL_EXAMS.find((e) => e.id === examQueryParam);
-      if (match) return match.dbExamNames;
+      if (match) return resolveCanonicalExamNames(match);
     }
     if (locState?.fixedExamContext === true) {
       if (
@@ -264,7 +265,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       }
       if (locState?.canonicalExamId) {
         const match = CANONICAL_EXAMS.find((e) => e.id === locState.canonicalExamId);
-        if (match) return match.dbExamNames;
+        if (match) return resolveCanonicalExamNames(match);
       }
     }
     return [];
@@ -293,7 +294,7 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
       if (match) {
         setFilters((prev) => ({
           ...prev,
-          examName: [...match.dbExamNames],
+          examName: resolveCanonicalExamNames(match),
         }));
       }
     }
@@ -320,11 +321,13 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
           subtitle: 'Filtered by Selected Exam',
         } as CanonicalExam;
       }
-      const exactCanonical = CANONICAL_EXAMS.find(
-        (e) =>
-          e.dbExamNames.length === filters.examName.length &&
-          e.dbExamNames.every((name) => filters.examName.includes(name))
-      );
+      const exactCanonical = CANONICAL_EXAMS.find((e) => {
+        const resolved = resolveCanonicalExamNames(e);
+        return (
+          resolved.length === filters.examName.length &&
+          resolved.every((name) => filters.examName.includes(name))
+        );
+      });
       if (exactCanonical) return exactCanonical;
       return {
         id: 'custom_exam',
@@ -351,12 +354,13 @@ export const QuizConfig: React.FC<QuizConfigProps> = ({ onStart: _onStart, onBac
 
   const handleToggleCombinedExam = useCallback((exam: CanonicalExam) => {
     setFilters((prev) => {
-      const isIncluded = exam.dbExamNames.some((name) =>
+      const resolvedNames = resolveCanonicalExamNames(exam);
+      const isIncluded = resolvedNames.some((name) =>
         prev.examName.includes(name)
       );
       const nextExamNames = isIncluded
-        ? prev.examName.filter((name) => !exam.dbExamNames.includes(name))
-        : [...prev.examName, ...exam.dbExamNames];
+        ? prev.examName.filter((name) => !resolvedNames.includes(name))
+        : [...prev.examName, ...resolvedNames];
       return {
         ...prev,
         examName: Array.from(new Set(nextExamNames)),

@@ -205,6 +205,7 @@ describe('v1.0.378 Admin Question Bank & Preview Sync Reliability', () => {
     expect(deleteCacheEntriesByPrefixMock).toHaveBeenCalledWith([
       'admin_mock_test_analytics_v1:',
       'quiz_metadata_sync',
+      'subtopic_jit_v1:',
     ]);
 
     vi.clearAllMocks();

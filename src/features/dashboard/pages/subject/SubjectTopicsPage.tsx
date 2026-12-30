@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useLayoutStore } from "@/stores/useLayoutStore";
-import { useParams, useNavigate } from "react-router-dom";
-import { Target } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ROUTES } from "@/config/routes";
 import { subjectService } from "../../services/subjectService";
 import { SubjectHeader } from "../../components/subject/SubjectHeader";
+import { ExamScopeBar } from "../../components/subject/ExamScopeBar";
 import { TopicCardContainer } from "../../components/subject/TopicCardContainer";
 import { SubjectSkeleton } from "../../components/subject/SubjectSkeleton";
 import { EmptyState } from "../../components/subject/EmptyState";
@@ -13,123 +12,191 @@ import { QuizStartBottomSheet } from "../../components/subject/QuizStartBottomSh
 import { useNotificationStore } from "@/stores/useNotificationStore";
 import { quizCreationService } from "@/features/quiz/services/quizCreationService";
 import { useQuestionMetadata } from "@/features/quiz/hooks/useQuestionMetadata";
+import { useQuestionTaxonomy, buildTaxonomySortMaps } from "@/features/quiz/services/questionTaxonomyService";
+import {
+  buildSubjectTaxonomy,
+  filterSubTopicQuestions,
+  sortTaxonomyHierarchy,
+} from "@/features/quiz/selectors/taxonomyCountEngine";
+import { normalizeDifficulty } from "@/features/quiz/utils/questionNormalizer";
 import { Question } from "@/features/quiz/types";
 import { useExamContextStore } from "@/stores/useExamContextStore";
-import { CANONICAL_EXAMS, matchesCanonicalExam } from "../../constants/examRegistry";
+import { CANONICAL_EXAMS, resolveCanonicalExamNames } from "../../constants/examRegistry";
 
 export const SubjectTopicsPage: React.FC = () => {
   const { subjectName } = useParams<{ subjectName: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const activeExamId = useExamContextStore((s) => s.activeExamId);
-  const activeExam = useMemo(() => CANONICAL_EXAMS.find((e) => e.id === activeExamId), [activeExamId]);
+  const setActiveExam = useExamContextStore((s) => s.setActiveExam);
+
+  const isAllExams = searchParams.get("scope") === "all";
+  const scopedExam = useMemo(
+    () => (isAllExams ? null : CANONICAL_EXAMS.find((e) => e.id === activeExamId) ?? null),
+    [isAllExams, activeExamId],
+  );
+  const scopedExamNames = useMemo(
+    () => (scopedExam ? resolveCanonicalExamNames(scopedExam) : []),
+    [scopedExam],
+  );
+
   const [selectedSubTopic, setSelectedSubTopic] = useState<{
     topic: string;
     subTopic: string;
   } | null>(null);
   const [isCreatingQuiz, setIsCreatingQuiz] = useState(false);
-  const [isJitLoading, setIsJitLoading] = useState(false);
-  const [jitQuestions, setJitQuestions] = useState<Question[]>([]);
+  const [jitState, setJitState] = useState<{
+    key: string;
+    questions: Question[];
+    settled: boolean;
+    failed: boolean;
+  }>({ key: "", questions: [], settled: false, failed: false });
+  const [jitRetryToken, setJitRetryToken] = useState(0);
 
-  const { metadata: cachedMetadata } = useQuestionMetadata();
-
-  const setHideGlobalHeader = useLayoutStore(
-    (state) => state.setHideGlobalHeader,
-  );
-
-  useEffect(() => {
-    setHideGlobalHeader(true);
-    return () => setHideGlobalHeader(false);
-  }, [setHideGlobalHeader]);
+  const { metadata: cachedMetadata, isWarm } = useQuestionMetadata();
+  const { tree: taxonomyTree } = useQuestionTaxonomy();
+  const sortMaps = useMemo(() => buildTaxonomySortMaps(taxonomyTree), [taxonomyTree]);
 
   const decodedSubject = subjectName ? decodeURIComponent(subjectName) : "";
+  const scopeKey = scopedExam?.id ?? "all";
 
-  // Unified Taxonomy Query (Hierarchy + Counts + Total) with 24h memory retention
+  // When metadata is warm, derive directly from SSOT selector (0ms, exact parity with Dashboard)
+  const warmTaxonomy = useMemo(() => {
+    if (!isWarm || !decodedSubject || cachedMetadata.length === 0) return null;
+    return buildSubjectTaxonomy(cachedMetadata, decodedSubject, scopedExam, sortMaps);
+  }, [isWarm, decodedSubject, cachedMetadata, scopedExam, sortMaps]);
+
   const {
-    data: taxonomy,
+    data: remoteTaxonomy,
     isLoading,
     error,
+    refetch,
   } = useQuery({
-    queryKey: ["subject-taxonomy", decodedSubject, activeExam?.id ?? "all", cachedMetadata.length > 0],
-    queryFn: () => subjectService.fetchSubjectTaxonomy(decodedSubject, activeExam),
-    enabled: !!decodedSubject,
-    staleTime: 1000 * 60 * 30, // 30 minutes fresh
-    gcTime: 1000 * 60 * 60 * 24, // 24 hours in memory
+    queryKey: ["subject-taxonomy", decodedSubject, scopeKey, isWarm],
+    queryFn: () => subjectService.fetchSubjectTaxonomy(decodedSubject, scopedExam),
+    enabled: Boolean(decodedSubject) && !warmTaxonomy,
+    staleTime: 1000 * 60 * 30,
+    gcTime: 1000 * 60 * 60 * 24,
   });
 
+  const taxonomy = useMemo(() => {
+    if (warmTaxonomy) return warmTaxonomy;
+    if (!remoteTaxonomy) return null;
+    return {
+      ...remoteTaxonomy,
+      hierarchy: sortTaxonomyHierarchy(decodedSubject, remoteTaxonomy.hierarchy, sortMaps),
+    };
+  }, [warmTaxonomy, remoteTaxonomy, decodedSubject, sortMaps]);
+
   const filteredQuestionsForSubTopic = useMemo(() => {
-    if (!cachedMetadata || !selectedSubTopic) return [];
-    return cachedMetadata.filter(
-      (q) =>
-        (q.subject ?? q.classification?.subject) === decodedSubject &&
-        (q.topic ?? q.classification?.topic) === selectedSubTopic.topic &&
-        ((q.subTopic ?? q.classification?.subTopic) === selectedSubTopic.subTopic ||
-          (selectedSubTopic.subTopic === "General" && !(q.subTopic ?? q.classification?.subTopic))) &&
-        (!activeExam || matchesCanonicalExam(activeExam, q.examName ?? q.sourceInfo?.examName))
+    if (!isWarm || !cachedMetadata.length || !selectedSubTopic) return [];
+    return filterSubTopicQuestions(
+      cachedMetadata,
+      decodedSubject,
+      selectedSubTopic.topic,
+      selectedSubTopic.subTopic,
+      scopedExam,
     );
-  }, [cachedMetadata, decodedSubject, selectedSubTopic, activeExam]);
+  }, [isWarm, cachedMetadata, decodedSubject, selectedSubTopic, scopedExam]);
 
-  // Eager JIT fetch for fast-tappers when local metadata isn't warm yet
+  const jitKey = selectedSubTopic
+    ? `${decodedSubject}::${selectedSubTopic.topic}::${selectedSubTopic.subTopic}::${scopeKey}::${jitRetryToken}`
+    : "";
+
+  const needsJit =
+    Boolean(selectedSubTopic) && filteredQuestionsForSubTopic.length === 0;
+  const isJitCurrentSettled = jitState.key === jitKey && jitState.settled;
+  const isJitLoading = needsJit && !isJitCurrentSettled;
+  const jitFailed = needsJit && jitState.key === jitKey && jitState.failed;
+
+  // Eager JIT fetch for cold-cache fast-tappers (isolated in sync_metadata — never poisons global cache)
   useEffect(() => {
-    let isCancelled = false;
+    if (!needsJit || !selectedSubTopic || !jitKey) return;
 
-    if (selectedSubTopic && filteredQuestionsForSubTopic.length === 0) {
-      setIsJitLoading(true);
-      subjectService
-        .fetchSubtopicMetadata(
-          decodedSubject,
-          selectedSubTopic.topic,
-          selectedSubTopic.subTopic,
-          activeExam,
-        )
-        .then((qs) => {
-          if (!isCancelled) {
-            setJitQuestions(qs);
-            setIsJitLoading(false);
-          }
-        })
-        .catch((err) => {
-          console.error("[SubjectTopicsPage] JIT subtopic fetch failed:", err);
-          if (!isCancelled) setIsJitLoading(false);
-        });
-    } else {
-      setJitQuestions([]);
-      setIsJitLoading(false);
-    }
+    let isCancelled = false;
+    subjectService
+      .fetchSubtopicMetadata(
+        decodedSubject,
+        selectedSubTopic.topic,
+        selectedSubTopic.subTopic,
+        scopedExam,
+        { forceRefresh: jitRetryToken > 0 },
+      )
+      .then((qs) => {
+        if (!isCancelled) {
+          setJitState({
+            key: jitKey,
+            questions: qs,
+            settled: true,
+            failed: false,
+          });
+        }
+      })
+      .catch((err) => {
+        console.error("[SubjectTopicsPage] JIT subtopic fetch failed:", err);
+        if (!isCancelled) {
+          setJitState({
+            key: jitKey,
+            questions: [],
+            settled: true,
+            failed: true,
+          });
+        }
+      });
 
     return () => {
       isCancelled = true;
     };
-  }, [selectedSubTopic, filteredQuestionsForSubTopic.length, decodedSubject, activeExam]);
+  }, [needsJit, jitKey, decodedSubject, selectedSubTopic, scopedExam, jitRetryToken]);
+
+  const handleRetryJit = useCallback(() => {
+    setJitRetryToken((prev) => prev + 1);
+  }, []);
 
   const effectiveQuestions =
     filteredQuestionsForSubTopic.length > 0
       ? filteredQuestionsForSubTopic
-      : jitQuestions;
+      : jitState.key === jitKey
+        ? jitState.questions
+        : [];
+
+  const handleSelectAllExams = () => {
+    const next = new URLSearchParams(searchParams);
+    next.set("scope", "all");
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleSelectExam = (examId: string) => {
+    setActiveExam(examId, "banner");
+    const next = new URLSearchParams(searchParams);
+    next.delete("scope");
+    setSearchParams(next, { replace: true });
+  };
 
   if (!decodedSubject) {
     return (
-      <div className="min-h-full -mx-4 -mt-4 px-4 pt-4 overflow-x-hidden bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-[#F8FAFC] dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
+      <div className="min-h-[100dvh] w-full px-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] overflow-x-clip bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-[#F8FAFC] dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
         <EmptyState message="Invalid subject selected." />
       </div>
     );
   }
 
   const navigateToQuiz = (topic: string, subTopic?: string) => {
-    const activeExamId = useExamContextStore.getState().activeExamId;
-    const activeExam = CANONICAL_EXAMS.find((e) => e.id === activeExamId);
-    const examNames = activeExam ? activeExam.dbExamNames : [];
+    const backRoute = isAllExams
+      ? `${ROUTES.SUBJECT_TOPICS.view(decodedSubject)}?scope=all`
+      : ROUTES.SUBJECT_TOPICS.view(decodedSubject);
 
     navigate(ROUTES.QUIZ.CONFIG, {
       state: {
-        returnTo: ROUTES.SUBJECT_TOPICS.view(decodedSubject),
-        from: ROUTES.SUBJECT_TOPICS.view(decodedSubject),
+        returnTo: backRoute,
+        from: backRoute,
         initialFilters: {
           subject: [decodedSubject],
           topic: [topic],
           subTopic: subTopic ? [subTopic] : [],
           difficulty: [],
           questionType: [],
-          examName: examNames,
+          examName: scopedExamNames,
           examYear: [],
           examDateShift: [],
           tags: [],
@@ -137,6 +204,8 @@ export const SubjectTopicsPage: React.FC = () => {
         initialMode: "learning",
         autoStart: false,
         fixedSubjectContext: true,
+        fixedExamContext: Boolean(scopedExam),
+        canonicalExamId: scopedExam?.id,
       },
     });
   };
@@ -164,17 +233,15 @@ export const SubjectTopicsPage: React.FC = () => {
     try {
       setIsCreatingQuiz(true);
 
-      const currentExamId = useExamContextStore.getState().activeExamId;
-      const currentExam = CANONICAL_EXAMS.find((e) => e.id === currentExamId);
       let targetQuestions = effectiveQuestions;
 
-      // JIT fallback: if user tapped Start Quiz before eager fetch resolved
+      // JIT fallback if user tapped before eager fetch resolved
       if (targetQuestions.length === 0) {
         targetQuestions = await subjectService.fetchSubtopicMetadata(
           decodedSubject,
           selectedSubTopic.topic,
           selectedSubTopic.subTopic,
-          currentExam,
+          scopedExam,
         );
       }
 
@@ -182,30 +249,29 @@ export const SubjectTopicsPage: React.FC = () => {
         useNotificationStore.getState().showToast({
           variant: "error",
           message:
-            "No questions found for this subtopic. Please check your connection and try again.",
+            "Slow connection — could not load questions. Please check internet and retry.",
         });
-        setIsCreatingQuiz(false);
         return;
       }
 
-      let filteredQuestions = targetQuestions;
-      if (difficulty !== "All") {
-        filteredQuestions = filteredQuestions.filter(
-          (q) => q.properties?.difficulty === difficulty,
-        );
-      }
+      const filteredQuestions =
+        difficulty === "All"
+          ? targetQuestions
+          : targetQuestions.filter(
+              (q) => normalizeDifficulty(q.properties?.difficulty) === normalizeDifficulty(difficulty),
+            );
 
       if (filteredQuestions.length === 0) {
         useNotificationStore.getState().showToast({
           variant: "error",
-          message: `No questions found for this subtopic with ${difficulty} difficulty.`,
+          message: `No ${difficulty} questions found for this topic.`,
         });
-        setIsCreatingQuiz(false);
         return;
       }
 
-      const finalName = `${selectedSubTopic.subTopic} Quiz`;
-      const examNames = currentExam ? currentExam.dbExamNames : [];
+      const scopeSuffix = scopedExam ? ` (${scopedExam.shortCode})` : " (All Exams)";
+      const diffSuffix = difficulty !== "All" ? ` • ${difficulty}` : "";
+      const finalName = `${selectedSubTopic.subTopic}${diffSuffix}${scopeSuffix}`;
 
       const filters = {
         subject: [decodedSubject],
@@ -213,7 +279,7 @@ export const SubjectTopicsPage: React.FC = () => {
         subTopic: [selectedSubTopic.subTopic],
         difficulty: difficulty === "All" ? [] : [difficulty],
         questionType: [],
-        examName: examNames,
+        examName: scopedExamNames,
         examYear: [],
         examDateShift: [],
         tags: [],
@@ -227,14 +293,21 @@ export const SubjectTopicsPage: React.FC = () => {
       );
 
       if (result.error) {
-        useNotificationStore
-          .getState()
-          .showToast({ variant: "error", message: result.error });
-        setIsCreatingQuiz(false);
+        useNotificationStore.getState().showToast({
+          variant: "error",
+          message: result.error,
+        });
         return;
       }
 
       setSelectedSubTopic(null);
+
+      if (result.clampedFrom) {
+        useNotificationStore.getState().showToast({
+          variant: "info",
+          message: `Included the first 300 of ${result.clampedFrom} available questions.`,
+        });
+      }
 
       if (startImmediately) {
         if (result.reused) {
@@ -243,7 +316,6 @@ export const SubjectTopicsPage: React.FC = () => {
             message: "Resuming existing quiz session",
           });
         }
-        // Launch directly into active quiz session
         navigate(
           mode === "learning"
             ? ROUTES.QUIZ.SESSION.learning(result.quizId)
@@ -257,15 +329,10 @@ export const SubjectTopicsPage: React.FC = () => {
             <span>
               {result.reused
                 ? "Resumed existing quiz session."
-                : "Quiz saved successfully."}{" "}
+                : "Quiz saved to Library."}{" "}
               <a
                 href="#/quiz/library?tab=created"
                 className="underline font-semibold hover:text-indigo-700 dark:hover:text-indigo-300"
-                onClick={(e) => {
-                  const id = (e.target as any).closest(".relative")?.dataset
-                    ?.toastId;
-                  if (id) useNotificationStore.getState().removeToast(id);
-                }}
               >
                 View in Library
               </a>
@@ -273,11 +340,11 @@ export const SubjectTopicsPage: React.FC = () => {
           ),
         });
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error("[SubjectTopicsPage] Failed to create quiz:", err);
       useNotificationStore.getState().showToast({
         variant: "error",
-        message: "Failed to create quiz. Please try again.",
+        message: "Slow connection — could not create quiz. Please try again.",
       });
     } finally {
       setIsCreatingQuiz(false);
@@ -285,29 +352,54 @@ export const SubjectTopicsPage: React.FC = () => {
   };
 
   const renderContent = () => {
-    if (isLoading) return <SubjectSkeleton />;
-    if (error || !taxonomy)
-      return <EmptyState message="Failed to load topics. Please check your connection." />;
-    if (Object.keys(taxonomy.hierarchy).length === 0)
-      return <EmptyState message="No topics found for this subject." />;
+    if (!warmTaxonomy && isLoading) return <SubjectSkeleton />;
+    if (!warmTaxonomy && (error || !taxonomy)) {
+      return (
+        <EmptyState
+          message="Slow connection — could not load topics. Check your internet and try again."
+          actionLabel="Retry"
+          onAction={() => {
+            void refetch();
+          }}
+        />
+      );
+    }
+    if (!taxonomy || Object.keys(taxonomy.hierarchy).length === 0) {
+      return (
+        <EmptyState
+          message={
+            scopedExam
+              ? `No ${scopedExam.displayName} topics found for ${decodedSubject} yet.`
+              : `No topics found for ${decodedSubject} yet.`
+          }
+          actionLabel={scopedExam ? "View All Exams" : "Browse Subjects"}
+          onAction={() => {
+            if (scopedExam) {
+              handleSelectAllExams();
+            } else {
+              navigate(ROUTES.DASHBOARD_SUBJECTS);
+            }
+          }}
+        />
+      );
+    }
 
     return (
       <div className="flex flex-col gap-4">
-        {Object.entries(taxonomy.hierarchy)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([topic, subTopicsList]) => (
-            <TopicCardContainer
-              key={topic}
-              subject={decodedSubject}
-              topic={topic}
-              subTopics={subTopicsList}
-              counts={taxonomy.counts[topic]}
-              onClick={() => handleTopicClick(topic)}
-              onSubTopicClick={(subTopic, e) =>
-                handleSubTopicClick(topic, subTopic, e)
-              }
-            />
-          ))}
+        {Object.entries(taxonomy.hierarchy).map(([topic, subTopicsList]) => (
+          <TopicCardContainer
+            key={topic}
+            subject={decodedSubject}
+            topic={topic}
+            subTopics={subTopicsList}
+            counts={taxonomy.counts[topic]}
+            examNames={scopedExamNames}
+            onClick={() => handleTopicClick(topic)}
+            onSubTopicClick={(subTopic, e) =>
+              handleSubTopicClick(topic, subTopic, e)
+            }
+          />
+        ))}
       </div>
     );
   };
@@ -319,33 +411,40 @@ export const SubjectTopicsPage: React.FC = () => {
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-clip select-none bg-gradient-to-b from-[#EEF2FF] via-[#F5F7FF] to-[#F8FAFC] dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 sm:pt-5 space-y-5 relative z-10">
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 sm:pt-5 space-y-4 sm:space-y-5 relative z-10">
         <SubjectHeader
           subjectName={decodedSubject}
-          onBack={() => navigate(ROUTES.SUBJECT.view(decodedSubject))}
+          onBack={() =>
+            navigate(
+              isAllExams
+                ? `${ROUTES.SUBJECT.view(decodedSubject)}?scope=all`
+                : ROUTES.SUBJECT.view(decodedSubject),
+            )
+          }
         />
-        {activeExam && (
-          <div className="flex items-center justify-between p-2.5 sm:p-3 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-indigo-200/80 dark:border-indigo-800/60 shadow-xs backdrop-blur-xs">
-            <div className="flex items-center gap-2">
-              <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                Topics filtered for <strong className="font-bold text-slate-900 dark:text-white">{activeExam.displayName}</strong>
-              </span>
-            </div>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 border border-indigo-200/50 dark:border-indigo-800/40">
-              {activeExam.shortCode}
-            </span>
-          </div>
-        )}
+
+        <ExamScopeBar
+          scopedExam={scopedExam}
+          isAllExams={isAllExams}
+          onSelectAllExams={handleSelectAllExams}
+          onSelectExam={handleSelectExam}
+          compact
+        />
+
         <QuizStartBottomSheet
-          isOpen={!!selectedSubTopic}
+          isOpen={Boolean(selectedSubTopic)}
           onClose={() => setSelectedSubTopic(null)}
           subject={decodedSubject}
           topic={selectedSubTopic?.topic || ""}
           subTopic={selectedSubTopic?.subTopic || ""}
+          activeExam={scopedExam}
+          activeExamNames={scopedExamNames}
           questions={effectiveQuestions}
           expectedCount={expectedSubtopicCount}
-          isPreparing={isJitLoading || isCreatingQuiz}
+          isLoadingQuestions={isJitLoading}
+          isCreating={isCreatingQuiz}
+          jitFailed={jitFailed}
+          onRetryLoad={handleRetryJit}
           onStartQuiz={(mode, difficulty) =>
             handleCreateQuiz(mode, difficulty, true)
           }
@@ -353,18 +452,8 @@ export const SubjectTopicsPage: React.FC = () => {
             handleCreateQuiz(mode, difficulty, false)
           }
         />
-        {isCreatingQuiz && (
-          <div className="fixed inset-0 z-[200] bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm flex flex-col items-center justify-center animate-in fade-in duration-300">
-            <div className="w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mb-4" />
-            <h3 className="text-xl font-bold text-indigo-900 dark:text-indigo-100">
-              Creating Your Quiz
-            </h3>
-            <p className="text-gray-500 dark:text-gray-400">
-              Saving questions to database...
-            </p>
-          </div>
-        )}
-        <div className="mt-6">{renderContent()}</div>
+
+        <div className="mt-4">{renderContent()}</div>
       </div>
     </div>
   );

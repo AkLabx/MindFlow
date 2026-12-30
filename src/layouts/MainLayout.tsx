@@ -194,6 +194,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     location.pathname.startsWith('/purchased') ||
     location.pathname.startsWith('/u/') ||
     location.pathname.startsWith('/community/post/') ||
+    /^\/quiz\/subject\/[^/]+(\/topics)?\/?$/.test(location.pathname) ||
     isReelCommentsRoute;
 
   // Auto toggle based on pathname if user lands directly on a social route
@@ -640,15 +641,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           isReviewMode || isAIFullScreen || isMessagingFullScreen || hideGlobalFooter ? 'hidden' : 'block'
         )}
       >
-        {/* Glow Background Layer */}
-        <div className="absolute inset-0 bg-white/40 dark:bg-slate-900/40 backdrop-blur-2xl transition-colors duration-300 z-0"></div>
-        <div className="absolute inset-0 bg-gradient-to-tr from-white/60 to-white/10 dark:from-white/10 dark:to-transparent z-0"></div>
+        {/* Clean lightweight background layer (budget Android 60fps & zero double-blur bleed) */}
+        <div className="absolute inset-0 bg-white/95 dark:bg-slate-900/95 transition-colors duration-300 z-0"></div>
 
-        {/* Interactive Inner Shadow / Border */}
-        <div className="absolute inset-0 border-t border-slate-200/80 dark:border-slate-800/80 shadow-lg z-10 transition-all duration-300"></div>
-
-        {/* Centered Subtle Glow */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full rounded-full blur-[60px] opacity-20 transition-opacity duration-500 z-0 bg-indigo-500"></div>
+        {/* Top hairline border & subtle elevation */}
+        <div className="absolute inset-0 border-t border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)] dark:shadow-none z-10 transition-all duration-300"></div>
         <div ref={navRef} role="tablist" className={cn(`${maxWidthClass} mx-auto px-2 h-14 flex items-center justify-around relative z-20`)}>
           
                     {/* Golden Ring Active Indicator */}
