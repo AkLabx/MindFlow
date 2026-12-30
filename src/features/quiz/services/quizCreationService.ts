@@ -15,6 +15,8 @@ import {
   type CustomQuizTimerConfig,
 } from '../utils/customQuizTimer';
 
+import { normalizeText } from '../utils/questionNormalizer';
+
 export const MAX_QUIZ_QUESTIONS = 300;
 export const MAX_PREPARED_MOCK_QUESTIONS = 300;
 export const DEFAULT_DRILL_QUESTION_COUNT = 25;
@@ -22,6 +24,7 @@ export const DEFAULT_DRILL_QUESTION_COUNT = 25;
 export interface QuizCreationResult {
   quizId: string;
   reused: boolean;
+  clampedFrom?: number;
   error?: string;
 }
 
@@ -100,12 +103,12 @@ export const quizCreationService = {
         typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax > 0
           ? Math.min(Math.trunc(rawMax), MAX_PREPARED_MOCK_QUESTIONS)
           : MAX_QUIZ_QUESTIONS;
-      const sanitizedQuestions =
-        questions.length > effectiveCeiling ? questions.slice(0, effectiveCeiling) : questions;
+      const clampedFrom = questions.length > effectiveCeiling ? questions.length : undefined;
+      const sanitizedQuestions = clampedFrom ? questions.slice(0, effectiveCeiling) : questions;
 
-      if (questions.length > effectiveCeiling) {
+      if (clampedFrom) {
         console.warn(
-          `[quizCreationService] Clamped quiz questions from ${questions.length} to ceiling (${effectiveCeiling})`
+          `[quizCreationService] Clamped quiz questions from ${clampedFrom} to ceiling (${effectiveCeiling})`
         );
       }
 
@@ -116,13 +119,25 @@ export const quizCreationService = {
       );
 
       // 1. Duplicate Detection (Quiz Session Identity)
-      // Logical identity: Same mode, same ordered question IDs, same timerConfig, and not completed.
+      // Logical identity: Same mode, same difficulty filter, same ordered question IDs, same timerConfig, and not completed.
       const savedQuizzes = await db.getAllSavedQuizzes();
       const unfinishedQuizzes = savedQuizzes.filter((q) => q.state && q.state.status !== 'result');
       const targetQuestionIds = sanitizedQuestions.map((q) => q.id).join(',');
+      const targetDiffKey = (filters.difficulty ?? [])
+        .map((d) => normalizeText(d).toLowerCase())
+        .filter((d) => d && d !== 'all')
+        .sort()
+        .join(',');
 
       for (const existingQuiz of unfinishedQuizzes) {
         if (existingQuiz.mode !== mode) continue;
+
+        const existingDiffKey = (existingQuiz.filters?.difficulty ?? [])
+          .map((d) => normalizeText(d).toLowerCase())
+          .filter((d) => d && d !== 'all')
+          .sort()
+          .join(',');
+        if (existingDiffKey !== targetDiffKey) continue;
 
         const existingQuestionIds = (existingQuiz.questions || []).map((q) => q.id).join(',');
         if (existingQuestionIds !== targetQuestionIds) continue;
@@ -153,7 +168,7 @@ export const quizCreationService = {
           durationMs,
           reusedSession: true,
         });
-        return { quizId: existingQuiz.id, reused: true };
+        return { quizId: existingQuiz.id, reused: true, clampedFrom };
       }
 
       // 2. Build New Quiz State
@@ -269,7 +284,7 @@ export const quizCreationService = {
         count: sanitizedQuestions.length,
       });
 
-      return { quizId: newQuiz.id, reused: false };
+      return { quizId: newQuiz.id, reused: false, clampedFrom };
     } catch (err: any) {
       console.error('Failed to create quiz in service:', err);
       performanceTracker.endMark('quiz_generation');

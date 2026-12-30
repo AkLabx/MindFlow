@@ -3,10 +3,12 @@ import { db } from '../../../lib/db';
 import { fetchQuestionMetadata } from '../services/questionService';
 import { fetchExamCatalog } from '../services/examCatalogService';
 import { fetchQuestionTaxonomy } from '../services/questionTaxonomyService';
+import { dedupeQuestions } from '../utils/questionNormalizer';
 import { Question } from '../types';
 
 interface UseQuestionMetadataReturn {
   metadata: Question[];
+  isWarm: boolean;
   isLoading: boolean;
   error: string | null;
   progress: { current: number; total: number };
@@ -28,13 +30,13 @@ export const invalidateQuestionMetadataMemoryCache = (): void => {
 
 /**
  * Hook to retrieve the lightweight question metadata catalog.
- * It serves as the single architectural owner of cache warming:
- * - Reads instantly from memory singleton / IndexedDB cache.
- * - If cache is empty or TTL expired, it transparently triggers the Delta Sync fetch.
- * - Returns the resulting metadata array for UI consumption.
+ * Sole architectural owner of `MindFlowDB.quiz_metadata_cache` warming.
  */
 export const useQuestionMetadata = (): UseQuestionMetadataReturn => {
   const [metadata, setMetadata] = useState<Question[]>(() => memoryMetadataCache || []);
+  const [isWarm, setIsWarm] = useState<boolean>(
+    () => Boolean(memoryMetadataCache && memoryMetadataCache.length > 0)
+  );
   const [isLoading, setIsLoading] = useState<boolean>(
     () => !memoryMetadataCache || memoryMetadataCache.length === 0
   );
@@ -46,6 +48,7 @@ export const useQuestionMetadata = (): UseQuestionMetadataReturn => {
     try {
       if (!forceRefresh && memoryMetadataCache && memoryMetadataCache.length > 0) {
         setMetadata(memoryMetadataCache);
+        setIsWarm(true);
         setIsLoading(false);
         if (Date.now() - lastDeltaCheckTime < DELTA_CHECK_TTL_MS) {
           return;
@@ -57,33 +60,41 @@ export const useQuestionMetadata = (): UseQuestionMetadataReturn => {
       setError(null);
       setProgress({ current: 0, total: 0 });
 
-      // 1. Instantly load from cache (0ms offline-first per Constitution Section 5)
+      // 1. Instantly load from cache ONLY when a full sync timestamp exists (prevents partial cache poisoning)
       if (!forceRefresh && !hasCachedData) {
         const cacheStart = performance.now();
-        const cachedMetadata = await db.getQuizMetadataCache();
-        if (cachedMetadata && cachedMetadata.length > 0) {
+        const [syncTs, cachedMetadata] = await Promise.all([
+          db.getSyncTimestamp('quiz_metadata_sync'),
+          db.getQuizMetadataCache(),
+        ]);
+        if (syncTs && cachedMetadata && cachedMetadata.length > 0) {
+          const deduped = dedupeQuestions(cachedMetadata);
           hasCachedData = true;
-          memoryMetadataCache = cachedMetadata;
+          memoryMetadataCache = deduped;
           const duration = Math.round(performance.now() - cacheStart);
           if (import.meta.env.DEV) {
-            console.log(`[useQuestionMetadata] IndexedDB cache hit: ${cachedMetadata.length} items in ${duration}ms`);
+            console.log(`[useQuestionMetadata] IndexedDB cache hit: ${deduped.length} items in ${duration}ms`);
           }
-          setMetadata(cachedMetadata);
-          setIsLoading(false); // Instantly render UI for fast cache hit
+          setMetadata(deduped);
+          setIsWarm(true);
+          setIsLoading(false);
         }
       }
 
       // 2. Fetch delta & SSOT catalogs in the background (or foreground if no cache / forced)
       void fetchExamCatalog(forceRefresh);
       void fetchQuestionTaxonomy(forceRefresh);
-      const data = await fetchQuestionMetadata((current, total) => {
-        setProgress({ current, total });
-      }, forceRefresh);
+      const data = dedupeQuestions(
+        await fetchQuestionMetadata((current, total) => {
+          setProgress({ current, total });
+        }, forceRefresh)
+      );
 
       // 3. Update state & singleton memory cache
       memoryMetadataCache = data;
       lastDeltaCheckTime = Date.now();
       setMetadata(data);
+      setIsWarm(data.length > 0);
 
       if (data.length === 0) {
         console.warn("No questions fetched from database.");
@@ -102,5 +113,5 @@ export const useQuestionMetadata = (): UseQuestionMetadataReturn => {
     loadMetadata();
   }, [loadMetadata]);
 
-  return { metadata, isLoading, error, progress, refresh: () => loadMetadata(true) };
+  return { metadata, isWarm, isLoading, error, progress, refresh: () => loadMetadata(true) };
 };

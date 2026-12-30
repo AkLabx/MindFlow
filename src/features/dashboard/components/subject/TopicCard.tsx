@@ -13,12 +13,13 @@ interface TopicCardProps {
 }
 
 const StatusBadge: React.FC<{ status?: QuizProgressStatus }> = ({ status }) => {
-  const baseClasses = "flex items-center justify-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider min-w-[90px] text-center";
+  const baseClasses =
+    "inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide shrink-0";
 
   if (!status || status === "NOT_STARTED") {
     return (
-      <span className={`${baseClasses} bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400`}>
-        <PlayCircle className="w-3 h-3" />
+      <span className={`${baseClasses} bg-slate-100 text-slate-600 dark:bg-slate-700/70 dark:text-slate-300`}>
+        <PlayCircle className="w-3 h-3 shrink-0" />
         Start
       </span>
     );
@@ -26,8 +27,8 @@ const StatusBadge: React.FC<{ status?: QuizProgressStatus }> = ({ status }) => {
 
   if (status === "IN_PROGRESS") {
     return (
-      <span className={`${baseClasses} bg-amber-50 text-amber-600 border border-amber-200/50 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20`}>
-        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+      <span className={`${baseClasses} bg-amber-50 text-amber-700 border border-amber-200/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30`}>
+        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
         Resume
       </span>
     );
@@ -35,8 +36,8 @@ const StatusBadge: React.FC<{ status?: QuizProgressStatus }> = ({ status }) => {
 
   if (status === "COMPLETED") {
     return (
-      <span className={`${baseClasses} bg-emerald-50 text-emerald-600 border border-emerald-200/50 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20`}>
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+      <span className={`${baseClasses} bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30`}>
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
         Completed
       </span>
     );
@@ -64,8 +65,8 @@ export const TopicCard: React.FC<TopicCardProps> = ({
         }}
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/40 group-active:scale-95 transition-transform">
-            <ListTree className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/40 group-active:scale-95 transition-transform">
+            <ListTree className="w-4 h-4" />
           </div>
           <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
             {topic}
@@ -89,29 +90,36 @@ export const TopicCard: React.FC<TopicCardProps> = ({
                   triggerHaptic("light");
                   onSubTopicClick?.(sub, e);
                 }}
-                className="w-full flex items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-800/80 shadow-[0_2px_10px_-4px_rgba(0,0,0,0.05)] dark:shadow-none border border-slate-200/70 dark:border-slate-700/60 hover:bg-slate-50 dark:hover:bg-slate-700/50 active:scale-[0.98] active:bg-slate-100/90 dark:active:bg-slate-700/80 transition-all text-left min-h-[56px] cursor-pointer select-none touch-manipulation group"
+                className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-slate-800/90 shadow-2xs border border-slate-200/80 dark:border-slate-700/60 hover:bg-slate-50 dark:hover:bg-slate-700/60 active:scale-[0.98] transition-all text-left min-h-[60px] cursor-pointer select-none touch-manipulation group"
               >
-                <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 break-words whitespace-normal flex-grow min-w-0">
-                  {sub}
-                </span>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] font-bold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 px-2.5 py-1 rounded-full min-w-[38px] text-center tabular-nums">
-                    {!hasCount ? (
-                      <span className="inline-flex gap-0.5 justify-center">
-                        <span className="animate-bounce" style={{ animationDelay: "0ms" }}>.</span>
-                        <span className="animate-bounce" style={{ animationDelay: "150ms" }}>.</span>
-                        <span className="animate-bounce" style={{ animationDelay: "300ms" }}>.</span>
-                      </span>
-                    ) : (
-                      <span>{countVal && countVal > 0 ? `${countVal}Q` : "0Q"}</span>
-                    )}
+                <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                  <span className="text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-100 break-words">
+                    {sub}
                   </span>
 
-                  {status && <StatusBadge status={status} />}
+                  <div className="flex items-center flex-wrap gap-2">
+                    {!hasCount ? (
+                      <span className="h-4 w-14 rounded-full bg-slate-200 dark:bg-slate-700 animate-pulse" />
+                    ) : (
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                        {countVal && countVal > 0
+                          ? `${countVal} ${countVal === 1 ? "Question" : "Qs"}`
+                          : "Coming soon"}
+                      </span>
+                    )}
 
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-active:translate-x-0.5 transition-transform shrink-0 ml-0.5" />
+                    {hasCount && countVal !== null && countVal > 0 && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                          •
+                        </span>
+                        <StatusBadge status={status} />
+                      </>
+                    )}
+                  </div>
                 </div>
+
+                <ChevronRight className="w-5 h-5 text-slate-400 group-active:translate-x-0.5 transition-transform shrink-0" />
               </button>
             );
           })}
