@@ -1,6 +1,6 @@
 # MindFlow Compact Decisions Index (`DECISIONS_INDEX.md`)
 
-> **Cold-Start Hot Context** — auto-distilled from `docs/DECISIONS_MASTER.md` (272 KB, **ON-DEMAND ONLY**).
+> **Cold-Start Hot Context** — auto-distilled from `docs/DECISIONS_MASTER.md` (275 KB, **ON-DEMAND ONLY**).
 > **Token Rule:** NEVER read `DECISIONS_MASTER.md` in full. Grep it by ID (`Select-String docs/DECISIONS_MASTER.md -Pattern DEC-0092`) when you need full rationale or `93` retired `OLD-001..OLD-093` entries.
 
 ## Top Hard Bans (Quick Check)
@@ -10,7 +10,7 @@
 - No `anon`/client writes on `payments` or `current_user` in `SECURITY DEFINER` (`DEC-0100`); no keys in `get_exam_questions_for_attempt` (`DEC-0092`); no `upi_id` in `app_ui_config` (`DEC-0109/0113`).
 - No `forceCodeForRefreshToken: true` (`DEC-0050`); pin `play-services-auth:18.1.0` (`DEC-0054`); no blanket `**/Admin*.js` in `globIgnores` (`DEC-0102`); no `thinkingLevel`+`functionDeclarations` on `gemini-4-live` (`DEC-0088`).
 
-## Active Invariants (115 Rows — `DEC-0001..DEC-0115`)
+## Active Invariants (118 Rows — `DEC-0001..DEC-0118`)
 
 | ID | Area | Key Rule (grep `DECISIONS_MASTER.md` for full text) |
 | :--- | :--- | :--- |
@@ -129,3 +129,6 @@
 | DEC-0113 | Remote Config Side-Track Batch 2… | Never reintroduce direct supabase.from('app_ui_config') UPI reads… |
 | DEC-0114 | Solution Language Forwarding, Re… | Keep includeExplanations: false on UnifiedResultHubView Solutions… |
 | DEC-0115 | Current Affairs Month-Wise \ | Current Affairs series like IAS-PCS FACTORY CA 2026 (678 Qs across… |
+| DEC-0116 | AI Multi-Provider Fallback (open… | Gemini free-tier RPM/RPD bursts stalled AI Tutor, Chat, and questi… |
+| DEC-0117 | AI Runtime RPC Reliability (repo… | Never reintroduce a duplicate character varying 7-arg overload alo… |
+| DEC-0118 | Test Series Dual-Mode UX (TestsL… | Default dual-mode series pages to 'mock' without destructively alt… |

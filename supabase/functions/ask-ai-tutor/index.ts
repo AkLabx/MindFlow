@@ -4,6 +4,15 @@ import {
   buildStrictCorsHeaders,
   checkUserBurstRateLimit,
 } from "../_shared/securityGuard.ts";
+import {
+  classifyOpenRouterError,
+  extractJsonObjectFromText,
+  fetchOpenRouter,
+  isFreeOpenRouterModel,
+  isOpenRouterProvider,
+  parseOpenRouterNonStreamResponse,
+  redactOpenRouterPii,
+} from "../_shared/ai/providers/openrouter.ts";
 
 const GROUNDING_TIMEOUT_MS = 4500;
 const GENERATION_TIMEOUT_MS = 11000;
@@ -20,7 +29,7 @@ async function reportExecution(
   retryAfterSeconds = 60
 ) {
   try {
-    await supabaseAdmin.rpc('report_execution_result', {
+    const { error } = await supabaseAdmin.rpc('report_execution_result', {
       p_model: model,
       p_api_key_name: apiKeyName,
       p_status_code: statusCode,
@@ -29,8 +38,11 @@ async function reportExecution(
       p_provider_message: providerMessage,
       p_retry_after_seconds: retryAfterSeconds,
     });
+    if (error) {
+      console.error('[ask-ai-tutor] report_execution_result RPC error:', error.code, error.message);
+    }
   } catch (error) {
-    console.error('Failed to report execution result:', error);
+    console.error('[ask-ai-tutor] Failed to report execution result:', error);
   }
 }
 
@@ -266,10 +278,19 @@ JSON Schema:
         continue;
       }
 
-      const apiKey = Deno.env.get(modelConfig.api_key_name) || defaultFallbackKey;
+      const isOpenRouter = isOpenRouterProvider(modelConfig.provider);
+      if (isOpenRouter && !isFreeOpenRouterModel(modelConfig.model)) {
+        continue;
+      }
+      if (isOpenRouter && (!modelConfig.api_key_name || /GEMINI|GOOGLE/i.test(String(modelConfig.api_key_name)))) {
+        continue;
+      }
+
+      const apiKey =
+        (modelConfig.api_key_name ? Deno.env.get(modelConfig.api_key_name) : '') ||
+        (isOpenRouter ? '' : defaultFallbackKey);
       if (!apiKey) continue;
 
-      const isGemmaModel = modelConfig.model.toLowerCase().startsWith('gemma');
       const remainingBudget = Math.max(3000, TOTAL_BUDGET_MS - (Date.now() - requestStartMs));
       const perCallTimeout = Math.min(GENERATION_TIMEOUT_MS, remainingBudget);
 
@@ -278,74 +299,161 @@ JSON Schema:
       const timeoutId = setTimeout(() => controller.abort(), perCallTimeout);
 
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelConfig.model}:generateContent?key=${apiKey}`;
-        const requestBody: Record<string, any> = {
-          contents: [{ parts: [{ text: promptInstruction }] }],
-        };
-        if (!isGemmaModel) {
-          requestBody.generationConfig = {
-            responseMimeType: 'application/json',
-          };
-        }
+        if (isOpenRouter) {
+          const safePrompt = redactOpenRouterPii(promptInstruction);
+          const response = await fetchOpenRouter({
+            apiKey,
+            model: modelConfig.model,
+            messages: [{ role: 'user', content: safePrompt }],
+            jsonMode: true,
+            freeOnly: true,
+            signal: controller.signal,
+          });
 
-        const response = await fetch(geminiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(requestBody),
-          signal: controller.signal,
-        });
+          const latency = Date.now() - startTime;
+          const status = response.status;
 
-        const latency = Date.now() - startTime;
-        const status = response.status;
-        const responseText = await response.text().catch(() => '');
-        let responseJson: any = null;
-        try {
-          responseJson = JSON.parse(responseText);
-        } catch {
-          responseJson = null;
-        }
-
-        if (!response.ok) {
-          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
-          const errorMsg = responseJson?.error?.message || responseText || `HTTP ${status}`;
-          const errorStatus = status === 429 ? 'RESOURCE_EXHAUSTED' : (responseJson?.error?.status || 'HTTP_ERROR');
-          const retryAfterHeader = Number(response.headers.get('retry-after') ?? 60);
-          await reportExecution(
-            supabaseAdmin,
-            modelConfig.model,
-            modelConfig.api_key_name,
-            status,
-            latency,
-            errorStatus,
-            errorMsg,
-            Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? Math.round(retryAfterHeader) : 60
-          );
-          if (status === 429) {
-            lastErrorCode = 'provider_rate_limited';
-            lastErrorMessage = 'AI models are temporarily rate-limited. Please retry in a few seconds.';
-          } else {
-            lastErrorCode = 'provider_error';
-            lastErrorMessage = `AI model error (${status}). Trying fallback...`;
+          if (!response.ok) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            const errText = await response.text().catch(() => '');
+            const errInfo = classifyOpenRouterError(status, errText, response.headers);
+            await reportExecution(
+              supabaseAdmin,
+              modelConfig.model,
+              modelConfig.api_key_name,
+              status,
+              latency,
+              errInfo.errorClass,
+              errInfo.message,
+              errInfo.retryAfterSeconds
+            );
+            if (status === 429) {
+              lastErrorCode = 'provider_rate_limited';
+              lastErrorMessage = 'AI models are temporarily rate-limited. Please retry in a few seconds.';
+            } else {
+              lastErrorCode = 'provider_error';
+              lastErrorMessage = `AI model error (${status}). Trying fallback...`;
+            }
+            continue;
           }
-          continue;
-        }
 
-        const rawOutput = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (!rawOutput) {
-          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
-          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'EMPTY_OUTPUT', 'Empty candidate text');
-          continue;
-        }
+          let responseJson: unknown = null;
+          try {
+            responseJson = await response.json();
+          } catch (parseErr: any) {
+            if (controller.signal.aborted || parseErr?.name === 'AbortError') {
+              throw parseErr;
+            }
+            responseJson = null;
+          }
 
-        const parsed = extractJsonObject(rawOutput);
-        if (!parsed || !parsed.correct_answer || !parsed.reasoning) {
-          modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
-          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'INVALID_JSON', 'Model output failed JSON schema check');
-          continue;
-        }
+          const parsedResult = parseOpenRouterNonStreamResponse(responseJson);
+          if (!parsedResult.text) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            await reportExecution(
+              supabaseAdmin,
+              modelConfig.model,
+              modelConfig.api_key_name,
+              502,
+              latency,
+              'EMPTY_OUTPUT',
+              'Empty candidate text'
+            );
+            continue;
+          }
 
-        await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 200, latency);
-        finalResult = parsed;
+          const extractedJsonText = extractJsonObjectFromText(parsedResult.text);
+          const parsed = extractJsonObject(extractedJsonText) ?? extractJsonObject(parsedResult.text);
+          if (!parsed || !parsed.correct_answer || !parsed.reasoning) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            await reportExecution(
+              supabaseAdmin,
+              modelConfig.model,
+              modelConfig.api_key_name,
+              502,
+              latency,
+              'INVALID_JSON',
+              'Model output failed JSON schema check'
+            );
+            continue;
+          }
+
+          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 200, latency);
+          if (parsedResult.resolvedModel) {
+            console.log('[ask-ai-tutor] OpenRouter served by model:', parsedResult.resolvedModel.slice(0, 120));
+          }
+          finalResult = parsed;
+        } else {
+          const isGemmaModel = modelConfig.model.toLowerCase().startsWith('gemma');
+          const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelConfig.model}:generateContent?key=${apiKey}`;
+          const requestBody: Record<string, any> = {
+            contents: [{ parts: [{ text: promptInstruction }] }],
+          };
+          if (!isGemmaModel) {
+            requestBody.generationConfig = {
+              responseMimeType: 'application/json',
+            };
+          }
+
+          const response = await fetch(geminiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+            signal: controller.signal,
+          });
+
+          const latency = Date.now() - startTime;
+          const status = response.status;
+          const responseText = await response.text().catch(() => '');
+          let responseJson: any = null;
+          try {
+            responseJson = JSON.parse(responseText);
+          } catch {
+            responseJson = null;
+          }
+
+          if (!response.ok) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            const errorMsg = responseJson?.error?.message || responseText || `HTTP ${status}`;
+            const errorStatus = status === 429 ? 'RESOURCE_EXHAUSTED' : (responseJson?.error?.status || 'HTTP_ERROR');
+            const retryAfterHeader = Number(response.headers.get('retry-after') ?? 60);
+            await reportExecution(
+              supabaseAdmin,
+              modelConfig.model,
+              modelConfig.api_key_name,
+              status,
+              latency,
+              errorStatus,
+              errorMsg,
+              Number.isFinite(retryAfterHeader) && retryAfterHeader > 0 ? Math.round(retryAfterHeader) : 60
+            );
+            if (status === 429) {
+              lastErrorCode = 'provider_rate_limited';
+              lastErrorMessage = 'AI models are temporarily rate-limited. Please retry in a few seconds.';
+            } else {
+              lastErrorCode = 'provider_error';
+              lastErrorMessage = `AI model error (${status}). Trying fallback...`;
+            }
+            continue;
+          }
+
+          const rawOutput = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!rawOutput) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'EMPTY_OUTPUT', 'Empty candidate text');
+            continue;
+          }
+
+          const parsed = extractJsonObject(rawOutput);
+          if (!parsed || !parsed.correct_answer || !parsed.reasoning) {
+            modelFailureCounts.set(modelConfig.model, priorModelFails + 1);
+            await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 502, latency, 'INVALID_JSON', 'Model output failed JSON schema check');
+            continue;
+          }
+
+          await reportExecution(supabaseAdmin, modelConfig.model, modelConfig.api_key_name, 200, latency);
+          finalResult = parsed;
+        }
 
         if (locale === 'en') {
           await supabaseAdmin

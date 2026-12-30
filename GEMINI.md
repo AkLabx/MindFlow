@@ -16,7 +16,7 @@ When a fresh chat session begins, read ONLY these files in exact order:
 
 2. **Read SECOND (Compact Decisions Index — `~15 KB`, replaces reading 278 KB ledger!):**
    👉 [`docs/DECISIONS_INDEX.md`](./docs/DECISIONS_INDEX.md)
-   *One-line index of every active `DEC-0001..DEC-0115` invariant + quick-hit hard bans. Grep `docs/DECISIONS_MASTER.md` by ID ONLY when you need full rationale or retired `OLD-*` entries.*
+   *One-line index of every active `DEC-0001..DEC-0118` invariant + quick-hit hard bans. Grep `docs/DECISIONS_MASTER.md` by ID ONLY when you need full rationale or retired `OLD-*` entries.*
 
 3. **Read THIRD (Targeted Active Step ONLY in Roadmap Blueprint):**
    👉 [`docs/blueprint/v3.0_blueprint.md`](./docs/blueprint/v3.0_blueprint.md)

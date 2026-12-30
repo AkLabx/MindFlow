@@ -1,5 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import postgres from "npm:postgres@3.4.4";
+import {
+    classifyOpenRouterError,
+    extractJsonObjectFromText,
+    fetchOpenRouter,
+    isFreeOpenRouterModel,
+    isOpenRouterProvider,
+    parseOpenRouterNonStreamResponse,
+    redactOpenRouterPii,
+} from "../_shared/ai/providers/openrouter.ts";
 
 const databaseUrl = Deno.env.get('SUPABASE_DB_POOLER_URL') ?? Deno.env.get('SUPABASE_DB_URL')!;
 const GEMINI_TIMEOUT_MS = 25000;
@@ -92,100 +101,198 @@ async function callGeminiWithScheduler(
     for (const candidate of candidates) {
         const model = candidate.model;
         const keyName = candidate.api_key_name;
+        const isOpenRouter = isOpenRouterProvider(candidate.provider);
+
+        if (isOpenRouter && !isFreeOpenRouterModel(model)) {
+            console.warn(`[OpenRouter] Skipping non-free model: ${model}`);
+            continue;
+        }
+        if (isOpenRouter && (!keyName || /GEMINI|GOOGLE/i.test(String(keyName)))) {
+            console.warn(`[OpenRouter] Refusing invalid/non-OpenRouter key binding: ${keyName}`);
+            continue;
+        }
+        if (!keyName) continue;
+
         const apiKey = Deno.env.get(keyName);
-        
         if (!apiKey) continue;
 
         const reqStart = performance.now();
         let resStatus = 500;
-        let providerMessage = null;
+        let providerMessage: string | null = null;
         let errorClass = "SERVER_ERROR";
         let retryAfter = 60;
 
         try {
-            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+            if (isOpenRouter) {
+                const messages = [
+                    ...(typeof systemInstruction === 'string' && systemInstruction.trim()
+                        ? [{ role: "system" as const, content: redactOpenRouterPii(systemInstruction) }]
+                        : []),
+                    { role: "user" as const, content: redactOpenRouterPii(JSON.stringify(payload)) },
+                ];
 
-            const generationConfig: any = {};
-            if (schema) {
-                generationConfig.responseMimeType = "application/json";
-                generationConfig.responseSchema = schema;
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+                let res: Response;
+                try {
+                    res = await fetchOpenRouter({
+                        apiKey,
+                        model,
+                        messages,
+                        jsonMode: Boolean(schema),
+                        jsonSchema: schema || undefined,
+                        freeOnly: true,
+                        signal: controller.signal
+                    });
+                } catch (fetchErr: any) {
+                    if (fetchErr?.name === 'AbortError') {
+                        resStatus = 504;
+                        errorClass = 'TIMEOUT';
+                        retryAfter = 60;
+                        providerMessage = `OpenRouter API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
+                        throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
+                    }
+                    throw fetchErr;
+                } finally {
+                    clearTimeout(timeoutId);
+                }
+
+                resStatus = res.status;
+                if (res.ok) {
+                    const aiResponse = await res.json();
+                    const parsed = parseOpenRouterNonStreamResponse(aiResponse);
+                    const textOutput = parsed.text;
+
+                    if (!textOutput) {
+                        resStatus = 502;
+                        providerMessage = `Model ${model} returned no output`;
+                        throw new Error(`Model ${model} returned no output`);
+                    }
+
+                    let parsedData: any;
+                    if (schema) {
+                        try {
+                            parsedData = JSON.parse(extractJsonObjectFromText(textOutput));
+                        } catch (e) {
+                            resStatus = 502;
+                            providerMessage = "Failed to parse JSON.";
+                            throw e;
+                        }
+                    } else {
+                        parsedData = textOutput;
+                    }
+
+                    await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null, 0);
+
+                    return {
+                        model: parsed.resolvedModel || model,
+                        provider: 'openrouter' as const,
+                        data: parsedData,
+                        inputTokens: parsed.inputTokens,
+                        outputTokens: parsed.outputTokens,
+                        rawResponse: textOutput,
+                        scheduler_version: "v1.0"
+                    };
+                } else {
+                    const errBodyText = await res.text();
+                    const classification = classifyOpenRouterError(resStatus, errBodyText, res.headers);
+                    providerMessage = classification.message;
+                    errorClass = classification.errorClass;
+                    retryAfter = classification.retryAfterSeconds;
+
+                    if (resStatus === 429) {
+                        console.warn(`[429] OpenRouter rate limit hit on ${keyName} for model ${model}. Class: ${errorClass}`);
+                    }
+
+                    throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
+                }
             } else {
-                generationConfig.responseMimeType = "text/plain";
-            }
+                const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-            let res: Response;
-            try {
-                res = await fetch(geminiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
-                        systemInstruction: { parts: [{ text: systemInstruction }] },
-                        generationConfig
-                    }),
-                    signal: controller.signal
-                });
-            } catch (fetchErr: any) {
-                if (fetchErr?.name === 'AbortError') {
-                    resStatus = 504;
-                    errorClass = 'TIMEOUT';
-                    providerMessage = `Gemini API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
-                    throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
-                }
-                throw fetchErr;
-            } finally {
-                clearTimeout(timeoutId);
-            }
-
-            resStatus = res.status;
-            if (res.ok) {
-                const aiResponse = await res.json();
-                const textOutput = aiResponse.candidates?.[0]?.content?.parts?.[0]?.text;
-
-                if (!textOutput) {
-                    resStatus = 502;
-                    throw new Error(`Model ${model} returned no output`);
-                }
-
-                let parsedData: any;
+                const generationConfig: any = {};
                 if (schema) {
-                    try { parsedData = JSON.parse(textOutput); } catch (e) { resStatus = 502; throw e; }
+                    generationConfig.responseMimeType = "application/json";
+                    generationConfig.responseSchema = schema;
                 } else {
-                    parsedData = textOutput;
+                    generationConfig.responseMimeType = "text/plain";
                 }
 
-                await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null, 0);
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+                let res: Response;
+                try {
+                    res = await fetch(geminiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
+                            systemInstruction: { parts: [{ text: systemInstruction }] },
+                            generationConfig
+                        }),
+                        signal: controller.signal
+                    });
+                } catch (fetchErr: any) {
+                    if (fetchErr?.name === 'AbortError') {
+                        resStatus = 504;
+                        errorClass = 'TIMEOUT';
+                        retryAfter = 60;
+                        providerMessage = `Gemini API request timeout after ${GEMINI_TIMEOUT_MS}ms`;
+                        throw new Error(`Model ${model} timeout after ${GEMINI_TIMEOUT_MS}ms`);
+                    }
+                    throw fetchErr;
+                } finally {
+                    clearTimeout(timeoutId);
+                }
 
-                return {
-                    model,
-                    data: parsedData,
-                    inputTokens: aiResponse.usageMetadata?.promptTokenCount || 0,
-                    outputTokens: aiResponse.usageMetadata?.candidatesTokenCount || 0,
-                    rawResponse: textOutput,
-                    scheduler_version: "v1.0"
-                };
-            } else {
-                const errBodyText = await res.text();
-                let errBody = null;
-                try { errBody = JSON.parse(errBodyText); } catch (e) {}
+                resStatus = res.status;
+                if (res.ok) {
+                    const aiResponse = await res.json();
+                    const textOutput = aiResponse.candidates?.[0]?.content?.parts?.[0]?.text;
 
-                if (errBody && errBody.error) {
-                    providerMessage = errBody.error.message;
+                    if (!textOutput) {
+                        resStatus = 502;
+                        throw new Error(`Model ${model} returned no output`);
+                    }
+
+                    let parsedData: any;
+                    if (schema) {
+                        try { parsedData = JSON.parse(textOutput); } catch (e) { resStatus = 502; throw e; }
+                    } else {
+                        parsedData = textOutput;
+                    }
+
+                    await reportExecution(sql, model, keyName, resStatus, Math.round(performance.now() - reqStart), null, null, 0);
+
+                    return {
+                        model,
+                        provider: 'google' as const,
+                        data: parsedData,
+                        inputTokens: aiResponse.usageMetadata?.promptTokenCount || 0,
+                        outputTokens: aiResponse.usageMetadata?.candidatesTokenCount || 0,
+                        rawResponse: textOutput,
+                        scheduler_version: "v1.0"
+                    };
                 } else {
-                    providerMessage = errBodyText;
+                    const errBodyText = await res.text();
+                    let errBody = null;
+                    try { errBody = JSON.parse(errBodyText); } catch (e) {}
+
+                    if (errBody && errBody.error) {
+                        providerMessage = errBody.error.message;
+                    } else {
+                        providerMessage = errBodyText;
+                    }
+
+                    const classification = normalizeProviderError(resStatus, errBody);
+                    errorClass = classification.type;
+                    retryAfter = classification.retryAfter;
+
+                    if (resStatus === 429) {
+                        console.warn(`[429] Rate limit hit on ${keyName} for model ${model}. Class: ${errorClass}`);
+                    }
+
+                    throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
                 }
-
-                const classification = normalizeProviderError(resStatus, errBody);
-                errorClass = classification.type;
-                retryAfter = classification.retryAfter;
-
-                if (resStatus === 429) {
-                    console.warn(`[429] Rate limit hit on ${keyName} for model ${model}. Class: ${errorClass}`);
-                }
-
-                throw new Error(`Model ${model} Error: ${providerMessage || 'Unknown'}`);
             }
         } catch (err: any) {
             console.error(`Fallback triggered from ${model}. Error: ${err.message}`);
@@ -265,7 +372,7 @@ Deno.serve(async (req: Request) => {
             const payload = job.message; 
             const startTime = performance.now();
             let totalInputTokens = 0, totalOutputTokens = 0;
-            let dlqCategory = null, success = false, finalModel = '', errorMsg = '';
+            let dlqCategory = null, success = false, finalModel = '', finalProvider: string | null = null, errorMsg = '';
             
             const readCt = job.read_ct || 1;
             if (readCt > maxRetries) {
@@ -287,6 +394,7 @@ Deno.serve(async (req: Request) => {
                 if (!currentProgress?.classification) {
                     const res = await callGeminiWithScheduler(sql, 'question_taxonomy_v1', resolvedSystemPrompt, sourcePayload, taxonomyPrompt.output_schema);
                     finalModel = res.model;
+                    finalProvider = res.provider;
                     
                     const requiredFields = ['subject', 'topic', 'subTopic', 'difficulty', 'tags'];
                     
@@ -348,8 +456,8 @@ Deno.serve(async (req: Request) => {
                 if (success || dlqCategory) {
                     const logPromptVersion = `question_taxonomy_v1_${taxonomyPrompt.version}`;
                     await sql`
-                        INSERT INTO public.ai_request_logs (feature, model, prompt_version, input_tokens, output_tokens, latency_ms, status_code, error_message) 
-                        VALUES ('enrich-taxonomy', ${finalModel || 'cascade_fallback_chain'}, ${logPromptVersion}, ${totalInputTokens}, ${totalOutputTokens}, ${Math.round(performance.now() - startTime)}, ${success ? 200 : 500}, ${success ? null : (dlqCategory + ': ' + errorMsg)});
+                        INSERT INTO public.ai_request_logs (feature, provider, model, prompt_version, input_tokens, output_tokens, latency_ms, status_code, error_message) 
+                        VALUES ('enrich-taxonomy', ${finalProvider}, ${finalModel || 'cascade_fallback_chain'}, ${logPromptVersion}, ${totalInputTokens}, ${totalOutputTokens}, ${Math.round(performance.now() - startTime)}, ${success ? 200 : 500}, ${success ? null : (dlqCategory + ': ' + errorMsg)});
                     `;
                 }
                 if (success) jobsProcessed++;

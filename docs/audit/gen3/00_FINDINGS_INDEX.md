@@ -28,7 +28,7 @@
 
 ## 2. Pre-Captured Baseline Metrics (`2026-12-29` — Do NOT Re-Query!)
 
-- **Production `dist/` Build (`v1.0.393.9`):**
+- **Production `dist/` Build (`v1.0.393.9` snapshot; `main` now `v1.0.393.12`):**
   - JS chunks: `259` (`9,928.71 KiB` raw total); CSS: `424.71 KiB` (`index--ufMIdc8.css`: `392.59 KiB` raw / `54.4 KiB` gzip; `vendor-markdown`: `29.07 KiB`; `BlueIntro`: `3.05 KiB`).
   - **ESM cycles:** `0` • **SW broken static edges:** `0` • Static importers of `vendor-export`/`vendor-syntax`/`vendor-capture`: `0` each.
   - **Initial static JS (5 chunks, `1,551.77 KiB` raw / `~445.5 KiB` gzip):**

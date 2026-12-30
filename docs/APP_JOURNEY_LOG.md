@@ -24,6 +24,63 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.12] - 30 December 2026, 02:18 AM IST
+
+**Executive Summary:** Side-track hotfix simplifying dual-mode Test Series pages (including `BPSC TRE 4.0 English`) by defaulting all tests to **Mock Mode**, hiding confusing per-card `Switch Mode` / opposing-mode paused badges, and relocating the single series-wide **Mock Mode | Learning Mode** switcher inside the `View & Filter` Settings bottom sheet.
+
+### ✨ Features Added
+- **Series-Wide `Test Mode` Switcher (`SeriesViewSettingsSheet.tsx` & `TestsListPage.tsx`):** Added a high-contrast `Mock Mode | Learning Mode` control at the top of the `View & Filter` bottom sheet that switches every dual-mode test card, completion count (`Tests in this Series (X/Y)`), `Your Progress` analytics, and Day rail badge together in 0ms (persisted per series via `localStorage` and `?mode=`, defaulting strictly to `'mock'`).
+- **Flat Dual-Mode Series Settings Access:** Ensured the Settings trigger button remains visible even on single-tab flat dual-mode series so users can always switch modes without cluttering single-mode series.
+
+### 🐛 Bug Fixes
+- **Strict Single-Mode Card Projection (`MockTestListCard.tsx`):** Locked dual-mode test cards inside `TestsListPage` to display only the active mode's status (`Best: X/Y` + `View Result` for completed Mock tests instead of being shadowed by a paused Learning attempt), hid per-card `Switch Mode` buttons and duplicate `Your Progress` mode tabs, matched timer metadata (`15m` vs `Untimed` / `Xs / Q`), and forwarded explicit `attemptMode` into `/exam/:testId`.
+- **Cross-Mode Paused Banner Leak (`PreparedMockExamPage.tsx`):** Prevented onboarding from falling back to an opposite-mode paused local attempt when an explicit `attemptMode` is requested.
+
+### Impacted Scope
+- `src/features/mock-tests/components/MockTestListCard.tsx`, `src/features/mock-tests/components/SeriesViewSettingsSheet.tsx`, `src/features/mock-tests/pages/TestsListPage.tsx`, `src/features/mock-tests/pages/PreparedMockExamPage.tsx`, `src/features/mock-tests/__tests__/v10393_12_seriesDefaultMockMode.test.tsx`.
+- Live Supabase data untouched (`BPSC TRE 4.0 English` keeps `attempt_mode = 'both'` across all `92` published tests so switching to Learning Mode in Settings continues to work).
+
+---
+
+## [v1.0.393.11] - 29 December 2026, 08:13 PM IST
+
+Side-track hotfix resolving two production bugs caught during live OpenRouter verification after `v1.0.393.10`: dropped the redundant 7-arg `character varying` wrapper overload on `public.report_execution_result` (fixing silent PostgREST `PGRST203` failures in `chat-ai` and `ask-ai-tutor`), preserved active OpenRouter UTC-midnight RPD lockouts when `last_success IS NULL`, and added explicit `{ error }` logging on runtime telemetry RPC calls (`DEC-0117`). *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*
+
+### 🐛 Bug Fixes
+- **PostgREST `PGRST203` Overload Ambiguity Fix:** Dropped the legacy 7-arg `character varying` wrapper of `public.report_execution_result` (leaving the canonical `text` overload and legacy 6-arg overload intact) so `supabaseAdmin.rpc('report_execution_result', ...)` updates `public.ai_model_runtime` (`daily_requests`, `last_http_status`, `last_success`, `health_score`, cooldowns) cleanly on live traffic.
+- **OpenRouter RPD Lockout Guard (`last_success IS NULL`):** Added `v_has_active_openrouter_rpd_lock` so an in-flight `200` arriving while a UTC-midnight RPD lockout is active never resets `rpd_exhausted = false` prior to the model's first successful call.
+- **Silent RPC Error Visibility:** Destructured and logged `{ error }` from `supabaseAdmin.rpc('report_execution_result', ...)` in `ask-ai-tutor` (`v89`) and `chat-ai` (`v39`).
+
+### 🔒 Security & Architecture
+- Verified `0` Security Advisor ERRORs after live migration apply (`v1_0_393_11_fix_report_exec_overload_and_rpd_guard`), `100%` pass on rolled-back live SQL state-machine test (`PT999`), and live end-to-end `chat-ai` `v39` streaming OpenRouter call updating `ai_request_logs` (`provider = 'openrouter'`) and `ai_model_runtime` (`daily_requests = 1`, `last_http_status = 200`).
+
+### Impacted Scope
+- `supabase/migrations/20261229201000_v1_0_393_11_fix_report_exec_overload_and_rpd_guard.sql`, `supabase/functions/ask-ai-tutor/index.ts`, `supabase/functions/chat-ai/index.ts`
+
+---
+
+## [v1.0.393.10] - 29 December 2026, 06:19 PM IST
+
+Side-track release introducing a strictly **zero-cost OpenRouter (`openrouter/free` / `:free`) secondary fallback** behind Gemini primary across all 6 text, JSON, and chat Edge Functions, backed by an additive SQL migration (`ai_model_runtime` RPM/RPD limits + UTC-midnight auto-recovery) and new Admin runtime/`Model Chain` controls (`DEC-0116`). Live Supabase secret setup, migration execution, and Edge Function deployments remain manual post-merge user steps. *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*
+
+### ✨ Features Added
+- **Pure Web-Standard OpenRouter Adapter (`openrouter.ts`):** Added shared adapter (`0` `Deno.*` / Node / `esm.sh` imports) with strict `:free`/`openrouter/free` guard, PII redaction preserving exam facts/years, camelCase & snake_case binary-part detection, safe JSON extraction, `Retry-After` clamping (`60..120`s, default `90`s), and a `parseChatSseLine`-compatible OpenAI→Gemini SSE stream adapter with `pull()` backpressure and UTF-8 `{ stream: true }` decoding (zero APK breakage).
+- **6-Function Secondary Fallback:** Wired zero-cost OpenRouter secondary fallback into `ask-ai-tutor`, `chat-ai`, `enrich-questions`, `enrich-taxonomy`, `enrich-synonyms`, and `extract-questions` while keeping TTS, Live Talk, Google Search grounding, and binary PDF/image/audio strictly on Gemini.
+- **Additive DB Migration & Admin UI Controls:** Added `20261229183000_v1_0_393_10_openrouter_free_fallback.sql` (nullable `rpm_limit`/`rpd_limit` checks, `openrouter/free` seed, UTC-midnight RPD recovery in `get_execution_plan` & 7-arg `report_execution_result`, `model_chain` append across 8 LLM tasks preserving `batch_size`), registered `DB_TABLES.AI`, and added `AiModelRuntimePanel` + `TaskTuningPanel` `Model Chain` editor with MWG responsive tables and `>=44x44px` controls.
+
+### 🐛 Bug Fixes
+- **Top-Level JSON Array Schema Safety:** Switched `enrich-synonyms` to `jsonMode: false` and `extract-questions` to `jsonMode: Boolean(schema) && String(schema?.type ?? '').toUpperCase() !== 'ARRAY'` (keeping `jsonSchema`) so OpenRouter returns top-level JSON arrays instead of `{...}` object wrappers, and kept `extract-questions` timeout covering body reads.
+- **Embedded HTTP `200` Error Classification & Test Selectors:** Updated `chat-ai` to parse numeric `error.code` (`400..599`, default `502`) on HTTP `200` JSON responses before `classifyOpenRouterError`, and resolved 4 selector collisions in `openrouterAdminUi.test.tsx`.
+
+### 🔒 Security & Architecture
+- Enforced `/GEMINI|GOOGLE/i` `api_key_name` rejection and zero `GEMINI_API_KEY` fallback across all OpenRouter routes so misconfigured DB rows cannot leak Google keys; kept `OPENROUTER_API_KEY` strictly server-side in Supabase Edge Function Secrets (never `VITE_*`).
+- Verified `tsc` (`0` errors), `4/4` Vitest suites (`55/55` passed), `vite build` (`0` errors, `0` ESM cycles, `251` precache entries), `7/7` `esbuild.transform`, Node 22 `stripTypeScriptTypes`, and clean zero-leak scan. Live authenticated `/admin/enrichment` visual QA deferred (remote sandbox lacks interactive sign-in).
+
+### Impacted Scope
+- `supabase/migrations/20261229183000_v1_0_393_10_openrouter_free_fallback.sql`, `supabase/functions/_shared/ai/providers/openrouter.ts`, `supabase/functions/{ask-ai-tutor,chat-ai,enrich-questions,enrich-taxonomy,enrich-synonyms,extract-questions}/`, `src/config/dbTables.ts`, `src/features/admin/enrichment/`, `src/features/ai/__tests__/openrouterProvider.test.ts`
+
+---
+
 ## [v1.0.393.9] - 29 December 2026, 05:05 PM IST
 
 Side-track release introducing a series-agnostic **Month-Wise | Topic-Wise** dual-view UI for Current Affairs mock test series (matching BPSC TRE 4.0 ergonomics) backed by 12 real Topic-Wise `mock_tests` rows in **`IAS-PCS FACTORY CA 2026`** reusing all `678` existing question UUIDs (`0` duplicate questions; `DEC-0115`). *(Gen 3 Audit Wave `W1` remains queued untouched in `CURRENT_HANDOVER.md`).*

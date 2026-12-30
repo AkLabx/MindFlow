@@ -7,6 +7,14 @@ import {
     redactOutboundPii,
     wrapUntrustedUserInput,
 } from "../_shared/securityGuard.ts";
+import {
+    classifyOpenRouterError,
+    createOpenRouterToGeminiSseStream,
+    fetchOpenRouter,
+    geminiContentsToOpenRouterMessages,
+    isFreeOpenRouterModel,
+    isOpenRouterProvider,
+} from "../_shared/ai/providers/openrouter.ts";
 
 // Raised to support real PDF/image/audio inlineData (~5 MB file => ~6.7 MB base64)
 // while strict per-message/total text and attachment limits still block abuse.
@@ -234,20 +242,25 @@ async function reportExecution(
     p_api_key_name: string,
     p_status_code: number,
     p_latency_ms: number,
-    p_provider_reason: string | null,
-    p_provider_message: string | null
+    p_error_classification: string | null,
+    p_provider_message: string | null,
+    p_retry_after_seconds = 60
 ) {
     try {
-        await supabaseAdmin.rpc("report_execution_result", {
+        const { error } = await supabaseAdmin.rpc("report_execution_result", {
             p_model,
             p_api_key_name,
             p_status_code,
             p_latency_ms,
-            p_provider_reason,
+            p_error_classification,
             p_provider_message,
+            p_retry_after_seconds,
         });
+        if (error) {
+            console.error("[chat-ai] report_execution_result RPC error:", error.code, error.message);
+        }
     } catch (e) {
-        console.warn("Failed to report execution result:", e);
+        console.warn("[chat-ai] Failed to report execution result:", e);
     }
 }
 
@@ -625,16 +638,20 @@ serve(async (req) => {
                 candidateList = geminiOnly;
             }
         }
-        if (requestedModel) {
-            const matching = candidateList.filter((c: any) => c.model === requestedModel);
-            const others = candidateList.filter((c: any) => c.model !== requestedModel);
+        const normalizedRequestedModel = typeof requestedModel === "string" ? requestedModel.trim() : "";
+        const isBlockedPaidOpenRouterRequest =
+            normalizedRequestedModel.includes("/") && !isFreeOpenRouterModel(normalizedRequestedModel);
+        if (normalizedRequestedModel && !isBlockedPaidOpenRouterRequest) {
+            const matching = candidateList.filter((c: any) => c.model === normalizedRequestedModel);
+            const others = candidateList.filter((c: any) => c.model !== normalizedRequestedModel);
             candidateList = [...matching, ...others];
         }
 
         // Larger first-token budget for PDF/audio/image parsing
         const perCandidateTimeoutMs = normalized.hasBinaryAttachment ? 35_000 : 12_000;
-        let geminiResponse: Response | null = null;
+        let responseStream: ReadableStream<Uint8Array> | null = null;
         let finalModelUsed = "";
+        let finalProviderUsed: "google" | "openrouter" = "google";
         let lastStatus = 502;
         let allTimedOut = true;
 
@@ -642,83 +659,199 @@ serve(async (req) => {
             const candidate = candidateList[i];
             const modelToTry = candidate.model;
             const keyName = candidate.api_key_name;
+            const isOpenRouter = isOpenRouterProvider(candidate.provider);
 
-            const apiKey = Deno.env.get(keyName);
+            if (isOpenRouter) {
+                if (!isFreeOpenRouterModel(modelToTry)) {
+                    console.warn(`Skipping non-free OpenRouter model: ${modelToTry}`);
+                    continue;
+                }
+                if (!keyName || /GEMINI|GOOGLE/i.test(String(keyName))) {
+                    console.warn(`Skipping OpenRouter candidate with invalid key mapping: ${keyName}`);
+                    continue;
+                }
+                if (normalized.hasBinaryAttachment) {
+                    continue;
+                }
+            }
+
+            const apiKey = keyName ? Deno.env.get(keyName) : undefined;
             if (!apiKey) {
                 console.warn(`API Key mapping not found for logical name: ${keyName}`);
                 continue;
             }
 
+            let openRouterMessages: ReturnType<typeof geminiContentsToOpenRouterMessages>["messages"] = [];
+            if (isOpenRouter) {
+                const converted = geminiContentsToOpenRouterMessages(
+                    requestBody.contents,
+                    requestBody.systemInstruction
+                );
+                if (converted.hasUnsupportedBinary || converted.messages.length === 0) {
+                    continue;
+                }
+                openRouterMessages = converted.messages;
+            }
+
             let resStatus = 500;
-            let providerReason: string | null = null;
+            let errorClassification: string | null = null;
             let providerMessage: string | null = null;
+            let retryAfterSeconds = 60;
+            let candidateSucceeded = false;
             const reqStart = performance.now();
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), perCandidateTimeoutMs);
 
+            telemetryData.provider = isOpenRouter ? "openrouter" : "google";
+
             try {
-                geminiResponse = await fetchGeminiStream({
-                    apiKey,
-                    model: modelToTry,
-                    body: requestBody,
-                    signal: controller.signal,
-                });
+                if (isOpenRouter) {
+                    const res = await fetchOpenRouter({
+                        apiKey,
+                        model: modelToTry,
+                        messages: openRouterMessages,
+                        stream: true,
+                        freeOnly: true,
+                        signal: controller.signal,
+                    });
 
-                resStatus = geminiResponse.status;
-                lastStatus = resStatus;
-                allTimedOut = false;
+                    resStatus = res.status;
+                    lastStatus = resStatus;
+                    allTimedOut = false;
 
-                if (geminiResponse.ok) {
-                    finalModelUsed = modelToTry;
-                    telemetryData.fallback_depth = i;
-                    await reportExecution(
-                        supabaseAdmin,
-                        modelToTry,
-                        keyName,
-                        resStatus,
-                        Math.round(performance.now() - reqStart),
-                        null,
-                        null
-                    );
-                    break;
-                } else {
-                    const errBodyText = await geminiResponse.text();
-                    try {
-                        const errBody = JSON.parse(errBodyText);
-                        if (errBody?.error) {
-                            providerMessage = errBody.error.message;
-                            providerReason = errBody.error.status;
+                    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+                    if (res.ok && res.body && !contentType.includes("application/json")) {
+                        responseStream = createOpenRouterToGeminiSseStream(res.body);
+                        finalModelUsed = modelToTry;
+                        finalProviderUsed = "openrouter";
+                        telemetryData.provider = "openrouter";
+                        telemetryData.model = modelToTry;
+                        telemetryData.fallback_depth = i;
+                        candidateSucceeded = true;
+                        await reportExecution(
+                            supabaseAdmin,
+                            modelToTry,
+                            keyName,
+                            resStatus,
+                            Math.round(performance.now() - reqStart),
+                            null,
+                            null
+                        );
+                        break;
+                    } else if (res.ok && !res.body) {
+                        resStatus = 502;
+                        lastStatus = resStatus;
+                        errorClassification = "EMPTY_BODY";
+                        providerMessage = "OpenRouter returned empty response body";
+                        console.warn(`OpenRouter model ${modelToTry} (${keyName}) returned 200 with empty body`);
+                    } else {
+                        let errBodyText = "";
+                        try {
+                            errBodyText = await res.text();
+                        } catch {
+                            await res.body?.cancel().catch(() => {});
                         }
-                    } catch {
-                        providerMessage = errBodyText;
+                        if (res.ok) {
+                            // Upstream returned JSON instead of an SSE stream
+                            let embeddedStatus = 502;
+                            try {
+                                const parsedJson = JSON.parse(errBodyText) as { error?: { code?: unknown } };
+                                const code = Number(parsedJson?.error?.code);
+                                if (Number.isInteger(code) && code >= 400 && code <= 599) {
+                                    embeddedStatus = code;
+                                }
+                            } catch {
+                                // Keep default 502 for non-JSON / malformed body
+                            }
+                            const errInfo = classifyOpenRouterError(embeddedStatus, errBodyText, res.headers);
+                            resStatus = embeddedStatus;
+                            lastStatus = 502;
+                            errorClassification = errInfo.errorClass;
+                            providerMessage = errInfo.message;
+                            retryAfterSeconds = errInfo.retryAfterSeconds;
+                            console.warn(`OpenRouter model ${modelToTry} (${keyName}) returned non-SSE JSON response: ${providerMessage}`);
+                        } else {
+                            const errInfo = classifyOpenRouterError(resStatus, errBodyText, res.headers);
+                            errorClassification = errInfo.errorClass;
+                            providerMessage = errInfo.message;
+                            retryAfterSeconds = errInfo.retryAfterSeconds;
+                            console.warn(`OpenRouter model ${modelToTry} (${keyName}) failed with status ${resStatus}: ${providerMessage}`);
+                        }
                     }
-                    console.warn(`Model ${modelToTry} (${keyName}) failed with status ${resStatus}: ${providerMessage}`);
+                } else {
+                    const geminiResponse = await fetchGeminiStream({
+                        apiKey,
+                        model: modelToTry,
+                        body: requestBody,
+                        signal: controller.signal,
+                    });
+
+                    resStatus = geminiResponse.status;
+                    lastStatus = resStatus;
+                    allTimedOut = false;
+
+                    if (geminiResponse.ok) {
+                        responseStream = geminiResponse.body;
+                        finalModelUsed = modelToTry;
+                        finalProviderUsed = "google";
+                        telemetryData.provider = "google";
+                        telemetryData.model = modelToTry;
+                        telemetryData.fallback_depth = i;
+                        candidateSucceeded = true;
+                        await reportExecution(
+                            supabaseAdmin,
+                            modelToTry,
+                            keyName,
+                            resStatus,
+                            Math.round(performance.now() - reqStart),
+                            null,
+                            null
+                        );
+                        break;
+                    } else {
+                        const errBodyText = await geminiResponse.text();
+                        try {
+                            const errBody = JSON.parse(errBodyText);
+                            if (errBody?.error) {
+                                providerMessage = errBody.error.message;
+                                errorClassification = errBody.error.status;
+                            }
+                        } catch {
+                            providerMessage = errBodyText;
+                        }
+                        console.warn(`Model ${modelToTry} (${keyName}) failed with status ${resStatus}: ${providerMessage}`);
+                    }
                 }
             } catch (e: any) {
                 const isAbort = e?.name === "AbortError";
                 if (!isAbort) allTimedOut = false;
                 resStatus = isAbort ? 504 : 502;
                 lastStatus = resStatus;
+                if (isAbort && isOpenRouter) {
+                    errorClassification = "TIMEOUT";
+                    retryAfterSeconds = 60;
+                }
                 providerMessage = isAbort ? `Timed out after ${perCandidateTimeoutMs}ms` : String(e?.message ?? e);
                 console.warn(`Model ${modelToTry} (${keyName}) exception: ${providerMessage}`);
             } finally {
                 clearTimeout(timeoutId);
             }
 
-            if (!geminiResponse || !geminiResponse.ok) {
+            if (!candidateSucceeded) {
                 await reportExecution(
                     supabaseAdmin,
                     modelToTry,
                     keyName,
                     resStatus,
                     Math.round(performance.now() - reqStart),
-                    providerReason,
-                    providerMessage
+                    errorClassification,
+                    providerMessage,
+                    retryAfterSeconds
                 );
             }
         }
 
-        if (!geminiResponse || !geminiResponse.ok) {
+        if (!finalModelUsed) {
             const errMsg = allTimedOut
                 ? "The AI model took too long to process your attachment. Please try a smaller file or try again."
                 : `All scheduled models failed. Tried ${candidateList.length} candidate(s). Primary requested: ${requestedModel || candidateList[0]?.model}`;
@@ -736,13 +869,14 @@ serve(async (req) => {
             );
         }
 
+        telemetryData.provider = finalProviderUsed;
         telemetryData.model = finalModelUsed;
         telemetryData.response_status = "success";
         telemetryData.latency_ms = Date.now() - requestStartTime;
 
         logTelemetry(supabaseAdmin, telemetryData).catch(() => {});
 
-        return new Response(geminiResponse.body, {
+        return new Response(responseStream, {
             headers: {
                 ...corsHeaders,
                 "Content-Type": "text/event-stream",
