@@ -1,65 +1,63 @@
 # MindFlow Live Handover Baton (`CURRENT_HANDOVER.md`)
 
-> **Cold-Start Budget:** Strictly `< 10 KB`. Overwritten at the close of every version/wave chat per `version-ritual`.
+> **Cold-Start Budget:** Strictly `< 10 KB`. Overwritten at close of every version/sub-wave per `version-ritual`.
 
 ---
 
 ## 1. Current Verified Baseline Snapshot
 
-- **Live Version:** `v1.0.393.13` (`package.json` / `package-lock.json`: `1.0.393.13`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"` — unchanged).
-- **Latest Code Release:** `v1.0.393.13` — **Unified Bottom Sheet UI, Difficulty Flow, SSOT Taxonomy & Count Parity** (local branch `feat/v1.0.393.13-taxonomy-drawer-ssot`, live migration applied to `sjcfagpjstbfxuiwhlps`): Fixed `get_filtered_quiz_metadata` RLS leak (`520` future-mock Qs), upgraded `get_dashboard_subject_counts(p_exam_names)` & `get_subject_topics_summary`, added `questions_difficulty_check`, created `questionNormalizer.ts` / `taxonomyCountEngine.ts` / `useSubjectCounts.ts` / `ExamScopeBar.tsx`, expanded `sscDashboardConfig.ts` to all **15** canonical subjects (`Economics` preserved; unlocked `6,168` hidden Qs), isolated `subtopic_jit_v1:*`, fixed `QuizStartBottomSheet` (`2×2` grid, `Close` button, inline mode subtitles, state reset, `Retry`, `bottomGap: 0` root-cause `space-y-4` fix in `src/index.css`), `Button.tsx` dark-hover bug, `TopicCard` 2-line `320px` layout, and `MainLayout` route/blur cleanup. *(Audit Wave `W1` brief below untouched).*
-- **Verification Baseline:** `npm run typecheck` (`0` errors), `76/76` changed-main Vitest files (`588/588` tests incl. `10/10` `taxonomyAndDrawerFixes.test.tsx` & updated `adminQuestionsSync.test.tsx`), `npx vite build` (`0` errors, `0` ESM cycles, `252` precached entries), Supabase `get_advisors(type="security")` (`0` ERRORs), and real-Chrome visual QA (`320×740`, `360×800`, `390×844` Light/Dark, `bottomGap: 0`, `docOverflow: 0`).
-- **Supabase & Edge Live (`sjcfagpjstbfxuiwhlps`):** `app_ui_config` `version: 9` (`intro.active: "particle"`, prod maintenance OFF), `app_runtime_config` `version: 2`, `DEC-0109` 3-tier schema + Realtime + `branding` `1 MB` MIME bucket, OpenRouter migration + hotfix live (`OPENROUTER_API_KEY` set), Edge Fns live (`ask-ai-tutor` `v89`, `chat-ai` `v39`, `enrich-questions` `v55`, `enrich-taxonomy` `v30`, `enrich-synonyms` `v50`, `extract-questions` `v45`), Cloudflare `mindflow-live-proxy` `1.0.392.2`, `0` Security Advisor ERRORs. *(Reminder: rotate disabled `enrich-ques-api_v1` secret key in Supabase Dashboard when ready).*
+- **Live Code Version:** `v1.0.393.13` (`package.json` / `package-lock.json`: `1.0.393.13`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"` — unchanged on docs-only governance & audit waves).
+- **Latest Code Releases:** `v1.0.393.10`–`v1.0.393.13` (`DEC-0116` OpenRouter `:free` secondary fallback, `DEC-0117` `report_execution_result` PGRST203 overload & RPD guard, `DEC-0118` Series-wide default **Mock Mode** & `SeriesViewSettingsSheet` mode switcher, **`v1.0.393.13`** PR #1236: SSOT taxonomy & count parity across all 15 canonical subjects, live RLS fix on `get_filtered_quiz_metadata`/`get_dashboard_subject_counts`/`get_subject_topics_summary` + `questions_difficulty_check`, isolated `subtopic_jit_v1:*` cache, `QuizStartBottomSheet` 2×2 grid/`Close`/inline mode/`bottomGap: 0` fix, `Button.tsx` dark-hover fix, `TopicCard` 2-line `320px` layout, and `MainLayout` route/blur cleanup). Verification: `npm run typecheck` (`0` errors), `76/76` changed-main Vitest files (`588/588` tests), `npx vite build` (`0` errors, `0` ESM cycles, `252` precached entries), Supabase `get_advisors(type="security")` (`0` ERRORs), real-Chrome QA (`bottomGap: 0`, `docOverflow: 0`).
+- **Latest Governance Update:** **Token-Safety & `W1A`–`W1D` Split PR (#1235)** — Created `docs/DECISIONS_INDEX.md` (`~15 KB`, **-94.6%** vs `278+ KB` `DECISIONS_MASTER.md`, covering all `118` `DEC-0001..DEC-0118` rows), updated `GEMINI.md` / `version-ritual` / `v3.0_blueprint.md` with mandatory targeted-read & zero-parallel-subagent rules, split `W1` into 4 compact chats (`W1A`–`W1D`), and seeded `docs/audit/gen3/00_FINDINGS_INDEX.md` with pre-captured `dist/` + Supabase metrics & 9 verified leads (`SEED-GOV-001`, `SEED-W1-002..009`).
+- **Pre-Captured Live Facts (do NOT re-query):** `dist/` (`v1.0.393.9` baseline) = `259` JS chunks, `0` ESM cycles, `0` broken SW edges, `251` SW precache entries (`5,584.63 KiB`, `252` on `v1.0.393.13`), initial static JS `1,551.77 KiB` raw / `~445.5 KiB` gz (`index-DUUJUs0d.js`: `774.93 KiB` raw). Live Supabase (`sjcfagpjstbfxuiwhlps`): `178.53 MB` / `500 MB` DB, `25` users, `app_ui_config` `v11` (`intro: "ripple"`), `app_runtime_config` `v2`, `14` cron jobs, `96` `authenticated_security_definer_function_executable` WARNs (`0` ERRORs).
 - **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
 
-## 2. Workstation & Runtime Testing Rules
+## 2. Workstation & Token-Safe Audit Rules (MANDATORY)
 
-- **Single Local Checkout:** Local mode on repository root (`port 3000`: `npm.cmd run dev`). Never create persistent `worker-*` worktrees.
-- **Pure Docs-Only Audit Wave Rule (`W1`–`W10`):** When `0` `src/` / runtime files change, **do NOT bump `package.json`, `package-lock.json`, or `android/app/build.gradle`**, skip `docs/versions/*` & `APP_JOURNEY_LOG.md` release bumps, and skip post-edit browser visual regression sweeps.
-- **Windows Shell & Sequential Verification:** PowerShell 5.1 (`;` instead of `&&`). **NEVER overlap Vitest and `vite build`**:
-  - For future code changes: `npx.cmd tsc --noEmit` → targeted/`--changed main` Vitest (`--pool=forks --maxWorkers=2`) → `npx.cmd vite build` (`0` ESM cycles) → Browser QA (`390x844` + `1280x800` Light/Dark).
-  - For docs-only PRs: watch `gh pr checks <PR_NUM> --watch` before squash-merge; watch `deploy.yml` on `main` to `success`.
-- **Hard Invariants:** Preserve `<HashRouter>` & OAuth hash interception (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, `0px` overflow, zero `window.alert`/`confirm`/`prompt` (`DEC-0098`), `0` ESM cycles, `DEC-0105`–`DEC-0113`, and Zero-Leak privacy.
+- **Recommended Model / Effort for Docs Audits:** **Flash** or **Low/Medium** reasoning effort (never XHigh on routine file audits).
+- **Zero Parallel High-Cost Subagents:** Run `W1A` directly in **one lean chat** (NO `research`/`self` fan-out!).
+- **Targeted Reads Only:** Read `CURRENT_HANDOVER.md` + `docs/DECISIONS_INDEX.md` + `docs/audit/gen3/00_FINDINGS_INDEX.md` (Section 2–3 only) + Step `3A` of `v3.0_blueprint.md`. Use `Select-String` / grep + `40–150`-line slices instead of full-file dumps. NEVER read `docs/DECISIONS_MASTER.md` (`278+ KB`) end-to-end.
+- **Docs-Only Audit Wave Rule:** `0` edits to `src/**`, `supabase/**`, `android/**`, `package.json`, `package-lock.json`, `android/app/build.gradle`. Skip `docs/versions/*`, `APP_JOURNEY_LOG.md`, and browser sweeps. Watch `gh pr checks <PR_NUM> --watch` before squash-merge (`--delete-branch`), verify `deploy.yml` on `main`, and clean local branch.
+- **Windows Shell:** PowerShell 5.1 (`;` instead of `&&`). Never overlap Vitest and `vite build`.
+- **Hard Invariants:** `<HashRouter>` & OAuth hash safety (`DEC-0005`), no Guest Mode (`DEC-0006`), `>=44x44px` `type="button"` `active:scale-95`, zero `alert`/`confirm`/`prompt` (`DEC-0098`), `0` ESM cycles, Zero-Leak privacy (no secrets, personal emails, or OS paths in committed docs).
 
 ---
 
-## 3. Execution Brief
+## 3. Execution Brief — `W1A` (`Step 3A` — Read-Only, Docs-Only, Lean Single-Chat PR)
 
-### 3A. Immediate Next Milestone (`Gen 3 Step 3 / Audit Wave W1` — Read-Only, Docs-Only PR)
-**Target:** **Audit Wave 1 — App Shell, Boot, Offline `MindFlowDB`/Sync, Navigation, Build/PWA & Android Native Core** (`docs/blueprint/v3.0_blueprint.md`):
-- **Execution Mode:** Strictly **READ-ONLY** on `src/**`, `supabase/**`, `cloudflare-live-proxy/**`, `live-proxy-server/**`, `android/**`, and live Supabase data (`0` code/DB edits; **skip `package.json`/`build.gradle` bumps**).
-- **100% Inspection Scope:**
-  1. **Entry, Build, CSP, Workbox & CI:** `index.html`, `vite.config.ts`, `vite.vendorChunks.ts`, `public/sw-custom.js`, `capacitor.config.ts`, `.github/workflows/deploy.yml`, `.github/workflows/android-build.yml`.
-  2. **Android Native Project (`android/`):** `android/build.gradle`, `android/app/build.gradle`, `AndroidManifest.xml`, and custom Java plugins (`MindFlowGoogleAuthPlugin`, `MindFlowSecurityPlugin`, `SharedInboxPlugin`, `MainActivity.java`).
-  3. **Bootstrap, Routing, Providers & Global Shell:** `src/main.tsx`, `src/App.tsx`, `src/index.css`, `src/routes/AppRoutes.tsx`, `src/providers/*`, `src/layouts/*` (`AppLayout`, `MainLayout.tsx`, `SidePanel.tsx`), and `src/features/intro/*` (`IntroEngine`, `IntroRegistry`, 10 intro modules).
-  4. **15 Shared `src/` Dirs:** `src/lib/*` (`db.ts`, `db/*`, `syncService.ts`, `supabase.ts`, `fetchWithTimeout.ts`, `runtimeConfig.ts`, `haptics.ts`, `touchScrollGuard.ts`, `navigation/*`, `state/*`, `telemetry/*`, `performance/*`), `src/config/*`, `src/constants/*`, `src/types/*`, `src/stores/*`, `src/hooks/*`, `src/components/*`, `src/utils/*`, `src/services/*`, `src/assets/*`, and dead-code check on `src/archive/*`.
-- **Mandatory 10-Lens Matrix (`L1`–`L10`):** Evaluate simplicity/aspirant value (`L1`), perf/offline/cleanup (`L2`), India DPDP/legal/Play policy/CSP (`L3`), frontend-backend security (`L4`), ₹0 free-tier sustainability & modularity (`L5`), exam fidelity (`L6`), WCAG 2.1 AA / low-end RAM (`L7`), dead code & recovery (`L8`), solo-founder zero-ops (`L9`), and Web/PWA/APK backward compatibility (`L10`).
-- **Invariants to Cross-Check:** `DEC-0002`–`DEC-0009`, `DEC-0048`–`DEC-0050`, `DEC-0053`–`DEC-0055`, `DEC-0058`, `DEC-0089`, `DEC-0098`–`DEC-0099`, `DEC-0102`, `DEC-0104`, `DEC-0109`–`DEC-0113`.
+**Target:** **Audit Wave 1A — Build, CSP, Workbox PWA, CI/CD & Android Native Core**
+- **Exact Scope (targeted reads + grep scans):**
+  1. Root/PWA/CI: `index.html`, `vite.config.ts`, `vite.vendorChunks.ts`, `vitest.config.ts`, `capacitor.config.ts`, `package.json` (unused/heavy deps), `public/sw-custom.js`, `public/404.html`, `public/robots.txt`, `public/sitemap.xml`, `public/images/Temp`, `.github/workflows/deploy.yml`, `.github/workflows/android-build.yml`.
+  2. Android Native: `android/build.gradle`, `android/variables.gradle`, `android/app/build.gradle`, `android/app/proguard-rules.pro`, `android/app/src/main/AndroidManifest.xml`, `MainActivity.java`, `MindFlowGoogleAuthPlugin.java`, `MindFlowSecurityPlugin.java`, `SharedInboxPlugin.java`, `res/xml/file_paths.xml`, `res/values/strings.xml`, `res/values/styles.xml`.
+- **Focus Checks (10 Lenses `L1`–`L10`):**
+  - Verify & promote `SEED-W1-005` (`index.html` CSP), `SEED-W1-006` (CI workflows), `SEED-W1-007` (`MindFlowGoogleAuthPlugin` `idToken` in `SharedPreferences` + deprecated API), `SEED-W1-008` (`SharedInboxPlugin` API 33+ deprecated `getParcelableExtra` + cache dir cleanup).
+  - Check SW `skipWaiting`/prompt update race vs lazy chunk 404s on GH Pages (`L10`), push notification URL validation (`L4`), `sw-custom.js` logout purge (`L3`/`L4`), Play Store `targetSdk 36` & permissions (`CAMERA`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`, `allowBackup`), signing config hygiene, and `public/images/Temp` cleanup (`L8`).
+  - Do **NOT** re-run `dist/` size scripts or Supabase advisor dumps — reuse `00_FINDINGS_INDEX.md` Section 2.
 - **Deliverables:**
-  1. Create `docs/audit/gen3/wave-01-core-shell-pwa-android.md` (100% file checklist, 10-lens scorecard, 7-field `AUD-W1-NNN` cards, live bundle/SW precache & Realtime connection cost numbers).
-  2. Initialize `docs/audit/gen3/00_FINDINGS_INDEX.md` with `W1` finding rows.
-  3. Mark `W1` `[x] DONE` with PR `#` in `docs/blueprint/v3.0_blueprint.md` and promote `W2` to High-Def spec.
-  4. Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`) with `W2`'s starter prompt.
-  5. Open docs-only PR (`docs(audit): complete Gen 3 Wave W1 - core shell, offline sync, PWA & Android`), verify PR CI checks pass, squash-merge (`--delete-branch`), verify `deploy.yml` on `main`, and clean local branch.
-- **Emergency `P0` Escape Hatch:** Do NOT silently patch runtime bugs mid-audit; document completely, alert the user, and offer a `v1.0.393.6` Urgent Hotfix Side-Track if an actively exploitable `P0` is discovered.
+  1. Create `docs/audit/gen3/wave-01a-build-pwa-android.md` (file checklist noting *full-read* vs *targeted*, 10-lens scorecard, 7-field `AUD-W1A-NNN` cards).
+  2. Append `AUD-W1A-*` rows & mark `SEED-W1-005..008` promoted in `docs/audit/gen3/00_FINDINGS_INDEX.md`.
+  3. Mark `3A` `[x] DONE` with PR `#` and promote `W1B` (`3B`) to High-Def in `docs/blueprint/v3.0_blueprint.md`.
+  4. Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`) with `W1B`'s starter prompt.
+  5. Zero-Leak scan → docs-only PR (`docs(audit): complete Gen 3 Wave W1A - build, PWA, CI & Android`) → `gh pr checks` → squash-merge (`--delete-branch`) → verify `deploy.yml` on `main` → clean local branch.
+- **Next After `W1A`:** `W1B` (Shell/Routing/Providers/Intro) → `W1C` (`MindFlowDB`/Sync/Nav/Config) → `W1D` (Stores/Hooks/Components/Utils/Archive).
 
 ---
 
-## 4. Mandatory Closeout Checklist (Docs-Only Audit Wave `W1`)
+## 4. Mandatory Closeout Checklist (`W1A`)
 
-- [ ] Confirm `0` `src/` / DB / runtime file edits (skip `package.json` / `build.gradle` version bumps).
-- [ ] Create `docs/audit/gen3/wave-01-core-shell-pwa-android.md` (100% coverage checklist, 10-lens scorecard, 7-field `AUD-W1-*` cards).
-- [ ] Initialize `docs/audit/gen3/00_FINDINGS_INDEX.md` with `W1` rows.
-- [ ] Update `docs/blueprint/v3.0_blueprint.md` (mark `W1` `[x] DONE` with PR `#`, promote `W2` to High-Def).
-- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`<10 KB`) pointing to `W2`.
-- [ ] Run Zero-Leak scan, commit scoped docs files, open PR, watch CI checks, squash-merge (`--delete-branch`), verify `deploy.yml` on `main`, and clean local branch.
+- [ ] Confirm `0` `src/` / `android/` / DB edits and NO `package.json` / `build.gradle` bumps.
+- [ ] Write `docs/audit/gen3/wave-01a-build-pwa-android.md` with checklist, 10-lens scorecard, and 7-field `AUD-W1A-NNN` cards.
+- [ ] Update `docs/audit/gen3/00_FINDINGS_INDEX.md` (append `AUD-W1A-*` rows, mark `W1A` DONE).
+- [ ] Update `docs/blueprint/v3.0_blueprint.md` (mark `3A` `[x] DONE` w/ PR `#`, promote `W1B`).
+- [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`) pointing to `W1B`.
+- [ ] Zero-Leak scan → PR → CI green → squash-merge → `deploy.yml` green → cleanup local branch.
 
 ---
 
-## 5. Exact Copy-Paste Starter Prompt for Next Fresh Chat
+## 5. Exact Copy-Paste Starter Prompt for Next Fresh Chat (`W1A`)
 
 ```text
-Start MindFlow Gen 3 Audit Wave W1 (Step 3 — Read-Only, Docs-Only Full-Platform Audit: App Shell, Boot, Offline MindFlowDB/Sync, Navigation, Build/PWA & Android Native Core) following GEMINI.md cold-start order (CURRENT_HANDOVER.md -> DECISIONS_MASTER.md -> v3.0_blueprint.md). Make 0 runtime/src/DB edits and skip package.json/build.gradle version bumps. Inspect 100% of Section 3A scope (index.html, Vite/Workbox/CI configs, android/ Gradle/Manifest/Java plugins, src/App.tsx, routes, providers, MainLayout/SidePanel, features/intro, all 15 shared src/ dirs, and src/archive dead-code check) across all 10 lenses (L1-L10) and cross-check DEC-0002..DEC-0113. Produce docs/audit/gen3/wave-01-core-shell-pwa-android.md with 100% file checklist, 10-lens scorecard, and 7-field AUD-W1-NNN cards, initialize docs/audit/gen3/00_FINDINGS_INDEX.md, update v3.0_blueprint.md (marking W1 DONE and promoting W2 to High-Def), overwrite CURRENT_HANDOVER.md (<10 KB), run Zero-Leak scan, open docs-only PR, watch CI checks, squash-merge, verify deploy.yml on main, and clean local branch.
+Run MindFlow Gen 3 Audit Sub-Wave W1A (Step 3A — Read-Only, Docs-Only, Lean Single-Chat: Build, CSP, Workbox PWA, CI/CD & Android Native Core). Use LOW/MEDIUM reasoning and ZERO parallel subagents. Follow lean cold start: CURRENT_HANDOVER.md -> docs/DECISIONS_INDEX.md (NEVER read full 278+ KB DECISIONS_MASTER.md) -> docs/audit/gen3/00_FINDINGS_INDEX.md Sections 2-3 (reuse pre-captured metrics, do not re-query DB or dist/) -> Step 3A of v3.0_blueprint.md. Make 0 code/DB edits and skip version bumps. Use targeted grep + line-range reads across W1A scope, verify SEED-W1-005..008, write docs/audit/gen3/wave-01a-build-pwa-android.md (checklist, 10-lens scorecard, 7-field AUD-W1A-NNN cards), update 00_FINDINGS_INDEX.md, mark 3A DONE & promote W1B in v3.0_blueprint.md, overwrite CURRENT_HANDOVER.md (<10 KB) for W1B, run Zero-Leak scan, open docs-only PR, watch CI checks, squash-merge, verify deploy.yml on main, and clean local branch.
 ```
