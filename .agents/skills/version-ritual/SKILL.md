@@ -13,7 +13,7 @@ This skill defines the end-to-end execution lifecycle for every autonomous AI ch
 
 ```mermaid
 flowchart TD
-    START["1. Cold Start: Read <20 KB Hot Context<br/>(CURRENT_HANDOVER.md + DECISIONS_MASTER.md)"] --> PRE["2. Cognitive Pre-Flight & Circuit Breakers<br/>(Simulate lifecycles, identify 3 failure modes)"]
+    START["1. Cold Start: Read Lean Hot Context<br/>(CURRENT_HANDOVER.md + DECISIONS_INDEX.md)"] --> PRE["2. Cognitive Pre-Flight & Circuit Breakers<br/>(Simulate lifecycles, identify 3 failure modes)"]
     PRE --> EXEC["3. Execution & Live HMR Preview<br/>(Port 3000, real implementations, zero mocks)"]
     EXEC --> VERIFY["4. Real Verification<br/>(tsc + build + live browser/webview check)"]
     VERIFY --> CLOSEOUT["5. Mandatory 7-Step Closeout Ritual<br/>(Dossier + Decisions + Handover Overwrite)"]
@@ -24,14 +24,14 @@ flowchart TD
 
 ## Phase 1: Cold-Start & Cognitive Pre-Flight
 
-### 1.1 Read Ultra-Lean Hot Context (<20 KB)
-Every fresh chat session MUST read ONLY the three Hot Context files to prevent context bloat and hallucination:
-1. `docs/handovers/CURRENT_HANDOVER.md` (The live baton with current baseline and next task brief).
-2. `docs/DECISIONS_MASTER.md` (Active technical invariants and superseded approaches).
-3. Active milestone in `docs/blueprint/v1.0_blueprint.md` (The current 10-step roadmap slice).
+### 1.1 Read Ultra-Lean Hot Context (`~25 KB` Total — Never Load `278 KB` Full Ledger!)
+Every fresh chat session MUST read ONLY these three Hot Context files to prevent context bloat, quota burn, and hallucination:
+1. `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB` live baton with current baseline and next task brief).
+2. `docs/DECISIONS_INDEX.md` (`~15 KB` compact 1-line index of all active `DEC-XXXX` invariants + top hard bans). *Grep `docs/DECISIONS_MASTER.md` by ID ONLY when you need full rationale or retired `OLD-*` entries.*
+3. Targeted active milestone slice in `docs/blueprint/v3.0_blueprint.md` (use `StartLine`/`EndLine` rather than full file dumps).
 
 > [!WARNING]
-> NEVER read historical version dossiers (`docs/versions/*`), the full changelog (`docs/APP_JOURNEY_LOG.md`), or legacy ADRs on session startup. They are on-demand archives only.
+> NEVER read `docs/DECISIONS_MASTER.md` (`278 KB`) end-to-end, historical version dossiers (`docs/versions/*`), the full changelog (`docs/APP_JOURNEY_LOG.md`), or legacy ADRs on session startup. They are on-demand/grep-only archives.
 
 ### 1.2 Git & Workspace Sanity Check
 - Verify current branch and status (`git branch --show-current`, `git status`).
@@ -97,10 +97,11 @@ Never declare a task done based solely on passing unit tests or static builds:
 Create `docs/versions/vX.Y.Z.md` using `docs/versions/00-template.md`:
 - Record Release Metadata, Executive Summary, Features & Impacted Files, Engineering Decisions (Path A vs Path B), Runtime Bugs Caught & Fixes, and Verification Proof.
 
-### Step 2: Update Master Decision Ledger
-Append newly minted decisions to `docs/DECISIONS_MASTER.md`:
-- Add to Table 1 (`## 1. Active Decisions & Invariants`).
-- If any previous approach was retired, move it to Table 2 (`## 2. Superseded Decisions (Do NOT Revive)`).
+### Step 2: Update Master Decision Ledger & Compact Index
+Append newly minted decisions to `docs/DECISIONS_MASTER.md` AND add matching 1-line rows to `docs/DECISIONS_INDEX.md`:
+- Full record in `docs/DECISIONS_MASTER.md` Table 1 (`## 1. Active Decisions & Invariants`).
+- Compact 1-line row in `docs/DECISIONS_INDEX.md` (keep `<= 68` chars invariant summary so cold-start context stays tiny).
+- If any previous approach was retired, move it to Table 2 (`## 2. Superseded Decisions (Do NOT Revive)`) in `docs/DECISIONS_MASTER.md`.
 
 ### Step 3: Prepend Entry to App Journey Log
 Prepend a release entry to `docs/APP_JOURNEY_LOG.md` immediately below the `---` divider:
