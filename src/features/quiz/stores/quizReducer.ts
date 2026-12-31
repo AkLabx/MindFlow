@@ -1,6 +1,7 @@
 import { db } from '../../../lib/db';
 import { QuizRuntimeState, QuizAction } from '../types/store';
 import { APP_CONFIG } from '../../../constants/config';
+import { recomputeScoreOnAnswerChange } from '../utils/quizV4Adapter';
 
 /**
  * The initial state for the Quiz Reducer.
@@ -117,21 +118,9 @@ export function quizReducer(state: QuizRuntimeState, action: QuizAction): QuizRu
       const { questionId, answer, timeTaken } = action.payload;
       const question = state.activeQuestions.find(q => q.id === questionId);
 
-      const isCorrect = question?.correct === answer;
-
       const prevAnswer = state.answers[questionId];
-      let newScore = state.score;
-
-      // Update score logic: handle re-answering
-      if (!prevAnswer) {
-        // First time answering
-        if (isCorrect) newScore++;
-      } else {
-        // Changing answer
-        const wasCorrect = question?.correct === prevAnswer;
-        if (wasCorrect && !isCorrect) newScore--;
-        if (!wasCorrect && isCorrect) newScore++;
-      }
+      // Dual ID/text + MULTIPLE_ACCEPTED evaluation; DELETED_BY_BOARD never alters score.
+      const newScore = recomputeScoreOnAnswerChange(question, prevAnswer, answer, state.score);
 
       // Accumulate time taken
       const prevTime = state.timeTaken[questionId] || 0;

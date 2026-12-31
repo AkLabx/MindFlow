@@ -10,6 +10,7 @@ import { QuizRuntimeState, QuizPersistentState, QuizStatus, QuizMode, Question, 
 import { fetchWithTimeout } from '../../../lib/fetchWithTimeout';
 import { DB_TABLES } from '../../../config/dbTables';
 import { buildInitialTimerRuntimeFields, type CustomQuizTimerConfig } from '../utils/customQuizTimer';
+import { recomputeScoreOnAnswerChange } from '../utils/quizV4Adapter';
 
 interface QuizSessionState extends QuizRuntimeState {
   toggleToolbar: () => void;
@@ -353,17 +354,9 @@ export const useQuizSessionStore = create<QuizSessionState>((zustandSet, get) =>
 
   answerQuestion: (questionId, answer, timeTaken) => set((state) => {
     const question = state.activeQuestions.find(q => q.id === questionId);
-    const isCorrect = question?.correct === answer;
     const prevAnswer = state.answers[questionId];
-    let newScore = state.score;
-
-    if (!prevAnswer) {
-      if (isCorrect) newScore++;
-    } else {
-      const wasCorrect = question?.correct === prevAnswer;
-      if (wasCorrect && !isCorrect) newScore--;
-      if (!wasCorrect && isCorrect) newScore++;
-    }
+    // Dual ID/text + MULTIPLE_ACCEPTED evaluation; DELETED_BY_BOARD never alters score.
+    const newScore = recomputeScoreOnAnswerChange(question, prevAnswer, answer, state.score);
 
     const prevTime = state.timeTaken[questionId] || 0;
 

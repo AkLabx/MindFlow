@@ -24,6 +24,26 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.16] - 01 January 2027, 12:05 AM IST
+
+**Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 3 — added Relational-SSOT Hybrid v4 TypeScript contracts, a zero-cycle localization/key/adapter leaf utility, 15-subject editorial accent tokens, runtime-safe v4 field forwarding on full question fetches, and Practice score/accuracy/mastery exclusion for `DELETED_BY_BOARD` questions.
+
+### ✨ Features Added
+- **v4 Relational-SSOT Contracts (`src/types/quizV4.ts` & `src/types/models.ts`):** Defined `BiText`, `LangMode` (`BI | EN | HI`), `UiLangMode` (`en | hi | bilingual`), `DifficultyV4` (`Easy | Medium | Hard | Unrated`), `OfficialKeyStatus`, `OptionIdV4`, `RenderMetaV4`, `StemBlock` (`statements | table | image`), all `12` polymorphic `ExplanationBlock` types, `OptionsWhyWrongV4`, and nullable `ExplanationV4`, wired as optional fields on `Question`.
+- **Zero-Cycle SSOT Adapter (`src/features/quiz/utils/quizV4Adapter.ts`):** Implemented `getBiText`/`getBiTextParts` (with strict `EN`/`HI` lock behavior and bilingual fallback), `resolveQuestionOptionKeyV4`/`isQuestionAnswerCorrectV4` (matching literal option text *before* `'a'..'f'` IDs to protect single-letter option MCQs), `recomputeScoreOnAnswerChange`, `computePracticeAccuracyStats`, `hasV4Explanation`, `normalizeV4QuestionFields` (preserving `undefined` on stripped exam payloads and validating JSONB shapes), and `flattenExplanationV4ToText` covering all `12` blocks.
+- **Canonical 15-Subject Accent Palette (`src/features/quiz/constants/subjectAccents.ts`):** Mapped all `15` `CANONICAL_SUBJECTS` (`English -> EN`, `Hindi -> HI`, others -> `BI`) using type-only taxonomy imports to keep the module pure and free of runtime Supabase dependencies.
+
+### 🐛 Bug Fixes
+- **Practice Score, Accuracy & Mastery Exclusion (`quizReducer.ts`, `useQuizSessionStore.ts`, `useQuiz.ts`):** Replaced raw `question.correct === answer` comparisons with `recomputeScoreOnAnswerChange` / `resolveQuestionOptionKeyV4` so `MULTIPLE_ACCEPTED` evaluates accurately and `DELETED_BY_BOARD` questions never alter running scores, accuracy denominators, or local optimistic `MindFlowDB` mastery cache payloads.
+
+### 🔒 Security & Architecture
+- **Metadata Cache Isolation & Anti-Cheat Preservation (`questionService.ts`, `examQuestionsAndAttempts.ts`):** Forwarded v4 fields strictly inside `fetchQuestionsByIds` and `normalizePreparedMockQuestion` without modifying `get_filtered_quiz_metadata` or `MindFlowDB` metadata caches. Stripped active-exam payloads preserve absent keys as `undefined`.
+- **Unit Test Coverage (`quizV4Adapter.test.ts`):** Added `14` unit tests verifying localization locks, all `15` canonical subjects, single-letter collision safety, Phase 2 parity, `quizReducer`/`useQuizSessionStore` score handling, malformed JSONB guards, and `12`-block flattening (`4/4` test files, `27/27` tests passing).
+
+**Impacted Scope:** `src/types/quizV4.ts`, `src/types/models.ts`, `src/features/quiz/constants/subjectAccents.ts`, `src/features/quiz/utils/quizV4Adapter.ts`, `src/features/quiz/services/questionService.ts`, `src/features/mock-tests/api/examQuestionsAndAttempts.ts`, `src/features/quiz/stores/quizReducer.ts`, `src/features/quiz/stores/useQuizSessionStore.ts`, `src/features/quiz/hooks/useQuiz.ts`, `src/features/quiz/__tests__/quizV4Adapter.test.ts`.
+
+---
+
 ## [v1.0.393.15] - 31 December 2026, 11:55 PM IST
 
 **Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 0–2 backend & scoring foundations — DB index hygiene, Relational-SSOT additive schema on `public.questions` with zero client sync churn, UPSC/UPPSC/BPSC-aligned Pro-Rata Scaling for officially deleted questions, `MULTIPLE_ACCEPTED` multi-key grading, dual ID/text matching, server mastery guards, and full client/server scoring parity.
