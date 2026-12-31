@@ -183,7 +183,7 @@ export const AdminBulkUpdate: React.FC = () => {
                                 onChange={(e) => setTargetValue(e.target.value)}
                                 placeholder={
                                     targetField === 'examYear'
-                                        ? 'Official Notification Year (e.g. 2025)'
+                                        ? 'Actual Exam Year (e.g. 2025)'
                                         : targetField === 'examDateShift'
                                           ? 'e.g. 01 Oct 2026 • Shift 2 (01:30 PM)'
                                           : 'Enter the new value...'

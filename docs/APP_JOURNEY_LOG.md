@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.14] - 31 December 2026, 10:02 AM IST
+
+**Executive Summary:** Repository governance and schema sync aligning MindFlow with the amended `DEC-0001` Actual Exam Held Year + `exam_cycle` standard following the verified `28/28` (`4,150/4,150` slotted) `BPSC CCE PRE` (`38th–71st`, 1992–2025) database audit and backfill.
+
+### ✨ Features Added
+- **`public.questions.exam_cycle` Tracked Migration:** Added nullable `exam_cycle text` column, partial active-row index `idx_questions_exam_cycle_active`, and `NOT VALID` cleanliness check `questions_exam_cycle_clean_check` (`supabase/migrations/20261230151500_add_questions_exam_cycle.sql`) for cycle-based exams without affecting non-BPSC records.
+- **Extraction Pipeline Sync (Edge Function Deploy Deferred):** Added `normalizeExamCycle()`, the `EXAM YEAR & CYCLE RULE` prompt directive, and `exam_cycle` insertion in `supabase/functions/extract-questions/extract-questions.ts` (live `public.ai_prompts` `question_extract_v1` updated to `v4` separately; Edge Function deploy intentionally deferred).
+
+### 🐛 Bug Fixes
+- **Admin Bulk Update Placeholder:** Updated the `examYear` placeholder in `src/features/admin/components/AdminBulkUpdate.tsx` from `'Official Notification Year (e.g. 2025)'` to `'Actual Exam Year (e.g. 2025)'`.
+
+### 🔒 Security & Architecture
+- **Amended `DEC-0001` SSOT Ledger:** Documented the 30 Dec 2026 amendment across `docs/DECISIONS_MASTER.md` and `docs/DECISIONS_INDEX.md`: `public.questions."examYear"` stores the **Actual Exam Held Year**, `public.questions.exam_cycle` stores the notification/cycle batch (e.g., `70th CCE`, `48th–52nd CCE`), and `public.exam_cycles.exam_year` remains explicitly preserved as the **Official Notification Year**.
+- **Git Hygiene:** Added `scratch/` to `.gitignore` to prevent local PDFs, extracted datasets, and database backups from entering version control.
+- **Live Data Verification Note (DB-Only Operations Already Complete):** All `28/28` `BPSC CCE PRE` papers (`4,150/4,150` slotted, `0` duplicate slots, `0` null `exam_cycle`, `0` bare `'Deleted'` strings, `37` canonical `'Deleted by BPSC Official Key'`, `0` bad answers, `60` unslotted rows preserved, `1,807` enriched rows) are live-verified in Supabase `GK LLM`.
+
+### Impacted Scope
+- `.gitignore`, `docs/DECISIONS_INDEX.md`, `docs/DECISIONS_MASTER.md`, `src/features/admin/components/AdminBulkUpdate.tsx`, `supabase/functions/extract-questions/extract-questions.ts`, `supabase/migrations/20261230151500_add_questions_exam_cycle.sql`.
+
+---
+
 ## [v1.0.393.13] - 30 December 2026, 05:56 PM IST
 
 **Executive Summary:** Unified single-phase overhaul establishing an SSOT taxonomy & multidimensional question-count engine across `/#/dashboard/subjects`, `SubjectStrip`, `SubjectHubPage`, `SubjectTopicsPage`, and `QuizStartBottomSheet`, fixing live metadata RLS leakage (`520` future-mock questions), partial IndexedDB cache poisoning, all mobile bottom-sheet UI defects (incl. `space-y-4` float bug, clipped `Hard` pill, mismatched footer buttons, and dark-mode hover bug), and unlocking all **15** canonical subjects (`6,168` previously hidden questions) with simple English mobile-first UX.
