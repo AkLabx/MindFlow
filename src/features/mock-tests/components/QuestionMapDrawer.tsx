@@ -7,6 +7,7 @@ import {
     type ResolvedExamSection,
 } from '../utils/testBlueprint';
 import type { Question } from '@/types/models';
+import { resolveQuestionOptionKeyV4 } from '@/features/quiz/utils/quizV4Adapter';
 
 export interface QuestionMapDrawerProps {
     isOpen: boolean;
@@ -113,16 +114,13 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
 
             for (const q of items) {
                 if (isQuestionSaved(q)) savedCount += 1;
+                const key = resolveQuestionOptionKeyV4(q);
+                if (key.isDeleted) continue;
                 const ans = userAnswers[q.id];
                 const hasAns = Boolean(ans && String(ans).trim() !== '');
                 if (!hasAns) {
                     unansweredCount += 1;
-                } else if (
-                    String(ans).trim().toLowerCase() ===
-                    String(q.correct ?? '')
-                        .trim()
-                        .toLowerCase()
-                ) {
+                } else if (key.isAnswerCorrect(ans)) {
                     correctCount += 1;
                 } else {
                     incorrectCount += 1;
@@ -130,7 +128,8 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
             }
 
             const attempted = correctCount + incorrectCount;
-            const progressPct = items.length > 0 ? Math.round((attempted / items.length) * 100) : 0;
+            const evaluableTotal = correctCount + incorrectCount + unansweredCount;
+            const progressPct = evaluableTotal > 0 ? Math.round((attempted / evaluableTotal) * 100) : 0;
 
             result.push({
                 key,
@@ -317,19 +316,17 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                     >
                                         {section.items.map((q) => {
                                             const gNum = (globalIndexById.get(q.id) ?? 0) + 1;
+                                            const key = resolveQuestionOptionKeyV4(q);
                                             const ans = userAnswers[q.id];
                                             const hasAns = Boolean(ans && String(ans).trim() !== '');
-                                            const isCorrect =
-                                                hasAns &&
-                                                String(ans).trim().toLowerCase() ===
-                                                    String(q.correct ?? '')
-                                                        .trim()
-                                                        .toLowerCase();
-                                            const circleCls = !hasAns
-                                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                                : isCorrect
-                                                  ? 'bg-emerald-500 text-white'
-                                                  : 'bg-rose-500 text-white';
+                                            const isCorrect = !key.isDeleted && hasAns && key.isAnswerCorrect(ans);
+                                            const circleCls = key.isDeleted
+                                                ? 'bg-slate-300 dark:bg-slate-600 text-slate-800 dark:text-slate-100 ring-1 ring-slate-400/60'
+                                                : !hasAns
+                                                  ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                                  : isCorrect
+                                                    ? 'bg-emerald-500 text-white'
+                                                    : 'bg-rose-500 text-white';
 
                                             const isActive = activeQuestionId === q.id;
                                             const rawStem = stripLanguageTrackStemPrefix(q.question || '') || q.question_hi || '';
@@ -358,11 +355,19 @@ export const QuestionMapDrawer: React.FC<QuestionMapDrawerProps> = ({
                                                         {gNum}
                                                     </span>
                                                     <div className="min-w-0 flex-1 space-y-0.5">
-                                                        {((pLabel && pLabel !== `Q.${gNum}`) || isQuestionSaved(q)) && (
-                                                            <div className="flex items-center gap-1.5">
+                                                        {((pLabel && pLabel !== `Q.${gNum}`) || isQuestionSaved(q) || key.isDeleted) && (
+                                                            <div className="flex flex-wrap items-center gap-1.5">
                                                                 {pLabel && pLabel !== `Q.${gNum}` && (
                                                                     <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
                                                                         {pLabel}
+                                                                    </span>
+                                                                )}
+                                                                {key.isDeleted && (
+                                                                    <span
+                                                                        data-testid={`drawer-deleted-badge-${gNum}`}
+                                                                        className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-[10px] font-bold"
+                                                                    >
+                                                                        Deleted
                                                                     </span>
                                                                 )}
                                                                 {isQuestionSaved(q) && (

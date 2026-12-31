@@ -3,6 +3,8 @@ import { Check, X, EyeOff, Strikethrough } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatOptionText } from '../utils/questionFormatter';
+import { getBiTextParts } from '../utils/quizV4Adapter';
+import type { BiText, LangMode } from '@/types/quizV4';
 
 /**
  * Props for the QuizOption component.
@@ -36,6 +38,10 @@ interface QuizOptionProps {
     isStruckThrough?: boolean;
     /** Toggle strike-through state locally without selecting the option. */
     onToggleStrikeThrough?: () => void;
+    /** Optional v4 distractor explanation revealed strictly when `isAnswered && !isMockMode`. */
+    whyWrong?: BiText | null;
+    /** Per-question language lock used to localize `whyWrong`. */
+    langMode?: LangMode;
     /** Click handler. */
     onClick: () => void;
 }
@@ -59,6 +65,8 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
     allowStrikeThrough = false,
     isStruckThrough = false,
     onToggleStrikeThrough,
+    whyWrong = null,
+    langMode = 'BI',
     onClick
 }) => {
     // Default base styles
@@ -136,8 +144,18 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
         allowStrikeThrough && onToggleStrikeThrough && !isHidden && (isMockMode || !isAnswered)
     );
     const optionLetter = String.fromCharCode(65 + Math.max(0, Math.trunc(optionIndex)));
+    const showWhyWrong = Boolean(!isMockMode && isAnswered && !isCorrect && whyWrong);
+    const whyWrongParts = showWhyWrong
+        ? getBiTextParts(
+              whyWrong,
+              forceEnglishOnly ? 'en' : forceHindiOnly ? 'hi' : languageMode,
+              langMode,
+              false
+          )
+        : { primary: '', secondary: null };
 
     return (
+        <div className="flex flex-col gap-1.5">
         <div className="flex items-stretch gap-1.5">
             <button
                 type="button"
@@ -263,6 +281,20 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                     <Strikethrough className="w-4 h-4" aria-hidden="true" />
                 </button>
             )}
+        </div>
+        {whyWrongParts.primary && (
+            <div
+                data-testid={`option-why-wrong-${optionIndex}`}
+                className="ml-2 mr-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/50 px-3 py-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300 selectable-text"
+            >
+                <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
+                {whyWrongParts.secondary && (
+                    <div lang="hi" className="mt-1 text-[12px] leading-[1.65] text-slate-500 dark:text-slate-400">
+                        <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
+                    </div>
+                )}
+            </div>
+        )}
         </div>
     );
 });

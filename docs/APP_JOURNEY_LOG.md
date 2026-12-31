@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.18] - 01 January 2027, 12:34 AM IST
+
+**Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 4.2 — wired `QuizExplanationV4` through a thin dual-version router in `QuizExplanation.tsx`, surfaced v4 `stem_blocks`, `options_why_wrong`, subject accent hairlines, `Official Key: Deleted` / `Multiple Accepted` badges, and Pro-Rata summary pills across all 10 student quiz/mock/solution surfaces while preserving anti-cheat safety in active Mock CBT.
+
+### ✨ Features Added
+- **Dual-Version Router (`QuizExplanation.tsx`):** Routes `hasV4Explanation(question)` seamlessly to `<QuizExplanationV4 />` while falling back untouched to legacy v3 explanations when `explanation_v4` is null/empty.
+- **v4 Stem Blocks, Distractors & Key Badges (`QuizQuestionDisplay.tsx`, `QuizOption.tsx`, `InstantAnswerReveal.tsx`):** Added subject accent hairline, structured `stem_blocks` (`statements`, `table` with `mf-touch-pan-both` + `data-h-rail="true"`, safe `image` zoom), `options_why_wrong` strictly behind `!isMockMode && isAnswered`, `Official Key: Deleted` badge, and non-mock `Multiple Accepted` badge.
+- **Pro-Rata Summary & Excluded Accuracy (`UnifiedResultHubView.tsx`, `UnifiedSolutionViewerView.tsx`, `QuestionMapDrawer.tsx`, `QuizReview.tsx`, `CustomQuizResultPage.tsx`, `CustomQuizSolutionPage.tsx`):** Added transparent Pro-Rata summary pill when `deletedCount > 0`, neutral `Deleted` status badge/circle in palette & review views, `options_why_wrong` on revealed solution options, and `evaluableQuestions` denominator in Practice result/solution pages (keeping Custom Mock Pro-Rata scaled).
+
+### 🔒 Security & Architecture
+- **Active Mock Anti-Cheat (`DEC-0092`):** `options_why_wrong`, `isCorrect` styling, and `Multiple Accepted` badges remain strictly suppressed when `isMockMode === true`.
+- **Verification:** `tsc --noEmit` (0 errors), `7/7` targeted Vitest suites (`48/48` tests passing), `vite build` (`250` precached entries, `5500.09 KiB`, 0 errors).
+
+**Impacted Scope:** `src/features/quiz/components/QuizExplanation.tsx`, `src/features/quiz/components/QuizOption.tsx`, `src/features/quiz/components/QuizQuestionDisplay.tsx`, `src/features/quiz/components/QuizReview.tsx`, `src/features/quiz/pages/CustomQuizResultPage.tsx`, `src/features/quiz/pages/CustomQuizSolutionPage.tsx`, `src/features/mock-tests/components/cbt/InstantAnswerReveal.tsx`, `src/features/mock-tests/components/QuestionMapDrawer.tsx`, `src/features/mock-tests/components/UnifiedResultHubView.tsx`, `src/features/mock-tests/components/UnifiedSolutionViewerView.tsx`.
+
+---
+
 ## [v1.0.393.17] - 01 January 2027, 12:22 AM IST
 
 **Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 4.1 — built the cohesive 5-file editorial v4 block renderer library covering all 12 explanation block types (Light/Dark theme only; Calm theme deferred to Phase 8) and added pure remark-AST inline highlight/semantic tag support to `MarkdownRenderer` without enabling `rehypeRaw` (`DEC-0083`).

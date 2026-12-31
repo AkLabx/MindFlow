@@ -9,7 +9,7 @@ import { QuizExplanation } from './QuizExplanation';
 import { QuizNavigationPanel } from './QuizNavigationPanel';
 import { cn } from '../../../utils/cn';
 import { useQuizContext } from '../context/QuizContext';
-import { quizEngine } from '../engine';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 interface QuizReviewProps {
   questions: Question[];
@@ -66,10 +66,12 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
       Bookmarked: bookmarkedQuestions.length,
     };
     questions.forEach(q => {
+      const key = resolveQuestionOptionKeyV4(q);
+      if (key.isDeleted) return;
       const ans = userAnswers[q.id];
       if (!ans) {
         c.Skipped++;
-      } else if (ans === q.correct) {
+      } else if (key.isAnswerCorrect(ans)) {
         c.Correct++;
       } else {
         c.Incorrect++;
@@ -81,11 +83,12 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   // Filter questions based on selected tab
   const filteredQuestions = useMemo(() => {
     return questions.filter(q => {
+      const key = resolveQuestionOptionKeyV4(q);
       const ans = userAnswers[q.id];
       if (filter === 'All') return true;
-      if (filter === 'Correct') return ans === q.correct;
-      if (filter === 'Incorrect') return ans && ans !== q.correct; // Strict incorrect (answered wrong)
-      if (filter === 'Skipped') return !ans;
+      if (filter === 'Correct') return !key.isDeleted && Boolean(ans) && key.isAnswerCorrect(ans);
+      if (filter === 'Incorrect') return !key.isDeleted && Boolean(ans) && !key.isAnswerCorrect(ans);
+      if (filter === 'Skipped') return !key.isDeleted && !ans;
       if (filter === 'Bookmarked') return bookmarkedQuestions.includes(q.id);
       return true;
     });
@@ -97,9 +100,11 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   }, [filter]);
 
   const currentQuestion = filteredQuestions[reviewIndex];
+  const currentKey = currentQuestion ? resolveQuestionOptionKeyV4(currentQuestion) : null;
   const currentAns = currentQuestion ? userAnswers[currentQuestion.id] : undefined;
-  const isCorrect = currentQuestion && currentAns && quizEngine.getPlugin('mcq').validateAnswer(currentQuestion, currentAns);
-  const isSkipped = currentQuestion && !currentAns;
+  const isDeleted = Boolean(currentKey?.isDeleted);
+  const isCorrect = Boolean(currentQuestion && currentAns && !isDeleted && currentKey?.isAnswerCorrect(currentAns));
+  const isSkipped = Boolean(currentQuestion && !isDeleted && !currentAns);
   const userTime = currentQuestion ? (timeTaken[currentQuestion.id] || 0) / 1000 : 0;
 
   // Handle header visibility on scroll
@@ -236,7 +241,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                 {/* Status Color Strip */}
                 <div className={cn(
                     "absolute top-0 left-0 w-full h-1.5",
-                    isCorrect ? "bg-green-500" : (isSkipped ? "bg-gray-300" : "bg-red-500")
+                    isDeleted ? "bg-slate-400" : isCorrect ? "bg-green-500" : (isSkipped ? "bg-gray-300" : "bg-red-500")
                 )} />
 
                 {/* Question Header */}
@@ -245,7 +250,11 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                         <span className="px-2 py-1 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-xs font-bold rounded">
                             Q {questions.findIndex(q => q.id === currentQuestion.id) + 1}
                         </span>
-                        {isSkipped ? (
+                        {isDeleted ? (
+                            <span className="flex items-center gap-1 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded border border-slate-300 dark:border-slate-600">
+                                Official Key: Deleted
+                            </span>
+                        ) : isSkipped ? (
                             <span className="flex items-center gap-1 text-xs font-bold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded border border-gray-200 dark:border-gray-700">
                                 <CircleDashed className="w-3 h-3" /> Skipped
                             </span>
@@ -275,7 +284,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
             </div>
 
             {/* Explanation Section */}
-            <QuizExplanation explanation={currentQuestion.explanation} questionId={currentQuestion.id} imageUrl={currentQuestion.explanation_image_url} />
+            <QuizExplanation question={currentQuestion} explanation={currentQuestion.explanation} questionId={currentQuestion.id} imageUrl={currentQuestion.explanation_image_url} />
 
             {/* Fixed Navigation Footer (Global tab bar is hidden in Review Mode) */}
             <KeyboardAwareBottomBar
