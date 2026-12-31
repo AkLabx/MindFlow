@@ -1,6 +1,9 @@
 import React from 'react';
 import { CheckCircle2, Languages, Tag } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
+import { QuizExplanationV4 } from '@/features/quiz/components/v4/QuizExplanationV4';
+import { hasV4Explanation, resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
+import type { ExplanationV4, OfficialKeyStatus, OptionsWhyWrongV4, RenderMetaV4, StemBlock } from '@/types/quizV4';
 
 export type BilingualMode = 'both' | 'en' | 'hi';
 
@@ -26,6 +29,14 @@ export interface QuestionPreviewData {
   options?: unknown;
   options_hi?: unknown;
   correct?: string | null;
+  correct_ids?: string[] | null;
+  official_key_status?: OfficialKeyStatus;
+  verified?: boolean;
+  as_of?: string | null;
+  render_meta?: RenderMetaV4 | null;
+  stem_blocks?: StemBlock[] | null;
+  options_why_wrong?: OptionsWhyWrongV4 | null;
+  explanation_v4?: ExplanationV4 | null;
   explanation?: unknown;
   question_image_url?: string | null;
   explanation_image_url?: string | null;
@@ -208,8 +219,11 @@ export const QuestionBilingualPreview: React.FC<QuestionBilingualPreviewProps> =
   const explanationObj = parseQuestionExplanation(question.explanation);
   const hasEnglishStem = Boolean(String(question.question ?? '').trim());
   const hasHindiStem = Boolean(String(question.question_hi ?? '').trim());
+  const hasV4Exp = hasV4Explanation(question as any);
+  const keyStatus = resolveOfficialKeyStatusV4(question as any);
   const hasExplanationContent = Boolean(
-    explanationObj.fact ||
+    hasV4Exp ||
+      explanationObj.fact ||
       explanationObj.summary ||
       explanationObj.analysis_correct ||
       explanationObj.analysis_incorrect ||
@@ -279,7 +293,12 @@ export const QuestionBilingualPreview: React.FC<QuestionBilingualPreviewProps> =
 
           <div className="space-y-2">
             {options.map((opt, idx) => {
-              const isCorrect = isPreviewOptionCorrect(opt, idx, question.correct);
+              const isCorrect =
+                keyStatus === 'DELETED_BY_BOARD'
+                  ? false
+                  : Array.isArray(question.correct_ids) && question.correct_ids.length > 0
+                    ? question.correct_ids.includes(String.fromCharCode(97 + idx))
+                    : isPreviewOptionCorrect(opt, idx, question.correct);
               const showEn = bilingualMode === 'both' || bilingualMode === 'en' || !opt.hiText;
               const showHi = (bilingualMode === 'both' || bilingualMode === 'hi') && Boolean(opt.hiText);
 
@@ -331,11 +350,28 @@ export const QuestionBilingualPreview: React.FC<QuestionBilingualPreviewProps> =
 
       {/* Structured Explanation */}
       <section className="space-y-3" aria-label="Detailed Explanation">
-        <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-          Detailed Explanation
-        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+            Detailed Explanation
+          </h3>
+          {keyStatus !== 'STANDARD' && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-700/60 text-amber-800 dark:text-amber-300">
+              {keyStatus === 'DELETED_BY_BOARD' ? 'Official Key: Deleted' : 'Multiple Accepted'}
+            </span>
+          )}
+          {question.verified && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-700/60 text-emerald-700 dark:text-emerald-300">
+              Verified
+            </span>
+          )}
+        </div>
 
-        {hasExplanationContent ? (
+        {hasV4Exp ? (
+          <QuizExplanationV4
+            question={question as any}
+            uiLang={bilingualMode === 'both' ? 'bilingual' : bilingualMode}
+          />
+        ) : hasExplanationContent ? (
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3.5 text-sm leading-relaxed">
             {explanationObj.fact && (
               <div>

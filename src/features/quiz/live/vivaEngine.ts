@@ -1,5 +1,11 @@
 import type { Question } from '../types';
 import { parseExplanationPayload } from '../utils/explanationParser';
+import {
+    flattenExplanationV4ToText,
+    hasV4Explanation,
+    resolveQuestionOptionKeyV4,
+} from '../utils/quizV4Adapter';
+import type { OfficialKeyStatus } from '@/types/quizV4';
 import { MINDY_NAME } from '@/features/ai/config/crewPersonas';
 
 export type VivaLanguage = 'hinglish' | 'hindi' | 'english';
@@ -30,6 +36,11 @@ export interface VivaQuestionRecord {
 export interface ResolvedQuestionOptionKey {
     correctIndex: number;
     correctLetter: string | null;
+    correctIndices: number[];
+    correctIds: string[];
+    officialKeyStatus: OfficialKeyStatus;
+    isDeleted: boolean;
+    isMultiAccepted: boolean;
     englishAnswer: string;
     hindiAnswer: string;
     englishOptions: string[];
@@ -73,29 +84,56 @@ function normalizeForMatch(raw?: string | null): string {
  * so Hindi & Hinglish modes never lose the exact option letter.
  */
 export function resolveQuestionOptionKey(q: Question): ResolvedQuestionOptionKey {
+    const v4Key = resolveQuestionOptionKeyV4(q);
     const englishOptions = Array.isArray(q.options)
         ? q.options.map((opt) => stripHtmlAndMarkdown(opt))
         : [];
     const hindiOptions = Array.isArray(q.options_hi)
         ? q.options_hi.map((opt) => stripHtmlAndMarkdown(opt))
         : [];
+
+    if (v4Key.isDeleted) {
+        return {
+            correctIndex: -1,
+            correctLetter: null,
+            correctIndices: [],
+            correctIds: [],
+            officialKeyStatus: 'DELETED_BY_BOARD',
+            isDeleted: true,
+            isMultiAccepted: false,
+            englishAnswer: 'Deleted by Board',
+            hindiAnswer: '',
+            englishOptions,
+            hindiOptions,
+        };
+    }
+
+    const correctIndicesFromV4 = v4Key.correctIds
+        .map((cid) => cid.charCodeAt(0) - 97)
+        .filter((idx) => idx >= 0 && idx < Math.max(englishOptions.length, hindiOptions.length));
+
     const correctClean = stripHtmlAndMarkdown(q.correct);
     const correctLower = correctClean.toLowerCase();
     const correctNorm = normalizeForMatch(q.correct);
 
-    // 1. Exact case-insensitive match on English options (DB SSOT)
-    let correctIndex = englishOptions.findIndex(
-        (opt) => opt.toLowerCase() === correctLower && correctLower.length > 0
-    );
+    // 1. Authoritative v4 `correct_ids` / pipe-delimited `MULTIPLE_ACCEPTED` match
+    let correctIndex = correctIndicesFromV4[0] ?? -1;
 
-    // 2. Normalized match (ignoring leading option markers like "A) ") on English options
+    // 2. Fallback exact case-insensitive match on English options (DB SSOT)
+    if (correctIndex < 0) {
+        correctIndex = englishOptions.findIndex(
+            (opt) => opt.toLowerCase() === correctLower && correctLower.length > 0
+        );
+    }
+
+    // 3. Normalized match (ignoring leading option markers like "A) ") on English options
     if (correctIndex < 0 && correctNorm.length > 0) {
         correctIndex = englishOptions.findIndex(
             (opt) => normalizeForMatch(opt) === correctNorm
         );
     }
 
-    // 3. Fallback: Hindi-only questions where `q.correct` is in Hindi
+    // 4. Fallback: Hindi-only questions where `q.correct` is in Hindi
     if (correctIndex < 0 && hindiOptions.length > 0 && correctLower.length > 0) {
         correctIndex = hindiOptions.findIndex(
             (opt) =>
@@ -104,7 +142,7 @@ export function resolveQuestionOptionKey(q: Question): ResolvedQuestionOptionKey
         );
     }
 
-    // 4. Fallback: `q.correct` stored as standalone letter ("C" / "Option C")
+    // 5. Fallback: `q.correct` stored as standalone letter ("C" / "Option C")
     if (correctIndex < 0) {
         const letterOnly = normalizeChoiceLetter(
             q.correct,
@@ -118,20 +156,39 @@ export function resolveQuestionOptionKey(q: Question): ResolvedQuestionOptionKey
         }
     }
 
+    const correctIndices =
+        correctIndicesFromV4.length > 0
+            ? correctIndicesFromV4
+            : correctIndex >= 0
+              ? [correctIndex]
+              : [];
+    const correctIds = correctIndices.map((idx) => String.fromCharCode(97 + idx));
+
     const correctLetter =
         correctIndex >= 0 && correctIndex < OPTION_LETTERS.length
             ? OPTION_LETTERS[correctIndex]
             : null;
     const englishAnswer =
-        correctIndex >= 0 && englishOptions[correctIndex]
-            ? englishOptions[correctIndex]
-            : correctClean;
+        correctIndices.length > 1
+            ? correctIndices.map((idx) => englishOptions[idx]).filter(Boolean).join(' / ')
+            : correctIndex >= 0 && englishOptions[correctIndex]
+              ? englishOptions[correctIndex]
+              : correctClean;
     const hindiAnswer =
-        correctIndex >= 0 && hindiOptions[correctIndex] ? hindiOptions[correctIndex] : '';
+        correctIndices.length > 1
+            ? correctIndices.map((idx) => hindiOptions[idx]).filter(Boolean).join(' / ')
+            : correctIndex >= 0 && hindiOptions[correctIndex]
+              ? hindiOptions[correctIndex]
+              : '';
 
     return {
         correctIndex,
         correctLetter,
+        correctIndices,
+        correctIds,
+        officialKeyStatus: v4Key.officialKeyStatus,
+        isDeleted: false,
+        isMultiAccepted: v4Key.isMultiAccepted,
         englishAnswer,
         hindiAnswer,
         englishOptions,
@@ -388,10 +445,26 @@ export function verifyVivaToolVerdict(
         };
     }
 
+    // DELETED_BY_BOARD questions are excluded from scoring in Live Viva
+    if (resolvedKey.isDeleted) {
+        return {
+            shouldScore: false,
+            action: normalizedAction,
+            verifiedVerdict: 'skipped',
+            verifiedBy: 'deterministic_option',
+            selectedLetter,
+            studentAnswerSummary: studentAnswerSummary || 'Deleted by official key',
+            targetQuestionNumber,
+            wasOverriddenByGroundTruth: false,
+            resolvedKey,
+        };
+    }
+
     // Deterministic Check 1: Explicit Option Letter (A-F)
-    if (selectedLetter && resolvedKey.correctLetter) {
+    if (selectedLetter && resolvedKey.correctIndices.length > 0) {
+        const selectedIdx = OPTION_LETTERS.indexOf(selectedLetter as (typeof OPTION_LETTERS)[number]);
         const deterministicVerdict: VivaVerdict =
-            selectedLetter === resolvedKey.correctLetter ? 'correct' : 'wrong';
+            resolvedKey.correctIndices.includes(selectedIdx) ? 'correct' : 'wrong';
         const aiSaidValid = rawVerdict === 'correct' || rawVerdict === 'wrong';
         return {
             shouldScore: true,
@@ -428,7 +501,7 @@ export function verifyVivaToolVerdict(
                 const [matchedIdx] = Array.from(matchedIndices);
                 selectedLetter = OPTION_LETTERS[matchedIdx] ?? null;
                 const deterministicVerdict: VivaVerdict =
-                    matchedIdx === resolvedKey.correctIndex ? 'correct' : 'wrong';
+                    resolvedKey.correctIndices.includes(matchedIdx) ? 'correct' : 'wrong';
                 const aiSaidValid = rawVerdict === 'correct' || rawVerdict === 'wrong';
                 return {
                     shouldScore: true,
@@ -479,6 +552,13 @@ export function verifyVivaToolVerdict(
 }
 
 export function getExplanationSummary(q: Question, maxChars = 420): string {
+    if (hasV4Explanation(q)) {
+        return flattenExplanationV4ToText(
+            q.explanation_v4,
+            'bilingual',
+            q.render_meta?.lang_mode ?? 'BI'
+        ).slice(0, maxChars);
+    }
     const exp = parseExplanationPayload(q.explanation);
     const parts = [
         exp.summary,
@@ -676,8 +756,10 @@ export function buildSingleQuestionLiveDoubtPrompt(input: SingleQuestionLiveDoub
     const hasUserAttempt = Boolean(userSelectedAnswer && stripHtmlAndMarkdown(userSelectedAnswer));
     const isCorrectAttempt =
         hasUserAttempt &&
-        ((userSel.index >= 0 && key.correctIndex >= 0 && userSel.index === key.correctIndex) ||
-            (Boolean(userSel.letter) && Boolean(finalCorrectLetter) && userSel.letter === finalCorrectLetter) ||
+        !key.isDeleted &&
+        ((userSel.index >= 0 && key.correctIndices.includes(userSel.index)) ||
+            (Boolean(userSel.letter) &&
+                key.correctIndices.includes(OPTION_LETTERS.indexOf(userSel.letter as (typeof OPTION_LETTERS)[number]))) ||
             normalizeForMatch(userSelectedAnswer) === normalizeForMatch(question.correct));
 
     const attemptStatus: 'correct' | 'incorrect' | 'unattempted' = !hasUserAttempt
@@ -708,17 +790,25 @@ export function buildSingleQuestionLiveDoubtPrompt(input: SingleQuestionLiveDoub
     }
 
     const parsedExp = parseExplanationPayload(question.explanation);
-    const expSections = [
-        parsedExp.summary ? `Summary: ${stripHtmlAndMarkdown(parsedExp.summary).slice(0, 320)}` : '',
-        parsedExp.analysis_correct
-            ? `Why Correct: ${stripHtmlAndMarkdown(parsedExp.analysis_correct).slice(0, 480)}`
-            : '',
-        parsedExp.analysis_incorrect
-            ? `Why Others Wrong: ${stripHtmlAndMarkdown(parsedExp.analysis_incorrect).slice(0, 420)}`
-            : '',
-        parsedExp.conclusion ? `Takeaway: ${stripHtmlAndMarkdown(parsedExp.conclusion).slice(0, 220)}` : '',
-        parsedExp.fact ? `Exam Fact: ${stripHtmlAndMarkdown(parsedExp.fact).slice(0, 220)}` : '',
-    ].filter(Boolean);
+    const expSections = hasV4Explanation(question)
+        ? [
+              flattenExplanationV4ToText(
+                  question.explanation_v4,
+                  'bilingual',
+                  question.render_meta?.lang_mode ?? 'BI'
+              ).slice(0, 1400),
+          ].filter(Boolean)
+        : [
+              parsedExp.summary ? `Summary: ${stripHtmlAndMarkdown(parsedExp.summary).slice(0, 320)}` : '',
+              parsedExp.analysis_correct
+                  ? `Why Correct: ${stripHtmlAndMarkdown(parsedExp.analysis_correct).slice(0, 480)}`
+                  : '',
+              parsedExp.analysis_incorrect
+                  ? `Why Others Wrong: ${stripHtmlAndMarkdown(parsedExp.analysis_incorrect).slice(0, 420)}`
+                  : '',
+              parsedExp.conclusion ? `Takeaway: ${stripHtmlAndMarkdown(parsedExp.conclusion).slice(0, 220)}` : '',
+              parsedExp.fact ? `Exam Fact: ${stripHtmlAndMarkdown(parsedExp.fact).slice(0, 220)}` : '',
+          ].filter(Boolean);
 
     const metaBits = [
         question.classification?.subject || question.subject,

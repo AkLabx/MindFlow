@@ -5,6 +5,11 @@ import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { supabase } from '@/lib/supabase';
 import { triggerHaptic } from '@/lib/haptics';
 import { sanitizeOutboundAiPrompt } from '@/lib/security/piiScrubber';
+import {
+    flattenExplanationV4ToText,
+    hasV4Explanation,
+    resolveQuestionOptionKeyV4,
+} from '@/features/quiz/utils/quizV4Adapter';
 import type { Question } from '@/types/models';
 
 const LazyQuestionLiveDoubtDialog = lazy(() =>
@@ -50,12 +55,24 @@ const buildQuestionGroundContext = (
     const numberedOptions = (question.options ?? [])
         .map((opt, idx) => `${idx + 1}. ${opt}`)
         .join('\n');
-    const expText =
-        typeof question.explanation === 'string'
-            ? question.explanation
-            : question.explanation?.summary ||
-              question.explanation?.analysis_correct ||
-              '';
+    const optionKey = resolveQuestionOptionKeyV4(question);
+    const expText = hasV4Explanation(question)
+        ? flattenExplanationV4ToText(
+              question.explanation_v4,
+              languageMode === 'english' ? 'en' : languageMode === 'hindi' ? 'hi' : 'bilingual',
+              question.render_meta?.lang_mode ?? 'BI'
+          )
+        : typeof question.explanation === 'string'
+          ? question.explanation
+          : question.explanation?.summary || question.explanation?.analysis_correct || '';
+
+    const correctLine = optionKey.isDeleted
+        ? 'Official Key Status: Deleted by Board (excluded from evaluation)'
+        : `Correct Option${optionKey.isMultiAccepted ? 's' : ''}: ${
+              optionKey.correctOptions.length > 0
+                  ? optionKey.correctOptions.join(' / ')
+                  : `${correctOptionNumber ? `${correctOptionNumber}. ` : ''}${question.correct}`
+          }`;
 
     const langDirective =
         languageMode === 'hindi'
@@ -71,7 +88,7 @@ const buildQuestionGroundContext = (
         ``,
         `Question: ${question.question}`,
         `Options:\n${numberedOptions}`,
-        `Correct Option: ${correctOptionNumber ? `${correctOptionNumber}. ` : ''}${question.correct}`,
+        correctLine,
         expText ? `Reference Explanation: ${expText}` : '',
         ``,
         `Student Doubt: ${sanitizeOutboundAiPrompt(doubtPrompt)}`,

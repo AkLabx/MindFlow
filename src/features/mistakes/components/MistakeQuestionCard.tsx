@@ -20,6 +20,7 @@ import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { formatOptionText, formatQuestionText } from '../../quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
+import { hasV4Explanation } from '../../quiz/utils/quizV4Adapter';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
@@ -166,7 +167,8 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
     : (question.options || []);
 
   const parsedExplanation = parseExplanationPayload(question.explanation);
-  const hasStaticExplanation = Object.keys(parsedExplanation).length > 0;
+  const hasStaticExplanation =
+    hasV4Explanation(question) || Object.keys(parsedExplanation).length > 0;
 
   return (
     <div className={cn(
@@ -349,6 +351,7 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
           <div className="mt-2.5 text-left">
             {hasStaticExplanation ? (
               <QuizExplanation
+                question={question}
                 explanation={parsedExplanation}
                 languageMode={showHindi ? 'hindi' : 'bilingual'}
                 questionId={question.id}

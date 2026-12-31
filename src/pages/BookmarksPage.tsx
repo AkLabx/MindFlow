@@ -45,6 +45,7 @@ import { CreateQuizModeSheet } from '@/features/quiz/components/ui/CreateQuizMod
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '@/features/quiz/utils/explanationParser';
+import { hasV4Explanation } from '@/features/quiz/utils/quizV4Adapter';
 import {
   hasAnySwitchableHindiContent,
   resolveQuestionLanguagePresentation,
@@ -806,6 +807,7 @@ export const BookmarksPage: React.FC = () => {
               const parsedExplanation = parseExplanationPayload(question.explanation);
               const rawExplanation: unknown = question.explanation;
               const hasStaticExplanation =
+                hasV4Explanation(question) ||
                 Object.keys(parsedExplanation).length > 0 ||
                 (typeof rawExplanation === 'string' && rawExplanation.trim().length > 0) ||
                 Boolean(question.explanation_image_url);
@@ -1056,6 +1058,7 @@ export const BookmarksPage: React.FC = () => {
                       <div id={explanationRegionId} className="pt-1">
                         {hasStaticExplanation ? (
                           <QuizExplanation
+                            question={question}
                             explanation={question.explanation}
                             languageMode={presentation.explanationLanguageMode}
                             questionId={question.id}

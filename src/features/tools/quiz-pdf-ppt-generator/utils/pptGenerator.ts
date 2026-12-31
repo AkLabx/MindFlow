@@ -1,4 +1,9 @@
 import { Question, InitialFilters } from "../../../quiz/types";
+import {
+    flattenExplanationV4ToText,
+    hasV4Explanation,
+    resolveQuestionOptionKeyV4,
+} from '../../../quiz/utils/quizV4Adapter';
 
 // Helper for PPT text cleaning
 function cleanQuestionText(text: string | undefined): string {
@@ -164,10 +169,31 @@ export const generatePowerPoint = async (
 
             // SLIDE 2 & 3: ANSWER & EXPLANATION
             const explanation = question_item.explanation || {};
-            const slideParts = [
-                { part: 1, title: `Answer & Explanation for Q.${slide_question_number} (Part 1)`, content: [ { text: `✅ Correct Answer: ${question_item.correct || 'N/A'}` }, explanation.analysis_correct, explanation.conclusion, ] },
-                { part: 2, title: `Answer & Explanation for Q.${slide_question_number} (Part 2)`, content: [ explanation.analysis_incorrect, explanation.fact, ] }
-            ];
+            const key = resolveQuestionOptionKeyV4(question_item);
+            const answerLabel = key.isDeleted
+                ? 'Official Key: Deleted by Board'
+                : key.correctOptions.length > 0
+                  ? key.correctOptions.join(' / ')
+                  : question_item.correct || 'N/A';
+            const slideParts = hasV4Explanation(question_item)
+                ? [
+                      {
+                          part: 1,
+                          title: `Answer & Explanation for Q.${slide_question_number}`,
+                          content: [
+                              { text: `Correct Answer: ${answerLabel}` },
+                              flattenExplanationV4ToText(
+                                  question_item.explanation_v4,
+                                  'bilingual',
+                                  question_item.render_meta?.lang_mode ?? 'BI'
+                              ),
+                          ],
+                      },
+                  ]
+                : [
+                      { part: 1, title: `Answer & Explanation for Q.${slide_question_number} (Part 1)`, content: [ { text: `✅ Correct Answer: ${answerLabel}` }, explanation.analysis_correct, explanation.conclusion, ] },
+                      { part: 2, title: `Answer & Explanation for Q.${slide_question_number} (Part 2)`, content: [ explanation.analysis_incorrect, explanation.fact, ] }
+                  ];
 
             slideParts.forEach(partInfo => {
                 const contentBlocks = partInfo.content.filter(Boolean);
