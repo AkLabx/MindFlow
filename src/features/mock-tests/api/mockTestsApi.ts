@@ -135,6 +135,8 @@ export {
     getCachedUserSeriesAttemptsSnapshot,
     readUserSeriesAttemptsIndexedDBCache,
     fetchUserSeriesAttempts,
+    resolveOfficialKeyStatus,
+    isQuestionAnswerCorrect,
     computePreparedMockScore,
     computePreparedMockSubjectBreakdown,
     buildContinueLearningItems,

@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.15] - 31 December 2026, 11:55 PM IST
+
+**Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 0–2 backend & scoring foundations — DB index hygiene, Relational-SSOT additive schema on `public.questions` with zero client sync churn, UPSC/UPPSC/BPSC-aligned Pro-Rata Scaling for officially deleted questions, `MULTIPLE_ACCEPTED` multi-key grading, dual ID/text matching, server mastery guards, and full client/server scoring parity.
+
+### ✨ Features Added
+- **Pro-Rata Scaling & Dual ID/Text Scoring (`submit_mock_test_attempt` & `computePreparedMockScore`):** Implemented exact fixed-max-marks Pro-Rata scaling (`effMarks = M / N`, `effNeg = baseNeg * (T / N)`) for `DELETED_BY_BOARD` questions (`139` active rows: UPPSC `83`, BPSC `45`, UPSC `11`) both flat and per-section, zero-division handling for `N = 0`, and full-marks multi-key evaluation for `MULTIPLE_ACCEPTED` (`134` active rows). Added `validQuestions`, `deletedCount`, `effectiveMarksPerQuestion`, and `effectiveNegativeMarks` to result DTOs.
+- **Shared Answer Matcher (`_is_question_answer_correct` & `isQuestionAnswerCorrect`):** Checks literal option text *before* option IDs (`'a'..'f'`) to protect all `50` live single-letter option MCQs, handles `correct_ids[]`, pipe-delimited `MULTIPLE_ACCEPTED`, and legacy `correct` text fallbacks.
+- **Relational-SSOT Hybrid v4 Schema (Phase 1 DB Migrations):** Added `schema_version`, `official_key_status`, `correct_ids[]`, `as_of`, `verified`, and nullable `render_meta`, `stem_blocks`, `options_why_wrong`, `explanation_v4` on `public.questions` with zero duplicated `stem`/`options`/`answer` columns and atomic single-transaction backfill (`bumped_updated_at_cnt = 0`).
+
+### 🐛 Bug Fixes
+- **Official-Key Constraint & Affected Attempts:** Expanded `questions_correct_in_options_or_official_check` beyond BPSC-only to cover UPPSC/UPSC official keys (now validated across all `26,515` active rows); recomputed `2` affected completed mock attempts (`69th BPSC Prelims`, `71st BPSC Prelims`) for leaderboard parity; fixed `get_mock_test_question_stats` and `backfill_user_question_mastery` for dual ID/text and `MULTIPLE_ACCEPTED`/`DELETED_BY_BOARD` accuracy.
+- **`HIS5410` Missing Keys & Redundant Indexes (Phase 0):** Added empty-string missing explanation keys on `HIS5410` (bringing 5-key key presence to `26,515 / 26,515`) and dropped `6` exact duplicate btree indexes (`-4 MB` pre-backfill).
+
+### 🔒 Security & Architecture
+- **Anti-Cheat Projection (`DEC-0092`):** Extended `get_exam_questions_for_attempt` with `schema_version`, `official_key_status`, `as_of`, `render_meta`, `stem_blocks` while strictly omitting `correct`, `correct_ids`, `options_why_wrong`, `explanation`, `explanation_v4`, and `ask_ai_explanation`.
+- **Mastery Server Guard & Dedicated `updated_at` Trigger:** Added `AND COALESCE(q.official_key_status, 'STANDARD') <> 'DELETED_BY_BOARD'` inside `record_question_interactions` and replaced `public.questions`'s trigger with dedicated `questions_set_updated_at()` (`mindflow.skip_updated_at` guard) without touching `update_updated_at_column()` on shared tables.
+
+**Impacted Scope:** `src/types/models.ts`, `src/features/mock-tests/utils/testBlueprint.ts`, `src/features/mock-tests/api/{mockCacheAndSync,examQuestionsAndAttempts,scoringAndAnalytics,mockTestsApi}.ts`, `src/features/mock-tests/__tests__/scoringProRataParity.test.ts`, Supabase DB migrations (`drop_duplicate_questions_indexes_phase0`, `phase1_questions_relational_ssot_v4`, `phase1b_fix_official_key_check_constraint`, `phase2_prorata_scoring_and_v4_rpcs`).
+
+---
+
 ## [v1.0.393.14] - 31 December 2026, 10:02 AM IST
 
 **Executive Summary:** Repository governance and schema sync aligning MindFlow with the amended `DEC-0001` Actual Exam Held Year + `exam_cycle` standard following the verified `28/28` (`4,150/4,150` slotted) `BPSC CCE PRE` (`38th–71st`, 1992–2025) database audit and backfill.

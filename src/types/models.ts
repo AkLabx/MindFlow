@@ -95,6 +95,10 @@ export interface Question {
   options_hi?: string[];
   /** The text of the correct answer. */
   correct: string;
+  /** Stable lowercase option IDs ('a'..'e') mapping into options[]; empty for DELETED_BY_BOARD. */
+  correct_ids?: string[] | null;
+  /** Official exam-board key status driving Pro-Rata Mock scaling & Practice denominator exclusion. */
+  official_key_status?: 'STANDARD' | 'MULTIPLE_ACCEPTED' | 'DELETED_BY_BOARD';
   /** Origin source of the question ('PYQ' | 'EXPERT' | 'AI'). */
   question_source?: string;
   /** Editorial / enrichment workflow status (e.g., 'PENDING_REVIEW', 'APPROVED', 'ENRICHED'). */
