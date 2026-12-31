@@ -1,5 +1,8 @@
 import React from 'react';
-import { Explanation } from '../types';
+import { Explanation, Question } from '../types';
+import type { ExplanationV4, UiLangMode } from '@/types/quizV4';
+import { hasV4Explanation } from '../utils/quizV4Adapter';
+import { QuizExplanationV4 } from './v4/QuizExplanationV4';
 import { CheckCircle2, XCircle, Lightbulb, FileText } from 'lucide-react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { AdminQuestionImage } from './AdminQuestionImage';
@@ -31,6 +34,8 @@ export const QuizExplanation = React.memo(function QuizExplanation({
     languageMode = 'bilingual',
     showAdminUpload = true,
     onImageClick,
+    question,
+    explanationV4,
 }: {
     explanation?: Explanation | string | null;
     zoomLevel?: number;
@@ -39,7 +44,29 @@ export const QuizExplanation = React.memo(function QuizExplanation({
     languageMode?: ExplanationLanguageMode;
     showAdminUpload?: boolean;
     onImageClick?: (url: string) => void;
+    /** Optional full/partial Question enabling Relational-SSOT Hybrid v4 rendering. */
+    question?: Partial<Question> | null;
+    /** Optional explicit v4 explanation payload override. */
+    explanationV4?: ExplanationV4 | null;
 }) {
+    const resolvedV4 = explanationV4 ?? question?.explanation_v4 ?? null;
+    if (hasV4Explanation({ ...question, explanation_v4: resolvedV4 })) {
+        const uiLang: UiLangMode =
+            languageMode === 'english' ? 'en' : languageMode === 'hindi' ? 'hi' : 'bilingual';
+        return (
+            <div
+                className="mt-6 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out"
+                style={{ fontSize: zoomLevel ? `${zoomLevel}rem` : undefined }}
+            >
+                <QuizExplanationV4
+                    question={question}
+                    explanation={resolvedV4}
+                    uiLang={uiLang}
+                />
+            </div>
+        );
+    }
+
     // --- Universal Explanation Adapter ---
     let parsedExplanation: Explanation = {};
     let isPlainString = false;

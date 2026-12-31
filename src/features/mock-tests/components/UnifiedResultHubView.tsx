@@ -707,6 +707,27 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                           : 'Zero negative'
                                   }`}
                         </p>
+                        {(scoreSummary.deletedCount ?? 0) > 0 && (
+                            <div
+                                data-testid="result-prorata-summary-pill"
+                                className="mt-2.5 inline-flex flex-wrap items-center gap-1.5 rounded-full bg-amber-400/15 border border-amber-300/35 px-3 py-1 text-[11px] font-bold text-amber-100"
+                            >
+                                <span>Official Key: {scoreSummary.deletedCount} deleted excluded</span>
+                                <span aria-hidden="true">•</span>
+                                <span>
+                                    {scoreSummary.validQuestions ?? Math.max(0, questions.length - (scoreSummary.deletedCount ?? 0))} valid
+                                    {!isLearningResult &&
+                                    typeof scoreSummary.effectiveMarksPerQuestion === 'number' &&
+                                    scoreSummary.effectiveMarksPerQuestion > 0
+                                        ? ` · +${scoreSummary.effectiveMarksPerQuestion.toFixed(2)}${
+                                              (scoreSummary.effectiveNegativeMarks ?? 0) > 0
+                                                  ? ` / -${(scoreSummary.effectiveNegativeMarks ?? 0).toFixed(2)}`
+                                                  : ''
+                                          } (Pro-Rata)`
+                                        : ''}
+                                </span>
+                            </div>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 sm:w-72">

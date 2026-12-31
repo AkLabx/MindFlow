@@ -10,6 +10,9 @@ import {
 } from './PassageReaderPanel';
 import { Question } from '../types';
 import { QuizOption } from './QuizOption';
+import { getSubjectAccent } from '../constants/subjectAccents';
+import { getBiText, getBiTextParts, resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
+import type { OptionIdV4 } from '@/types/quizV4';
 import { AiExplanationButton } from './AiExplanationButton';
 import {
     Clock,
@@ -468,6 +471,13 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
     );
 
     const showPostAnswerTools = isAnswered && !isMockMode;
+    const optionKey = useMemo(() => resolveQuestionOptionKeyV4(question), [question]);
+    const subjectMeta = useMemo(
+        () => getSubjectAccent(question.subject ?? question.classification?.subject),
+        [question.subject, question.classification?.subject]
+    );
+    const effectiveLangMode = question.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
+    const stemBlocks = Array.isArray(question.stem_blocks) ? question.stem_blocks : [];
 
     const questionStemBlock = (
         <div className="space-y-3.5">
@@ -559,31 +569,126 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                     )}
                 </div>
             )}
+
+            {/* Structured v4 Stem Blocks (Statement / Match Table / Image) */}
+            {stemBlocks.length > 0 && (
+                <div data-testid={isActiveSlide ? 'quiz-stem-blocks' : undefined} className="space-y-2.5">
+                    {stemBlocks.map((block, bIdx) => {
+                        if (block.type === 'statements' && Array.isArray(block.items) && block.items.length > 0) {
+                            return (
+                                <ol
+                                    key={`sb-${bIdx}`}
+                                    className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/45 px-3.5 py-3 space-y-1.5 list-none m-0 selectable-text"
+                                >
+                                    {block.items.map((item, iIdx) => {
+                                        const parts = getBiTextParts(item, languageMode, effectiveLangMode, true);
+                                        if (!parts.primary) return null;
+                                        return (
+                                            <li key={iIdx} className="flex items-start gap-2 text-[0.92em] leading-relaxed text-slate-800 dark:text-slate-200">
+                                                <span className="font-bold text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                                                    {iIdx + 1}.
+                                                </span>
+                                                <div className="min-w-0 flex-1">
+                                                    <MarkdownRenderer content={parts.primary} className="!text-current [&_p]:mb-0" />
+                                                    {parts.secondary && (
+                                                        <div lang="hi" className="text-[0.92em] text-slate-600 dark:text-slate-300 mt-0.5 leading-[1.68]">
+                                                            <MarkdownRenderer content={parts.secondary} className="!text-current [&_p]:mb-0" />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ol>
+                            );
+                        }
+                        if (block.type === 'table' && (block.columns?.length || block.rows?.length)) {
+                            return (
+                                <div
+                                    key={`sb-${bIdx}`}
+                                    data-h-rail="true"
+                                    role="region"
+                                    aria-label="Question comparison table"
+                                    className="mf-table-scroll mf-touch-pan-both overflow-x-auto overscroll-x-contain rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                                >
+                                    <table className="mf-touch-pan-both w-full border-collapse text-left text-[0.88em]">
+                                        {block.columns?.length > 0 && (
+                                            <thead className="bg-slate-100/90 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
+                                                <tr>
+                                                    {block.columns.map((col, cIdx) => (
+                                                        <th key={cIdx} scope="col" className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200">
+                                                            {getBiText(col, languageMode, effectiveLangMode, true)}
+                                                        </th>
+                                                    ))}
+                                                </tr>
+                                            </thead>
+                                        )}
+                                        <tbody>
+                                            {(block.rows || []).map((row, rIdx) => (
+                                                <tr key={rIdx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
+                                                    {(row || []).map((cell, cIdx) => (
+                                                        <td key={cIdx} className="px-3 py-2 text-slate-700 dark:text-slate-300 align-top">
+                                                            {getBiText(cell, languageMode, effectiveLangMode, true)}
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            );
+                        }
+                        if (block.type === 'image' && /^(https?:\/\/|\/|data:image\/)/i.test(String(block.url ?? '').trim())) {
+                            const altText = getBiText(block.alt, languageMode, effectiveLangMode, true) || 'Question visual';
+                            return (
+                                <button
+                                    key={`sb-${bIdx}`}
+                                    type="button"
+                                    tabIndex={isActiveSlide ? 0 : -1}
+                                    onClick={() => setZoomedDiagramUrl(block.url.trim())}
+                                    aria-label={`Zoom visual: ${altText}`}
+                                    className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 flex justify-center cursor-zoom-in active:scale-[0.99] transition-transform"
+                                >
+                                    <img src={block.url.trim()} alt={altText} className="max-h-72 object-contain rounded-lg" loading="lazy" />
+                                </button>
+                            );
+                        }
+                        return null;
+                    })}
+                </div>
+            )}
         </div>
     );
 
     const optionsGridBlock = (
         <div className="grid gap-3">
-            {question.options.map((option, index) => (
-                <QuizOption
-                    key={`${question.id}-opt-${index}`}
-                    option={option}
-                    option_hi={question.options_hi?.[index]}
-                    optionIndex={index}
-                    isSelected={selectedAnswer === option}
-                    isCorrect={option === question.correct}
-                    isAnswered={isAnswered}
-                    isHidden={hiddenOptions.includes(option)}
-                    isMockMode={isMockMode}
-                    languageMode={languageMode}
-                    forceEnglishOnly={isEnglishLocked}
-                    forceHindiOnly={isHindiTrackLocked}
-                    allowStrikeThrough={allowStrikeThrough}
-                    isStruckThrough={currentStruckOptions.includes(option)}
-                    onToggleStrikeThrough={() => handleToggleStrike(option)}
-                    onClick={() => handleSelectOptionClean(option)}
-                />
-            ))}
+            {question.options.map((option, index) => {
+                const optionId = String.fromCharCode(97 + index) as OptionIdV4;
+                const safeWhyWrong =
+                    !isMockMode && isAnswered ? question.options_why_wrong?.[optionId] ?? null : null;
+                return (
+                    <QuizOption
+                        key={`${question.id}-opt-${index}`}
+                        option={option}
+                        option_hi={question.options_hi?.[index]}
+                        optionIndex={index}
+                        isSelected={selectedAnswer === option}
+                        isCorrect={!isMockMode && optionKey.isAnswerCorrect(option)}
+                        isAnswered={isAnswered}
+                        isHidden={hiddenOptions.includes(option)}
+                        isMockMode={isMockMode}
+                        languageMode={languageMode}
+                        forceEnglishOnly={isEnglishLocked}
+                        forceHindiOnly={isHindiTrackLocked}
+                        allowStrikeThrough={allowStrikeThrough}
+                        isStruckThrough={currentStruckOptions.includes(option)}
+                        whyWrong={safeWhyWrong}
+                        langMode={effectiveLangMode}
+                        onToggleStrikeThrough={() => handleToggleStrike(option)}
+                        onClick={() => handleSelectOptionClean(option)}
+                    />
+                );
+            })}
         </div>
     );
 
@@ -592,6 +697,13 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
             className="space-y-4 sm:space-y-5 transition-all duration-200 ease-out"
             style={{ fontSize: `${zoomLevel}rem` }}
         >
+            {/* Subtle Subject Accent Hairline */}
+            <div
+                aria-hidden="true"
+                data-testid={isActiveSlide ? 'quiz-subject-accent-hairline' : undefined}
+                className="h-[3px] w-full rounded-full opacity-85"
+                style={{ backgroundColor: subjectMeta.hex }}
+            />
             {/* Compact Single-Row Question Metadata & Action Toolbar */}
             <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-gray-100 dark:border-gray-800 text-[0.75rem] text-gray-500 dark:text-slate-400 font-medium select-none">
                 <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
@@ -606,6 +718,22 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                     {sectionTitle && (
                         <span className="hidden xs:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 truncate max-w-[110px]">
                             {sectionTitle}
+                        </span>
+                    )}
+                    {optionKey.isDeleted && (
+                        <span
+                            data-testid={isActiveSlide ? 'official-key-deleted-badge' : undefined}
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 whitespace-nowrap shrink-0"
+                        >
+                            Official Key: Deleted
+                        </span>
+                    )}
+                    {!isMockMode && optionKey.isMultiAccepted && (
+                        <span
+                            data-testid={isActiveSlide ? 'official-key-multi-badge' : undefined}
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200/80 dark:border-amber-700/60 whitespace-nowrap shrink-0"
+                        >
+                            Multiple Accepted
                         </span>
                     )}
                     {isMockMode

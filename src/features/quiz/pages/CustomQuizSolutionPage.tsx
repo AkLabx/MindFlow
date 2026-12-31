@@ -12,6 +12,7 @@ import {
     buildSelfPaceStats,
     convertCustomQuizTimeTakenToSeconds,
 } from './CustomQuizResultPage';
+import { computePracticeAccuracyStats } from '../utils/quizV4Adapter';
 
 export const CustomQuizSolutionPage: React.FC = () => {
     const navigate = useNavigate();
@@ -43,6 +44,11 @@ export const CustomQuizSolutionPage: React.FC = () => {
         () => buildSelfPaceStats(activeQuestions, answers, totalSeconds),
         [activeQuestions, answers, totalSeconds]
     );
+    const practiceStats = useMemo(
+        () => computePracticeAccuracyStats(activeQuestions, answers),
+        [activeQuestions, answers]
+    );
+    const isMockMode = mode === 'mock';
 
     const handleBack = useCallback(() => {
         const preservedResultReturnTo =
@@ -82,7 +88,7 @@ export const CustomQuizSolutionPage: React.FC = () => {
             questions={activeQuestions}
             userAnswers={answers}
             timeSpentSecondsByQId={secondsByQId}
-            totalMarks={activeQuestions.length}
+            totalMarks={isMockMode ? activeQuestions.length : practiceStats.evaluableQuestions}
             negativeMarks={0}
             passingMarks={0}
             peerStatsByQId={selfPaceStats}

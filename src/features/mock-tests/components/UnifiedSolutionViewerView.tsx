@@ -29,6 +29,12 @@ import { QuizExplanation } from '@/features/quiz/components/QuizExplanation';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { resolveQuestionLanguagePresentation } from '@/features/quiz/utils/questionLanguagePolicy';
 import {
+    getBiTextParts,
+    hasV4Explanation,
+    resolveQuestionOptionKeyV4,
+} from '@/features/quiz/utils/quizV4Adapter';
+import type { OptionIdV4 } from '@/types/quizV4';
+import {
     PASSAGE_STEM_MARKDOWN_CLASS,
     PassageReaderPanel,
     PassageStemDivider,
@@ -345,17 +351,19 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     );
 
     const realStatusByQId = useMemo(() => {
-        const map = new Map<string, 'correct' | 'incorrect' | 'unanswered'>();
+        const map = new Map<string, 'correct' | 'incorrect' | 'unanswered' | 'deleted'>();
         for (const q of questions) {
+            const key = resolveQuestionOptionKeyV4(q);
+            if (key.isDeleted) {
+                map.set(q.id, 'deleted');
+                continue;
+            }
             const ans = userAnswers[q.id];
             const hasAns = Boolean(ans && String(ans).trim() !== '');
             if (!hasAns) {
                 map.set(q.id, 'unanswered');
             } else {
-                const isCorrect =
-                    String(ans).trim().toLowerCase() ===
-                    String(q.correct ?? '').trim().toLowerCase();
-                map.set(q.id, isCorrect ? 'correct' : 'incorrect');
+                map.set(q.id, key.isAnswerCorrect(ans) ? 'correct' : 'incorrect');
             }
         }
         return map;
@@ -408,16 +416,17 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         let saved = 0;
         for (const q of questions) {
             if (isQuestionSaved(q)) saved += 1;
-            const ans = userAnswers[q.id];
-            const hasAnswered = Boolean(ans && String(ans).trim() !== '');
-            if (!hasAnswered) {
-                unanswered += 1;
-            } else if (
-                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
-            ) {
-                correct += 1;
-            } else {
-                incorrect += 1;
+            const key = resolveQuestionOptionKeyV4(q);
+            if (!key.isDeleted) {
+                const ans = userAnswers[q.id];
+                const hasAnswered = Boolean(ans && String(ans).trim() !== '');
+                if (!hasAnswered) {
+                    unanswered += 1;
+                } else if (key.isAnswerCorrect(ans)) {
+                    correct += 1;
+                } else {
+                    incorrect += 1;
+                }
             }
             const userSecs = timeSpentSecondsByQId[q.id];
             const avgSecs = peerStatsByQId[q.id]?.avg_time_seconds;
@@ -462,17 +471,16 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
             }
             if (statuses.length === 0) return true;
 
+            const key = resolveQuestionOptionKeyV4(q);
             const ans = userAnswers[q.id];
             const hasAnswered = Boolean(ans && String(ans).trim() !== '');
-            const isCorrect =
-                hasAnswered &&
-                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
+            const isCorrect = !key.isDeleted && hasAnswered && key.isAnswerCorrect(ans);
 
             return statuses.some((st) => {
                 if (st === 'saved') return isQuestionSaved(q);
                 if (st === 'correct') return isCorrect;
-                if (st === 'incorrect') return hasAnswered && !isCorrect;
-                if (st === 'unanswered') return !hasAnswered;
+                if (st === 'incorrect') return !key.isDeleted && hasAnswered && !isCorrect;
+                if (st === 'unanswered') return !key.isDeleted && !hasAnswered;
                 return false;
             });
         });
@@ -914,18 +922,19 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const marksPerQ = scoreSummary.marksPerQuestion;
     const negMarks = scoreSummary.negativeMarks;
 
-    const getRealAttemptStatus = (q: Question): 'correct' | 'incorrect' | 'unanswered' => {
+    const getRealAttemptStatus = (q: Question): 'correct' | 'incorrect' | 'unanswered' | 'deleted' => {
         const cached = realStatusByQId.get(q.id);
         if (cached) return cached;
+        const key = resolveQuestionOptionKeyV4(q);
+        if (key.isDeleted) return 'deleted';
         const ans = userAnswers[q.id];
         const hasAns = Boolean(ans && String(ans).trim() !== '');
         if (!hasAns) return 'unanswered';
-        const isCorrect =
-            String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
-        return isCorrect ? 'correct' : 'incorrect';
+        return key.isAnswerCorrect(ans) ? 'correct' : 'incorrect';
     };
 
-    const getAttemptCircleClasses = (status: 'correct' | 'incorrect' | 'unanswered'): string => {
+    const getAttemptCircleClasses = (status: 'correct' | 'incorrect' | 'unanswered' | 'deleted'): string => {
+        if (status === 'deleted') return 'bg-slate-300 dark:bg-slate-600 text-slate-800 dark:text-slate-100';
         if (status === 'correct') return 'bg-emerald-500 text-white';
         if (status === 'incorrect') return 'bg-rose-500 text-white';
         return 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200';
@@ -980,10 +989,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 ? 'text-rose-600 dark:text-rose-400 font-bold'
                 : 'text-slate-400 dark:text-slate-500 font-medium';
 
-        const correctOptIdx = q.options.findIndex(
-            (opt) =>
-                String(opt).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
-        );
+        const optionKey = resolveQuestionOptionKeyV4(q);
+        const correctOptIdx = q.options.findIndex((opt) => !optionKey.isDeleted && optionKey.isAnswerCorrect(opt));
         const correctOptionNumber = correctOptIdx >= 0 ? correctOptIdx + 1 : null;
         const correctOptionLetter =
             correctOptIdx >= 0
@@ -1146,15 +1153,27 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             );
                         }
 
-                        const isCorrectOpt =
-                            String(opt).trim().toLowerCase() ===
-                            String(q.correct ?? '').trim().toLowerCase();
+                        const isCorrectOpt = !optionKey.isDeleted && optionKey.isAnswerCorrect(opt);
                         const displayedChoice = isReattemptMode ? tempAns : realAns;
                         const isSelectedWrong =
+                            !optionKey.isDeleted &&
                             Boolean(displayedChoice) &&
                             String(displayedChoice).trim().toLowerCase() ===
                                 String(opt).trim().toLowerCase() &&
                             !isCorrectOpt;
+                        const optId = String.fromCharCode(97 + idx) as OptionIdV4;
+                        const whyWrong =
+                            !isCorrectOpt && !optionKey.isDeleted
+                                ? q.options_why_wrong?.[optId] ?? null
+                                : null;
+                        const whyWrongParts = whyWrong
+                            ? getBiTextParts(
+                                  whyWrong,
+                                  languageMode,
+                                  q.render_meta?.lang_mode ?? 'BI',
+                                  false
+                              )
+                            : { primary: '', secondary: null };
 
                         const rowCls = isCorrectOpt
                             ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-400/90 dark:border-emerald-700 text-slate-900 dark:text-emerald-50'
@@ -1169,8 +1188,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                               : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
 
                         return (
+                            <div key={idx} className="space-y-1.5">
                             <div
-                                key={idx}
                                 className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border flex items-center justify-between gap-3 ${rowCls}`}
                             >
                                 <div className="flex items-start gap-3 min-w-0 flex-1 selectable-text">
@@ -1217,6 +1236,20 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         aria-label="Your incorrect choice"
                                     />
                                 )}
+                            </div>
+                            {whyWrongParts.primary && (
+                                <div
+                                    data-testid={isActiveSlide ? `solution-why-wrong-${idx}` : undefined}
+                                    className="ml-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/70 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300 selectable-text"
+                                >
+                                    <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
+                                    {whyWrongParts.secondary && (
+                                        <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] text-slate-500 dark:text-slate-400">
+                                            <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             </div>
                         );
                     })}
@@ -1304,8 +1337,9 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         </button>
                                     </div>
 
-                                    {q.explanation && (
+                                    {(q.explanation || hasV4Explanation(q)) && (
                                         <QuizExplanation
+                                            question={q}
                                             explanation={q.explanation}
                                             languageMode={languageMode}
                                             questionId={q.id}

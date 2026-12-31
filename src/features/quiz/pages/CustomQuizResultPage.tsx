@@ -11,6 +11,7 @@ import {
     type UnifiedPeerStatItem,
 } from '@/features/mock-tests/components/UnifiedResultHubView';
 import type { Question } from '@/types/models';
+import { computePracticeAccuracyStats } from '../utils/quizV4Adapter';
 
 export const convertCustomQuizTimeTakenToSeconds = (
     timeTaken: Record<string, number> | undefined | null
@@ -89,6 +90,10 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
         () => buildSelfPaceStats(activeQuestions, answers, totalSeconds),
         [activeQuestions, answers, totalSeconds]
     );
+    const practiceStats = useMemo(
+        () => computePracticeAccuracyStats(activeQuestions, answers),
+        [activeQuestions, answers]
+    );
 
     const handleOpenSolution = useCallback(
         (
@@ -127,7 +132,7 @@ export const CustomQuizResultPage: React.FC<CustomQuizResultPageProps> = ({
             userAnswers={answers}
             timeSpentSecondsByQId={secondsByQId}
             totalTimeSeconds={totalSeconds}
-            totalMarks={activeQuestions.length}
+            totalMarks={isMockMode ? activeQuestions.length : practiceStats.evaluableQuestions}
             negativeMarks={0}
             passingMarks={0}
             showLeaderboard={false}
