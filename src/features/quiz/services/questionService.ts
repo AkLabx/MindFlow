@@ -7,6 +7,14 @@ import {
   normalizeDifficulty,
   normalizeText,
 } from '../utils/questionNormalizer';
+import { normalizeV4QuestionFields } from '../utils/quizV4Adapter';
+import type {
+  ExplanationV4,
+  OfficialKeyStatus,
+  OptionsWhyWrongV4,
+  RenderMetaV4,
+  StemBlock,
+} from '@/types/quizV4';
 
 /**
  * Interface mapping the exact shape of a Question row in the Supabase 'questions' table.
@@ -55,6 +63,16 @@ interface QuestionDBRow {
   paper_part?: string | null;
   paper_question_no?: number | null;
   paper_label?: string | null;
+  /** Additive Relational-SSOT Hybrid v4 columns (never placed in metadata cache) */
+  schema_version?: number | null;
+  correct_ids?: string[] | null;
+  official_key_status?: OfficialKeyStatus | null;
+  as_of?: string | null;
+  verified?: boolean | null;
+  render_meta?: RenderMetaV4 | null;
+  stem_blocks?: StemBlock[] | null;
+  options_why_wrong?: OptionsWhyWrongV4 | null;
+  explanation_v4?: ExplanationV4 | null;
 }
 
 
@@ -390,6 +408,7 @@ export const fetchQuestionsByIds = async (ids: string[]): Promise<Question[]> =>
     options_hi: row.options_hi,
     correct: row.correct,
     explanation: row.explanation,
+    ...normalizeV4QuestionFields(row),
     paper_part: row.paper_part ?? null,
     paper_question_no:
       typeof row.paper_question_no === 'number' && Number.isFinite(row.paper_question_no)

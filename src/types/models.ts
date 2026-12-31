@@ -3,6 +3,14 @@
  * @description Defines the core data models and type interfaces for the application.
  */
 
+import type {
+  ExplanationV4,
+  OfficialKeyStatus,
+  OptionsWhyWrongV4,
+  RenderMetaV4,
+  StemBlock,
+} from './quizV4';
+
 /**
  * Information about the source of a question (e.g., exam paper).
  */
@@ -95,10 +103,24 @@ export interface Question {
   options_hi?: string[];
   /** The text of the correct answer. */
   correct: string;
-  /** Stable lowercase option IDs ('a'..'e') mapping into options[]; empty for DELETED_BY_BOARD. */
+  /** Stable lowercase option IDs ('a'..'f') mapping into options[]; empty for DELETED_BY_BOARD. */
   correct_ids?: string[] | null;
   /** Official exam-board key status driving Pro-Rata Mock scaling & Practice denominator exclusion. */
-  official_key_status?: 'STANDARD' | 'MULTIPLE_ACCEPTED' | 'DELETED_BY_BOARD';
+  official_key_status?: OfficialKeyStatus;
+  /** Relational-SSOT schema version (1 = legacy, 4 = structured polymorphic v4). */
+  schema_version?: 1 | 4;
+  /** Optional Current Affairs reference date (`YYYY-MM-DD`). */
+  as_of?: string | null;
+  /** Editorial verification flag. */
+  verified?: boolean;
+  /** Optional lightweight v4 rendering metadata (`lang_mode`, `has_latex`). */
+  render_meta?: RenderMetaV4 | null;
+  /** Optional structured stem blocks (Statement / Table / Image). */
+  stem_blocks?: StemBlock[] | null;
+  /** Optional distractor explanations keyed by `'a'..'f'` (stripped in Exam Mode). */
+  options_why_wrong?: OptionsWhyWrongV4 | null;
+  /** Optional structured v4 explanation payload (nullable until Phase 6). */
+  explanation_v4?: ExplanationV4 | null;
   /** Origin source of the question ('PYQ' | 'EXPERT' | 'AI'). */
   question_source?: string;
   /** Editorial / enrichment workflow status (e.g., 'PENDING_REVIEW', 'APPROVED', 'ENRICHED'). */

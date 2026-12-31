@@ -9,6 +9,7 @@ import { db } from '../../../lib/db';
 import { v4 as uuidv4 } from 'uuid';
 import { supabase } from '../../../lib/supabase';
 import { masteryService } from '../services/masteryService';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 /**
  * Custom hook to manage the global quiz application state.
@@ -114,6 +115,7 @@ export const useQuiz = () => {
     let totalCorrect = 0;
     let totalIncorrect = 0;
     let totalSkipped = 0;
+    let totalEvaluable = 0;
     let totalTimeSpent = 0;
 
     state.activeQuestions.forEach(q => {
@@ -126,12 +128,19 @@ export const useQuiz = () => {
       const timeMs = results.timeTaken[q.id] || useAnalyticsStore.getState().timeTaken[q.id] || 0;
       totalTimeSpent += timeMs;
 
+      const key = resolveQuestionOptionKeyV4(q);
+      // Exclude DELETED_BY_BOARD questions from Practice accuracy denominator & counts.
+      if (key.isDeleted) {
+        return;
+      }
+      totalEvaluable++;
+
       if (!answer) {
         totalSkipped++;
         subjectStats[subject].skipped++;
       } else {
         subjectStats[subject].attempted++;
-        const isCorrect = answer === q.correct;
+        const isCorrect = key.isAnswerCorrect(answer);
         if (isCorrect) {
           totalCorrect++;
           subjectStats[subject].correct++;
@@ -147,7 +156,7 @@ export const useQuiz = () => {
       stats.accuracy = stats.attempted > 0 ? Math.round((stats.correct / stats.attempted) * 100) : 0;
     });
 
-    const overallAccuracy = state.activeQuestions.length > 0 ? Math.round((totalCorrect / state.activeQuestions.length) * 100) : 0;
+    const overallAccuracy = totalEvaluable > 0 ? Math.round((totalCorrect / totalEvaluable) * 100) : 0;
 
     const difficultyStr = Array.isArray(state.filters?.difficulty)
         ? state.filters.difficulty.join(', ')
@@ -205,20 +214,24 @@ export const useQuiz = () => {
     }
 
     try {
-      const interactions = state.activeQuestions.map((q) => {
-        const selected = results.answers[q.id];
-        const isCorrect = selected === q.correct;
-        return {
-          question_id: q.id,
-          subject: q.subject || q.classification?.subject || 'General',
-          topic: q.topic || q.classification?.topic,
-          difficulty: q.properties?.difficulty || 'Medium',
-          is_correct: isCorrect,
-          selected_option: selected || null,
-          correct_option: q.correct,
-          quiz_id: state.quizId
-        };
-      });
+      const interactions = state.activeQuestions
+        .map((q) => ({ q, key: resolveQuestionOptionKeyV4(q) }))
+        // Never pollute local MindFlowDB mastery cache or server RPC with DELETED_BY_BOARD rows.
+        .filter(({ key }) => !key.isDeleted)
+        .map(({ q, key }) => {
+          const selected = results.answers[q.id];
+          const isCorrect = key.isAnswerCorrect(selected);
+          return {
+            question_id: q.id,
+            subject: q.subject || q.classification?.subject || 'General',
+            topic: q.topic || q.classification?.topic,
+            difficulty: q.properties?.difficulty || 'Medium',
+            is_correct: isCorrect,
+            selected_option: selected || null,
+            correct_option: q.correct,
+            quiz_id: state.quizId
+          };
+        });
       if (interactions.length > 0) {
         masteryService.recordInteractions(interactions).catch((err) => {
           console.warn("[CMME] Background mastery record warning:", err);
