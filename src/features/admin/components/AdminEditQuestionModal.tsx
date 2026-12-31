@@ -27,6 +27,8 @@ import { Question } from '../../quiz/types';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
+import { resolveOfficialKeyStatusV4 } from '../../quiz/utils/quizV4Adapter';
+import type { OfficialKeyStatus, OptionIdV4, OptionsWhyWrongV4 } from '@/types/quizV4';
 import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useNotification } from '../../../hooks/useNotification';
@@ -155,6 +157,10 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
   const [options, setOptions] = useState<string[]>([]);
   const [optionsHi, setOptionsHi] = useState<string[]>([]);
   const [correctAnswer, setCorrectAnswer] = useState('');
+  const [officialKeyStatus, setOfficialKeyStatus] = useState<OfficialKeyStatus>('STANDARD');
+  const [isVerified, setIsVerified] = useState(false);
+  const [optionsWhyWrong, setOptionsWhyWrong] = useState<OptionsWhyWrongV4 | null>(null);
+  const [clearedWhyWrongSlots, setClearedWhyWrongSlots] = useState<string[]>([]);
   const [questionImageUrl, setQuestionImageUrl] = useState<string>('');
   const [explanationImageUrl, setExplanationImageUrl] = useState<string>('');
 
@@ -246,6 +252,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     setQuestionType(sourceQ.properties?.questionType || 'MCQ');
     setTags(Array.isArray(sourceQ.tags) ? [...sourceQ.tags] : []);
     setV1Id(sourceQ.v1_id || '');
+    setOfficialKeyStatus(resolveOfficialKeyStatusV4(sourceQ));
+    setIsVerified(Boolean(sourceQ.verified));
+    setOptionsWhyWrong(
+      sourceQ.options_why_wrong && typeof sourceQ.options_why_wrong === 'object'
+        ? { ...sourceQ.options_why_wrong }
+        : null
+    );
+    setClearedWhyWrongSlots([]);
 
     const parsedStatic: ExplanationData = parseExplanationPayload(sourceQ.explanation);
     setStaticExplanation(parsedStatic);
@@ -437,6 +451,16 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     ) {
       setCorrectAnswer(value);
     }
+    // Remap/clear stale options_why_wrong entry when an option's text materially changes
+    const slotId = String.fromCharCode(97 + index) as OptionIdV4;
+    if (value.trim() !== prevVal.trim() && optionsWhyWrong?.[slotId]) {
+      const nextWhy = { ...optionsWhyWrong };
+      delete nextWhy[slotId];
+      setOptionsWhyWrong(Object.keys(nextWhy).length > 0 ? nextWhy : null);
+      setClearedWhyWrongSlots((prev) =>
+        prev.includes(slotId.toUpperCase()) ? prev : [...prev, slotId.toUpperCase()]
+      );
+    }
     if (validationErrors.options || validationErrors.correct) {
       setValidationErrors((prev) => ({ ...prev, options: '', correct: '' }));
     }
@@ -467,6 +491,27 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     const newOptionsHi = options.map((_, i) => optionsHi[i] ?? '').filter((_, i) => i !== index);
     setOptions(newOptions);
     setOptionsHi(newOptionsHi);
+
+    // Shift options_why_wrong keys down to stay aligned after option removal
+    if (optionsWhyWrong) {
+      const remapped: OptionsWhyWrongV4 = {};
+      const removedSlot = String.fromCharCode(97 + index) as OptionIdV4;
+      if (optionsWhyWrong[removedSlot]) {
+        setClearedWhyWrongSlots((prev) =>
+          prev.includes(removedSlot.toUpperCase()) ? prev : [...prev, removedSlot.toUpperCase()]
+        );
+      }
+      for (let i = 0; i < options.length; i++) {
+        if (i === index) continue;
+        const oldSlot = String.fromCharCode(97 + i) as OptionIdV4;
+        const newIdx = i > index ? i - 1 : i;
+        const newSlot = String.fromCharCode(97 + newIdx) as OptionIdV4;
+        if (optionsWhyWrong[oldSlot]) {
+          remapped[newSlot] = optionsWhyWrong[oldSlot];
+        }
+      }
+      setOptionsWhyWrong(Object.keys(remapped).length > 0 ? remapped : null);
+    }
 
     if (correctAnswer.trim() === removedVal.trim()) {
       setCorrectAnswer(newOptions[0] || '');
@@ -788,6 +833,40 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     // Construct Payload
     const keptOptionsHi = keptOptionPairs.map((pair) => pair.hi);
     const hasAnyHindiOption = keptOptionsHi.some(Boolean);
+    // Auto-sync v4 correct_ids alongside cleanOptions & official_key_status
+    const computedCorrectIds: string[] = (() => {
+      if (officialKeyStatus === 'DELETED_BY_BOARD') return [];
+      const loweredOptions = cleanOptions.map((o) => o.trim().toLowerCase());
+      if (officialKeyStatus === 'MULTIPLE_ACCEPTED') {
+        const raw = correctAnswer.trim();
+        const colonIdx = raw.indexOf(':');
+        const payloadText = colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
+        const tokens = payloadText.split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
+        const ids: string[] = [];
+        for (const tok of tokens) {
+          const idx = loweredOptions.indexOf(tok);
+          if (idx >= 0 && idx < 6) {
+            const cid = String.fromCharCode(97 + idx);
+            if (!ids.includes(cid)) ids.push(cid);
+          }
+        }
+        return ids;
+      }
+      const exactIdx = loweredOptions.indexOf(correctAnswer.trim().toLowerCase());
+      return exactIdx >= 0 && exactIdx < 6 ? [String.fromCharCode(97 + exactIdx)] : [];
+    })();
+
+    // Filter kept options_why_wrong keys to match cleanOptions slots
+    const cleanedWhyWrong: OptionsWhyWrongV4 | null = (() => {
+      if (!optionsWhyWrong) return null;
+      const out: OptionsWhyWrongV4 = {};
+      for (let i = 0; i < cleanOptions.length && i < 6; i++) {
+        const slot = String.fromCharCode(97 + i) as OptionIdV4;
+        if (optionsWhyWrong[slot]) out[slot] = optionsWhyWrong[slot];
+      }
+      return Object.keys(out).length > 0 ? out : null;
+    })();
+
     const payload = {
       id: question.id,
       v1_id: v1Id.trim() || null,
@@ -796,6 +875,10 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       options: cleanOptions,
       options_hi: hasAnyHindiOption ? keptOptionsHi : null,
       correct: correctAnswer.trim(),
+      correct_ids: computedCorrectIds,
+      official_key_status: officialKeyStatus,
+      verified: isVerified,
+      options_why_wrong: cleanedWhyWrong,
       subject: subject.trim(),
       topic: topic.trim() || null,
       subTopic: subTopic.trim() || null,
@@ -1163,6 +1246,51 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                   <div className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/40 rounded-xl text-xs text-red-600 dark:text-red-400 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{validationErrors.correct}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 text-xs">
+                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
+                    <span>Key Status:</span>
+                    <select
+                      aria-label="Official key status"
+                      value={officialKeyStatus}
+                      onChange={(e) => {
+                        hasUserEditedRef.current = true;
+                        setOfficialKeyStatus(e.target.value as OfficialKeyStatus);
+                      }}
+                      className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="STANDARD">STANDARD</option>
+                      <option value="MULTIPLE_ACCEPTED">MULTIPLE_ACCEPTED</option>
+                      <option value="DELETED_BY_BOARD">DELETED_BY_BOARD</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[36px]">
+                    <input
+                      type="checkbox"
+                      checked={isVerified}
+                      onChange={(e) => {
+                        hasUserEditedRef.current = true;
+                        setIsVerified(e.target.checked);
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>Verified</span>
+                  </label>
+                </div>
+
+                {clearedWhyWrongSlots.length > 0 && (
+                  <div
+                    role="alert"
+                    data-testid="admin-why-wrong-cleared-warning"
+                    className="p-2.5 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-700/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      Cleared stale distractor explanation (`options_why_wrong`) for{' '}
+                      <strong>{clearedWhyWrongSlots.join(', ')}</strong> because option text/order changed.
+                    </span>
                   </div>
                 )}
 

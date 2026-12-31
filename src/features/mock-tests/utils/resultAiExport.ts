@@ -7,6 +7,11 @@ import {
     parseExplanationPayload,
     splitBilingualMarkdown,
 } from '@/features/quiz/utils/explanationParser';
+import {
+    flattenExplanationV4ToText,
+    hasV4Explanation,
+    resolveQuestionOptionKeyV4,
+} from '@/features/quiz/utils/quizV4Adapter';
 import { parsePassageQuestion } from '@/features/quiz/utils/passageParser';
 import {
     computePreparedMockScore,
@@ -114,6 +119,11 @@ function resolveOptionLabel(
 }
 
 function extractCleanEnglishExplanation(q: Question): string {
+    if (hasV4Explanation(q)) {
+        return cleanPlainText(
+            flattenExplanationV4ToText(q.explanation_v4, 'en', q.render_meta?.lang_mode ?? 'BI')
+        );
+    }
     const parsed = parseExplanationPayload(q.explanation);
     const parts: string[] = [];
     const pushPart = (label: string, value?: string) => {
@@ -136,12 +146,12 @@ export function getAiExportScopeCounts(
     let incorrect = 0;
     let skipped = 0;
     for (const q of questions) {
+        const key = resolveQuestionOptionKeyV4(q);
+        if (key.isDeleted) continue;
         const ans = userAnswers[q.id];
         if (!ans || String(ans).trim() === '') {
             skipped += 1;
-        } else if (
-            String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
-        ) {
+        } else if (key.isAnswerCorrect(ans)) {
             correct += 1;
         } else {
             incorrect += 1;
@@ -233,11 +243,16 @@ function buildExportHeaderAndSummaryLines(params: AiExportBuildParams): {
     }> = [];
 
     questions.forEach((q, idx) => {
+        const key = resolveQuestionOptionKeyV4(q);
+        if (key.isDeleted) {
+            if (scope === 'all') {
+                includedEntries.push({ question: q, globalNumber: idx + 1, status: 'SKIPPED' });
+            }
+            return;
+        }
         const ans = userAnswers[q.id];
         const hasAns = Boolean(ans && String(ans).trim() !== '');
-        const isCorrect =
-            hasAns &&
-            String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
+        const isCorrect = hasAns && key.isAnswerCorrect(ans);
         const status: 'CORRECT' | 'INCORRECT' | 'SKIPPED' = !hasAns
             ? 'SKIPPED'
             : isCorrect

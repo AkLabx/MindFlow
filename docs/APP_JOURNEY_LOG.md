@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.19] - 01 January 2027, 12:43 AM IST
+
+**Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 5 downstream compatibility — Admin editor `correct_ids` auto-sync, `options_why_wrong` remap/clear warning, `official_key_status`/`verified` controls, preview/inspector v4 rendering, Live Viva multi-key/deleted-key handling (`DEC-0103`/`DEC-0107`), Ask AI/export/PPT v4 flattening, Bookmarks/Mistakes v4 routing, and TTS inline highlight stripping.
+
+### ✨ Features Added
+- **Admin Editor & Inspector (`AdminEditQuestionModal.tsx`, `QuestionBilingualPreview.tsx`, `QuestionInspectorDrawer.tsx`):** Added `official_key_status` selector (`STANDARD | MULTIPLE_ACCEPTED | DELETED_BY_BOARD`), `verified` toggle, automatic `correct_ids` sync on save, `options_why_wrong` key shift/remap on option removal, stale-slot clearing + inline warning on option text edits, and `<QuizExplanationV4 />` + key-status chips in preview/inspector.
+- **Live Viva Ground-Truth (`vivaEngine.ts`):** Extended `resolveQuestionOptionKey` with `correctIds`, `correctIndices`, `isDeleted`, and `isMultiAccepted`; `verifyVivaToolDecision` skips `DELETED_BY_BOARD` without scoring and accepts any `MULTIPLE_ACCEPTED` index/letter; `getExplanationSummary` and tutor context prefer `flattenExplanationV4ToText` while preserving `[CONFIDENTIAL ANSWER_KEY]`.
+- **AI Tutor, Exports, Bookmarks, Mistakes & TTS (`SolutionAskAiCard.tsx`, `resultAiExport.ts`, `pptGenerator.ts`, `BookmarksPage.tsx`, `MistakeQuestionCard.tsx`, `ttsTextSanitizer.ts`):** Flattened v4 explanations cleanly, excluded `DELETED_BY_BOARD` from export accuracy counts, routed Bookmarks/Mistakes through `QuizExplanationV4`, and stripped `==...==` / `{{ok|bad|accent:...}}` delimiters from spoken TTS text.
+
+### 🔒 Verification
+- `tsc --noEmit` (0 errors), `6/6` targeted Vitest files (`49/49` tests passing), `vite build` (`253` precached entries, `5506.49 KiB`, 0 errors).
+
+**Impacted Scope:** `src/features/admin/components/AdminEditQuestionModal.tsx`, `src/features/admin/questions/components/QuestionBilingualPreview.tsx`, `src/features/admin/questions/components/QuestionInspectorDrawer.tsx`, `src/features/quiz/live/vivaEngine.ts`, `src/features/mock-tests/components/SolutionAskAiCard.tsx`, `src/features/mock-tests/utils/resultAiExport.ts`, `src/features/tools/quiz-pdf-ppt-generator/utils/pptGenerator.ts`, `src/pages/BookmarksPage.tsx`, `src/features/mistakes/components/MistakeQuestionCard.tsx`, `src/features/quiz/utils/ttsTextSanitizer.ts`.
+
+---
+
 ## [v1.0.393.18] - 01 January 2027, 12:34 AM IST
 
 **Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 4.2 — wired `QuizExplanationV4` through a thin dual-version router in `QuizExplanation.tsx`, surfaced v4 `stem_blocks`, `options_why_wrong`, subject accent hairlines, `Official Key: Deleted` / `Multiple Accepted` badges, and Pro-Rata summary pills across all 10 student quiz/mock/solution surfaces while preserving anti-cheat safety in active Mock CBT.

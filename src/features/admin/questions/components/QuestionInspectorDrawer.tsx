@@ -26,6 +26,7 @@ import {
   useQuestionTaxonomy,
 } from '@/features/quiz/services/questionTaxonomyService';
 import { useNotification } from '@/stores/useNotificationStore';
+import { resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
@@ -472,6 +473,18 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                 >
                   {(isEditing ? formState.question_source : question.question_source) === 'EXPERT' ? 'EXPERT' : 'PYQ'}
                 </span>
+                {resolveOfficialKeyStatusV4(question as any) !== 'STANDARD' && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 border bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-700/60">
+                    {resolveOfficialKeyStatusV4(question as any) === 'DELETED_BY_BOARD'
+                      ? 'Deleted Key'
+                      : 'Multi Key'}
+                  </span>
+                )}
+                {Boolean((question as any).verified) && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 border bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60">
+                    Verified
+                  </span>
+                )}
               </div>
               <button
                 type="button"

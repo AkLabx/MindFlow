@@ -102,6 +102,9 @@ export function prepareQuestionTextForTts(
 
   // 5. Strip Markdown syntax cleanly while preserving readable text
   text = text
+    // v4 inline semantic highlights (keep spoken text, drop delimiter tokens)
+    .replace(/(?<!=)==(?!=)((?:(?!==)[^\n])+?)(?<!=)==(?!=)/g, '$1')
+    .replace(/\{\{(?:ok|bad|accent):([^{}\n]+)\}\}/g, '$1')
     // Markdown links/images: ![alt](url) or [label](url) -> label
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
