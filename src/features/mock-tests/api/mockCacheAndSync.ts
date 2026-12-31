@@ -246,6 +246,10 @@ export interface PreparedMockScoreSummary {
     unansweredCount: number;
     attemptedCount: number;
     totalQuestions: number;
+    validQuestions?: number;
+    deletedCount?: number;
+    effectiveMarksPerQuestion?: number;
+    effectiveNegativeMarks?: number;
     totalMarks: number;
     passingMarks: number;
     negativeMarks: number;

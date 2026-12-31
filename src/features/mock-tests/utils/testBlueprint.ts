@@ -53,6 +53,10 @@ export interface SectionScoreResult {
   score: number;
   maxMarks: number;
   totalQuestions: number;
+  validQuestions?: number;
+  deletedCount?: number;
+  effectiveMarksPerQuestion?: number;
+  effectiveNegativeMarks?: number;
   correctCount: number;
   wrongCount: number;
   unansweredCount: number;

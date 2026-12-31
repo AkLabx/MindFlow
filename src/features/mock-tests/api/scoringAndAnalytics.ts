@@ -747,8 +747,83 @@ export const fetchUserSeriesAttempts = async (
 };
 
 /**
+ * Resolves a question's official exam-board key status (`STANDARD | MULTIPLE_ACCEPTED | DELETED_BY_BOARD`),
+ * falling back cleanly to legacy `correct` text prefixes for older cached IndexedDB records.
+ */
+export const resolveOfficialKeyStatus = (
+    question?: Partial<Question> | null
+): 'STANDARD' | 'MULTIPLE_ACCEPTED' | 'DELETED_BY_BOARD' => {
+    if (
+        question?.official_key_status === 'DELETED_BY_BOARD' ||
+        question?.official_key_status === 'MULTIPLE_ACCEPTED' ||
+        question?.official_key_status === 'STANDARD'
+    ) {
+        return question.official_key_status;
+    }
+    const rawCorrect = String(question?.correct ?? '').trim();
+    if (/^deleted(?:\s|$)/i.test(rawCorrect)) return 'DELETED_BY_BOARD';
+    if (/^multiple accepted/i.test(rawCorrect)) return 'MULTIPLE_ACCEPTED';
+    return 'STANDARD';
+};
+
+/**
+ * Pure deterministic answer matcher mirroring PostgreSQL `public._is_question_answer_correct`.
+ * - Returns `false` for blank answers and `DELETED_BY_BOARD` questions (callers exclude deleted Qs first).
+ * - Checks literal option text BEFORE option-ID (`'a'..'f'`) matching so single-letter option MCQs
+ *   (e.g. `["B", "A", "C", "D"]`) never mis-route as option IDs.
+ * - Supports `correct_ids[]`, `MULTIPLE_ACCEPTED` pipe-delimited fallback, and legacy `correct` text.
+ */
+export const isQuestionAnswerCorrect = (
+    question: Partial<Question> | null | undefined,
+    selectedAnswer: string | null | undefined
+): boolean => {
+    if (!question) return false;
+    const ans = String(selectedAnswer ?? '').trim().toLowerCase();
+    if (!ans) return false;
+
+    const status = resolveOfficialKeyStatus(question);
+    if (status === 'DELETED_BY_BOARD') return false;
+
+    const options = Array.isArray(question.options)
+        ? question.options.map((opt) => String(opt ?? '').trim().toLowerCase())
+        : [];
+    const correctIds = Array.isArray(question.correct_ids)
+        ? question.correct_ids.map((cid) => String(cid ?? '').trim().toLowerCase()).filter(Boolean)
+        : [];
+
+    if (correctIds.length > 0) {
+        const matchesLiteralOption = options.length > 0 && options.includes(ans);
+        if (matchesLiteralOption) {
+            return correctIds.some((cid) => {
+                if (cid.length !== 1) return false;
+                const idx = cid.charCodeAt(0) - 97;
+                return idx >= 0 && idx < options.length && options[idx] === ans;
+            });
+        }
+        if (/^[a-f]$/.test(ans)) {
+            return correctIds.includes(ans);
+        }
+        return false;
+    }
+
+    const rawCorrect = String(question.correct ?? '').trim();
+    if (status === 'MULTIPLE_ACCEPTED' || /^multiple accepted/i.test(rawCorrect)) {
+        const colonIdx = rawCorrect.indexOf(':');
+        const payload = colonIdx >= 0 ? rawCorrect.slice(colonIdx + 1) : rawCorrect;
+        return payload
+            .split('|')
+            .map((tok) => tok.trim().toLowerCase())
+            .filter(Boolean)
+            .includes(ans);
+    }
+
+    return rawCorrect !== '' && ans === rawCorrect.toLowerCase();
+};
+
+/**
  * Pure scoring helper supporting positive marks per question, negative marking (e.g. BPSC -0.33),
- * and structured multi-part Qualifying + Merit scoring (e.g. BPSC TRE 30% Part-I qualifying + 120 Merit).
+ * UPSC/UPPSC/BPSC Pro-Rata Scaling for `DELETED_BY_BOARD`, `MULTIPLE_ACCEPTED` multi-key grading,
+ * dual ID/text matching, and structured multi-part Qualifying + Merit scoring.
  */
 export const computePreparedMockScore = (params: {
     questions: Question[];
@@ -795,9 +870,10 @@ export const computePreparedMockScore = (params: {
 
     const evaluateQuestionSlice = (
         qs: Question[],
-        marksPerQ: number,
-        negPerQ: number
+        baseMarksPerQ: number,
+        baseNegPerQ: number
     ) => {
+        let deletedCount = 0;
         let correctCount = 0;
         let wrongCount = 0;
         let unansweredCount = 0;
@@ -806,28 +882,42 @@ export const computePreparedMockScore = (params: {
             if (sanitizedTiming && Object.prototype.hasOwnProperty.call(sanitizedTiming, q.id)) {
                 timeSpentSeconds += sanitizedTiming[q.id] ?? 0;
             }
+            if (resolveOfficialKeyStatus(q) === 'DELETED_BY_BOARD') {
+                deletedCount += 1;
+                continue;
+            }
             const selected = params.answers[q.id];
             if (!selected || String(selected).trim() === '') {
                 unansweredCount += 1;
                 continue;
             }
-            if (
-                String(selected).trim().toLowerCase() ===
-                String(q.correct ?? '').trim().toLowerCase()
-            ) {
+            if (isQuestionAnswerCorrect(q, selected)) {
                 correctCount += 1;
             } else {
                 wrongCount += 1;
             }
         }
+        const totalSliceQuestions = qs.length;
+        const validQuestions = Math.max(0, totalSliceQuestions - deletedCount);
+        const fixedMaxMarks = totalSliceQuestions * baseMarksPerQ;
+        const effMarksPerQ = validQuestions > 0 ? fixedMaxMarks / validQuestions : 0;
+        const effNegPerQ =
+            validQuestions > 0 ? baseNegPerQ * (totalSliceQuestions / validQuestions) : 0;
         const attemptedCount = correctCount + wrongCount;
-        const positiveMarks = Number((correctCount * marksPerQ).toFixed(2));
-        const negativeDeduction = Number((wrongCount * negPerQ).toFixed(2));
-        const maxPossibleMarks = Number((qs.length * marksPerQ).toFixed(2));
-        const score = Number((correctCount * marksPerQ - wrongCount * negPerQ).toFixed(2));
+        const positiveMarks = Number((correctCount * effMarksPerQ).toFixed(2));
+        const negativeDeduction = Number((wrongCount * effNegPerQ).toFixed(2));
+        const maxPossibleMarks = Number(fixedMaxMarks.toFixed(2));
+        const score =
+            validQuestions > 0
+                ? Number((correctCount * effMarksPerQ - wrongCount * effNegPerQ).toFixed(2))
+                : 0;
         const accuracy =
             attemptedCount > 0 ? Number(((correctCount / attemptedCount) * 100).toFixed(2)) : 0;
         return {
+            validQuestions,
+            deletedCount,
+            effectiveMarksPerQuestion: Number(effMarksPerQ.toFixed(4)),
+            effectiveNegativeMarks: Number(effNegPerQ.toFixed(4)),
             correctCount,
             wrongCount,
             unansweredCount,
@@ -847,6 +937,8 @@ export const computePreparedMockScore = (params: {
         let overallCorrect = 0;
         let overallWrong = 0;
         let overallUnanswered = 0;
+        let overallDeleted = 0;
+        let overallValid = 0;
         let overallPositive = 0;
         let overallNegativeDeduction = 0;
         let overallRawMax = 0;
@@ -895,6 +987,10 @@ export const computePreparedMockScore = (params: {
                 score: evalRes.score,
                 maxMarks: evalRes.maxPossibleMarks,
                 totalQuestions: secQuestions.length,
+                validQuestions: evalRes.validQuestions,
+                deletedCount: evalRes.deletedCount,
+                effectiveMarksPerQuestion: evalRes.effectiveMarksPerQuestion,
+                effectiveNegativeMarks: evalRes.effectiveNegativeMarks,
                 correctCount: evalRes.correctCount,
                 wrongCount: evalRes.wrongCount,
                 unansweredCount: evalRes.unansweredCount,
@@ -907,6 +1003,8 @@ export const computePreparedMockScore = (params: {
             overallCorrect += evalRes.correctCount;
             overallWrong += evalRes.wrongCount;
             overallUnanswered += evalRes.unansweredCount;
+            overallDeleted += evalRes.deletedCount;
+            overallValid += evalRes.validQuestions;
             overallPositive += evalRes.positiveMarks;
             overallNegativeDeduction += evalRes.negativeDeduction;
             overallRawMax += evalRes.maxPossibleMarks;
@@ -952,6 +1050,10 @@ export const computePreparedMockScore = (params: {
                 unansweredCount: overallUnanswered,
                 attemptedCount,
                 totalQuestions,
+                validQuestions: overallValid,
+                deletedCount: overallDeleted,
+                effectiveMarksPerQuestion: Number(defaultMarksPerQuestion.toFixed(4)),
+                effectiveNegativeMarks: Number(negativeMarks.toFixed(4)),
                 totalMarks: resolvedMeritTotal,
                 passingMarks,
                 negativeMarks,
@@ -982,6 +1084,10 @@ export const computePreparedMockScore = (params: {
             unansweredCount: overallUnanswered,
             attemptedCount,
             totalQuestions,
+            validQuestions: overallValid,
+            deletedCount: overallDeleted,
+            effectiveMarksPerQuestion: Number(defaultMarksPerQuestion.toFixed(4)),
+            effectiveNegativeMarks: Number(negativeMarks.toFixed(4)),
             totalMarks,
             passingMarks,
             negativeMarks,
@@ -1011,6 +1117,10 @@ export const computePreparedMockScore = (params: {
         unansweredCount: flatEval.unansweredCount,
         attemptedCount: flatEval.attemptedCount,
         totalQuestions,
+        validQuestions: flatEval.validQuestions,
+        deletedCount: flatEval.deletedCount,
+        effectiveMarksPerQuestion: flatEval.effectiveMarksPerQuestion,
+        effectiveNegativeMarks: flatEval.effectiveNegativeMarks,
         totalMarks,
         passingMarks,
         negativeMarks,
@@ -1076,10 +1186,14 @@ export const computePreparedMockSubjectBreakdown = (
                 totalTrackedSeconds += qSecs;
             }
 
+            if (resolveOfficialKeyStatus(q) === 'DELETED_BY_BOARD') {
+                continue;
+            }
+
             const selected = answers[q.id];
             if (!selected || String(selected).trim() === '') {
                 stats.unanswered += 1;
-            } else if (String(selected).trim() === String(q.correct ?? '').trim()) {
+            } else if (isQuestionAnswerCorrect(q, selected)) {
                 stats.correct += 1;
             } else {
                 stats.wrong += 1;

@@ -114,6 +114,17 @@ export const normalizePreparedMockQuestion = (row: any, index: number = 0): Ques
         options,
         options_hi: optionsHi,
         correct: String(row?.correct ?? ''),
+        correct_ids: Array.isArray(row?.correct_ids)
+            ? row.correct_ids.map((cid: unknown) => String(cid ?? '').trim().toLowerCase()).filter(Boolean)
+            : row?.correct_ids === null
+              ? null
+              : undefined,
+        official_key_status:
+            row?.official_key_status === 'MULTIPLE_ACCEPTED' ||
+            row?.official_key_status === 'DELETED_BY_BOARD' ||
+            row?.official_key_status === 'STANDARD'
+                ? row.official_key_status
+                : undefined,
         explanation:
             row?.explanation && typeof row.explanation === 'object' ? row.explanation : {},
         question_image_url: row?.question_image_url ? String(row.question_image_url) : undefined,
