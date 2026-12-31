@@ -14,7 +14,7 @@
 
 | ID | Area | Key Rule (grep `DECISIONS_MASTER.md` for full text) |
 | :--- | :--- | :--- |
-| DEC-0001 | Canonical Exam Registry | Never insert uncataloged examName strings or mix exam-held year wi… |
+| DEC-0001 | Canonical Exam Registry | Never insert uncataloged examName strings; questions.examYear=Actual Exam Year, exam_cycle=batch, exam_cycles.exam_year=Notification Year. |
 | DEC-0002 | Routing & Mobile UX | In-app <ArrowLeft /> returns to hierarchical logical parent; Andro… |
 | DEC-0003 | State Architecture | Single authoritative controller per state dimension; active exam/s… |
 | DEC-0004 | Offline & Storage | Render UI in 0ms from local IndexedDB; network acts strictly as ba… |

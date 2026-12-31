@@ -479,12 +479,39 @@ function buildCatalogResolver(catalogRows: ExamCatalogRow[]) {
         return cleaned;
     };
 
-    const catalogInstruction = catalogRows.length > 0
+    const normalizeExamCycle = (
+        rawCycle: string | null | undefined,
+        examName: string,
+        examDateShift: string | null
+    ): string | null => {
+        if (typeof rawCycle === 'string') {
+            const cleaned = rawCycle.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+            if (cleaned && !INVALID_SHIFT_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+                return examName === 'BPSC CCE PRE'
+                    ? cleaned.replace(/\s*[-–]\s*/g, '–')
+                    : cleaned;
+            }
+        }
+        if (examName === 'BPSC CCE PRE' && examDateShift) {
+            const match = examDateShift.match(/^(\d+(?:st|nd|rd|th)(?:\s*[–-]\s*\d+(?:st|nd|rd|th))?)\s+CCE/i);
+            if (match) {
+                return `${match[1].replace(/\s*[-–]\s*/g, '–')} CCE`;
+            }
+        }
+        return null;
+    };
+
+    const examYearCycleRule =
+        `\n\nEXAM YEAR & CYCLE RULE:\n` +
+        `- "examYear": MUST be the 4-digit Actual Exam Held Year (e.g., 2025 for 70th CCE Re-Exam held 04-01-2025; 2026 for SSC CGL 2025 Mains held Jan 2026). Do NOT put the notification year in "examYear" (that belongs exclusively in public.exam_cycles.exam_year).\n` +
+        `- "exam_cycle": Optional cycle/notification batch string (e.g., "70th CCE", "48th–52nd CCE", "CEN 07/2025"); return null if not applicable or unknown.`;
+
+    const catalogInstruction = (catalogRows.length > 0
         ? `\n\nCANONICAL EXAM CATALOG (SSOT):\nYou MUST set "examName" to one of these exact canonical strings:\n` +
           catalogRows.map((r) => `- "${r.exam_name}" (examDateShift example: "${r.shift_format_example}")`).join('\n')
-        : '';
+        : '') + examYearCycleRule;
 
-    return { resolveExamName, normalizeShift, catalogInstruction };
+    return { resolveExamName, normalizeShift, normalizeExamCycle, catalogInstruction };
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +530,7 @@ Deno.serve(async (req: Request) => {
         const promptDef = promptResult[0];
 
         const catalogRows = await sql<ExamCatalogRow[]>`SELECT exam_name, aliases, shift_format_example FROM public.exam_catalog WHERE is_active = true ORDER BY sort_order ASC`;
-        const { resolveExamName, normalizeShift, catalogInstruction } = buildCatalogResolver(catalogRows);
+        const { resolveExamName, normalizeShift, normalizeExamCycle, catalogInstruction } = buildCatalogResolver(catalogRows);
 
         // Fetch task configuration (budget) from execution plan for consistency, but we still need some base config early
         const executionPlanInitial = await callSchedulerRpc(sql, 'question_extract_v1');
@@ -648,12 +675,13 @@ Deno.serve(async (req: Request) => {
                             ? parsedYear
                             : new Date().getUTCFullYear();
                         const finalExamDateShift = normalizeShift(q.examDateShift, doc.exam_shift);
+                        const finalExamCycle = normalizeExamCycle(q.exam_cycle, finalExamName, finalExamDateShift);
         
                         await tx`
                             INSERT INTO public.questions (
-                                question, options, correct, "examName", "examYear", "examDateShift", "questionType", ai_metadata, status, tags, explanation, source_document_id
+                                question, options, correct, "examName", "examYear", "examDateShift", exam_cycle, "questionType", ai_metadata, status, tags, explanation, source_document_id
                             ) VALUES (
-                                ${q.question}, ${q.options}, ${q.correct || null}, ${finalExamName}, ${finalExamYear}, ${finalExamDateShift}, 
+                                ${q.question}, ${q.options}, ${q.correct || null}, ${finalExamName}, ${finalExamYear}, ${finalExamDateShift}, ${finalExamCycle}, 
                                 ${q.questionType || 'MCQ'}, ${sql.json(aiMetadata)}, 'PENDING_REVIEW', ARRAY[]::text[], '{}'::jsonb, ${sourceDocumentId}
                             );
                         `;

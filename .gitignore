@@ -107,6 +107,7 @@ powershell.cmd
 
 
 powershell.bat
+scratch/
 
 .agents/*
 !.agents/skills/
