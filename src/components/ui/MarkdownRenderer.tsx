@@ -18,8 +18,8 @@ import { cn } from '../../utils/cn';
  *   `react-markdown` renders raw HTML tags as harmless escaped text and blocks `javascript:` URLs
  *   natively (zero DOMPurify overhead, 100% XSS-safe).
  */
-export const MARKDOWN_REMARK_PLUGINS_WITH_BREAKS = [remarkGfm, remarkMath, remarkBreaks] as const;
-export const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath] as const;
+export const MARKDOWN_REMARK_PLUGINS_WITH_BREAKS = [remarkGfm, remarkMath, remarkBreaks, remarkSemanticHighlights] as const;
+export const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkSemanticHighlights] as const;
 export const MARKDOWN_REHYPE_PLUGINS = [[rehypeKatex, { strict: 'ignore' }]] as const;
 
 interface MarkdownRendererProps {
@@ -67,6 +67,156 @@ export function escapeCurrencyDollars(raw: string): string {
                 .replace(CURRENCY_AMOUNT_PATTERN, () => '\\$');
         })
         .join('');
+}
+
+type MdastNode = {
+    type: string;
+    value?: string;
+    children?: MdastNode[];
+    data?: {
+        hName?: string;
+        hProperties?: Record<string, unknown>;
+    };
+};
+
+const SEMANTIC_INLINE_SKIP_TYPES = new Set(['code', 'inlineCode', 'math', 'inlineMath']);
+const SEMANTIC_INLINE_PATTERN =
+    /(?<!=)==(?!=)((?:(?!==)[^\n])+?)(?<!=)==(?!=)|\{\{(ok|bad|accent):([^{}\n]+)\}\}/g;
+
+const SEMANTIC_TAG_CLASSES: Record<'ok' | 'bad' | 'accent', string[]> = {
+    ok: [
+        'mf-semantic-ok',
+        'rounded-md',
+        'px-1.5',
+        'py-0.5',
+        'font-medium',
+        'bg-emerald-50',
+        'text-emerald-800',
+        'border',
+        'border-emerald-200/80',
+        'dark:bg-emerald-500/15',
+        'dark:text-emerald-300',
+        'dark:border-emerald-500/30',
+    ],
+    bad: [
+        'mf-semantic-bad',
+        'rounded-md',
+        'px-1.5',
+        'py-0.5',
+        'font-medium',
+        'bg-rose-50',
+        'text-rose-800',
+        'border',
+        'border-rose-200/80',
+        'dark:bg-rose-500/15',
+        'dark:text-rose-300',
+        'dark:border-rose-500/30',
+    ],
+    accent: [
+        'mf-semantic-accent',
+        'rounded-md',
+        'px-1.5',
+        'py-0.5',
+        'font-semibold',
+        'bg-indigo-50',
+        'text-indigo-800',
+        'border',
+        'border-indigo-200/80',
+        'dark:bg-indigo-500/15',
+        'dark:text-indigo-200',
+        'dark:border-indigo-400/30',
+    ],
+};
+
+function splitSemanticInlineText(value: string): MdastNode[] | null {
+    if (!value.includes('==') && !value.includes('{{')) return null;
+
+    SEMANTIC_INLINE_PATTERN.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let lastIndex = 0;
+    const nodes: MdastNode[] = [];
+
+    while ((match = SEMANTIC_INLINE_PATTERN.exec(value)) !== null) {
+        if (match.index > lastIndex) {
+            nodes.push({ type: 'text', value: value.slice(lastIndex, match.index) });
+        }
+
+        if (match[1] !== undefined) {
+            nodes.push({
+                type: 'mfSemanticMark',
+                data: {
+                    hName: 'mark',
+                    hProperties: {
+                        className: [
+                            'mf-semantic-mark',
+                            'rounded',
+                            'px-1',
+                            'py-0.5',
+                            'font-medium',
+                            'bg-amber-100/90',
+                            'text-amber-950',
+                            'dark:bg-amber-400/20',
+                            'dark:text-amber-100',
+                        ],
+                    },
+                },
+                children: [{ type: 'text', value: match[1] }],
+            });
+        } else if (match[2] && match[3] !== undefined) {
+            const kind = match[2] as 'ok' | 'bad' | 'accent';
+            nodes.push({
+                type: 'mfSemanticTag',
+                data: {
+                    hName: 'span',
+                    hProperties: {
+                        'data-mf-tag': kind,
+                        className: SEMANTIC_TAG_CLASSES[kind],
+                    },
+                },
+                children: [{ type: 'text', value: match[3] }],
+            });
+        }
+
+        lastIndex = SEMANTIC_INLINE_PATTERN.lastIndex;
+    }
+
+    if (nodes.length === 0) return null;
+    if (lastIndex < value.length) {
+        nodes.push({ type: 'text', value: value.slice(lastIndex) });
+    }
+    return nodes;
+}
+
+function transformSemanticNodes(node: MdastNode): void {
+    if (!node || !Array.isArray(node.children) || SEMANTIC_INLINE_SKIP_TYPES.has(node.type)) {
+        return;
+    }
+
+    for (let i = 0; i < node.children.length; i++) {
+        const child = node.children[i];
+        if (!child || SEMANTIC_INLINE_SKIP_TYPES.has(child.type)) continue;
+
+        if (child.type === 'text' && typeof child.value === 'string') {
+            const replacement = splitSemanticInlineText(child.value);
+            if (replacement) {
+                node.children.splice(i, 1, ...replacement);
+                i += replacement.length - 1;
+            }
+        } else if (Array.isArray(child.children)) {
+            transformSemanticNodes(child);
+        }
+    }
+}
+
+/**
+ * Pure remark AST plugin adding safe inline `==highlight==` and fixed semantic tags
+ * (`{{ok:...}}`, `{{bad:...}}`, `{{accent:...}}`) without enabling `rehypeRaw` (`DEC-0083`).
+ * Skips code, inlineCode, math, and inlineMath nodes, and emits escaped React text nodes only.
+ */
+export function remarkSemanticHighlights() {
+    return (tree: MdastNode) => {
+        transformSemanticNodes(tree);
+    };
 }
 
 const DEFAULT_COMPONENTS: Components = {

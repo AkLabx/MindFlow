@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.17] - 01 January 2027, 12:22 AM IST
+
+**Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 4.1 — built the cohesive 5-file editorial v4 block renderer library covering all 12 explanation block types (Light/Dark theme only; Calm theme deferred to Phase 8) and added pure remark-AST inline highlight/semantic tag support to `MarkdownRenderer` without enabling `rehypeRaw` (`DEC-0083`).
+
+### ✨ Features Added
+- **Cohesive 5-File v4 Renderer Library (`src/features/quiz/components/v4/`):**
+  - `blocks/TextBlocks.tsx` — `BiRichText`, `BlockShell`, `ConceptBlock`, `ShortcutBlock` (subject-accent left border), `MnemonicBlock`, and `StepsBlock`.
+  - `blocks/StructuredBlocks.tsx` — `TimelineBlock`, `FlowBlock`, `TableBlock`, and `CodeBlock`, all horizontal rails wrapped in `mf-touch-pan-both` + `data-h-rail="true"` (`DEC-0094`).
+  - `blocks/RichBlocks.tsx` — `FormulaBlock` (`MarkdownRenderer` + KaTeX display mode), `RuleBlock` (wrong/right contrast cards + examples), `WordsBlock` (synonyms/antonyms pills), and `ImageBlock` (safe URL guard + `PinchZoomDiagramDialog` tap-to-zoom).
+  - `BlockRenderer.tsx` — Exhaustive switch-case router ignoring unknown future block types safely.
+  - `QuizExplanationV4.tsx` — Editorial `max-w-[640px]` `aria-live="polite"` layout (`Hook → Blocks → Trap → Takeaway → Quick Check` via native `<details>` → subtle `ncert_ref`/`as_of`/`verified`/`#tags` footer) with graceful fallback when `explanation_v4` is null or empty.
+- **Safe Inline Highlights Without `rehypeRaw` (`src/components/ui/MarkdownRenderer.tsx`):** Added pure mdast plugin `remarkSemanticHighlights` supporting `==highlight==` (guarded against JS `===` while allowing single `=` such as `==E=mc^2==`) and fixed semantic tags (`{{ok:...}}`, `{{bad:...}}`, `{{accent:...}}`) strictly inside `text` nodes, skipping code, inlineCode, math, inlineMath, and HTML nodes.
+
+### 🔒 Security & Architecture
+- **Zero New Dependencies & XSS-Safe Parsing (`DEC-0083`):** Zero `rehypeRaw`, zero pre-Markdown `DOMPurify`; `ImageBlock` blocks non-`http(s)`/`/`/`data:image/` URLs.
+- **Unit Test Coverage (`QuizExplanationV4.test.tsx`):** Added `7` render/security tests verifying all `12` block types, `DEC-0094` rails, `KaTeX`, `<details>` Quick Check, bilingual `HI` locking, unknown/unsafe block guards, `PinchZoomDiagramDialog` trigger, and safe `==...==` / `{{ok/bad/accent:...}}` parsing (`3/3` test files, `30/30` tests passing).
+
+**Impacted Scope:** `src/components/ui/MarkdownRenderer.tsx`, `src/features/quiz/components/v4/blocks/TextBlocks.tsx`, `src/features/quiz/components/v4/blocks/StructuredBlocks.tsx`, `src/features/quiz/components/v4/blocks/RichBlocks.tsx`, `src/features/quiz/components/v4/BlockRenderer.tsx`, `src/features/quiz/components/v4/QuizExplanationV4.tsx`, `src/features/quiz/__tests__/QuizExplanationV4.test.tsx`.
+
+---
+
 ## [v1.0.393.16] - 01 January 2027, 12:05 AM IST
 
 **Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 3 — added Relational-SSOT Hybrid v4 TypeScript contracts, a zero-cycle localization/key/adapter leaf utility, 15-subject editorial accent tokens, runtime-safe v4 field forwarding on full question fetches, and Practice score/accuracy/mastery exclusion for `DELETED_BY_BOARD` questions.
