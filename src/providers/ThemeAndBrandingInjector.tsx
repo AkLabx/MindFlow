@@ -1,7 +1,12 @@
 import React, { useEffect } from 'react';
 import { useAppConfigStore } from '../stores/useAppConfigStore';
 import { useShallow } from 'zustand/react/shallow';
-import { useSettingsStore } from '../stores/useSettingsStore';
+import {
+  applyThemeToDom,
+  normalizeAppThemeMode,
+  useSettingsStore,
+  type AppThemeMode,
+} from '../stores/useSettingsStore';
 
 // Tiny utility to adjust color brightness for shades
 function shadeColor(color: string, percent: number) {
@@ -91,39 +96,47 @@ export const ThemeAndBrandingInjector: React.FC<{ children: React.ReactNode }> =
       styleEl.textContent = cssVars;
     }
 
-    // 4. Theme: Dark Mode Default / System Sync
-    const root = document.documentElement;
-    const mode = activeConfig.theme?.mode;
-    const hasSavedUserPreference =
-      typeof window !== 'undefined' &&
-      window.localStorage.getItem('mindflow-settings') !== null;
-
-    if (isPreviewing || !hasSavedUserPreference) {
-      if (mode === 'dark') {
-        root.classList.add('dark');
-        root.style.colorScheme = 'dark';
-        useSettingsStore.setState({ isDarkMode: true });
-      } else if (mode === 'light') {
-        root.classList.remove('dark');
-        root.style.colorScheme = 'light';
-        useSettingsStore.setState({ isDarkMode: false });
-      } else if (mode === 'system' || !mode) {
-        // Respect user OS prefers-color-scheme when mode is 'system'
-        const prefersDark =
-          typeof window !== 'undefined' &&
-          window.matchMedia &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches;
-        root.classList.toggle('dark', prefersDark);
-        root.style.colorScheme = prefersDark ? 'dark' : 'light';
-        useSettingsStore.setState({ isDarkMode: prefersDark });
+    // 4. Theme Mode Sync (preserves user's saved `light` | `calm` | `dark` preference)
+    const resolveConfigThemeMode = (rawMode?: string): AppThemeMode => {
+      if (rawMode === 'dark' || rawMode === 'calm' || rawMode === 'light') {
+        return rawMode;
       }
-    } else {
-      const savedDark = useSettingsStore.getState().isDarkMode;
-      root.classList.toggle('dark', savedDark);
-      root.style.colorScheme = savedDark ? 'dark' : 'light';
+      const prefersDark =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      return prefersDark ? 'dark' : 'light';
+    };
+
+    const isPreviewingTheme = Boolean(isPreviewing && previewConfig?.theme);
+    let hasSavedUserPreference = false;
+    try {
+      hasSavedUserPreference =
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem('mindflow-settings') !== null;
+    } catch {
+      hasSavedUserPreference = false;
     }
 
-  }, [activeConfig.branding, activeConfig.theme, isPreviewing]);
+    if (isPreviewingTheme) {
+      // Non-destructive scoped preview: apply directly to DOM without mutating persisted user preference
+      applyThemeToDom(resolveConfigThemeMode(previewConfig?.theme?.mode));
+      return () => {
+        const current = useSettingsStore.getState();
+        applyThemeToDom(normalizeAppThemeMode(current.themeMode, current.isDarkMode));
+      };
+    }
+
+    if (!hasSavedUserPreference) {
+      const resolved = resolveConfigThemeMode(activeConfig.theme?.mode);
+      applyThemeToDom(resolved);
+      useSettingsStore.setState({ themeMode: resolved, isDarkMode: resolved === 'dark' });
+    } else {
+      const current = useSettingsStore.getState();
+      applyThemeToDom(normalizeAppThemeMode(current.themeMode, current.isDarkMode));
+    }
+
+  }, [activeConfig.branding, activeConfig.theme, isPreviewing, previewConfig?.theme]);
 
   return <>{children}</>;
 };

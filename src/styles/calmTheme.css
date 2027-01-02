@@ -1,0 +1,224 @@
+/**
+ * MindFlow Calm (Warm Paper) Theme — Phase 8 (v1.0.393.31)
+ *
+ * IMPORT ORDER INVARIANT:
+ * Always imported in `src/index.tsx` immediately AFTER `src/index.css` so
+ * `:where(html[data-theme="calm"]) .bg-*` (specificity 0,1,0) overrides Tailwind
+ * light-neutral utilities by source order, while bespoke `calm:*` Tailwind variants
+ * (specificity 0,2,1) always win cleanly with zero `!important`.
+ *
+ * ZERO-REGRESSION GUARANTEE:
+ * Every rule is strictly scoped under `html[data-theme="calm"]` — 0% effect on
+ * Light (`data-theme="light"`) or Dark (`data-theme="dark"` / `.dark`).
+ * Media (`img`, `svg`, `canvas`, `video`), saturated brand/semantic colors, and
+ * intentionally dark surfaces (`bg-slate-900`, `bg-[#0a0a0a]`, `text-white`) are
+ * never tinted or inverted.
+ */
+
+/* 1. Semantic Warm Paper Design Tokens (WCAG 2.1 AA/AAA verified) */
+html[data-theme="calm"] {
+  color-scheme: light;
+  --mf-bg: #f6f1e7;
+  --mf-surface: #fffdf9;
+  --mf-surface-subtle: #f3ecdf;
+  --mf-surface-hover: #faf5eb;
+  --mf-surface-well: #efe8da;
+  --mf-header-bg: rgba(246, 241, 231, 0.92);
+  --mf-border: #e5dccb;
+  --mf-border-strong: #d2c5ae;
+  --mf-border-control: #8a7860;
+  --mf-ink: #2b2318;
+  --mf-ink-secondary: #594b38;
+  /* Deepened from prototype #7c6c56 (4.32:1 on Sand) to #695944 (5.74:1 on Sand, 6.64:1 on Ivory) */
+  --mf-ink-muted: #695944;
+  --mf-ok: #166534;
+  --mf-ok-bg: #eef7f0;
+  --mf-ok-border: #b7e0c2;
+  --mf-no: #9f1239;
+  --mf-no-bg: #fcf0f1;
+  --mf-no-border: #f5c2c9;
+  --mf-warn: #78350f;
+  --mf-warn-bg: #fdf4df;
+  --mf-warn-border: #e8cf95;
+  --mf-mark-bg: #f8e5b2;
+  --mf-mark-ink: #451a03;
+  --mf-shadow: 0 1px 2px rgba(43, 35, 24, 0.04), 0 4px 16px -4px rgba(43, 35, 24, 0.06);
+  --scrollbar-thumb: #8a7860;
+  --scrollbar-track: transparent;
+  --mf-progress-track: #e5dccb;
+  accent-color: #9a5b13;
+}
+
+html[data-theme="calm"] body {
+  background-color: var(--mf-bg);
+  color: var(--mf-ink);
+}
+
+html[data-theme="calm"] ::selection {
+  background-color: #f4dca0;
+  color: #2b2318;
+}
+
+html[data-theme="calm"] ::placeholder {
+  color: #7a6952;
+}
+
+/* 2. Low-Specificity Whole-App Neutral Surface Remapper (excludes [data-calm-preserve]) */
+:where(html[data-theme="calm"]) :is(.bg-gray-50, .bg-slate-50, .bg-\[\#E8ECF2\]):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: var(--mf-bg);
+}
+
+:where(html[data-theme="calm"]) :is(.bg-gray-100, .bg-slate-100, .bg-slate-50\/50, .bg-slate-50\/70, .bg-slate-50\/80, .bg-slate-50\/90, .bg-gray-50\/50, .bg-gray-50\/70, .bg-gray-50\/80):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: var(--mf-surface-subtle);
+}
+
+:where(html[data-theme="calm"]) :is(.bg-gray-200, .bg-slate-200, .bg-slate-100\/80, .bg-slate-100\/90, .bg-gray-100\/80):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: var(--mf-surface-well);
+}
+
+/* Elevated Ivory cards & translucent light glass bars (leaves /10../30 specular highlights intact) */
+:where(html[data-theme="calm"]) .bg-white:where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: var(--mf-surface);
+}
+
+:where(html[data-theme="calm"]) :is(.bg-white\/95, .bg-white\/90, .bg-white\/85, .bg-white\/80):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: rgba(255, 253, 249, 0.92);
+}
+
+:where(html[data-theme="calm"]) :is(.bg-white\/70, .bg-white\/60, .bg-white\/50, .bg-white\/40):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  background-color: rgba(246, 241, 231, 0.8);
+}
+
+/* Cool pastel page canvas gradients -> serene warm parchment */
+:where(html[data-theme="calm"]) :is(.from-\[\#EEF2FF\], .from-indigo-50):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  --tw-gradient-from: #f6f1e7 var(--tw-gradient-from-position);
+  --tw-gradient-to: rgb(246 241 231 / 0) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
+}
+
+:where(html[data-theme="calm"]) :is(.via-\[\#F5F7FF\], .via-\[\#F8FAFC\], .via-purple-50):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  --tw-gradient-to: rgb(244 237 225 / 0) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), #f4ede1 var(--tw-gradient-via-position), var(--tw-gradient-to);
+}
+
+:where(html[data-theme="calm"]) :is(.to-\[\#F8FAFC\], .to-white):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  --tw-gradient-to: #f6f1e7 var(--tw-gradient-to-position);
+}
+
+/* Warm hover & active neutral interactions */
+:where(html[data-theme="calm"]) :is(.hover\:bg-white:hover, .hover\:bg-slate-50:hover, .hover\:bg-gray-50:hover, .focus\:bg-white:focus) {
+  background-color: var(--mf-surface-hover);
+}
+
+:where(html[data-theme="calm"]) :is(.hover\:bg-slate-100:hover, .hover\:bg-gray-100:hover, .hover\:bg-slate-200:hover, .hover\:bg-gray-200:hover, .active\:bg-slate-100:active, .active\:bg-slate-100\/80:active) {
+  background-color: var(--mf-surface-subtle);
+}
+
+:where(html[data-theme="calm"]) :is(.group:hover .group-hover\:bg-slate-50, .group:hover .group-hover\:bg-gray-50, .group:hover .group-hover\:bg-slate-100, .group:hover .group-hover\:bg-gray-100) {
+  background-color: var(--mf-surface-subtle);
+}
+
+/* Neutral hairline & structural borders */
+:where(html[data-theme="calm"]) :is(.border-slate-100, .border-gray-100, .border-slate-100\/80, .border-slate-200, .border-slate-200\/70, .border-slate-200\/80, .border-slate-200\/90, .border-gray-200, .border-gray-200\/80):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  border-color: var(--mf-border);
+}
+
+:where(html[data-theme="calm"]) :is(.border-slate-300, .border-gray-300, .border-white):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  border-color: var(--mf-border-strong);
+}
+
+:where(html[data-theme="calm"]) :is(.divide-slate-100, .divide-slate-200, .divide-gray-100, .divide-gray-200) > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--mf-border);
+}
+
+:where(html[data-theme="calm"]) .ring-offset-white {
+  --tw-ring-offset-color: var(--mf-surface);
+}
+
+/* Warm Espresso typography inks (dark-on-light neutral classes only) */
+:where(html[data-theme="calm"]) :is(.text-slate-900, .text-gray-900, .text-slate-800, .text-gray-800):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  color: var(--mf-ink);
+}
+
+:where(html[data-theme="calm"]) :is(.text-slate-700, .text-gray-700, .text-slate-600, .text-gray-600):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  color: var(--mf-ink-secondary);
+}
+
+:where(html[data-theme="calm"]) :is(.text-slate-500, .text-gray-500, .text-slate-400, .text-gray-400):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  color: var(--mf-ink-muted);
+}
+
+/* Soft warm card elevation */
+:where(html[data-theme="calm"]) :is(.shadow-sm, .shadow-xs):where(:not([data-calm-preserve], [data-calm-preserve] *)) {
+  box-shadow: var(--mf-shadow);
+}
+
+/* 3. Native Top-Layer Dialog Backdrop, KaTeX, MarkdownRenderer & Prose */
+html[data-theme="calm"] dialog.mf-dialog::backdrop {
+  background: rgb(43 35 24 / 0.5);
+}
+
+html[data-theme="calm"] .katex-display {
+  background-color: var(--mf-surface) !important;
+  border-color: var(--mf-border) !important;
+  color: var(--mf-ink) !important;
+}
+
+html[data-theme="calm"] .katex-display .katex {
+  color: var(--mf-ink) !important;
+}
+
+html[data-theme="calm"] .mf-semantic-mark {
+  background-color: var(--mf-mark-bg);
+  color: var(--mf-mark-ink);
+}
+
+html[data-theme="calm"] .mf-semantic-ok {
+  background-color: var(--mf-ok-bg);
+  color: var(--mf-ok);
+  border-color: var(--mf-ok-border);
+}
+
+html[data-theme="calm"] .mf-semantic-bad {
+  background-color: var(--mf-no-bg);
+  color: var(--mf-no);
+  border-color: var(--mf-no-border);
+}
+
+html[data-theme="calm"] .mf-semantic-box {
+  background-color: var(--mf-surface);
+  color: var(--mf-ink);
+  border-color: var(--mf-border-strong);
+  box-shadow: 0 1px 0 rgba(43, 35, 24, 0.08);
+}
+
+html[data-theme="calm"] .prose {
+  --tw-prose-body: var(--mf-ink);
+  --tw-prose-headings: var(--mf-ink);
+  --tw-prose-bold: var(--mf-ink);
+  --tw-prose-counters: var(--mf-ink-muted);
+  --tw-prose-bullets: var(--mf-border-control);
+  --tw-prose-hr: var(--mf-border);
+  --tw-prose-quotes: var(--mf-ink-secondary);
+  --tw-prose-quote-borders: var(--mf-border-strong);
+  --tw-prose-code: var(--mf-ink);
+  --tw-prose-th-borders: var(--mf-border-strong);
+  --tw-prose-td-borders: var(--mf-border);
+}
+
+/* 4. Explicit crisp-white opt-out for export/canvas staging wrappers */
+html[data-theme="calm"] [data-calm-preserve] {
+  color-scheme: light;
+}
+
+/* 5. Windows Forced Colors / High Contrast safety (MWG color guidance) */
+@media (forced-colors: active) {
+  html[data-theme="calm"] :is(.shadow-sm, .shadow-xs, .mf-semantic-box) {
+    box-shadow: none;
+  }
+
+  html[data-theme="calm"] [role="radio"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

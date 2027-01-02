@@ -24,6 +24,28 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.31] - 02 January 2027, 08:40 PM IST
+
+**Executive Summary:** Shipped Phase 8 PR 8A of the v4 Polymorphic Quiz Engine — introducing the whole-app **Calm (Warm Paper)** theme (`light | calm | dark`) with `0ms` cold-boot anti-FOUC hydration, WCAG 2.1 AA/AAA verified design tokens, tri-state `useSettingsStore` persistence (`v3 -> v4`), non-destructive `ThemeAndBrandingInjector` syncing, and the reusable `<ThemeModeControl>` wired into App Preferences and Quiz Settings.
+
+### ✨ Features Added
+- **Warm Paper Design System (`src/styles/calmTheme.css`):** Added WCAG 2.1 AA/AAA verified semantic `--mf-*` tokens (`#f6f1e7` parchment canvas, `#fffdf9` ivory cards, `#f3ecdf` subtle sand wells, `#2b2318` espresso ink, `#594b38` secondary ink, deepened `#695944` muted ink passing `>=5.74:1` on sand, `#8a7860` control/scrollbar contrast passing `>=3.78:1`), low-specificity `:where(html[data-theme="calm"]) ... :where(:not([data-calm-preserve], ...))` neutral-surface remapper preserving `hover:*` specificity `(0,2,0)`, KaTeX/NativeDialog/MarkdownRenderer semantic tag styling, `[data-calm-preserve]` opt-out hook, and Windows Forced Colors support.
+- **Tailwind v3 `calm:` Custom Variant (`tailwind.config.js`):** Registered `addVariant('calm', 'html[data-theme="calm"] &')` (specificity `(0,2,1)`) with zero new dependencies so bespoke overrides cleanly outrank the neutral remapper.
+- **Reusable `<ThemeModeControl>` (`src/components/ui/ThemeModeControl.tsx`):** Added single authoritative `segmented` (`role="radiogroup"`, ArrowLeft/Right/Home/End keyboard navigation, `>=44px` hit targets, tactile haptics, warm-paper swatch indicator) and `compact` (`44x44px` cycle button) variants with defensive fallback for legacy `{ isDarkMode, toggleDarkMode }` unit-test mocks.
+- **Settings & In-Quiz Wiring:** Replaced binary `<ClaymorphismSwitch>` theme controls in `AppPreferencesPage.tsx` and `SettingsModal.tsx` with `<ThemeModeControl variant="segmented" />`.
+
+### 🐛 Bug Fixes & Hardening
+- **Zero-FOUC Pre-Paint (`index.html`):** Updated synchronous `<head>` bootstrap script to read `themeMode` (`light | calm | dark`) with v3 `isDarkMode` and OS `prefers-color-scheme: dark` fallbacks (keeping new users on OS default), set `data-theme`, `.dark`, `color-scheme`, `<meta name="theme-color">` (`#f6f1e7` / `#020617` / `#ffffff`), and pre-paint `html[data-theme="calm"] body` colors.
+- **Remote Config Non-Clobber Fix (`ThemeAndBrandingInjector.tsx`):** Fixed legacy lines that only checked `isDarkMode` (silently resetting `calm` on reload/preview exit); scoped theme previews now apply transiently without mutating persisted user preferences and restore the saved `themeMode` on exit.
+- **Store Upgrade (`useSettingsStore.ts`):** Added `AppThemeMode`, `setThemeMode`, `cycleThemeMode`, `applyThemeToDom`, Capacitor Android `StatusBar` (`#f6f1e7` + `Style.Light` for Calm), View Transition circular ripple across all 6 transitions (`prefers-reduced-motion` guarded), Zustand `persist` `v3 -> v4` migration (keeping `isDarkMode` & `toggleDarkMode` synchronized), and cross-tab `storage` event sync.
+
+### ✅ Verification
+- `tsc --noEmit` (0 errors), `vite build` (0 errors, verified `calmTheme.css` ordered after Tailwind utilities with `:where(:not(...))` specificity fix), targeted Vitest (`useSettingsStore.themeMode`, `adminShellRbac`, `appConfigHub`, `headerDarkModeAudit` — 44/44 passed), and headless Chrome Playwright visual QA at `390x844` across `calm`/`dark`/`light` (`0ms` pre-paint `#f6f1e7`, post-load `#fffdf9` cards, `0` console errors, `0%` Light/Dark regression).
+
+**Impacted Scope:** `index.html`, `tailwind.config.js`, `src/styles/calmTheme.css`, `src/index.tsx`, `src/stores/useSettingsStore.ts`, `src/providers/ThemeAndBrandingInjector.tsx`, `src/components/ui/ThemeModeControl.tsx`, `src/features/settings/components/AppPreferencesPage.tsx`, `src/features/quiz/components/ui/SettingsModal.tsx`, `src/stores/__tests__/useSettingsStore.themeMode.test.tsx`.
+
+---
+
 ## [v1.0.393.30] - 02 January 2027, 08:23 PM IST
 
 **Executive Summary:** Cleaned legacy Hindi stem/option columns (`question_hi`, `options_hi`) to `NULL` on all `1,012` active `English`-subject rows in Supabase (backed up & `updated_at` bumped for client IndexedDB delta sync), enforced the invariant in Postgres via `questions_english_no_hi_stem_check`, and wired matching prevention guards across the enrichment Edge Function, Admin editors, importer, Live Quiz HUD, and Bilingual PDF exporter.

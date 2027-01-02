@@ -1,8 +1,8 @@
 import React, { useId } from 'react';
-import { X, Volume2, Moon, Smartphone, Sparkles } from 'lucide-react';
+import { X, Volume2, Palette, Smartphone, Sparkles } from 'lucide-react';
 import { useSettingsStore } from '../../../../stores/useSettingsStore';
 import { SettingsToggle } from './SettingsToggle';
-import { ClaymorphismSwitch } from './ClaymorphismSwitch';
+import { ThemeModeControl } from '../../../../components/ui/ThemeModeControl';
 import { NotificationSettings } from '../../../notifications/components/NotificationSettings';
 import { NativeDialog } from '../../../../components/ui/NativeDialog';
 
@@ -27,12 +27,10 @@ import { InstallPWA } from './InstallPWA';
  */
 export function SettingsModal({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
   const titleId = useId();
-  const darkModeId = useId();
   const { 
     isSoundEnabled, toggleSound,
     isHapticEnabled, toggleHaptics,
     areBgAnimationsEnabled, toggleBgAnimations,
-    isDarkMode, toggleDarkMode
   } = useSettingsStore();
   
   return (
@@ -88,14 +86,12 @@ export function SettingsModal({ isOpen, onClose }: { isOpen: boolean, onClose: (
                         onChange={toggleBgAnimations} 
                         icon={<Sparkles className="w-4 h-4" />}
                     />
-                    <div className="flex items-center justify-between py-2">
+                    <div className="py-2 space-y-2.5">
                         <div className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
-                           <span className="text-gray-400"><Moon className="w-4 h-4" /></span>
-                           <label htmlFor={darkModeId} className="cursor-pointer select-none">Dark Mode</label>
+                           <span className="text-gray-400"><Palette className="w-4 h-4" aria-hidden="true" /></span>
+                           <span>Theme</span>
                         </div>
-                        <div>
-                           <ClaymorphismSwitch id={darkModeId} checked={isDarkMode} onChange={toggleDarkMode} />
-                        </div>
+                        <ThemeModeControl variant="segmented" />
                     </div>
                 </div>
             </div>
