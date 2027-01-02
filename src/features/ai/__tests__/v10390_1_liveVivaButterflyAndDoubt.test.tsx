@@ -47,6 +47,7 @@ vi.mock('../talk/useLiveAPI', () => ({
     ],
     useLiveAPI: () => ({
         connectionState: mockLiveConnectionState,
+        isReconnecting: false,
         agentState: mockLiveConnectionState === 'connected' ? 'listening' : 'idle',
         isSpeaking: false,
         errorMsg: null,
@@ -67,6 +68,7 @@ vi.mock('../talk/useLiveAPI', () => ({
             mockConnect(sys, voice, opts);
         },
         disconnect: mockDisconnect,
+        scheduleGracefulDisconnect: vi.fn((_reason?: string, cb?: () => void) => cb?.()),
         toggleMute: vi.fn(),
         sendTextMessage: mockSendTextMessage,
         sendToolResponse: mockSendToolResponse,
@@ -290,7 +292,7 @@ describe('v1.0.390.1 — Live Viva Engine, Anti-Sycophancy Verifier, Butterfly T
     });
 
     it('3. Builds compact (<2200 chars) Call-Tool-First system prompt with profile name & updated Worker schema', () => {
-        expect(WORKER_VERSION).toBe('1.0.392.2');
+        expect(WORKER_VERSION).toBe('1.0.393.23');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('question_number');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_choice_letter');
         expect(VIVA_TOOL_DECLARATION.parameters.properties).toHaveProperty('student_answer_summary');

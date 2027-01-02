@@ -7,6 +7,7 @@ import {
 } from '../utils/quizV4Adapter';
 import type { OfficialKeyStatus } from '@/types/quizV4';
 import { MINDY_NAME } from '@/features/ai/config/crewPersonas';
+import { isExplicitVoiceEndIntent } from '@/features/ai/live/voiceCallCommands';
 
 export type VivaLanguage = 'hinglish' | 'hindi' | 'english';
 export type VivaQuestionStyle = 'with_options' | 'blind_viva';
@@ -379,6 +380,27 @@ export function verifyVivaToolVerdict(
     const normalizedAction: 'next' | 'jump' | 'end' =
         rawAction === 'end' ? 'end' : rawAction === 'jump' ? 'jump' : 'next';
 
+    // Guard against hallucinated / premature AI `action="end"` when the student did NOT ask to hang up
+    const rawUserTranscript = options?.rawUserTranscript;
+    if (normalizedAction === 'end') {
+        const hasTranscript = typeof rawUserTranscript === 'string' && rawUserTranscript.trim().length > 0;
+        const transcriptConfirmed = hasTranscript && isExplicitVoiceEndIntent(rawUserTranscript);
+        const summaryConfirmed = studentAnswerSummary.length > 0 && isExplicitVoiceEndIntent(studentAnswerSummary);
+        if ((hasTranscript && !transcriptConfirmed && !summaryConfirmed) || (!hasTranscript && studentAnswerSummary.length > 0 && !summaryConfirmed)) {
+            return {
+                shouldScore: false,
+                action: 'clarify',
+                verifiedVerdict: null,
+                verifiedBy: 'ai_semantic',
+                selectedLetter: null,
+                studentAnswerSummary,
+                targetQuestionNumber: null,
+                wasOverriddenByGroundTruth: false,
+                resolvedKey,
+            };
+        }
+    }
+
     // If student asked to end or jump without answering this question, do not inflate counts
     if ((normalizedAction === 'end' || normalizedAction === 'jump') && !selectedLetter && (rawVerdict === 'skipped' || !rawVerdict)) {
         return {
@@ -411,7 +433,6 @@ export function verifyVivaToolVerdict(
 
     // Anti-Humming Gate A: If live inputTranscription already arrived and contains ONLY filler/noise,
     // NEVER grade the question even if the model hallucinated an option letter or "correct".
-    const rawUserTranscript = options?.rawUserTranscript;
     if (
         typeof rawUserTranscript === 'string' &&
         rawUserTranscript.trim().length > 0 &&
@@ -603,8 +624,8 @@ export function buildVivaSystemInstruction(
               : 'State right/wrong clearly, name the exact correct answer, and give a crisp 2-3 sentence exam explanation.';
 
     const strictGradingRule =
-        'STRICT EXAMINER RULE: NEVER flatter or mark a wrong, vague, off-topic, humming ("hmm", "uh", "um"), throat-clearing, laughter, silence, or random sound as correct! ' +
-        'If the student pauses, hums, says filler ("hmm/wait/ruko"), asks a question, or background noise happens, do NOT grade or say "correct/sahi" — call `clarify` (or stay silent/wait) and politely ask for their clear answer.';
+        'STRICT EXAMINER RULE: NEVER flatter or mark wrong, humming ("hmm/uh/um"), silence, or noise as correct. If unclear, call `clarify` (no score) and ask again. ' +
+        'If student explicitly says goodbye/disconnect ("bye", "disconnect call", "call band karo", "ab main ja raha hoon", "बाय"), call action="end".';
 
     const progressionRule = useNativeTool
         ? `CALL-TOOL-FIRST & ZERO-REPETITION PROTOCOL:

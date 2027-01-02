@@ -312,6 +312,7 @@ export const LiveQuizRoom: React.FC = () => {
 
     const {
         connectionState,
+        isReconnecting,
         agentState,
         isSpeaking,
         errorMsg,
@@ -332,6 +333,7 @@ export const LiveQuizRoom: React.FC = () => {
         connectionLatencyMs,
         connect,
         disconnect,
+        scheduleGracefulDisconnect,
         toggleMute,
         sendTextMessage,
         sendToolResponse,
@@ -471,10 +473,9 @@ export const LiveQuizRoom: React.FC = () => {
         isWrongOnlyDrill,
     ]);
 
-    // Session duration timer
+    // Cumulative session duration timer (preserves elapsed time across auto-rollovers & manual resumes!)
     useEffect(() => {
         if (connectionState !== 'connected') {
-            setSecondsElapsed(0);
             return;
         }
         const timer = setInterval(() => setSecondsElapsed((s) => s + 1), 1000);
@@ -529,12 +530,21 @@ export const LiveQuizRoom: React.FC = () => {
         setEmoteRequest({ id: emoteId, nonce: Date.now() + Math.random() });
     }, []);
 
-    const finishVivaSession = useCallback(() => {
+    const openScorecardOnly = useCallback(() => {
         clearSessionTimers();
         finalDurationRef.current = secondsRef.current;
-        disconnect();
         setSessionSummaryOpen(true);
-    }, [clearSessionTimers, disconnect]);
+    }, [clearSessionTimers]);
+
+    const finishVivaSession = useCallback(
+        (reason: string = 'user_ended') => {
+            clearSessionTimers();
+            finalDurationRef.current = secondsRef.current;
+            disconnect(reason);
+            setSessionSummaryOpen(true);
+        },
+        [clearSessionTimers, disconnect]
+    );
 
     const recordVerdictForQuestion = useCallback(
         (
@@ -688,11 +698,7 @@ export const LiveQuizRoom: React.FC = () => {
                     instruction:
                         'Give a warm 1-sentence sign-off congratulating the student and tell them their Oral Viva Scorecard is ready on screen.',
                 });
-                finishTimerRef.current = setTimeout(() => {
-                    if (connectionStateRef.current === 'connected') {
-                        finishVivaSession();
-                    }
-                }, 4200);
+                scheduleGracefulDisconnect('voice_ended', openScorecardOnly);
                 return;
             }
 
@@ -713,11 +719,7 @@ export const LiveQuizRoom: React.FC = () => {
                     instruction:
                         `In ONE crisp response: (1) state that Question ${idx + 1} was ${decision.verifiedVerdict ?? 'finished'} (correct answer: ${correctLabel}) with a brief 1-sentence explanation, (2) warmly congratulate the student on finishing all ${total} questions and tell them their Oral Viva Scorecard is ready on screen.`,
                 });
-                finishTimerRef.current = setTimeout(() => {
-                    if (connectionStateRef.current === 'connected') {
-                        finishVivaSession();
-                    }
-                }, 5200);
+                scheduleGracefulDisconnect('viva_completed', openScorecardOnly);
                 return;
             }
 
@@ -754,7 +756,14 @@ export const LiveQuizRoom: React.FC = () => {
                 instruction: antiRepetitionInstruction,
             });
         },
-        [clearSessionTimers, finishVivaSession, recordVerdictForQuestion, sendToolResponse, triggerEmote]
+        [
+            clearSessionTimers,
+            openScorecardOnly,
+            recordVerdictForQuestion,
+            scheduleGracefulDisconnect,
+            sendToolResponse,
+            triggerEmote,
+        ]
     );
 
     // Layer 2 (ONLY active when thinkingMode !== 'off' — 100% disabled in Standard Tool Mode!)
@@ -844,10 +853,15 @@ export const LiveQuizRoom: React.FC = () => {
     );
 
     const startVivaConnection = useCallback(
-        (overrideQuestions?: Question[], overrideStartIdx?: number) => {
+        (
+            overrideQuestions?: Question[],
+            overrideStartIdx?: number,
+            startOptions?: { resumeExisting?: boolean }
+        ) => {
             const activeList = overrideQuestions ?? orderedQuestionsRef.current;
             if (!quiz || activeList.length === 0) return;
 
+            const resumeExisting = Boolean(startOptions?.resumeExisting);
             const startIdx = Math.max(
                 0,
                 Math.min(activeList.length - 1, overrideStartIdx ?? currentIdxRef.current)
@@ -855,13 +869,16 @@ export const LiveQuizRoom: React.FC = () => {
 
             clearSessionTimers();
             setCurrentIdx(startIdx);
-            setRecordsByQuestionId({});
-            setLastFeedback(null);
             setSessionSummaryOpen(false);
-            processedToolCallIdsRef.current.clear();
-            scoredQuestionIdsRef.current.clear();
-            userSpokeOnQuestionRef.current = false;
-            fallbackHandledIdxRef.current = -1;
+            if (!resumeExisting) {
+                setRecordsByQuestionId({});
+                setLastFeedback(null);
+                setSecondsElapsed(0);
+                processedToolCallIdsRef.current.clear();
+                scoredQuestionIdsRef.current.clear();
+                userSpokeOnQuestionRef.current = false;
+                fallbackHandledIdxRef.current = -1;
+            }
 
             const useNativeTool = thinkingMode === 'off';
             activeSessionUsesNativeToolRef.current = useNativeTool;
@@ -884,9 +901,11 @@ export const LiveQuizRoom: React.FC = () => {
                 }
             );
 
-            const greetingPrefix = studentFirstName
-                ? `Greet ${studentFirstName} warmly in ONE short sentence`
-                : 'Start the live viva warmly with ONE short sentence';
+            const greetingPrefix = resumeExisting
+                ? 'Resume the live viva smoothly in ONE short phrase without re-greeting'
+                : studentFirstName
+                  ? `Greet ${studentFirstName} warmly in ONE short sentence`
+                  : 'Start the live viva warmly with ONE short sentence';
 
             triggerEmote('wave');
             void connect(systemInstruction, voiceName, {
@@ -895,9 +914,42 @@ export const LiveQuizRoom: React.FC = () => {
                 preferredModel,
                 enableSearch: false,
                 enableVivaTool: useNativeTool,
+                enableEndCallTool: useNativeTool,
                 initialGreetingPrompt: `${greetingPrefix} and immediately ask Question ${startIdx + 1}:\n\n${firstQuestionPayload}`,
                 onClientToolCall: handleClientToolCall,
                 onTurnComplete: handleTurnComplete,
+                onReconnected: ({ resumed }) => {
+                    if (resumed) return;
+                    const qList = orderedQuestionsRef.current;
+                    const idxNow = currentIdxRef.current;
+                    const qNow = qList[idxNow];
+                    if (!qNow) return;
+                    const anchorPayload = formatSingleVivaQuestionPayload(
+                        qNow,
+                        idxNow + 1,
+                        qList.length,
+                        prefsRef.current,
+                        {
+                            includeAnswerKey:
+                                !activeSessionUsesNativeToolRef.current ||
+                                prefsRef.current.questionStyle !== 'with_options',
+                        }
+                    );
+                    sendTextMessage(
+                        `[SEAMLESS CONNECTION RESUMED — DO NOT RE-GREET OR REPEAT PAST QUESTIONS]: Continue directly from Question ${idxNow + 1} of ${qList.length}:\n\n${anchorPayload}`
+                    );
+                },
+                onVoiceEndRequested: ({ source, toolCall }) => {
+                    triggerEmote('victory_dance');
+                    if (source === 'tool' && toolCall) {
+                        sendToolResponse(toolCall.id, toolCall.name, {
+                            status: 'viva_ended',
+                            instruction:
+                                'Give a warm 1-sentence goodbye in the student language and tell them their Oral Viva Scorecard is ready on screen.',
+                        });
+                    }
+                    scheduleGracefulDisconnect('voice_ended', openScorecardOnly);
+                },
             });
         },
         [
@@ -911,19 +963,23 @@ export const LiveQuizRoom: React.FC = () => {
             connect,
             handleClientToolCall,
             handleTurnComplete,
+            openScorecardOnly,
+            scheduleGracefulDisconnect,
+            sendTextMessage,
+            sendToolResponse,
             triggerEmote,
         ]
     );
 
-    const handleToggleConnection = () => {
+    const handleToggleConnection = (resumeExisting = false, startAtIndex?: number) => {
         triggerHaptic('medium');
         if (connectionState === 'connected') {
-            finishVivaSession();
+            finishVivaSession('user_ended');
             return;
         }
         try {
             if (localStorage.getItem('mindflow_mic_disclosure_accepted') === 'true') {
-                startVivaConnection();
+                startVivaConnection(undefined, startAtIndex, { resumeExisting });
                 return;
             }
         } catch {}
@@ -1038,6 +1094,7 @@ export const LiveQuizRoom: React.FC = () => {
         setCurrentIdx(0);
         setRecordsByQuestionId({});
         setLastFeedback(null);
+        setSecondsElapsed(0);
         setSessionSummaryOpen(false);
     };
 
@@ -1050,7 +1107,7 @@ export const LiveQuizRoom: React.FC = () => {
     const handleBack = () => {
         triggerHaptic('light');
         clearSessionTimers();
-        disconnect();
+        disconnect('page_exit');
         navigate(returnPath, { replace: true });
     };
 
@@ -1376,6 +1433,16 @@ export const LiveQuizRoom: React.FC = () => {
 
             {/* Status Headline + Pre-Start Quick Mode/Order Strip OR Live Last-Q Feedback Pill */}
             <div className="w-full max-w-xl px-1 text-center z-20 mt-1 shrink-0 space-y-1.5" aria-live="polite">
+                {connectionState === 'connected' && isReconnecting && (
+                    <div
+                        data-testid="live-viva-reconnecting-pill"
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-amber-950 bg-amber-50/95 border border-amber-300 px-3 py-1 rounded-full text-[11px] font-extrabold shadow-sm"
+                    >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                        <span>Reconnecting… Q{currentIdx + 1} &amp; scores saved</span>
+                    </div>
+                )}
                 {connectionState === 'connected' && quotaWarningSeconds !== null && (
                     <div
                         role="status"
@@ -1687,7 +1754,7 @@ export const LiveQuizRoom: React.FC = () => {
 
                         <button
                             type="button"
-                            onClick={handleToggleConnection}
+                            onClick={() => handleToggleConnection(false)}
                             aria-label="End Viva and view scorecard"
                             className="w-16 h-16 bg-rose-600 hover:bg-rose-500 text-white rounded-full shadow-lg active:scale-95 transition-all flex items-center justify-center border-4 border-white/90 cursor-pointer"
                         >
@@ -1712,12 +1779,47 @@ export const LiveQuizRoom: React.FC = () => {
                             {isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
                         </button>
                     </div>
+                ) : (hasSessionRecords || currentIdx > 0) &&
+                  connectionState !== 'connecting' &&
+                  !isQuotaExhausted &&
+                  !isFeaturePaused ? (
+                    <div className="w-full max-w-[360px] flex flex-col items-center gap-2">
+                        <button
+                            type="button"
+                            data-testid="live-viva-resume-btn"
+                            onClick={() => handleToggleConnection(true, currentIdx)}
+                            className="mf-silver-shimmer min-h-[52px] w-full px-5 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[0_10px_28px_rgba(79,70,229,0.42)] ring-1 ring-white/45 active:scale-95 transition-transform bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-600 hover:from-indigo-500 hover:via-violet-500 hover:to-indigo-500 inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                            <Mic className="w-5 h-5 stroke-[2.3] shrink-0 relative z-10" aria-hidden="true" />
+                            <span className="relative z-10">Resume from Q{currentIdx + 1}</span>
+                        </button>
+                        <div className="w-full flex items-center justify-center gap-2">
+                            <button
+                                type="button"
+                                data-testid="live-viva-open-scorecard-btn"
+                                onClick={openScorecardOnly}
+                                className="min-h-[44px] flex-1 px-3 rounded-full bg-white/95 border border-indigo-200 text-indigo-900 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                            >
+                                <Trophy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>View Scorecard ({stats.reviewed})</span>
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="live-viva-restart-btn"
+                                onClick={() => handleToggleConnection(false, 0)}
+                                className="min-h-[44px] flex-1 px-3 rounded-full bg-white/85 border border-slate-300 text-slate-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Restart from Q1</span>
+                            </button>
+                        </div>
+                    </div>
                 ) : (
                     <div className="w-full max-w-[340px] flex items-center justify-center">
                         <button
                             type="button"
                             data-testid="live-viva-start-btn"
-                            onClick={handleToggleConnection}
+                            onClick={() => handleToggleConnection(false)}
                             disabled={connectionState === 'connecting' || isQuotaExhausted || isFeaturePaused}
                             className="mf-silver-shimmer min-h-[54px] w-full px-6 rounded-full text-white font-extrabold text-sm sm:text-base whitespace-nowrap shadow-[0_10px_28px_rgba(79,70,229,0.42)] ring-1 ring-white/45 active:scale-95 transition-transform disabled:opacity-60 disabled:bg-slate-400 disabled:shadow-none disabled:cursor-not-allowed bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-600 hover:from-indigo-500 hover:via-violet-500 hover:to-indigo-500 inline-flex items-center justify-center gap-2.5 cursor-pointer"
                         >

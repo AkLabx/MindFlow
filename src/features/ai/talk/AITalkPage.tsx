@@ -100,6 +100,7 @@ export const AITalkPage: React.FC = () => {
 
     const {
         connectionState,
+        isReconnecting,
         agentState,
         errorMsg,
         errorCode,
@@ -122,6 +123,8 @@ export const AITalkPage: React.FC = () => {
         transcript,
         connect,
         disconnect,
+        scheduleGracefulDisconnect,
+        sendToolResponse,
         toggleMute,
         changeVoice,
         changeVoiceSpeed,
@@ -279,6 +282,20 @@ export const AITalkPage: React.FC = () => {
         connect(fullPrompt, sanitizeMindyVoice(voiceName), {
             speed: voiceSpeed,
             thinkingMode,
+            enableEndCallTool: true,
+            onVoiceEndRequested: ({ source, toolCall }) => {
+                if (source === 'tool' && toolCall) {
+                    sendToolResponse(toolCall.id, toolCall.name, {
+                        status: 'ending_call',
+                        instruction: 'Say one warm goodbye sentence in the user language and stop.',
+                    });
+                }
+                scheduleGracefulDisconnect('voice_ended', () => {
+                    finalDurationRef.current = secondsRef.current;
+                    setSessionEnded(true);
+                    setSecondsElapsed(0);
+                });
+            },
         });
     };
 
@@ -307,7 +324,7 @@ export const AITalkPage: React.FC = () => {
     const handleToggleConnection = () => {
         triggerHaptic('medium');
         if (connectionState === 'connected' || connectionState === 'connecting') {
-            disconnect();
+            disconnect('user_ended');
         } else {
             mindyAudioService.stopAll();
             setIsPlayingCachedAudio(false);
@@ -335,7 +352,7 @@ export const AITalkPage: React.FC = () => {
         triggerHaptic('light');
         mindyAudioService.stopAll();
         setIsPlayingCachedAudio(false);
-        disconnect();
+        disconnect('page_exit');
         const returnTo = resolveSafeReturnPath(location.state) ?? ROUTES.AI;
         navigate(returnTo, { replace: true });
     };
@@ -490,6 +507,16 @@ export const AITalkPage: React.FC = () => {
                 {connectionState !== 'connected' && (
                     <div className="flex justify-center">
                         <AiQuotaBadge featureName="live_talk" />
+                    </div>
+                )}
+                {connectionState === 'connected' && isReconnecting && (
+                    <div
+                        data-testid="ai-talk-reconnecting-pill"
+                        role="status"
+                        className="inline-flex items-center gap-1.5 text-amber-950 bg-amber-50/95 border border-amber-300 px-3 py-1 rounded-full text-xs font-extrabold shadow-sm"
+                    >
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                        <span>Reconnecting to {MINDY_NAME}…</span>
                     </div>
                 )}
                 {connectionState === 'connected' && quotaWarningSeconds !== null && (

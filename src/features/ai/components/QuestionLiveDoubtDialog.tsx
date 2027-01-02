@@ -93,6 +93,7 @@ const QuestionLiveDoubtFloatingInner: React.FC<
 
     const {
         connectionState,
+        isReconnecting,
         agentState,
         isSpeaking,
         errorMsg,
@@ -112,6 +113,8 @@ const QuestionLiveDoubtFloatingInner: React.FC<
         connectionLatencyMs,
         connect,
         disconnect,
+        scheduleGracefulDisconnect,
+        sendToolResponse,
         toggleMute,
         changeVoice,
         changeVoiceSpeed,
@@ -157,13 +160,29 @@ const QuestionLiveDoubtFloatingInner: React.FC<
             preferredModel,
             enableSearch: false,
             enableVivaTool: false,
+            enableEndCallTool: true,
             initialGreetingPrompt: doubtContext.initialGreetingPrompt,
+            onVoiceEndRequested: ({ source, toolCall }) => {
+                if (source === 'tool' && toolCall) {
+                    sendToolResponse(toolCall.id, toolCall.name, {
+                        status: 'ending_call',
+                        instruction: 'Say one brief warm goodbye sentence in the user language and stop.',
+                    });
+                }
+                scheduleGracefulDisconnect('voice_ended', () => {
+                    setIsExpandedOpen(false);
+                    onClose();
+                });
+            },
         });
     }, [
         connect,
         doubtContext.initialGreetingPrompt,
         doubtContext.systemInstruction,
+        onClose,
         preferredModel,
+        scheduleGracefulDisconnect,
+        sendToolResponse,
         thinkingMode,
         voiceName,
         voiceSpeed,
@@ -188,7 +207,7 @@ const QuestionLiveDoubtFloatingInner: React.FC<
         }
 
         return () => {
-            disconnect();
+            disconnect('page_exit');
         };
         // Intentionally run once per open mount
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -206,7 +225,7 @@ const QuestionLiveDoubtFloatingInner: React.FC<
     const handleClose = () => {
         triggerHaptic('light');
         setIsExpandedOpen(false);
-        disconnect();
+        disconnect('user_ended');
         onClose();
     };
 
@@ -240,11 +259,13 @@ const QuestionLiveDoubtFloatingInner: React.FC<
         connectionState === 'connecting'
             ? `Connecting ${MINDY_NAME}…`
             : connectionState === 'connected'
-              ? isActiveSpeaking
-                  ? currentSubtitle || `${MINDY_NAME} is speaking…`
-                  : isMuted
-                    ? 'Mic muted · Tap to unmute'
-                    : currentSubtitle || `Listening · Ask about this question`
+              ? isReconnecting
+                  ? 'Reconnecting…'
+                  : isActiveSpeaking
+                    ? currentSubtitle || `${MINDY_NAME} is speaking…`
+                    : isMuted
+                      ? 'Mic muted · Tap to unmute'
+                      : currentSubtitle || `Listening · Ask about this question`
               : isFeaturePaused
                 ? 'Live AI is paused'
                 : isQuotaExhausted
@@ -336,7 +357,7 @@ const QuestionLiveDoubtFloatingInner: React.FC<
                         className="flex-1 min-w-0 min-h-[44px] text-left flex flex-col justify-center cursor-pointer active:opacity-80"
                     >
                         <div className="flex items-center gap-1.5 min-w-0">
-                            {connectionState === 'connecting' ? (
+                            {connectionState === 'connecting' || isReconnecting ? (
                                 <Loader2 className="w-3 h-3 animate-spin text-amber-300 shrink-0" aria-hidden="true" />
                             ) : (
                                 <span
