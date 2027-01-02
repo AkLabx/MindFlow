@@ -43,7 +43,7 @@ const DEVANAGARI_REGEX = /[\u0900-\u097F]/;
  * `$100\text{ m}$`, or already-escaped `\$100`.
  */
 const CURRENCY_AMOUNT_PATTERN =
-    /(?<!\\)\$(?=\d[\d,.]*(?:\s*(?:billions?|millions?|trillions?|thousands?|crores?|lakhs?|bn|mn|tn|per\s+(?:person|day|month|year|annum|unit|capita)|a\s+day|mark|economy|loan|investment|target|contract|honour|honor|global|worth)\b|\s*(?:बिलियन|मिलियन|अरब|ट्रिलियन|करोड़|लाख)(?=$|[\s,.;:)\]}।])|\s*[BMTK](?=$|[\s,.;:)\]}])))/gi;
+    /(?<!\\)\$(?=\d[\d,.]*(?:\s*(?:billions?|millions?|trillions?|thousands?|crores?|lakhs?|bn|mn|tn|usd|dollars?|per\s+(?:person|day|month|year|annum|unit|capita|barrel|ounce|tonne|ton|share)|a\s+day|each|only|mark|economy|loan|investment|target|contract|honour|honor|global|worth)\b|\s*(?:बिलियन|मिलियन|अरब|ट्रिलियन|करोड़|लाख|डॉलर)(?=$|[\s,.;:)\]}।])|\s*[BMTK](?=$|[\s,.;:)\]}])))/gi;
 
 const CURRENCY_RANGE_DOLLAR_PATTERN =
     /(?<!\\)\$(\d[\d,.]*\s+(?:to|and|or|from)\s+)\\?\$(\d[\d,.]*)/gi;
@@ -81,9 +81,9 @@ type MdastNode = {
 
 const SEMANTIC_INLINE_SKIP_TYPES = new Set(['code', 'inlineCode', 'math', 'inlineMath']);
 const SEMANTIC_INLINE_PATTERN =
-    /(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)|\{\{(ok|bad|accent):([^{}\n]+)\}\}/g;
+    /(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)|(?<![\w+])\+\+(?!\+)(?=\S)((?:(?!\+\+)[^\n])*?\S)(?<!\+)\+\+(?![\w+])|\{\{(ok|bad|accent|box):([^{}\n]+)\}\}/g;
 
-const SEMANTIC_TAG_CLASSES: Record<'ok' | 'bad' | 'accent', string[]> = {
+const SEMANTIC_TAG_CLASSES: Record<'ok' | 'bad' | 'accent' | 'box', string[]> = {
     ok: [
         'mf-semantic-ok',
         'rounded-md',
@@ -126,10 +126,27 @@ const SEMANTIC_TAG_CLASSES: Record<'ok' | 'bad' | 'accent', string[]> = {
         'dark:text-indigo-200',
         'dark:border-indigo-400/30',
     ],
+    box: [
+        'mf-semantic-box',
+        'inline-block',
+        'align-baseline',
+        'rounded-md',
+        'px-1.5',
+        'py-0.5',
+        'font-semibold',
+        'bg-white',
+        'text-slate-900',
+        'border',
+        'border-slate-300',
+        'shadow-[0_1px_0_rgba(15,23,42,0.06)]',
+        'dark:bg-slate-900',
+        'dark:text-slate-100',
+        'dark:border-slate-600',
+    ],
 };
 
 function splitSemanticInlineText(value: string): MdastNode[] | null {
-    if (!value.includes('==') && !value.includes('{{')) return null;
+    if (!value.includes('==') && !value.includes('++') && !value.includes('{{')) return null;
 
     SEMANTIC_INLINE_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -162,8 +179,27 @@ function splitSemanticInlineText(value: string): MdastNode[] | null {
                 },
                 children: [{ type: 'text', value: match[1] }],
             });
-        } else if (match[2] && match[3] !== undefined) {
-            const kind = match[2] as 'ok' | 'bad' | 'accent';
+        } else if (match[2] !== undefined) {
+            nodes.push({
+                type: 'mfSemanticUnderline',
+                data: {
+                    hName: 'u',
+                    hProperties: {
+                        className: [
+                            'mf-semantic-underline',
+                            'underline',
+                            'decoration-2',
+                            'underline-offset-[3px]',
+                            'decoration-indigo-500/75',
+                            'dark:decoration-indigo-400/80',
+                            'font-medium',
+                        ],
+                    },
+                },
+                children: [{ type: 'text', value: match[2] }],
+            });
+        } else if (match[3] && match[4] !== undefined) {
+            const kind = match[3] as 'ok' | 'bad' | 'accent' | 'box';
             nodes.push({
                 type: 'mfSemanticTag',
                 data: {
@@ -173,7 +209,7 @@ function splitSemanticInlineText(value: string): MdastNode[] | null {
                         className: SEMANTIC_TAG_CLASSES[kind],
                     },
                 },
-                children: [{ type: 'text', value: match[3] }],
+                children: [{ type: 'text', value: match[4] }],
             });
         }
 
@@ -221,6 +257,35 @@ export function remarkSemanticHighlights() {
 
 const DEFAULT_COMPONENTS: Components = {
     p: ({ node, ...props }) => <p className="mb-2 last:mb-0" {...props} />,
+    strong: ({ node, ...props }) => <strong className="font-bold" {...props} />,
+    em: ({ node, ...props }) => <em className="italic" {...props} />,
+    del: ({ node, ...props }) => (
+        <del className="line-through decoration-rose-400/90 opacity-80" {...props} />
+    ),
+    ul: ({ node, ...props }) => <ul className="list-disc pl-5 my-1.5 space-y-1" {...props} />,
+    ol: ({ node, ...props }) => <ol className="list-decimal pl-5 my-1.5 space-y-1" {...props} />,
+    li: ({ node, ...props }) => <li className="leading-relaxed" {...props} />,
+    blockquote: ({ node, ...props }) => (
+        <blockquote
+            className="border-l-2 border-slate-300 dark:border-slate-600 pl-3 my-2 italic opacity-90"
+            {...props}
+        />
+    ),
+    code: ({ node, className, ...props }) => {
+        const isBlock = Boolean(className && /\blanguage-/.test(className));
+        if (isBlock) {
+            return <code className={className} {...props} />;
+        }
+        return (
+            <code
+                className={cn(
+                    'px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 font-mono text-[0.88em]',
+                    className
+                )}
+                {...props}
+            />
+        );
+    },
     pre: ({ node, ...props }) => (
         <pre
             className="whitespace-pre-wrap font-inherit my-2 bg-gray-50 dark:bg-gray-900 p-2 rounded-md border border-gray-200 dark:border-gray-700"

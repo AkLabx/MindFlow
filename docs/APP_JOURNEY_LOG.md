@@ -24,6 +24,20 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.22] - 02 January 2027, 06:41 AM IST
+
+**Executive Summary:** Upgraded MindFlow v4 typography, inline rich-formatting grammar, inline `why_wrong` single-card option UX, bold bilingual `Quick Check`, and verified 10-category Math/Science/Chemistry/Economics/Hindi KaTeX symbol coverage with zero `rehypeRaw`.
+
+### ✨ Features Added
+- **Full XSS-Safe Inline Formatting Grammar (`MarkdownRenderer.tsx`):** Added `++underline++` (`<u class="mf-semantic-underline">`, C++/code/math-safe) and `{{box:term}}` (`data-mf-tag="box"`, crisp bordered single-word/term pill) to pure mdast `remarkSemanticHighlights` without `rehypeRaw` (`DEC-0083`). Explicitly styled `strong` (`font-bold` inheriting `text-current`), `em` (`italic` inheriting `text-current`), `del`, inline `code`, `ul`, `ol`, `li`, and `blockquote` in `DEFAULT_COMPONENTS` (replacing inactive `prose` typography), and broadened currency `$` guards.
+- **Single-Card Inline `why_wrong` (`QuizOption.tsx`, `UnifiedSolutionViewerView.tsx`):** Moved distractor `options_why_wrong` explanations strictly inside each option card below a hairline `border-t` divider (matching the Editorial Preview and eliminating the double-option-box visual clutter), keeping unselected-wrong option headers subtly muted while preserving crisp readability on the inline note.
+- **Bold Bilingual `Quick Check` (`QuizExplanationV4.tsx`):** Upgraded `quick_check.q` to `font-bold` with a crisp `font-semibold` bilingual Hindi sub-line and full inline Markdown/KaTeX rendering.
+- **Downstream Token Stripping (`quizV4Adapter.ts`, `ttsTextSanitizer.ts`, `pptGenerator.ts`):** Added `stripV4InlineTokens()` inside `flattenExplanationV4ToText()` (preserving `code` blocks) and moved v4 token stripping ahead of math-brace cleanup in `prepareQuestionTextForTts()` so Ask AI, Live Viva, AI Export, PPT, and TTS never emit raw `++`/`==`/`{{box:...}}` delimiters.
+
+### 🧪 Tests & Scope
+- Added [MarkdownSymbolAndFormatting.test.tsx](file:///d:/MindFlow-main/src/features/quiz/__tests__/MarkdownSymbolAndFormatting.test.tsx) (`15/15` passing): verifies all 10 competitive-exam symbol categories (`50+` KaTeX expressions, `0` `.katex-error`), full inline formatting grammar, C++/XSS guards, token stripping, single-card inline `why_wrong`, and bold bilingual `Quick Check`.
+- Impacted Scope: `src/components/ui/MarkdownRenderer.tsx`, `src/features/quiz/components/QuizOption.tsx`, `src/features/mock-tests/components/UnifiedSolutionViewerView.tsx`, `src/features/quiz/components/v4/QuizExplanationV4.tsx`, `src/features/quiz/utils/quizV4Adapter.ts`, `src/features/quiz/utils/ttsTextSanitizer.ts`, `src/features/tools/quiz-pdf-ppt-generator/utils/pptGenerator.ts`, `src/features/quiz/__tests__/MarkdownSymbolAndFormatting.test.tsx`.
+
 ## [v1.0.393.21] - 02 January 2027, 05:57 AM IST
 
 **Executive Summary:** Completed comprehensive v4 Polymorphic Quiz Engine hardening across all remaining secondary audit surfaces — Result Hub & per-section Pro-Rata parity, Instant Answer multi-key/deleted highlighting, Solution Viewer deduplication, Admin Inspector v4 sync, non-blocking Bookmarks/ResultGuard v4 background hydration, analytics/engine key unification, PPT slide pagination, and Markdown/v4 renderer security & typography edge cases.

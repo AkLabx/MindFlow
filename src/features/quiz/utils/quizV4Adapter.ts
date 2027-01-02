@@ -681,6 +681,29 @@ const flattenBlock = (
   return lines;
 };
 
+const CODE_SEGMENT_SPLIT = /(```[\s\S]*?```|`[^`\n]*`)/g;
+
+/**
+ * Strips MindFlow v4 custom inline markup delimiters (`==...==`, `++...++`,
+ * `{{ok|bad|accent|box:...}}`) outside code spans so downstream plain-text / LLM
+ * consumers (Ask AI, Live Viva, AI Export, PPT, TTS) receive clean prose.
+ */
+export function stripV4InlineTokens(raw: string): string {
+  if (!raw || (!raw.includes('==') && !raw.includes('++') && !raw.includes('{{'))) {
+    return raw;
+  }
+  return raw
+    .split(CODE_SEGMENT_SPLIT)
+    .map((segment, idx) => {
+      if (idx % 2 === 1) return segment;
+      return segment
+        .replace(/\{\{(?:ok|bad|accent|box):([^{}\n]+)\}\}/g, '$1')
+        .replace(/(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)/g, '$1')
+        .replace(/(?<![\w+])\+\+(?!\+)(?=\S)((?:(?!\+\+)[^\n])*?\S)(?<!\+)\+\+(?![\w+])/g, '$1');
+    })
+    .join('');
+}
+
 /**
  * Flattens a structured `ExplanationV4` payload into clean plain-text/Markdown sections
  * for downstream consumers (Ask AI, Live Viva, Exports, TTS).
@@ -693,14 +716,17 @@ export function flattenExplanationV4ToText(
   if (!explanation) return '';
   const mode = normalizeUiLang(uiLang);
   const sections: string[] = [];
-  const t = (v?: BiText | null) => getBiText(v, mode, langMode, false).trim();
+  const t = (v?: BiText | null) => stripV4InlineTokens(getBiText(v, mode, langMode, false).trim());
 
   const hook = t(explanation.hook);
   if (hook) sections.push(hook);
 
   for (const block of explanation.blocks || []) {
     const blockLines = flattenBlock(block, mode, langMode);
-    if (blockLines.length > 0) sections.push(blockLines.join('\n'));
+    if (blockLines.length > 0) {
+      const joined = blockLines.join('\n');
+      sections.push(block.type === 'code' ? joined : stripV4InlineTokens(joined));
+    }
   }
 
   const trap = t(explanation.trap);
