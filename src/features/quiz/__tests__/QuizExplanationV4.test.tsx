@@ -2,13 +2,116 @@
  * @vitest-environment jsdom
  */
 import React from 'react';
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QuizExplanationV4 } from '../components/v4/QuizExplanationV4';
 import { BlockRenderer } from '../components/v4/BlockRenderer';
+import { QuizExplanation } from '../components/QuizExplanation';
+import { QuestionSolutionCard } from '../components/QuestionSolutionCard';
+import { LearningSession } from '../learning/LearningSession';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
+import {
+  fetchPreparedMockTestQuestions,
+  readPreparedTestQuestionsIndexedDBCache,
+} from '@/features/mock-tests/api/examQuestionsAndAttempts';
+import {
+  MOCK_TEST_QUESTIONS_IDB_PREFIX,
+  clearPreparedMockTestsCache,
+  memoryTestQuestionsCache,
+} from '@/features/mock-tests/api/mockCacheAndSync';
 import type { ExplanationBlock, ExplanationV4 } from '@/types/quizV4';
 import type { Question } from '@/types/models';
+
+const { mockGetCacheEntry, mockSetCacheEntry, mockRpc, mockShowToast, mockUser, mockProfile } =
+  vi.hoisted(() => ({
+    mockGetCacheEntry: vi.fn(),
+    mockSetCacheEntry: vi.fn(),
+    mockRpc: vi.fn(),
+    mockShowToast: vi.fn(),
+    mockUser: { id: '00000000-0000-4000-8000-000000000920', email: 'v4hotfix@mindflow.app' },
+    mockProfile: {
+      id: '00000000-0000-4000-8000-000000000920',
+      role: 'student',
+      student_id: 'MIND-920001',
+      full_name: 'V4 Hotfix Tester',
+    },
+  }));
+
+vi.mock('@/lib/supabase', () => ({
+  SUPABASE_URL: 'https://sjcfagpjstbfxuiwhlps.supabase.co',
+  supabase: {
+    from: vi.fn(() => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      in: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    })),
+    rpc: mockRpc,
+    auth: {
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: { user: mockUser, access_token: 'mock-access-token' } },
+        error: null,
+      }),
+    },
+  },
+}));
+
+vi.mock('@/lib/db', () => ({
+  db: {
+    getCacheEntry: mockGetCacheEntry,
+    setCacheEntry: mockSetCacheEntry,
+    deleteCacheEntriesByPrefix: vi.fn().mockResolvedValue(undefined),
+    clearActiveSession: vi.fn().mockResolvedValue(undefined),
+    saveActiveSession: vi.fn().mockResolvedValue(undefined),
+    getActiveSession: vi.fn().mockResolvedValue(null),
+    getAllBookmarks: vi.fn().mockResolvedValue([]),
+    saveBookmark: vi.fn().mockResolvedValue(undefined),
+    removeBookmark: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+vi.mock('@/features/auth', () => ({
+  useAuth: () => ({
+    user: mockUser,
+    profile: mockProfile,
+    roles: ['student'],
+    isAdmin: false,
+    loading: false,
+  }),
+}));
+
+vi.mock('@/features/auth/context/AuthContext', () => ({
+  useAuth: () => ({
+    user: mockUser,
+    profile: mockProfile,
+    roles: ['student'],
+    isAdmin: false,
+    loading: false,
+  }),
+}));
+
+vi.mock('@/lib/haptics', () => ({
+  triggerHaptic: vi.fn(),
+}));
+
+vi.mock('@/hooks/useNotification', () => ({
+  useNotification: () => ({ showToast: mockShowToast }),
+}));
+
+vi.mock('@/stores/useNotificationStore', () => {
+  const storeState = { showToast: mockShowToast, toasts: [] };
+  const useNotificationStore = Object.assign(
+    (selector?: (state: typeof storeState) => unknown) =>
+      typeof selector === 'function' ? selector(storeState) : storeState,
+    { getState: () => storeState }
+  );
+  return {
+    useNotificationStore,
+    useNotification: () => ({ showToast: mockShowToast }),
+  };
+});
 
 const makeQuestion = (overrides: Partial<Question> = {}): Question => ({
   id: 'q-v4-1',
@@ -232,5 +335,162 @@ describe('QuizExplanationV4 & BlockRenderer — all 12 polymorphic blocks', () =
     render(<QuizExplanationV4 question={q} uiLang="en" />);
     fireEvent.click(screen.getByRole('button', { name: 'Zoom diagram: Cell structure' }));
     expect(screen.getByTestId('pinch-zoom-diagram-dialog')).toBeTruthy();
+  });
+});
+
+describe('v1.0.393.20 v4 wiring hotfix regressions', () => {
+  const SAMPLE_V4_EXP: ExplanationV4 = {
+    hook: { en: 'Battle of Plassey changed Bengal.', hi: 'प्लासी के युद्ध ने बंगाल को बदल दिया।' },
+    blocks: [{ type: 'concept', title: 'Core Fact', text: 'Fought in ==1757==.' }],
+    takeaway: 'Remember 1757 precedes Buxar (1764).',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearPreparedMockTestsCache();
+    mockGetCacheEntry.mockResolvedValue(null);
+    mockSetCacheEntry.mockResolvedValue(undefined);
+    mockRpc.mockResolvedValue({ data: [], error: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('LearningSession renders quiz-explanation-v4 and explanation diagram button when explanation_v4 exists', async () => {
+    const q = makeQuestion({
+      id: '33333333-3333-4333-8333-333333339201',
+      schema_version: 4,
+      explanation_v4: SAMPLE_V4_EXP,
+      explanation_image_url: 'https://example.com/plassey-map.webp',
+      options: ['1757', '1764', '1857', '1947'],
+      correct: '1757',
+      correct_ids: ['a'],
+    });
+
+    render(
+      <MemoryRouter>
+        <LearningSession
+          questions={[q]}
+          filters={{} as any}
+          remainingTimes={{}}
+          isPaused={false}
+          quizName="History Smoke"
+          currentIndex={0}
+          answers={{ [q.id]: '1757' }}
+          bookmarks={[]}
+          timeTaken={{}}
+          hiddenOptions={{}}
+          onAnswer={vi.fn()}
+          onNext={vi.fn()}
+          onPrev={vi.fn()}
+          onJump={vi.fn()}
+          onToggleBookmark={vi.fn()}
+          onFiftyFifty={vi.fn()}
+          onComplete={vi.fn()}
+          onGoHome={vi.fn()}
+          onPause={vi.fn()}
+          onResume={vi.fn()}
+          onSaveTimer={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('quiz-explanation-v4')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View explanation diagram' })).toBeTruthy();
+  });
+
+  it('QuizExplanation v4 renders imageUrl diagram and suppresses duplicate when same URL is in blocks[]', () => {
+    const url = 'https://example.com/shared-diagram.webp';
+    const { rerender } = render(
+      <QuizExplanation
+        showAdminUpload={false}
+        imageUrl={url}
+        question={makeQuestion({ explanation_v4: SAMPLE_V4_EXP })}
+      />
+    );
+
+    expect(screen.getByTestId('quiz-explanation-v4')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View explanation diagram' })).toBeTruthy();
+
+    rerender(
+      <QuizExplanation
+        showAdminUpload={false}
+        imageUrl={url}
+        question={makeQuestion({
+          explanation_v4: {
+            ...SAMPLE_V4_EXP,
+            blocks: [{ type: 'image', title: 'Map', url, alt: 'Shared diagram' }],
+          },
+        })}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: 'View explanation diagram' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Zoom diagram: Shared diagram' })).toBeTruthy();
+  });
+
+  it('QuestionSolutionCard renders quiz-explanation-v4 with empty legacy explanation and shows Official Key: Deleted', () => {
+    const q = makeQuestion({
+      id: '33333333-3333-4333-8333-333333339202',
+      explanation: {},
+      schema_version: 4,
+      official_key_status: 'DELETED_BY_BOARD',
+      correct_ids: [],
+      correct: 'Deleted',
+      explanation_v4: SAMPLE_V4_EXP,
+    });
+
+    render(<QuestionSolutionCard question={q} displayIndex={1} userAnswer="A" />);
+
+    expect(screen.getByText('Official Key: Deleted')).toBeTruthy();
+    expect(screen.getByTestId('quiz-explanation-v4')).toBeTruthy();
+  });
+
+  it('readPreparedTestQuestionsIndexedDBCache keeps offline pre-v4Ready bank while marking fetchedAt = 0 for immediate online revalidation', async () => {
+    const testId = 'test-v4-cache-1';
+    const qId = '33333333-3333-4333-8333-333333339203';
+    const legacyRow = {
+      id: qId,
+      subject: 'History',
+      question: 'Old cached question?',
+      options: ['1757', '1764'],
+      correct: '1757',
+      explanation: { summary: 'Legacy' },
+    };
+    const freshV4Row = {
+      ...legacyRow,
+      schema_version: 4,
+      correct_ids: ['a'],
+      official_key_status: 'STANDARD',
+      explanation_v4: SAMPLE_V4_EXP,
+    };
+
+    mockGetCacheEntry.mockResolvedValueOnce({
+      key: `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${testId}`,
+      data: {
+        questions: [legacyRow],
+        questionIdsKey: qId,
+        fetchedAt: Date.now(),
+        hasSolutions: true,
+      },
+    });
+    mockRpc.mockResolvedValueOnce({ data: [freshV4Row], error: null });
+
+    const offlineRows = await readPreparedTestQuestionsIndexedDBCache(testId, [qId], {
+      requireSolutions: true,
+    });
+    expect(offlineRows?.[0]?.id).toBe(qId);
+    expect(memoryTestQuestionsCache.get(testId)?.fetchedAt).toBe(0);
+
+    const onlineRows = await fetchPreparedMockTestQuestions(testId, [qId], {
+      requireSolutions: true,
+    });
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+    expect(onlineRows[0]?.explanation_v4?.takeaway).toBe(SAMPLE_V4_EXP.takeaway);
+    expect(mockSetCacheEntry).toHaveBeenCalledWith(
+      `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${testId}`,
+      expect.objectContaining({ v4Ready: true })
+    );
   });
 });

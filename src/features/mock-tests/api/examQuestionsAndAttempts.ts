@@ -215,6 +215,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
             questionIdsKey: string;
             fetchedAt: number;
             hasSolutions?: boolean;
+            v4Ready?: boolean;
         }>(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`);
         if (
             entry?.data &&
@@ -229,7 +230,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
             const payload = {
                 questions: normalized,
                 questionIdsKey: entry.data.questionIdsKey || expectedKey,
-                fetchedAt: entry.data.fetchedAt ?? Date.now(),
+                fetchedAt: entry.data.v4Ready ? (entry.data.fetchedAt ?? Date.now()) : 0,
                 hasSolutions: true,
             };
             memoryTestQuestionsCache.set(trimmedTestId, payload);
@@ -246,6 +247,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
                 questions: any[];
                 questionIdsKey: string;
                 fetchedAt: number;
+                v4Ready?: boolean;
             }>(`${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`);
             if (
                 activeEntry?.data &&
@@ -259,7 +261,7 @@ export const readPreparedTestQuestionsIndexedDBCache = async (
                 const payload = {
                     questions: normalized,
                     questionIdsKey: activeEntry.data.questionIdsKey || expectedKey,
-                    fetchedAt: activeEntry.data.fetchedAt ?? Date.now(),
+                    fetchedAt: activeEntry.data.v4Ready ? (activeEntry.data.fetchedAt ?? Date.now()) : 0,
                 };
                 memoryActiveMockQuestionsCache.set(trimmedTestId, payload);
                 void touchMockQuestionsCacheLru(trimmedTestId);
@@ -357,9 +359,10 @@ export const fetchPreparedMockTestQuestions = async (
                 hasSolutions: true,
             };
             memoryTestQuestionsCache.set(trimmedTestId, payload);
-            db.setCacheEntry(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
-                () => {}
-            );
+            db.setCacheEntry(`${MOCK_TEST_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, {
+                ...payload,
+                v4Ready: true,
+            }).catch(() => {});
         } else {
             const payload = {
                 questions: rows,
@@ -367,9 +370,10 @@ export const fetchPreparedMockTestQuestions = async (
                 fetchedAt,
             };
             memoryActiveMockQuestionsCache.set(trimmedTestId, payload);
-            db.setCacheEntry(`${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, payload).catch(
-                () => {}
-            );
+            db.setCacheEntry(`${MOCK_ACTIVE_QUESTIONS_IDB_PREFIX}${trimmedTestId}`, {
+                ...payload,
+                v4Ready: true,
+            }).catch(() => {});
         }
         void touchMockQuestionsCacheLru(trimmedTestId);
     };

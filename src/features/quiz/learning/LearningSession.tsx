@@ -61,6 +61,7 @@ import {
 import { fetchQuestionsByIds } from '../services/questionService';
 import { parsePassageQuestion } from '../utils/passageParser';
 import { hasAnySwitchableHindiContent } from '../utils/questionLanguagePolicy';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 interface LearningSessionProps {
     questions: Question[];
@@ -507,11 +508,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         parsePassageQuestion(currentQuestion.question) ||
             parsePassageQuestion(currentQuestion.question_hi)
     );
-    const correctNorm = String(currentQuestion.correct ?? '').trim().toLowerCase();
-    const correctIdx = (currentQuestion.options ?? []).findIndex(
-        (opt) => String(opt ?? '').trim().toLowerCase() === correctNorm
-    );
-    const correctOptionNumber = correctIdx >= 0 ? correctIdx + 1 : null;
+    const currentOptionKey = resolveQuestionOptionKeyV4(currentQuestion);
+    const correctOptionNumber = currentOptionKey.isDeleted
+        ? null
+        : currentOptionKey.correctIds.length > 0
+          ? currentOptionKey.correctIds[0].charCodeAt(0) - 96
+          : null;
 
     const allowStrikeThrough = isPenPaperExamContext(
         examContext ?? {
@@ -532,7 +534,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
     const finishSession = () => {
         let score = 0;
         questions.forEach((q) => {
-            if (answers[q.id] === q.correct) score++;
+            const key = resolveQuestionOptionKeyV4(q);
+            if (!key.isDeleted && key.isAnswerCorrect(answers[q.id])) score++;
         });
 
         if (isHapticEnabled) triggerHaptic('success');
@@ -619,12 +622,13 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
 
     const handleFiftyFifty = () => {
         const isTimerExpired = effectiveTimerEnabled && timeLeft === 0;
-        if (isAnswered || isTimeOut || isFiftyFiftyUsed || isTimerExpired) return;
+        const key = resolveQuestionOptionKeyV4(currentQuestion);
+        if (isAnswered || isTimeOut || isFiftyFiftyUsed || isTimerExpired || key.isDeleted) return;
         if (isHapticEnabled) triggerHaptic('medium');
         playTap();
 
         const incorrectOptions = currentQuestion.options.filter(
-            (opt) => opt !== currentQuestion.correct
+            (opt) => !key.isAnswerCorrect(opt)
         );
         const shuffled = [...incorrectOptions].sort(() => 0.5 - Math.random());
         const countToHide = Math.floor(currentQuestion.options.length / 2);
@@ -640,7 +644,11 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
             const exactSpentMs = Date.now() - questionMountTimeRef.current;
             onAnswer(currentQuestionId, option, exactSpentMs);
 
-            if (option === currentQuestion?.correct) {
+            const key = resolveQuestionOptionKeyV4(currentQuestion);
+            if (key.isDeleted) {
+                if (isHapticEnabled) triggerHaptic('light');
+                playTap();
+            } else if (key.isAnswerCorrect(option)) {
                 if (isHapticEnabled) triggerHaptic('success');
                 playCorrect();
             } else {
@@ -648,7 +656,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                 playWrong();
             }
         },
-        [currentQuestion?.correct, currentQuestionId, isAnswered, isHapticEnabled, onAnswer, playCorrect, playWrong]
+        [currentQuestion, currentQuestionId, isAnswered, isHapticEnabled, onAnswer, playCorrect, playTap, playWrong]
     );
 
     const handleNextClick = useCallback(() => {
@@ -1283,11 +1291,12 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         const slideHiddenOptions = hiddenOptions[slideQuestion.id] || [];
         const slideBookmarked = bookmarks.includes(slideQuestion.id);
         const slideAnswered = Boolean(slideAnswer);
-        const slideCorrectNorm = String(slideQuestion.correct ?? '').trim().toLowerCase();
-        const slideCorrectIdx = (slideQuestion.options ?? []).findIndex(
-            (opt) => String(opt ?? '').trim().toLowerCase() === slideCorrectNorm
-        );
-        const slideCorrectNumber = slideCorrectIdx >= 0 ? slideCorrectIdx + 1 : null;
+        const slideOptionKey = resolveQuestionOptionKeyV4(slideQuestion);
+        const slideCorrectNumber = slideOptionKey.isDeleted
+            ? null
+            : slideOptionKey.correctIds.length > 0
+              ? slideOptionKey.correctIds[0].charCodeAt(0) - 96
+              : null;
         const slideAllowStrike = isPenPaperExamContext(
             examContext ?? {
                 name: quizName,
@@ -1344,6 +1353,7 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                         className="space-y-4 scroll-mt-4"
                     >
                         <QuizExplanation
+                            question={slideQuestion}
                             explanation={slideQuestion.explanation}
                             zoomLevel={zoomLevel}
                             questionId={slideQuestion.id}

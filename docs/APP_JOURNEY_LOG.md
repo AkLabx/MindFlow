@@ -24,6 +24,23 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.20] - 02 January 2027, 05:34 AM IST
+
+**Executive Summary:** Hotfix release fixing MindFlow v4 Polymorphic Quiz Engine end-to-end wiring across Learning Mode, solution cards, explanation diagram rendering, Admin question fetch/preview/editor, mastery hydration, and pre-v4 mock cache SWR revalidation.
+
+### 🐛 Bug Fixes
+- **Learning Mode & Solution Cards (`LearningSession.tsx`, `QuestionSolutionCard.tsx`):** Wired `question={slideQuestion}` into `<QuizExplanation>` in `LearningSession.tsx` and aligned `correctOptionNumber`, `finishSession`, `handleFiftyFifty`, `handleAnswerSelect`, and `slideCorrectNumber` with `resolveQuestionOptionKeyV4` (including `DELETED_BY_BOARD` neutral feedback and multi-key matching). Passed `question={question}` and broadened the render guard (`hasV4Explanation(question) || question.explanation_image_url`) in `QuestionSolutionCard.tsx`, adding `'Official Key: Deleted'` badge and multi-key option labeling.
+- **Explanation Diagrams (`QuizExplanation.tsx`):** Updated the v4 branch to render `explanation_image_url` (`AdminQuestionImage` or read-only zoom button with `PinchZoomDiagramDialog` fallback) while suppressing duplicates when the same URL is already present in `explanation_v4.blocks`.
+- **Admin Fetch, Preview & Editor (`adminQuestionsService.ts`, `AdminEditQuestionModal.tsx`, `QuestionBilingualPreview.tsx`):** Added all 9 Relational-SSOT Hybrid v4 columns to `QuestionRecord` and `QUESTION_SELECT_COLUMNS`; wired `previewQuestion` into `AdminEditQuestionModal.tsx` Student Preview; included `officialKeyStatus`/`isVerified`/`optionsWhyWrong` in `initialSnapshot`; allowed `MULTIPLE_ACCEPTED` and `DELETED_BY_BOARD` saves; remapped `options_why_wrong` keys from original option indices (`origIdx`); updated `QuestionBilingualPreview.tsx` to resolve option keys via `resolveQuestionOptionKeyV4` and render non-duplicate `explanation_image_url` above `<QuizExplanationV4>`.
+- **Hydration (`questionService.ts`, `masteryService.ts`):** Forwarded `question_image_url`, `explanation_image_url`, and `ask_ai_explanation` in `fetchQuestionsByIds`, and added image URLs plus v4 columns and `normalizeV4QuestionFields` in `masteryService.ts`.
+
+### ⚡ Performance & Refactoring
+- **Mock Cache Revalidation (`examQuestionsAndAttempts.ts`):** Added `v4Ready: true` to persisted IndexedDB mock bank entries (preserving existing `_v1_` key prefixes). Pre-`v4Ready` cached banks still hydrate immediately offline while marking in-memory `fetchedAt = 0` so online reads immediately revalidate v4 fields.
+
+### 🧪 Tests & Scope
+- Added 4 regression tests in `src/features/quiz/__tests__/QuizExplanationV4.test.tsx` (`LearningSession` v4 + diagram rendering, `QuizExplanation` v4 diagram deduplication, `QuestionSolutionCard` v4 + `DELETED_BY_BOARD`, and `readPreparedTestQuestionsIndexedDBCache` `v4Ready` SWR revalidation).
+- Impacted Scope: `src/features/quiz/`, `src/features/admin/`, `src/features/mock-tests/api/examQuestionsAndAttempts.ts`, `package.json`, `package-lock.json`, `docs/APP_JOURNEY_LOG.md`.
+
 ## [v1.0.393.19] - 01 January 2027, 12:43 AM IST
 
 **Executive Summary:** Completed MindFlow v4 Polymorphic Quiz Engine Phase 5 downstream compatibility — Admin editor `correct_ids` auto-sync, `options_why_wrong` remap/clear warning, `official_key_status`/`verified` controls, preview/inspector v4 rendering, Live Viva multi-key/deleted-key handling (`DEC-0103`/`DEC-0107`), Ask AI/export/PPT v4 flattening, Bookmarks/Mistakes v4 routing, and TTS inline highlight stripping.

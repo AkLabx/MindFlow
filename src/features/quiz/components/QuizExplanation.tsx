@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Explanation, Question } from '../types';
 import type { ExplanationV4, UiLangMode } from '@/types/quizV4';
 import { hasV4Explanation } from '../utils/quizV4Adapter';
 import { QuizExplanationV4 } from './v4/QuizExplanationV4';
 import { CheckCircle2, XCircle, Lightbulb, FileText } from 'lucide-react';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
+import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { AdminQuestionImage } from './AdminQuestionImage';
 import {
     ExplanationLanguageMode,
@@ -49,20 +50,81 @@ export const QuizExplanation = React.memo(function QuizExplanation({
     /** Optional explicit v4 explanation payload override. */
     explanationV4?: ExplanationV4 | null;
 }) {
+    const [fallbackZoomUrl, setFallbackZoomUrl] = useState<string | null>(null);
     const resolvedV4 = explanationV4 ?? question?.explanation_v4 ?? null;
+    const resolvedImageUrl = (imageUrl ?? question?.explanation_image_url ?? '').trim() || undefined;
+    const resolvedQuestionId = questionId ?? question?.id;
+    const hasSameImageInV4Blocks =
+        Boolean(resolvedImageUrl) &&
+        Array.isArray(resolvedV4?.blocks) &&
+        resolvedV4.blocks.some(
+            (block) =>
+                block &&
+                block.type === 'image' &&
+                typeof block.url === 'string' &&
+                block.url.trim() === resolvedImageUrl
+        );
+
+    const handleDiagramClick = (url: string) => {
+        if (onImageClick) {
+            onImageClick(url);
+        } else {
+            setFallbackZoomUrl(url);
+        }
+    };
+
+    const renderDiagramSection = (skipIfInV4Blocks: boolean) => {
+        if (skipIfInV4Blocks && hasSameImageInV4Blocks) return null;
+        if (resolvedQuestionId && showAdminUpload) {
+            return (
+                <AdminQuestionImage
+                    questionId={resolvedQuestionId}
+                    kind="explanation"
+                    initialImageUrl={resolvedImageUrl}
+                />
+            );
+        }
+        if (!resolvedImageUrl) return null;
+        return (
+            <div className="my-3">
+                <button
+                    type="button"
+                    onClick={() => handleDiagramClick(resolvedImageUrl)}
+                    aria-label="View explanation diagram"
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 overflow-hidden flex items-center justify-center cursor-zoom-in"
+                >
+                    <img
+                        src={resolvedImageUrl}
+                        alt="Explanation diagram"
+                        className="max-h-72 object-contain rounded-lg"
+                        loading="lazy"
+                    />
+                </button>
+            </div>
+        );
+    };
+
     if (hasV4Explanation({ ...question, explanation_v4: resolvedV4 })) {
         const uiLang: UiLangMode =
             languageMode === 'english' ? 'en' : languageMode === 'hindi' ? 'hi' : 'bilingual';
         return (
             <div
-                className="mt-6 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out"
+                className="mt-6 space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-500 ease-out"
                 style={{ fontSize: zoomLevel ? `${zoomLevel}rem` : undefined }}
             >
+                {renderDiagramSection(true)}
                 <QuizExplanationV4
                     question={question}
                     explanation={resolvedV4}
                     uiLang={uiLang}
                 />
+                {!onImageClick && (
+                    <PinchZoomDiagramDialog
+                        imageUrl={fallbackZoomUrl}
+                        onClose={() => setFallbackZoomUrl(null)}
+                        title="Explanation Diagram"
+                    />
+                )}
             </div>
         );
     }
@@ -166,29 +228,14 @@ export const QuizExplanation = React.memo(function QuizExplanation({
             )}
 
             {/* Explanation Image Diagram Controller & Lightbox */}
-            {questionId && showAdminUpload ? (
-                <AdminQuestionImage
-                    questionId={questionId}
-                    kind="explanation"
-                    initialImageUrl={imageUrl}
+            {renderDiagramSection(false)}
+            {!onImageClick && (
+                <PinchZoomDiagramDialog
+                    imageUrl={fallbackZoomUrl}
+                    onClose={() => setFallbackZoomUrl(null)}
+                    title="Explanation Diagram"
                 />
-            ) : imageUrl ? (
-                <div className="my-3">
-                    <button
-                        type="button"
-                        onClick={() => onImageClick?.(imageUrl)}
-                        aria-label="View explanation diagram"
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-2 overflow-hidden flex items-center justify-center cursor-zoom-in"
-                    >
-                        <img
-                            src={imageUrl}
-                            alt="Explanation diagram"
-                            className="max-h-72 object-contain rounded-lg"
-                            loading="lazy"
-                        />
-                    </button>
-                </div>
-            ) : null}
+            )}
 
             {/* 1. Correct Answer Analysis - Green Theme */}
             {analysisCorrectContent && (

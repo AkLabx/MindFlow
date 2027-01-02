@@ -2,6 +2,13 @@ import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
 import { CANONICAL_SUBJECTS } from '@/features/quiz/services/questionTaxonomyService';
 import { invalidateQuestionBankCaches } from './questionBankCache';
+import type {
+  ExplanationV4,
+  OfficialKeyStatus,
+  OptionsWhyWrongV4,
+  RenderMetaV4,
+  StemBlock,
+} from '@/types/quizV4';
 
 export { invalidateQuestionBankCaches };
 
@@ -37,6 +44,15 @@ export interface QuestionRecord {
   question_source?: 'PYQ' | 'EXPERT';
   status?: string;
   deleted_at?: string | null;
+  schema_version?: number;
+  correct_ids?: string[];
+  official_key_status?: OfficialKeyStatus;
+  as_of?: string | null;
+  verified?: boolean;
+  render_meta?: RenderMetaV4 | null;
+  stem_blocks?: StemBlock[] | null;
+  options_why_wrong?: OptionsWhyWrongV4 | null;
+  explanation_v4?: ExplanationV4 | null;
 }
 
 export interface FetchQuestionsParams {
@@ -61,7 +77,7 @@ const DEFAULT_FALLBACK_SUBJECTS = [...CANONICAL_SUBJECTS];
 const CHUNK_SIZE = 100;
 
 const QUESTION_SELECT_COLUMNS =
-  'id, created_at, updated_at, v1_id, subject, topic, subTopic, examName, examYear, examDateShift, difficulty, questionType, question, question_hi, options, options_hi, correct, tags, explanation, question_image_url, explanation_image_url, question_source, status, deleted_at';
+  'id, created_at, updated_at, v1_id, subject, topic, subTopic, examName, examYear, examDateShift, difficulty, questionType, question, question_hi, options, options_hi, correct, tags, explanation, question_image_url, explanation_image_url, question_source, status, deleted_at, schema_version, correct_ids, official_key_status, as_of, verified, render_meta, stem_blocks, options_why_wrong, explanation_v4';
 
 const applyAdminQuestionFilters = (
   baseQuery: any,

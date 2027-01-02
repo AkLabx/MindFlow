@@ -2,8 +2,12 @@ import React from 'react';
 import { CheckCircle2, Languages, Tag } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { QuizExplanationV4 } from '@/features/quiz/components/v4/QuizExplanationV4';
-import { hasV4Explanation, resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
-import type { ExplanationV4, OfficialKeyStatus, OptionsWhyWrongV4, RenderMetaV4, StemBlock } from '@/types/quizV4';
+import {
+  hasV4Explanation,
+  resolveOfficialKeyStatusV4,
+  resolveQuestionOptionKeyV4,
+} from '@/features/quiz/utils/quizV4Adapter';
+import type { ExplanationV4, OfficialKeyStatus, OptionIdV4, OptionsWhyWrongV4, RenderMetaV4, StemBlock } from '@/types/quizV4';
 
 export type BilingualMode = 'both' | 'en' | 'hi';
 
@@ -292,58 +296,67 @@ export const QuestionBilingualPreview: React.FC<QuestionBilingualPreviewProps> =
           </div>
 
           <div className="space-y-2">
-            {options.map((opt, idx) => {
-              const isCorrect =
-                keyStatus === 'DELETED_BY_BOARD'
-                  ? false
-                  : Array.isArray(question.correct_ids) && question.correct_ids.length > 0
-                    ? question.correct_ids.includes(String.fromCharCode(97 + idx))
-                    : isPreviewOptionCorrect(opt, idx, question.correct);
-              const showEn = bilingualMode === 'both' || bilingualMode === 'en' || !opt.hiText;
-              const showHi = (bilingualMode === 'both' || bilingualMode === 'hi') && Boolean(opt.hiText);
+            {(() => {
+              const previewOptionKey = resolveQuestionOptionKeyV4({
+                options: options.map((o) => o.enText),
+                correct: question.correct ?? undefined,
+                correct_ids: question.correct_ids ?? undefined,
+                official_key_status: keyStatus,
+              });
+              return options.map((opt, idx) => {
+                const slotId = String.fromCharCode(97 + idx) as OptionIdV4;
+                const isCorrect =
+                  keyStatus === 'DELETED_BY_BOARD'
+                    ? false
+                    : previewOptionKey.correctIds.length > 0
+                      ? previewOptionKey.correctIds.includes(slotId)
+                      : isPreviewOptionCorrect(opt, idx, question.correct);
+                const showEn = bilingualMode === 'both' || bilingualMode === 'en' || !opt.hiText;
+                const showHi = (bilingualMode === 'both' || bilingualMode === 'hi') && Boolean(opt.hiText);
 
-              return (
-                <div
-                  key={`${opt.key}-${idx}`}
-                  className={`p-3.5 rounded-xl border flex items-start justify-between gap-3 text-sm transition-colors ${
-                    isCorrect
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800/80 text-emerald-950 dark:text-emerald-100'
-                      : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-200'
-                  }`}
-                >
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <span
-                      className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ${
-                        isCorrect
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {opt.key}
-                    </span>
-                    <div className="flex flex-col gap-1 min-w-0 flex-1">
-                      {showEn && (
-                        <div className={isCorrect ? 'font-semibold' : 'font-medium'}>
-                          <MarkdownRenderer content={opt.enText || '—'} />
-                        </div>
-                      )}
-                      {showHi && opt.hiText && (
-                        <div className="text-xs text-slate-600 dark:text-slate-300 font-hindi">
-                          <MarkdownRenderer content={opt.hiText} />
-                        </div>
-                      )}
+                return (
+                  <div
+                    key={`${opt.key}-${idx}`}
+                    className={`p-3.5 rounded-xl border flex items-start justify-between gap-3 text-sm transition-colors ${
+                      isCorrect
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800/80 text-emerald-950 dark:text-emerald-100'
+                        : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 ${
+                          isCorrect
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.key}
+                      </span>
+                      <div className="flex flex-col gap-1 min-w-0 flex-1">
+                        {showEn && (
+                          <div className={isCorrect ? 'font-semibold' : 'font-medium'}>
+                            <MarkdownRenderer content={opt.enText || '—'} />
+                          </div>
+                        )}
+                        {showHi && opt.hiText && (
+                          <div className="text-xs text-slate-600 dark:text-slate-300 font-hindi">
+                            <MarkdownRenderer content={opt.hiText} />
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  {isCorrect && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5">
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                      <span>Correct</span>
-                    </span>
-                  )}
-                </div>
-              );
-            })}
+                    {isCorrect && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5">
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        <span>Correct</span>
+                      </span>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
         </section>
       )}
@@ -367,10 +380,32 @@ export const QuestionBilingualPreview: React.FC<QuestionBilingualPreviewProps> =
         </div>
 
         {hasV4Exp ? (
-          <QuizExplanationV4
-            question={question as any}
-            uiLang={bilingualMode === 'both' ? 'bilingual' : bilingualMode}
-          />
+          <div className="space-y-3">
+            {question.explanation_image_url &&
+              !(
+                Array.isArray(question.explanation_v4?.blocks) &&
+                question.explanation_v4.blocks.some(
+                  (block) =>
+                    block &&
+                    block.type === 'image' &&
+                    typeof block.url === 'string' &&
+                    block.url.trim() === question.explanation_image_url?.trim()
+                )
+              ) && (
+                <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex justify-center p-2">
+                  <img
+                    src={question.explanation_image_url}
+                    alt="Explanation diagram"
+                    className="max-h-72 object-contain rounded-lg"
+                    loading="lazy"
+                  />
+                </div>
+              )}
+            <QuizExplanationV4
+              question={question as any}
+              uiLang={bilingualMode === 'both' ? 'bilingual' : bilingualMode}
+            />
+          </div>
         ) : hasExplanationContent ? (
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3.5 text-sm leading-relaxed">
             {explanationObj.fact && (

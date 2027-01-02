@@ -11,6 +11,7 @@ import {
 } from './questionTaxonomyService';
 import { computeFsrsRetrievability } from '../../ai/services/fsrsMasteryEngine';
 import type { CustomQuizTimerConfig } from '../utils/customQuizTimer';
+import { normalizeV4QuestionFields } from '../utils/quizV4Adapter';
 
 export const MASTERY_CACHE_PREFIX = 'user_mastery_cache_v1_';
 export const MASTERY_CACHE_UPDATED_EVENT = 'mindflow:mastery-cache-updated';
@@ -203,6 +204,9 @@ const mapDbRowToQuestion = (row: any): Question => ({
   options_hi: row.options_hi,
   correct: row.correct,
   explanation: row.explanation,
+  question_image_url: row.question_image_url ?? undefined,
+  explanation_image_url: row.explanation_image_url ?? undefined,
+  ...normalizeV4QuestionFields(row),
   paper_part: row.paper_part ?? null,
   paper_question_no:
     typeof row.paper_question_no === 'number' && Number.isFinite(row.paper_question_no)
@@ -1104,7 +1108,7 @@ class MasteryService {
     }
 
     const selectCols =
-      'id, v1_id, subject, topic, subTopic, examName, examYear, examDateShift, difficulty, questionType, question, question_hi, options, options_hi, correct, tags, explanation, paper_part, paper_question_no, paper_label';
+      'id, v1_id, subject, topic, subTopic, examName, examYear, examDateShift, difficulty, questionType, question, question_hi, options, options_hi, correct, tags, explanation, question_image_url, explanation_image_url, schema_version, correct_ids, official_key_status, as_of, verified, render_meta, stem_blocks, options_why_wrong, explanation_v4, paper_part, paper_question_no, paper_label';
 
     const fetchTopUpBatch = async (withExam: boolean, withTopic: boolean) => {
       const needed = targetCount - pool.length;

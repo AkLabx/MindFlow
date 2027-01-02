@@ -63,6 +63,10 @@ interface QuestionDBRow {
   paper_part?: string | null;
   paper_question_no?: number | null;
   paper_label?: string | null;
+  /** Media & AI tutor fields fetched on full question hydration (never placed in metadata cache) */
+  question_image_url?: string | null;
+  explanation_image_url?: string | null;
+  ask_ai_explanation?: any;
   /** Additive Relational-SSOT Hybrid v4 columns (never placed in metadata cache) */
   schema_version?: number | null;
   correct_ids?: string[] | null;
@@ -408,6 +412,11 @@ export const fetchQuestionsByIds = async (ids: string[]): Promise<Question[]> =>
     options_hi: row.options_hi,
     correct: row.correct,
     explanation: row.explanation,
+    question_image_url: row.question_image_url ?? undefined,
+    explanation_image_url: row.explanation_image_url ?? undefined,
+    ...(row.ask_ai_explanation !== undefined
+      ? { ask_ai_explanation: row.ask_ai_explanation }
+      : {}),
     ...normalizeV4QuestionFields(row),
     paper_part: row.paper_part ?? null,
     paper_question_no:
