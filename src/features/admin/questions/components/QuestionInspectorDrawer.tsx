@@ -26,8 +26,31 @@ import {
   useQuestionTaxonomy,
 } from '@/features/quiz/services/questionTaxonomyService';
 import { useNotification } from '@/stores/useNotificationStore';
-import { resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
-import type { OptionIdV4, OptionsWhyWrongV4 } from '@/types/quizV4';
+import { hasV4Explanation, resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
+import {
+  ExplanationV4Editor,
+  type ExplanationV4EditorTab,
+} from './ExplanationV4Editor';
+import { V4MetadataFields } from './V4MetadataFields';
+import {
+  compactOptionsWhyWrong,
+  detectQuestionHasLatex,
+  remapOptionsWhyWrongOnEdit,
+  remapOptionsWhyWrongOnRemove,
+  sanitizeAsOf,
+  sanitizeExplanationV4ForSave,
+  sanitizeOptionsWhyWrong,
+  sanitizeRenderMeta,
+  sanitizeStemBlocks,
+  syncCorrectIdsFromOptions,
+} from '../utils/explanationV4Validation';
+import type {
+  ExplanationV4,
+  OfficialKeyStatus,
+  OptionsWhyWrongV4,
+  RenderMetaV4,
+  StemBlock,
+} from '@/types/quizV4';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
@@ -58,6 +81,17 @@ interface EditableQuestionState {
   options: string[];
   options_hi: string[];
   correct: string;
+  official_key_status: OfficialKeyStatus;
+  verified: boolean;
+  schema_version: 1 | 4;
+  as_of: string | null;
+  render_meta: RenderMetaV4 | null;
+  stem_blocks: StemBlock[] | null;
+  stemBlocksRawJson: string;
+  options_why_wrong: OptionsWhyWrongV4 | null;
+  explanation_v4: ExplanationV4 | null;
+  explanationV4Mode: ExplanationV4EditorTab;
+  rawExplanationV4Json: string;
   explanationMode: 'visual' | 'json';
   explanationFields: {
     fact: string;
@@ -69,6 +103,11 @@ interface EditableQuestionState {
   explanationJson: string;
 }
 
+const buildDirtySnapshot = (state: EditableQuestionState): string => {
+  const { explanationV4Mode: _omitV4Mode, explanationMode: _omitLegacyMode, ...dataSlice } = state;
+  return JSON.stringify(dataSlice);
+};
+
 const buildEditableState = (question: QuestionRecord): EditableQuestionState => {
   const normalizedOpts = normalizeQuestionOptions(question.options, question.options_hi);
   const enOptions =
@@ -77,6 +116,28 @@ const buildEditableState = (question: QuestionRecord): EditableQuestionState => 
     normalizedOpts.length > 0 ? normalizedOpts.map((o) => o.hiText || '') : ['', '', '', ''];
   const parsedExpl = parseQuestionExplanation(question.explanation);
   const resolvedSubject = resolveCanonicalSubject(question.subject) || CANONICAL_SUBJECTS[0];
+  const resolvedKeyStatus = resolveOfficialKeyStatusV4(question as any);
+  const resolvedV4: ExplanationV4 | null =
+    question.explanation_v4 &&
+    typeof question.explanation_v4 === 'object' &&
+    !Array.isArray(question.explanation_v4)
+      ? JSON.parse(JSON.stringify(question.explanation_v4))
+      : null;
+  const resolvedWhyWrong: OptionsWhyWrongV4 | null =
+    question.options_why_wrong && typeof question.options_why_wrong === 'object'
+      ? JSON.parse(JSON.stringify(question.options_why_wrong))
+      : null;
+  const resolvedStemBlocks: StemBlock[] | null = Array.isArray(question.stem_blocks)
+    ? JSON.parse(JSON.stringify(question.stem_blocks))
+    : null;
+  const resolvedRenderMeta: RenderMetaV4 | null =
+    question.render_meta && typeof question.render_meta === 'object'
+      ? { ...question.render_meta }
+      : null;
+  const resolvedAsOf =
+    typeof question.as_of === 'string' && question.as_of.trim() ? question.as_of.trim() : null;
+  const resolvedSchemaVersion: 1 | 4 =
+    question.schema_version === 4 || hasV4Explanation({ explanation_v4: resolvedV4 }) ? 4 : 1;
 
   return {
     subject: resolvedSubject,
@@ -89,6 +150,17 @@ const buildEditableState = (question: QuestionRecord): EditableQuestionState => 
     options: enOptions,
     options_hi: hiOptions,
     correct: question.correct || '',
+    official_key_status: resolvedKeyStatus,
+    verified: Boolean(question.verified),
+    schema_version: resolvedSchemaVersion,
+    as_of: resolvedAsOf,
+    render_meta: resolvedRenderMeta,
+    stem_blocks: resolvedStemBlocks,
+    stemBlocksRawJson: resolvedStemBlocks ? JSON.stringify(resolvedStemBlocks, null, 2) : '',
+    options_why_wrong: resolvedWhyWrong,
+    explanation_v4: resolvedV4,
+    explanationV4Mode: 'visual',
+    rawExplanationV4Json: resolvedV4 ? JSON.stringify(resolvedV4, null, 2) : '',
     explanationMode: 'visual',
     explanationFields: {
       fact: String(parsedExpl.fact ?? ''),
@@ -119,6 +191,10 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [formState, setFormState] = useState<EditableQuestionState | null>(null);
+  const [clearedWhyWrongSlots, setClearedWhyWrongSlots] = useState<string[]>([]);
+  const [v4Error, setV4Error] = useState<string | null>(null);
+  const [legacyError, setLegacyError] = useState<string | null>(null);
+  const [stemBlocksError, setStemBlocksError] = useState<string | null>(null);
   const initialSnapshotRef = useRef<string>('');
   const isMountedRef = useRef(true);
 
@@ -133,7 +209,11 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
     if (question && isOpen) {
       const next = buildEditableState(question);
       setFormState(next);
-      initialSnapshotRef.current = JSON.stringify(next);
+      initialSnapshotRef.current = buildDirtySnapshot(next);
+      setClearedWhyWrongSlots([]);
+      setV4Error(null);
+      setLegacyError(null);
+      setStemBlocksError(null);
       setIsEditing(Boolean(initialEditMode));
       setShowDeleteConfirm(false);
       setShowDiscardConfirm(false);
@@ -142,7 +222,7 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
 
   const isDirty = useMemo(() => {
     if (!isEditing || !formState) return false;
-    return JSON.stringify(formState) !== initialSnapshotRef.current;
+    return buildDirtySnapshot(formState) !== initialSnapshotRef.current;
   }, [isEditing, formState]);
 
   const { tree: taxonomyTree, subjects: canonicalSubjects } = useQuestionTaxonomy();
@@ -195,68 +275,12 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
   const handleCancelEdit = () => {
     const reset = buildEditableState(question);
     setFormState(reset);
-    initialSnapshotRef.current = JSON.stringify(reset);
+    initialSnapshotRef.current = buildDirtySnapshot(reset);
+    setClearedWhyWrongSlots([]);
+    setV4Error(null);
+    setLegacyError(null);
+    setStemBlocksError(null);
     setIsEditing(false);
-  };
-
-  const handleExplanationModeChange = (nextMode: 'visual' | 'json') => {
-    if (nextMode === formState.explanationMode) return;
-    if (nextMode === 'json') {
-      const existingBase = parseQuestionExplanation(question.explanation);
-      const merged = {
-        ...existingBase,
-        ...(formState.explanationFields.fact.trim()
-          ? { fact: formState.explanationFields.fact.trim() }
-          : { fact: undefined }),
-        ...(formState.explanationFields.summary.trim()
-          ? { summary: formState.explanationFields.summary.trim() }
-          : { summary: undefined }),
-        ...(formState.explanationFields.analysis_correct.trim()
-          ? { analysis_correct: formState.explanationFields.analysis_correct.trim() }
-          : { analysis_correct: undefined }),
-        ...(formState.explanationFields.analysis_incorrect.trim()
-          ? { analysis_incorrect: formState.explanationFields.analysis_incorrect.trim() }
-          : { analysis_incorrect: undefined }),
-        ...(formState.explanationFields.conclusion.trim()
-          ? { conclusion: formState.explanationFields.conclusion.trim() }
-          : { conclusion: undefined }),
-      };
-      const cleaned = Object.fromEntries(
-        Object.entries(merged).filter(([, val]) => val !== undefined && val !== '')
-      );
-      setFormState({
-        ...formState,
-        explanationMode: 'json',
-        explanationJson: JSON.stringify(cleaned, null, 2),
-      });
-      return;
-    }
-
-    try {
-      const parsed = formState.explanationJson.trim()
-        ? JSON.parse(formState.explanationJson)
-        : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Explanation JSON must be an object.');
-      }
-      setFormState({
-        ...formState,
-        explanationMode: 'visual',
-        explanationFields: {
-          fact: String(parsed.fact ?? ''),
-          summary: String(parsed.summary ?? ''),
-          analysis_correct: String(parsed.analysis_correct ?? ''),
-          analysis_incorrect: String(parsed.analysis_incorrect ?? ''),
-          conclusion: String(parsed.conclusion ?? ''),
-        },
-      });
-    } catch (err: any) {
-      showToast({
-        title: 'Invalid Explanation JSON',
-        message: err?.message || 'Fix the JSON syntax before switching back to Visual mode.',
-        variant: 'error',
-      });
-    }
   };
 
   const handleSave = async () => {
@@ -269,6 +293,82 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
       return;
     }
 
+    // Validate Hybrid v4 Explanation (`explanation_v4`)
+    let finalExplanationV4: ExplanationV4 | null = null;
+    if (formState.explanationV4Mode === 'json') {
+      const trimmedV4 = formState.rawExplanationV4Json.trim();
+      if (trimmedV4) {
+        try {
+          const parsedV4 = JSON.parse(trimmedV4);
+          const v4Res = sanitizeExplanationV4ForSave(parsedV4);
+          if (v4Res.errors.length > 0) {
+            const msg = v4Res.errors.join(' ');
+            setV4Error(msg);
+            showToast({ title: 'Invalid v4 Explanation', message: msg, variant: 'error' });
+            return;
+          }
+          finalExplanationV4 = v4Res.value;
+        } catch (err: any) {
+          const msg = `Invalid v4 JSON: ${err?.message || 'Parse error'}`;
+          setV4Error(msg);
+          showToast({ title: 'Invalid v4 JSON', message: msg, variant: 'error' });
+          return;
+        }
+      }
+    } else if (formState.explanation_v4) {
+      const v4Res = sanitizeExplanationV4ForSave(formState.explanation_v4);
+      if (v4Res.errors.length > 0) {
+        const msg = v4Res.errors.join(' ');
+        setV4Error(msg);
+        showToast({ title: 'Invalid v4 Explanation', message: msg, variant: 'error' });
+        return;
+      }
+      finalExplanationV4 = v4Res.value;
+    }
+    setV4Error(null);
+
+    // Validate Hybrid v4 Metadata (`stem_blocks`, `render_meta`, `as_of`)
+    let finalStemBlocks: StemBlock[] | null = null;
+    if (formState.stemBlocksRawJson.trim()) {
+      try {
+        const stemRes = sanitizeStemBlocks(JSON.parse(formState.stemBlocksRawJson));
+        if (stemRes.errors.length > 0) {
+          const msg = stemRes.errors.join(' ');
+          setStemBlocksError(msg);
+          showToast({ title: 'Invalid Stem Blocks', message: msg, variant: 'error' });
+          return;
+        }
+        finalStemBlocks = stemRes.value;
+      } catch (err: any) {
+        const msg = `Invalid stem_blocks JSON: ${err?.message || 'Parse error'}`;
+        setStemBlocksError(msg);
+        showToast({ title: 'Invalid Stem Blocks JSON', message: msg, variant: 'error' });
+        return;
+      }
+    } else if (formState.stem_blocks && formState.stem_blocks.length > 0) {
+      const stemRes = sanitizeStemBlocks(formState.stem_blocks);
+      if (stemRes.errors.length > 0) {
+        const msg = stemRes.errors.join(' ');
+        setStemBlocksError(msg);
+        showToast({ title: 'Invalid Stem Blocks', message: msg, variant: 'error' });
+        return;
+      }
+      finalStemBlocks = stemRes.value;
+    }
+    setStemBlocksError(null);
+
+    const renderMetaRes = sanitizeRenderMeta(formState.render_meta);
+    if (renderMetaRes.errors.length > 0) {
+      showToast({ title: 'Invalid Render Meta', message: renderMetaRes.errors.join(' '), variant: 'error' });
+      return;
+    }
+    const asOfRes = sanitizeAsOf(formState.as_of);
+    if (asOfRes.errors.length > 0) {
+      showToast({ title: 'Invalid As-Of Date', message: asOfRes.errors.join(' '), variant: 'error' });
+      return;
+    }
+
+    // Validate Legacy v3 Explanation Fallback
     let nextExplanation: Record<string, any> = {};
     if (formState.explanationMode === 'json') {
       try {
@@ -280,9 +380,11 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
         }
         nextExplanation = parsed;
       } catch (err: any) {
+        const msg = err?.message || 'Please fix the explanation JSON syntax before saving.';
+        setLegacyError(msg);
         showToast({
           title: 'Invalid Explanation JSON',
-          message: err?.message || 'Please fix the explanation JSON syntax before saving.',
+          message: msg,
           variant: 'error',
         });
         return;
@@ -304,6 +406,7 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
       }
       nextExplanation = next;
     }
+    setLegacyError(null);
 
     const taxonomyChanged =
       formState.subject.trim() !== (question.subject || '').trim() ||
@@ -333,52 +436,29 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
     const cleanHiOptions = keptPairs.map((pair) => pair.hi);
     const hasHindiOpts = cleanHiOptions.some(Boolean);
 
-    const nextOfficialKeyStatus = resolveOfficialKeyStatusV4({
-      official_key_status: question.official_key_status,
-      correct: formState.correct.trim(),
-    });
-    const computedCorrectIds: string[] = (() => {
-      if (nextOfficialKeyStatus === 'DELETED_BY_BOARD') return [];
-      const lowered = cleanEnOptions.map((o) => o.toLowerCase());
-      if (nextOfficialKeyStatus === 'MULTIPLE_ACCEPTED') {
-        const raw = formState.correct.trim();
-        const colonIdx = raw.indexOf(':');
-        const payloadText = colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
-        const tokens = payloadText
-          .split('|')
-          .map((t) => t.trim().toLowerCase())
-          .filter(Boolean);
-        const ids: string[] = [];
-        for (const tok of tokens) {
-          const idx = lowered.indexOf(tok);
-          if (idx >= 0 && idx < 6) {
-            const cid = String.fromCharCode(97 + idx);
-            if (!ids.includes(cid)) ids.push(cid);
-          }
-        }
-        return ids;
-      }
-      const exactIdx = lowered.indexOf(formState.correct.trim().toLowerCase());
-      return exactIdx >= 0 && exactIdx < 6 ? [String.fromCharCode(97 + exactIdx)] : [];
-    })();
-
-    const origEnOptions = normalizeQuestionOptions(question.options, question.options_hi).map((o) =>
-      o.enText.trim()
+    const nextOfficialKeyStatus = formState.official_key_status;
+    const computedCorrectIds = syncCorrectIdsFromOptions(
+      cleanEnOptions,
+      formState.correct,
+      nextOfficialKeyStatus
     );
-    const cleanedWhyWrong: OptionsWhyWrongV4 | null = (() => {
-      const existing = question.options_why_wrong;
-      if (!existing || typeof existing !== 'object') return null;
-      const out: OptionsWhyWrongV4 = {};
-      for (let i = 0; i < keptPairs.length && i < 6; i++) {
-        const origIdx = keptPairs[i].origIdx;
-        const origText = (origEnOptions[origIdx] ?? '').trim();
-        if (origText !== keptPairs[i].en) continue;
-        const origSlot = String.fromCharCode(97 + origIdx) as OptionIdV4;
-        const newSlot = String.fromCharCode(97 + i) as OptionIdV4;
-        if (existing[origSlot]) out[newSlot] = existing[origSlot];
-      }
-      return Object.keys(out).length > 0 ? out : null;
-    })();
+
+    const compactedWhyWrong = compactOptionsWhyWrong(formState.options_why_wrong, keptPairs);
+    const whyWrongRes = sanitizeOptionsWhyWrong(compactedWhyWrong);
+    if (whyWrongRes.errors.length > 0) {
+      const msg = whyWrongRes.errors.join(' ');
+      setV4Error(msg);
+      showToast({ title: 'Invalid Distractor Rationales', message: msg, variant: 'error' });
+      return;
+    }
+
+    const hadOriginalV4 = Boolean(question.explanation_v4);
+    const finalSchemaVersion: 1 | 4 = finalExplanationV4
+      ? 4
+      : hadOriginalV4
+        ? 1
+        : formState.schema_version;
+    const shouldIncludeExplanationV4 = finalExplanationV4 !== null || hadOriginalV4;
 
     setIsSaving(true);
     try {
@@ -396,8 +476,14 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
         correct: formState.correct.trim(),
         correct_ids: computedCorrectIds,
         official_key_status: nextOfficialKeyStatus,
-        options_why_wrong: cleanedWhyWrong,
+        verified: formState.verified,
+        options_why_wrong: whyWrongRes.value,
         explanation: nextExplanation,
+        schema_version: finalSchemaVersion,
+        stem_blocks: finalStemBlocks,
+        render_meta: renderMetaRes.value,
+        as_of: asOfRes.value,
+        ...(shouldIncludeExplanationV4 ? { explanation_v4: finalExplanationV4 } : {}),
       });
 
       if (!isMountedRef.current) return;
@@ -456,9 +542,21 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
       nextOpts[idx] = value;
       const shouldSyncCorrect =
         formState.correct.trim() !== '' && formState.correct.trim() === prevOpt.trim();
+      const { next: nextWhy, clearedSlot } = remapOptionsWhyWrongOnEdit(
+        formState.options_why_wrong,
+        idx,
+        prevOpt,
+        value
+      );
+      if (clearedSlot) {
+        setClearedWhyWrongSlots((prev) =>
+          prev.includes(clearedSlot) ? prev : [...prev, clearedSlot]
+        );
+      }
       setFormState({
         ...formState,
         options: nextOpts,
+        options_why_wrong: clearedSlot ? nextWhy : formState.options_why_wrong,
         correct: shouldSyncCorrect ? value : formState.correct,
       });
     } else {
@@ -483,10 +581,21 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
     const removedVal = formState.options[idx]?.trim() ?? '';
     const nextEn = formState.options.filter((_, i) => i !== idx);
     const nextHi = formState.options_hi.filter((_, i) => i !== idx);
+    const { next: remappedWhy, clearedSlot } = remapOptionsWhyWrongOnRemove(
+      formState.options_why_wrong,
+      formState.options.length,
+      idx
+    );
+    if (clearedSlot) {
+      setClearedWhyWrongSlots((prev) =>
+        prev.includes(clearedSlot) ? prev : [...prev, clearedSlot]
+      );
+    }
     setFormState({
       ...formState,
       options: nextEn,
       options_hi: nextHi,
+      options_why_wrong: remappedWhy,
       correct: formState.correct.trim() === removedVal ? '' : formState.correct,
     });
   };
@@ -529,16 +638,23 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                 >
                   {(isEditing ? formState.question_source : question.question_source) === 'EXPERT' ? 'EXPERT' : 'PYQ'}
                 </span>
-                {resolveOfficialKeyStatusV4(question as any) !== 'STANDARD' && (
+                {(isEditing ? formState.official_key_status : resolveOfficialKeyStatusV4(question as any)) !== 'STANDARD' && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 border bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-700/60">
-                    {resolveOfficialKeyStatusV4(question as any) === 'DELETED_BY_BOARD'
+                    {(isEditing ? formState.official_key_status : resolveOfficialKeyStatusV4(question as any)) === 'DELETED_BY_BOARD'
                       ? 'Deleted Key'
                       : 'Multi Key'}
                   </span>
                 )}
-                {Boolean((question as any).verified) && (
+                {Boolean(isEditing ? formState.verified : (question as any).verified) && (
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 border bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-700/60">
                     Verified
+                  </span>
+                )}
+                {hasV4Explanation({
+                  explanation_v4: isEditing ? formState.explanation_v4 : question.explanation_v4,
+                }) && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 border bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700/60">
+                    v4
                   </span>
                 )}
               </div>
@@ -828,6 +944,50 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                   )}
                 </div>
 
+                <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 text-xs">
+                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
+                    <span>Key Status:</span>
+                    <select
+                      aria-label="Official key status"
+                      value={formState.official_key_status}
+                      onChange={(e) =>
+                        setFormState({
+                          ...formState,
+                          official_key_status: e.target.value as OfficialKeyStatus,
+                        })
+                      }
+                      className="min-h-[44px] rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-800 dark:text-slate-100"
+                    >
+                      <option value="STANDARD">STANDARD</option>
+                      <option value="MULTIPLE_ACCEPTED">MULTIPLE_ACCEPTED</option>
+                      <option value="DELETED_BY_BOARD">DELETED_BY_BOARD</option>
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer min-h-[44px]">
+                    <input
+                      type="checkbox"
+                      aria-label="Verified question"
+                      checked={formState.verified}
+                      onChange={(e) =>
+                        setFormState({ ...formState, verified: e.target.checked })
+                      }
+                      className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>Verified</span>
+                  </label>
+                </div>
+
+                {clearedWhyWrongSlots.length > 0 && (
+                  <div
+                    role="alert"
+                    data-testid="inspector-why-wrong-cleared-warning"
+                    className="p-2.5 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-700/60 rounded-xl text-xs text-amber-900 dark:text-amber-200"
+                  >
+                    Cleared stale distractor rationale for{' '}
+                    <strong>{clearedWhyWrongSlots.join(', ')}</strong> because option text/order changed.
+                  </div>
+                )}
+
                 <div className="space-y-3">
                   {formState.options.map((enOpt, idx) => {
                     const letter = String.fromCharCode(65 + idx);
@@ -901,96 +1061,116 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                 </div>
               </div>
 
-              {/* Explanation Editor */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                    Detailed Explanation
-                  </span>
-                  <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleExplanationModeChange('visual')}
-                      aria-pressed={formState.explanationMode === 'visual'}
-                      className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-bold transition-all active:scale-95 ${
-                        formState.explanationMode === 'visual'
-                          ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Structured Fields
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExplanationModeChange('json')}
-                      aria-pressed={formState.explanationMode === 'json'}
-                      className={`min-h-[44px] px-3 py-1 rounded-lg text-xs font-bold transition-all active:scale-95 ${
-                        formState.explanationMode === 'json'
-                          ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      Raw JSON
-                    </button>
-                  </div>
-                </div>
+              {/* Hybrid v4 Metadata & Stem Blocks */}
+              <V4MetadataFields
+                idPrefix="inspector"
+                schemaVersion={
+                  hasV4Explanation({ explanation_v4: formState.explanation_v4 })
+                    ? 4
+                    : formState.schema_version
+                }
+                renderMeta={formState.render_meta}
+                onChangeRenderMeta={(next) => setFormState({ ...formState, render_meta: next })}
+                asOf={formState.as_of}
+                onChangeAsOf={(next) => setFormState({ ...formState, as_of: next })}
+                stemBlocks={formState.stem_blocks}
+                onChangeStemBlocks={(next) => setFormState({ ...formState, stem_blocks: next })}
+                stemBlocksRawJson={formState.stemBlocksRawJson}
+                onChangeStemBlocksRawJson={(next) =>
+                  setFormState({ ...formState, stemBlocksRawJson: next })
+                }
+                stemBlocksJsonError={stemBlocksError}
+                onAutoDetectLatex={() =>
+                  detectQuestionHasLatex({
+                    question: formState.question,
+                    question_hi: formState.question_hi,
+                    options: formState.options,
+                    options_hi: formState.options_hi,
+                    explanationV4: formState.explanation_v4,
+                    stemBlocks: formState.stem_blocks,
+                    optionsWhyWrong: formState.options_why_wrong,
+                  })
+                }
+              />
 
-                {formState.explanationMode === 'visual' ? (
-                  <div className="space-y-3">
-                    {(
-                      [
-                        ['fact', 'Core Fact'],
-                        ['summary', 'Summary'],
-                        ['analysis_correct', 'Why Correct'],
-                        ['analysis_incorrect', 'Why Others Are Incorrect'],
-                        ['conclusion', 'Conclusion'],
-                      ] as const
-                    ).map(([fieldKey, label]) => (
-                      <div key={fieldKey}>
-                        <label
-                          htmlFor={`inspector-expl-${fieldKey}`}
-                          className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block mb-1"
-                        >
-                          {label}
-                        </label>
-                        <textarea
-                          id={`inspector-expl-${fieldKey}`}
-                          rows={2}
-                          value={formState.explanationFields[fieldKey]}
-                          onChange={(e) =>
-                            setFormState({
-                              ...formState,
-                              explanationFields: {
-                                ...formState.explanationFields,
-                                [fieldKey]: e.target.value,
-                              },
-                            })
-                          }
-                          className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div>
-                    <label
-                      htmlFor="inspector-explanation-json"
-                      className="text-[11px] font-bold text-slate-500 block mb-1"
-                    >
-                      Explanation JSON
-                    </label>
-                    <textarea
-                      id="inspector-explanation-json"
-                      rows={8}
-                      value={formState.explanationJson}
-                      onChange={(e) =>
-                        setFormState({ ...formState, explanationJson: e.target.value })
-                      }
-                      className="w-full font-mono text-xs p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                )}
-              </div>
+              {/* Shared Hybrid v4 + Legacy v3 Explanation Editor */}
+              <ExplanationV4Editor
+                idPrefix="inspector"
+                questionContext={{
+                  id: question.id,
+                  v1_id: question.v1_id,
+                  subject: formState.subject.trim() || question.subject,
+                  topic: formState.topic.trim() || question.topic,
+                  subTopic: formState.subTopic.trim() || undefined,
+                  tags: question.tags,
+                  question: formState.question.trim() || question.question,
+                  question_hi: formState.question_hi.trim() || undefined,
+                  options: formState.options,
+                  options_hi: formState.options_hi.some((o) => o.trim())
+                    ? formState.options_hi
+                    : undefined,
+                  correct: formState.correct.trim(),
+                  correct_ids: syncCorrectIdsFromOptions(
+                    formState.options.map((o) => o.trim()).filter(Boolean),
+                    formState.correct,
+                    formState.official_key_status
+                  ),
+                  official_key_status: formState.official_key_status,
+                  verified: formState.verified,
+                  as_of: formState.as_of,
+                  render_meta: formState.render_meta,
+                  stem_blocks: formState.stem_blocks,
+                  explanation_image_url: question.explanation_image_url || undefined,
+                }}
+                explanationV4={formState.explanation_v4}
+                onChangeExplanationV4={(next) =>
+                  setFormState((prev) => (prev ? { ...prev, explanation_v4: next } : prev))
+                }
+                optionsWhyWrong={formState.options_why_wrong}
+                onChangeOptionsWhyWrong={(next) =>
+                  setFormState((prev) => (prev ? { ...prev, options_why_wrong: next } : prev))
+                }
+                clearedWhyWrongSlots={clearedWhyWrongSlots}
+                legacyExplanation={formState.explanationFields}
+                onChangeLegacyExplanation={(next) =>
+                  setFormState((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          explanationFields: {
+                            fact: String(next.fact ?? ''),
+                            summary: String(next.summary ?? ''),
+                            analysis_correct: String(next.analysis_correct ?? ''),
+                            analysis_incorrect: String(next.analysis_incorrect ?? ''),
+                            conclusion: String(next.conclusion ?? ''),
+                          },
+                        }
+                      : prev
+                  )
+                }
+                mode={formState.explanationV4Mode}
+                onModeChange={(nextMode) =>
+                  setFormState((prev) => (prev ? { ...prev, explanationV4Mode: nextMode } : prev))
+                }
+                rawV4Json={formState.rawExplanationV4Json}
+                onRawV4JsonChange={(nextRaw) =>
+                  setFormState((prev) =>
+                    prev ? { ...prev, rawExplanationV4Json: nextRaw } : prev
+                  )
+                }
+                legacyMode={formState.explanationMode}
+                onLegacyModeChange={(nextMode) =>
+                  setFormState((prev) => (prev ? { ...prev, explanationMode: nextMode } : prev))
+                }
+                rawLegacyJson={formState.explanationJson}
+                onRawLegacyJsonChange={(nextRaw) =>
+                  setFormState((prev) => (prev ? { ...prev, explanationJson: nextRaw } : prev))
+                }
+                v4Error={v4Error}
+                legacyError={legacyError}
+                onClearV4Error={() => setV4Error(null)}
+                onClearLegacyError={() => setLegacyError(null)}
+              />
             </div>
           )}
         </div>
