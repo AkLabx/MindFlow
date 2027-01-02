@@ -10,8 +10,8 @@
 
 | Wave | Scope | Status | Report |
 | :--- | :--- | :---: | :--- |
-| **`W1A`** | Build, CSP, Workbox PWA, CI/CD & Android Native Core | `[ ] NEXT` | `wave-01a-build-pwa-android.md` |
-| **`W1B`** | Bootstrap Entry, CSS, Routing, Providers, Shell & Intro Engine | `[ ] PLANNED` | `wave-01b-shell-routing-intro.md` |
+| **`W1A`** | Build, CSP, Workbox PWA, CI/CD & Android Native Core | `[x] DONE` | `wave-01a-build-pwa-android.md` |
+| **`W1B`** | Bootstrap Entry, CSS, Routing, Providers, Shell & Intro Engine | `[ ] NEXT` | `wave-01b-shell-routing-intro.md` |
 | **`W1C`** | Offline `MindFlowDB` v15, `syncService`, Supabase, Nav & Config | `[ ] PLANNED` | `wave-01c-storage-sync-nav-config.md` |
 | **`W1D`** | Stores, Hooks, Shared UI Components, Utils, Services & Archive | `[ ] PLANNED` | `wave-01d-stores-hooks-components.md` |
 | **`W2`** | Auth, Identity, Onboarding, Profile, Settings, Notifs & DPDP/Legal | `[ ] PLANNED` | `wave-02-auth-identity-dpdp-legal.md` |
@@ -62,10 +62,10 @@
 | `SEED-W1-002` | `W1C` | `P1` | `src/lib/syncService.ts:322–352` | Unclosed JSDoc comment accidentally swallows `deleteQuizHistory` body (`// }` + `supabase.from(...).delete()`). | `OPEN` |
 | `SEED-W1-003` | `W1B` | `P1` | `dist/assets/index-DUUJUs0d.js` (`774.93 KiB` raw / `217.6 KiB` gz) | Initial static JS is `~445.5 KiB` gz (`+54.4 KiB` gz CSS) vs `<35 kB` Constitution Section 8 budget; identify eager imports in `App.tsx`/`MainLayout.tsx`/`AppRoutes.tsx`. | `OPEN` |
 | `SEED-W1-004` | `W1B` | `P1` | `src/providers/PresenceProvider.tsx:15–70` | Every logged-in user holds a permanent `global_presence` channel (no background pause; N×N sync msgs toward 200-conn / 2M-msg free-tier cap) and calls async `getSession().then()` inside `beforeunload`. | `OPEN` |
-| `SEED-W1-005` | `W1A` | `P1` | `index.html:6` | CSP uses `default-src 'self' https: data: blob:`, `'unsafe-inline'` in `script-src`, and `http://localhost:* ws://localhost:*` in production builds. | `OPEN` |
-| `SEED-W1-006` | `W1A` | `P2` | `.github/workflows/deploy.yml` & `android-build.yml` | `deploy.yml` uses `npm install` (not `npm ci`) & passes unused `API_KEY`/`GEMINI_API_KEY`; `android-build.yml` omits `SUPABASE_URL`/`SUPABASE_ANON_KEY`/`VITE_CLOUDINARY_*`/`VITE_LIVE_PROXY_URL`. | `OPEN` |
-| `SEED-W1-007` | `W1A` | `P2` | `android/.../MindFlowGoogleAuthPlugin.java` | Persists raw `idToken` + PII in plaintext `SharedPreferences` (90s recovery TTL) and uses deprecated `GoogleSignIn` / `play-services-auth:18.1.0`. | `OPEN` |
-| `SEED-W1-008` | `W1A` | `P2` | `android/.../SharedInboxPlugin.java` | Uses deprecated `getParcelableExtra` / `getParcelableArrayListExtra` (API 33+, `targetSdkVersion 36`); verify `shared_inbox` temp file cleanup. | `OPEN` |
+| `SEED-W1-005` | `W1A` | `P1` | `index.html:6` | CSP uses `default-src 'self' https: data: blob:`, `'unsafe-inline'` in `script-src`, and `http://localhost:* ws://localhost:*` in production builds. | `PROMOTED -> AUD-W1A-001` |
+| `SEED-W1-006` | `W1A` | `P2` | `.github/workflows/deploy.yml` & `android-build.yml` | `deploy.yml` uses `npm install` (not `npm ci`) & passes unused `API_KEY`/`GEMINI_API_KEY`; `android-build.yml` omits `SUPABASE_URL`/`SUPABASE_ANON_KEY`/`VITE_CLOUDINARY_*`/`VITE_LIVE_PROXY_URL`. | `PROMOTED -> AUD-W1A-003` |
+| `SEED-W1-007` | `W1A` | `P2` | `android/.../MindFlowGoogleAuthPlugin.java` | Persists raw `idToken` + PII in plaintext `SharedPreferences` (90s recovery TTL) and uses deprecated `GoogleSignIn` / `play-services-auth:18.1.0`. | `PROMOTED -> AUD-W1A-004` |
+| `SEED-W1-008` | `W1A` | `P2` | `android/.../SharedInboxPlugin.java` | Uses deprecated `getParcelableExtra` / `getParcelableArrayListExtra` (API 33+, `targetSdkVersion 36`); verify `shared_inbox` temp file cleanup. | `PROMOTED -> AUD-W1A-005` |
 | `SEED-W1-009` | `W1C` | `P2` | `public.app_ui_config`, `app_runtime_config`, `app_feature_flags`, `app_config_revisions` | `authenticated` holds `TRUNCATE`/`REFERENCES`/`TRIGGER` (outside RLS); `anon` holds `REFERENCES`/`TRIGGER` on `app_ui_config`; `v11` still mirrors `liveTalk` & `onboarding`. | `OPEN` |
 
 ---
@@ -74,4 +74,14 @@
 
 | ID | Wave | Severity | Lens | Location | Action | Summary |
 | :--- | :---: | :---: | :---: | :--- | :---: | :--- |
-| *(Populated starting in `W1A`)* | — | — | — | — | — | — |
+| `AUD-W1A-001` | `W1A` | `P1` | `L4`,`L3` | `index.html:6` | `Fix` | Overly permissive prod CSP (`https:`, `'unsafe-inline'`, `localhost:*`, missing `object-src`/`base-uri`/`form-action`). |
+| `AUD-W1A-002` | `W1A` | `P1` | `L2`,`L10`,`L4`,`L7` | `vite.config.ts`, `sw-custom.js`, `PWAUpdateManager.tsx`, `AuthContext.tsx:525` | `Fix` | GH Pages prompt/evicted lazy-chunk 404 risk, `controller`-only logout cache purge, missing `purgeOnQuotaError`, `15 MB` precache cap, uncleaned timer/listener. |
+| `AUD-W1A-003` | `W1A` | `P2` | `L4`,`L9`,`L8`,`L10` | `.github/workflows/deploy.yml`, `android-build.yml`, `Debug_Android_apk_build.txt` | `Fix` | `deploy.yml` `npm install` + unused `API_KEY`/`GEMINI_API_KEY`; `android-build.yml` missing `VITE_CLOUDINARY_*` (breaks APK uploads) + no signing cleanup; stale draft. |
+| `AUD-W1A-004` | `W1A` | `P2` | `L4`,`L3`,`L10` | `MindFlowGoogleAuthPlugin.java`, `android/build.gradle`, `strings.xml` | `Fix` | Plaintext `SharedPreferences` `idToken`+PII (90s TTL), deprecated `GoogleSignIn` (`18.1.0`), duplicate `server_client_id`. |
+| `AUD-W1A-005` | `W1A` | `P2` | `L10`,`L2`,`L1`,`L8` | `SharedInboxPlugin.java`, `AndroidManifest.xml:42-99` | `Fix` | Deprecated `getParcelableExtra` on `targetSdk 36`, 0-byte orphan edge, no load-time cache TTL sweep, 12 overlapping `SEND` intent filters. |
+| `AUD-W1A-006` | `W1A` | `P2` | `L4`,`L3`,`L2` | `public/sw-custom.js:46-147`, `MainLayout.tsx:132-145` | `Fix` | Push `icon`/`badge` accept external origins, `rawRoute` lacks relative-path guard, `MF_SHARE_TARGET_CACHE` allows up to `250 MB` w/o TTL sweep. |
+| `AUD-W1A-007` | `W1A` | `P2` | `L5`,`L8`,`L4` | `package.json`, `android/app/capacitor.build.gradle`, `vite.vendorChunks.ts` | `Simplify` / `Remove` | Dead `rehype-raw` (`0` imports), `jspdf`/`html2canvas` in `devDependencies`, 4 `@types/*` in `dependencies` (1 dup), duplicate UI/virt/md libs, legacy `@codetrix-studio`. |
+| `AUD-W1A-008` | `W1A` | `P2` | `L3`,`L4`,`L9`,`L10` | `file_paths.xml`, `android/app/build.gradle`, `styles.xml`, `android/build.gradle` | `Fix` | Broad FileProvider `.` paths, silent unsigned release / missing `google-services.json`, decoupled `versionCode`, deprecated bar attrs (`targetSdk 36`), legacy Maven mirror. |
+| `AUD-W1A-009` | `W1A` | `P3` | `L8`,`L1`,`L7` | `public/images/Temp`, `.gitignore:36-105`, `sitemap.xml`, `index.html:116,202` | `Remove` / `Simplify` | Git-tracked CRLF junk file, ~70 lines stale Jules comments in `.gitignore`, stale sitemap date, light-only `#desktop-mode-warning` w/ inline `onclick`. |
+| `AUD-W1A-010` | `W1A` | `P3` | `L2`,`L5`,`L8` | `proguard-rules.pro:34,38`, `vite.vendorChunks.ts:98`, `vitest.config.ts`, `404.html` | `Simplify` / `Keep` | Broad `gms`/`cordova` ProGuard keeps, `react-icons` in eager `vendor-ui`; `vitest.config.ts`/`404.html`/`gradle.properties` clean. |
+| `AUD-W1A-011` | `W1A` | `P3` | `L5`,`L8`,`L2` | `vite.config.ts:154-196,223-234`, `src/vite-env.d.ts`, `usePushNotifications.ts:8` | `Simplify` | VAPID/Cloudinary env SSOT gap & 38+ hardcoded `globIgnores` chunk names (add CI precache-budget check). |
