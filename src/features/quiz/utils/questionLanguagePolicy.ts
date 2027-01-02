@@ -165,6 +165,8 @@ export function resolveQuestionLanguagePresentation(
 
     const hasHindiExplanation =
         hasDevanagariInExplanation(question?.explanation) ||
+        hasDevanagariInExplanation(question?.explanation_v4) ||
+        hasDevanagariInExplanation(question?.options_why_wrong) ||
         Boolean(String((question as any)?.explanation_hi ?? '').trim());
 
     const ttsUsesHindi = !isEnglishLocked && showHindiStem && hasHiStem;
@@ -272,6 +274,8 @@ export function hasAnySwitchableHindiContent(
         if (includeExplanations) {
             if (
                 hasDevanagariInExplanation(q.explanation) ||
+                hasDevanagariInExplanation(q.explanation_v4) ||
+                hasDevanagariInExplanation(q.options_why_wrong) ||
                 Boolean(String((q as any)?.explanation_hi ?? '').trim())
             ) {
                 return true;

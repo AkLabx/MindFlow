@@ -200,6 +200,51 @@ describe('v1.0.386.9.7.7 — SSOT Question Language Policy', () => {
             hasAnySwitchableHindiContent([englishLegacyQuestion], { includeExplanations: true })
         ).toBe(true);
     });
+
+    it('detects Hindi v4 explanations even when legacy explanation is NULL (Phase 7 compaction safety)', () => {
+        const englishV4CompactedQuestion: Question = makeQuestion({
+            id: 'q-en-v4-compact',
+            subject: 'English',
+            topic: 'Grammar',
+            question: "Identify the error: 'She do not like coffee.'",
+            options: ['She do', 'not like', 'coffee', 'No error'],
+            correct: 'She do',
+            schema_version: 4,
+            explanation: null as unknown as Question['explanation'],
+            explanation_v4: {
+                hook: {
+                    en: "Use **does** with singular third-person subject 'She'.",
+                    hi: "एकवचन कर्ता 'She' के साथ **does** का प्रयोग करें।",
+                },
+                blocks: [
+                    {
+                        type: 'concept',
+                        text: {
+                            en: 'Subject-verb agreement in present simple tense.',
+                            hi: 'सामान्य वर्तमान काल में कर्ता-क्रिया संगति।',
+                        },
+                    },
+                ],
+            },
+        });
+
+        const presentation = resolveQuestionLanguagePresentation(
+            englishV4CompactedQuestion,
+            'bilingual'
+        );
+        expect(presentation.isEnglishLocked).toBe(true);
+        expect(presentation.hasHindiExplanation).toBe(true);
+        expect(
+            hasAnySwitchableHindiContent([englishV4CompactedQuestion], {
+                includeExplanations: true,
+            })
+        ).toBe(true);
+        expect(
+            hasAnySwitchableHindiContent([englishV4CompactedQuestion], {
+                includeExplanations: false,
+            })
+        ).toBe(false);
+    });
 });
 
 describe('v1.0.386.9.7.7 — UI Language Enforcement Across Exam, Learning & Solution Surfaces', () => {

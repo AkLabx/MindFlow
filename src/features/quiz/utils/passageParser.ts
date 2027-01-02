@@ -27,17 +27,26 @@ function computeFnv1aKey(input: string, wordCount: number): string {
 }
 
 /**
- * Checks whether a question explanation payload contains any Devanagari (Hindi) script,
+ * Checks whether a question explanation payload (flat v3 `explanation` or nested v4
+ * `explanation_v4` / `options_why_wrong`) contains any Devanagari (Hindi) script,
  * so English passages with Hindi/bilingual explanations expose the language switcher cleanly.
  */
-export function hasDevanagariInExplanation(explanation: unknown): boolean {
-    if (!explanation) return false;
+export function hasDevanagariInExplanation(explanation: unknown, depth = 0): boolean {
+    if (!explanation || depth > 6) return false;
     if (typeof explanation === 'string') {
         return DEVANAGARI_CHAR_REGEX.test(explanation);
     }
-    if (typeof explanation === 'object' && explanation !== null) {
+    if (Array.isArray(explanation)) {
+        for (const item of explanation) {
+            if (hasDevanagariInExplanation(item, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (typeof explanation === 'object') {
         for (const value of Object.values(explanation as Record<string, unknown>)) {
-            if (typeof value === 'string' && DEVANAGARI_CHAR_REGEX.test(value)) {
+            if (hasDevanagariInExplanation(value, depth + 1)) {
                 return true;
             }
         }
