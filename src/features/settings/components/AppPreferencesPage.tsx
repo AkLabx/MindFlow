@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Volume2, Moon, Smartphone, Sparkles, Settings2 } from 'lucide-react';
+import { ArrowLeft, Volume2, Smartphone, Sparkles, Settings2, Palette } from 'lucide-react';
 import { useSettingsStore } from '../../../stores/useSettingsStore';
 import { SettingsToggle } from '../../quiz/components/ui/SettingsToggle';
-import { ClaymorphismSwitch } from '../../quiz/components/ui/ClaymorphismSwitch';
+import { ThemeModeControl } from '../../../components/ui/ThemeModeControl';
 import { InstallPWA } from '../../quiz/components/ui/InstallPWA';
 
 export const AppPreferencesPage: React.FC = () => {
@@ -12,7 +12,6 @@ export const AppPreferencesPage: React.FC = () => {
         isSoundEnabled, toggleSound,
         isHapticEnabled, toggleHaptics,
         areBgAnimationsEnabled, toggleBgAnimations,
-        isDarkMode, toggleDarkMode
     } = useSettingsStore();
 
     useEffect(() => {
@@ -78,16 +77,21 @@ export const AppPreferencesPage: React.FC = () => {
                             icon={<Sparkles className="w-5 h-5" />}
                         />
                         <div className="w-full h-px bg-slate-50 dark:bg-slate-800/50 my-2"></div>
-                        <div className="flex items-center justify-between py-3 px-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                            <div className="flex items-center gap-3 text-base font-semibold text-slate-700 dark:text-slate-200">
-                               <div className="p-2 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-500 dark:text-indigo-400 rounded-lg">
-                                  <Moon className="w-5 h-5" />
-                               </div>
-                               <label className="cursor-pointer select-none">Dark Mode</label>
+                        <div className="py-3 px-2 space-y-3">
+                            <div className="flex items-center gap-3">
+                                <div className="p-2 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-500 dark:text-indigo-400 rounded-lg shrink-0">
+                                    <Palette className="w-5 h-5" aria-hidden="true" />
+                                </div>
+                                <div>
+                                    <div className="text-base font-semibold text-slate-700 dark:text-slate-200">
+                                        Color Theme
+                                    </div>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Calm uses warm paper tones to reduce glare during long study sessions.
+                                    </p>
+                                </div>
                             </div>
-                            <div>
-                               <ClaymorphismSwitch checked={isDarkMode} onChange={toggleDarkMode} />
-                            </div>
+                            <ThemeModeControl variant="segmented" />
                         </div>
                     </div>
                 </div>

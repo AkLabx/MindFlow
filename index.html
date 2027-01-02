@@ -42,15 +42,31 @@
     (function () {
       try {
         var raw = localStorage.getItem('mindflow-settings');
-        var parsed = raw ? JSON.parse(raw) : null;
-        var hasSaved = parsed && parsed.state && typeof parsed.state.isDarkMode === 'boolean';
-        var isDark = hasSaved
-          ? parsed.state.isDarkMode
-          : Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.classList.toggle('dark', isDark);
-        document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        var mode = null;
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          var st = parsed && parsed.state ? parsed.state : parsed;
+          if (st && (st.themeMode === 'light' || st.themeMode === 'calm' || st.themeMode === 'dark')) {
+            mode = st.themeMode;
+          } else if (st && typeof st.isDarkMode === 'boolean') {
+            mode = st.isDarkMode ? 'dark' : 'light';
+          }
+        }
+        if (!mode) {
+          var prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          mode = prefersDark ? 'dark' : 'light';
+        }
+        var root = document.documentElement;
+        var isDark = mode === 'dark';
+        root.setAttribute('data-theme', mode);
+        root.classList.toggle('dark', isDark);
+        root.style.colorScheme = isDark ? 'dark' : 'light';
+        var csMeta = document.querySelector('meta[name="color-scheme"]');
+        if (csMeta) csMeta.setAttribute('content', isDark ? 'dark' : 'light');
         var themeMeta = document.querySelector('meta[name="theme-color"]');
-        if (themeMeta) themeMeta.setAttribute('content', isDark ? '#020617' : '#ffffff');
+        if (themeMeta) {
+          themeMeta.setAttribute('content', isDark ? '#020617' : mode === 'calm' ? '#f6f1e7' : '#ffffff');
+        }
       } catch (e) {}
     })();
   </script>
@@ -60,6 +76,11 @@
       font-size-adjust: from-font;
       background-color: #f9fafb;
       color: #0f172a;
+    }
+    html[data-theme="calm"],
+    html[data-theme="calm"] body {
+      background-color: #f6f1e7;
+      color: #2b2318;
     }
     .dark body {
       background-color: #020617;
