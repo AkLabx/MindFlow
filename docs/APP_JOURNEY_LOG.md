@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.27] - 02 January 2027, 05:03 PM IST
+
+**Executive Summary:** Completed full Hybrid v4 Admin Question Editor parity across `QuestionInspectorDrawer` and added backward-compatible optional Hybrid v4 validation to `UniversalContentImporter`.
+
+### ✨ Features Added
+- Upgraded `QuestionInspectorDrawer` to reuse the shared `<ExplanationV4Editor />` and `<V4MetadataFields />`, adding full editing and live draft `QuizExplanationV4` preview parity with `QuestionBilingualPreview`.
+- Added `official_key_status`, `verified`, `correct_ids` sync, inline bilingual `options_why_wrong` (`a..f`) with live slot remap warnings on option edits/deletes, `stem_blocks`, `render_meta`, `as_of`, and `schema_version` persistence inside `QuestionInspectorDrawer`.
+- Added optional Hybrid v4 payload validation (`schema_version: 4`, `explanation_v4`, `options_why_wrong`, `stem_blocks`, `render_meta`, `as_of`, `official_key_status`, `correct_ids`, `verified`) in `UniversalContentImporter` while keeping legacy 5-key v3 imports 100% backward-compatible.
+
+### 🐛 Bug Fixes
+- Fixed `QuestionInspectorDrawer` editor/preview mismatch where `QuestionBilingualPreview` rendered `explanation_v4` while the drawer could only edit Legacy v3 `explanation`.
+- Excluded transient editor tab switches from `QuestionInspectorDrawer` dirty detection so opening `Preview` does not trigger a false discard prompt.
+- Extended `UniversalContentImporter` key validation to allow `MULTIPLE_ACCEPTED` and `DELETED_BY_BOARD` official keys and emit advisory warnings for unsupported `\ce{...}` or raw HTML in v4 content.
+
+**Impacted Scope:** `src/features/admin/questions/components/QuestionInspectorDrawer.tsx`, `src/features/admin/components/UniversalContentImporter.tsx`, `src/features/admin/questions/__tests__/inspectorAndImporterV4.test.tsx`.
+
+---
+
 ## [v1.0.393.26] - 02 January 2027, 04:55 PM IST
 
 **Executive Summary:** Upgraded the Admin inline Question Editor (`AdminEditQuestionModal`) and `saveQuestion()` persistence layer to full Relational-SSOT Hybrid v4 parity with a single shared `<ExplanationV4Editor />` supporting all 12 block types, live draft preview, per-option bilingual `options_why_wrong` editing, strict JSON validation, and safe partial updates.

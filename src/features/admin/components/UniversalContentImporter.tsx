@@ -45,6 +45,7 @@ import {
   summarizeDatasetOptionBalance,
 } from '@/features/quiz/utils/mcqQualityValidator';
 import { invalidateQuestionBankCaches } from '@/features/admin/questions/services/questionBankCache';
+import { validateV4ImportFields } from '@/features/admin/questions/utils/explanationV4Validation';
 
 export type ContentTargetType = 'questions' | 'ows' | 'idiom' | 'synonym';
 export type ImportMode = 'bulk' | 'single';
@@ -62,6 +63,7 @@ const V1_ID_REGEX = /^[A-Z]{2,4}[0-9]+$/;
 export interface NormalizedQuestionValidationResult {
   payload?: Record<string, any>;
   track: 'TRACK_B_ENRICHED' | 'TRACK_A_PENDING';
+  hasV4?: boolean;
   errors: string[];
   warnings?: string[];
   qualityAudit?: McqQualityAuditResult;
@@ -69,7 +71,8 @@ export interface NormalizedQuestionValidationResult {
 
 /**
  * Normalizes and validates a question upload row against MindFlow's 15-Subject SSOT,
- * `exam_catalog` SSOT, GFM table integrity, Haladyna/NBME option checks, and Explanation v3.0 5-key rules.
+ * `exam_catalog` SSOT, GFM table integrity, Haladyna/NBME option checks, Explanation v3.0 5-key rules,
+ * and optional Hybrid v4 fields (`schema_version: 4`, `explanation_v4`, `options_why_wrong`, etc.).
  */
 export function normalizeQuestionPayload(
   row: any,
@@ -154,12 +157,25 @@ export function evaluateQuestionImportRow(
   if (!Array.isArray(row.options) || row.options.length < 2) {
     errors.push('Missing or invalid options array (minimum 2 options required)');
   }
+  const rawKeyStatus =
+    typeof row.official_key_status === 'string'
+      ? row.official_key_status.trim().toUpperCase()
+      : '';
   const isOfficiallyDeleted =
-    typeof row.correct === 'string' &&
-    /deleted|cancelled|dropped|विलोपित/i.test(row.correct);
+    rawKeyStatus === 'DELETED_BY_BOARD' ||
+    (typeof row.correct === 'string' &&
+      /deleted|cancelled|dropped|विलोपित/i.test(row.correct));
+  const isMultipleAccepted =
+    rawKeyStatus === 'MULTIPLE_ACCEPTED' ||
+    (typeof row.correct === 'string' && /multiple\s+accepted/i.test(row.correct));
   if (!row.correct || typeof row.correct !== 'string') {
     errors.push('Missing required field: correct');
-  } else if (Array.isArray(row.options) && !isOfficiallyDeleted && !row.options.includes(row.correct)) {
+  } else if (
+    Array.isArray(row.options) &&
+    !isOfficiallyDeleted &&
+    !isMultipleAccepted &&
+    !row.options.includes(row.correct)
+  ) {
     errors.push(`Correct answer "${row.correct}" must match one of the options.`);
   }
 
@@ -243,6 +259,11 @@ export function evaluateQuestionImportRow(
   const difficulty = row.properties?.difficulty || row.difficulty || 'Medium';
   const questionType = row.properties?.questionType || row.questionType || 'MCQ';
 
+  const v4Validation = validateV4ImportFields(row);
+  for (const v4Err of v4Validation.errors) {
+    if (!errors.includes(v4Err)) errors.push(v4Err);
+  }
+
   const payload: Record<string, any> = {
     subject: resolvedSubject || rawSubject,
     topic,
@@ -273,6 +294,7 @@ export function evaluateQuestionImportRow(
       explanation: explValidation.valid,
     },
     status: resolvedStatus,
+    ...(v4Validation.errors.length === 0 ? v4Validation.fields : {}),
   };
 
   if (row.id && typeof row.id === 'string' && UUID_REGEX.test(row.id)) {
@@ -287,8 +309,9 @@ export function evaluateQuestionImportRow(
   return {
     payload,
     track: resolvedStatus === 'ENRICHED' ? 'TRACK_B_ENRICHED' : 'TRACK_A_PENDING',
+    hasV4: v4Validation.hasV4,
     errors,
-    warnings: qualityAudit.warnings,
+    warnings: [...qualityAudit.warnings, ...v4Validation.warnings],
     qualityAudit,
   };
 }
@@ -322,7 +345,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   const [validationErrors, setValidationErrors] = useState<{ row: number; error: string }[]>([]);
   const [validationWarnings, setValidationWarnings] = useState<{ row: number | string; warning: string }[]>([]);
-  const [trackSummary, setTrackSummary] = useState<{ trackB: number; trackA: number } | null>(null);
+  const [trackSummary, setTrackSummary] = useState<{ trackB: number; trackA: number; hybridV4: number } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [importProgress, setImportProgress] = useState<{ current: number; total: number } | null>(null);
 
@@ -459,6 +482,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
       const audits: McqQualityAuditResult[] = [];
       let trackB = 0;
       let trackA = 0;
+      let hybridV4 = 0;
 
       data.forEach((row, idx) => {
         const rowNum = idx + 1;
@@ -479,6 +503,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
           if (evalRes.errors.length === 0) {
             if (evalRes.track === 'TRACK_B_ENRICHED') trackB++;
             else trackA++;
+            if (evalRes.hasV4) hybridV4++;
           }
         } else if (contentType === 'ows') {
           if (!row.word) errors.push({ row: rowNum, error: 'Missing required field: word' });
@@ -502,7 +527,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
       setParsedRows(data);
       setValidationErrors(errors);
       setValidationWarnings(warnings);
-      setTrackSummary(contentType === 'questions' ? { trackB, trackA } : null);
+      setTrackSummary(contentType === 'questions' ? { trackB, trackA, hybridV4 } : null);
 
       if (errors.length === 0) {
         const autoSeqCount = contentType === 'questions'
@@ -510,7 +535,7 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
           : 0;
         const note = autoSeqCount > 0 ? ` (${autoSeqCount} items will auto-receive sequential v1_ids)` : '';
         const routeNote = contentType === 'questions'
-          ? ` [Track B ENRICHED: ${trackB}, Track A PENDING_REVIEW: ${trackA}]`
+          ? ` [Track B ENRICHED: ${trackB}, Track A PENDING_REVIEW: ${trackA}${hybridV4 > 0 ? `, Hybrid v4: ${hybridV4}` : ''}]`
           : '';
         showToast({ title: 'Validation Passed', message: `All ${data.length} records valid!${routeNote}${note}`, variant: 'success' });
       } else {
@@ -832,6 +857,11 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
                             <span className="px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
                               Track B ENRICHED: {trackSummary.trackB}
                             </span>
+                            {trackSummary.hybridV4 > 0 && (
+                              <span className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/50">
+                                Hybrid v4: {trackSummary.hybridV4}
+                              </span>
+                            )}
                             {trackSummary.trackA > 0 && (
                               <span className="px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50">
                                 Track A PENDING_REVIEW: {trackSummary.trackA}
