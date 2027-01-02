@@ -133,3 +133,4 @@
 | DEC-0117 | AI Runtime RPC Reliability (repo… | Never reintroduce a duplicate character varying 7-arg overload alo… |
 | DEC-0118 | Test Series Dual-Mode UX (TestsL… | Default dual-mode series pages to 'mock' without destructively alt… |
 | DEC-0119 | Live AI Resilience & Voice-End | Keep 'reconnecting' audio alive, compression+18m rollover, end_call |
+| DEC-0120 | Quiz Zoom, Selective Rationale & Doubt Chat | em-scaled zoom, 1-pair rationale+peek, 15-subj multi-turn chat |

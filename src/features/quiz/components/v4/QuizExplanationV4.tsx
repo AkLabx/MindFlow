@@ -16,6 +16,8 @@ export interface QuizExplanationV4Props {
   accentColor?: string;
   /** Optional fallback node rendered when `explanation_v4` is null/empty (e.g., legacy v3). */
   fallback?: React.ReactNode;
+  /** Suppresses the top hook card when the hook is already displayed inline inside the correct option. */
+  hideHook?: boolean;
   className?: string;
 }
 
@@ -31,6 +33,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
   langMode,
   accentColor,
   fallback = null,
+  hideHook = false,
   className = '',
 }) => {
   const resolvedExp = explanation ?? question?.explanation_v4 ?? null;
@@ -58,7 +61,9 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
   const resolvedLangMode: LangMode =
     langMode ?? question?.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
 
-  const hasHook = Boolean(getBiTextParts(resolvedExp.hook, uiLang, resolvedLangMode, false).primary);
+  const hasHook =
+    !hideHook && Boolean(getBiTextParts(resolvedExp.hook, uiLang, resolvedLangMode, false).primary);
+  const hasBlocks = Array.isArray(resolvedExp.blocks) && resolvedExp.blocks.length > 0;
   const hasTrap = Boolean(getBiTextParts(resolvedExp.trap, uiLang, resolvedLangMode, false).primary);
   const hasTakeaway = Boolean(
     getBiTextParts(resolvedExp.takeaway, uiLang, resolvedLangMode, false).primary
@@ -78,6 +83,11 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
   const asOf = question?.as_of?.trim() || '';
   const isVerified = Boolean(question?.verified);
   const hasFooter = Boolean(ncertRef || asOf || isVerified || tags.length > 0);
+
+  // If the hook was already displayed inline inside the correct option and nothing else remains, render nothing cleanly
+  if (hideHook && !hasBlocks && !hasTrap && !hasTakeaway && !hasQuickCheck && !hasFooter) {
+    return null;
+  }
 
   return (
     <article
@@ -103,7 +113,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
       )}
 
       {/* 2. Polymorphic Blocks */}
-      {Array.isArray(resolvedExp.blocks) && resolvedExp.blocks.length > 0 && (
+      {hasBlocks && (
         <div className="space-y-3">
           {resolvedExp.blocks.map((block, idx) => (
             <BlockRenderer
@@ -123,7 +133,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
           data-testid="v4-explanation-trap"
           className="rounded-xl border border-amber-200/90 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 px-3.5 py-3 sm:px-4"
         >
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-amber-800 dark:text-amber-300 mb-1.5 select-none">
+          <div className="flex items-center gap-1.5 text-[0.74em] font-semibold uppercase tracking-[0.06em] text-amber-800 dark:text-amber-300 mb-1.5 select-none">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Common Trap</span>
           </div>
@@ -143,7 +153,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
           data-testid="v4-explanation-takeaway"
           className="rounded-xl border border-emerald-200/90 dark:border-emerald-500/30 bg-emerald-50/80 dark:bg-emerald-500/10 px-3.5 py-3 sm:px-4"
         >
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-emerald-800 dark:text-emerald-300 mb-1.5 select-none">
+          <div className="flex items-center gap-1.5 text-[0.74em] font-semibold uppercase tracking-[0.06em] text-emerald-800 dark:text-emerald-300 mb-1.5 select-none">
             <BookmarkCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>Key Takeaway</span>
           </div>
@@ -171,7 +181,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
                 aria-hidden="true"
               />
               <div className="min-w-0">
-                <span className="block text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
+                <span className="block text-[0.72em] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
                   Quick Check
                 </span>
                 <div
@@ -218,7 +228,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
       {hasFooter && (
         <footer
           data-testid="v4-explanation-footer"
-          className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-slate-500 dark:text-slate-400"
+          className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.76em] text-slate-500 dark:text-slate-400"
         >
           {ncertRef && (
             <span className="inline-flex items-center gap-1">
@@ -238,7 +248,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
               {tags.slice(0, 6).map((tag) => (
                 <span
                   key={tag}
-                  className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400"
+                  className="text-[0.74em] font-medium text-slate-500 dark:text-slate-400"
                 >
                   #{tag.replace(/^#+/, '')}
                 </span>

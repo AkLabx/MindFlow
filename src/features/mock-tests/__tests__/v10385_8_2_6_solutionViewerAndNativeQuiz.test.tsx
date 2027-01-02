@@ -21,7 +21,10 @@ import { MindFlowQuizExamShell } from '../components/cbt/MindFlowQuizExamShell';
 import { TestDetailPage } from '../pages/TestDetailPage';
 import { PreparedMockResultPage } from '../pages/PreparedMockResultPage';
 import { PreparedMockSolutionPage } from '../pages/PreparedMockSolutionPage';
-import { SolutionAskAiCard } from '../components/SolutionAskAiCard';
+import {
+    SolutionAskAiCard,
+    clearSessionDoubtThreads,
+} from '../components/SolutionAskAiCard';
 import { AdminReportsQueue } from '@/features/admin/components/AdminReportsQueue';
 import {
     QUESTION_REPORT_REASONS,
@@ -813,11 +816,13 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         } as any);
 
         try {
+            clearSessionDoubtThreads();
             const askAiCard = screen.getByTestId('solution-ask-ai-card');
             expect(askAiCard).toBeTruthy();
-            fireEvent.click(within(askAiCard).getByText('Shortcut trick'));
+            fireEvent.click(within(askAiCard).getByText('Why are other options traps?'));
             expect(await screen.findByText(/Troubleshooting isolates faults systematically\./i)).toBeTruthy();
         } finally {
+            clearSessionDoubtThreads();
             globalThis.fetch = originalFetch;
         }
 
@@ -1156,6 +1161,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
         const originalOnLine = navigator.onLine;
         Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
 
+        clearSessionDoubtThreads();
         try {
             render(
                 <SolutionAskAiCard
@@ -1164,7 +1170,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
                     languageMode="bilingual"
                 />
             );
-            fireEvent.click(screen.getByText('Explain step by step'));
+            fireEvent.click(screen.getByText('Why are other options traps?'));
             expect(await screen.findByRole('alert')).toBeTruthy();
             expect(screen.getByText(/You appear to be offline/i)).toBeTruthy();
             expect(screen.getByTestId('solution-ai-retry-btn')).toBeTruthy();
@@ -1200,7 +1206,7 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
             fireEvent.click(screen.getByTestId('solution-ai-retry-btn'));
             expect(await screen.findByText(/Final chunk without newline/i)).toBeTruthy();
 
-            // Stop button cancels active stream cleanly
+            // Stop button cancels active follow-up stream cleanly in multi-turn chat mode
             globalThis.fetch = vi.fn().mockResolvedValue({
                 ok: true,
                 body: {
@@ -1210,13 +1216,17 @@ describe('v1.0.385.8.2.6 Mock Solution Page, Reattempt Mode, Peer Stats, Reports
                 },
             } as any);
 
-            fireEvent.click(screen.getByText('Shortcut trick'));
+            fireEvent.change(screen.getByTestId('solution-ai-doubt-input'), {
+                target: { value: 'Give me a follow-up memory trick' },
+            });
+            fireEvent.click(screen.getByTestId('solution-ai-send-btn'));
             const stopBtn = await screen.findByTestId('solution-ai-stop-btn');
             fireEvent.click(stopBtn);
             await waitFor(() => {
                 expect(screen.queryByTestId('solution-ai-stop-btn')).toBeNull();
             });
         } finally {
+            clearSessionDoubtThreads();
             globalThis.fetch = originalFetch;
         }
     });

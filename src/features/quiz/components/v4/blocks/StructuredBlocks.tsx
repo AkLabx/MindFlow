@@ -43,7 +43,7 @@ export const TimelineBlock: React.FC<{ block: TimelineBlockData } & V4BlockCommo
             />
             {item.when && (
               <div
-                className="font-mono text-[11.5px] font-bold tracking-wide tabular-nums mb-0.5"
+                className="font-mono text-[0.78em] font-bold tracking-wide tabular-nums mb-0.5"
                 style={{ color: accentColor }}
               >
                 {item.when}
@@ -53,7 +53,7 @@ export const TimelineBlock: React.FC<{ block: TimelineBlockData } & V4BlockCommo
               value={item.what}
               uiLang={uiLang}
               langMode={langMode}
-              className="text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-200"
+              className="text-[0.9em] leading-relaxed text-slate-800 dark:text-slate-200"
             />
           </li>
         ))}
@@ -139,7 +139,7 @@ export const TableBlock: React.FC<{ block: TableBlockData } & V4BlockCommonProps
         aria-label={getBiText(block.title, uiLang, langMode, false) || 'Comparison table'}
         className="mf-table-scroll mf-touch-pan-both overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
       >
-        <table className="mf-touch-pan-both w-full border-collapse text-left text-[12.5px] sm:text-[13px] min-w-0 sm:min-w-[320px]">
+        <table className="mf-touch-pan-both w-full border-collapse text-left text-[0.86em] min-w-0 sm:min-w-[320px]">
           {columns.length > 0 && (
             <thead className="bg-slate-100/90 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
               <tr>
@@ -176,8 +176,8 @@ export const TableBlock: React.FC<{ block: TableBlockData } & V4BlockCommonProps
                       value={cell}
                       uiLang={uiLang}
                       langMode={langMode}
-                      className="text-[12.5px] sm:text-[13px] leading-relaxed text-slate-700 dark:text-slate-300"
-                      secondaryClassName="text-[12px] leading-[1.65] text-slate-500 dark:text-slate-400 mt-0.5"
+                      className="text-[0.94em] leading-relaxed text-slate-700 dark:text-slate-300"
+                      secondaryClassName="text-[0.88em] leading-[1.68] text-slate-500 dark:text-slate-400 mt-0.5"
                     />
                   </td>
                 ))}
@@ -208,7 +208,7 @@ export const CodeBlock: React.FC<{ block: CodeBlockData } & V4BlockCommonProps> 
       uiLang={uiLang}
       langMode={langMode}
     >
-      <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5 select-none">
+      <div className="flex items-center justify-between text-[0.72em] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5 select-none">
         <span>{langLabel}</span>
       </div>
       <div
@@ -217,7 +217,7 @@ export const CodeBlock: React.FC<{ block: CodeBlockData } & V4BlockCommonProps> 
         aria-label={`${langLabel} code snippet`}
         className="mf-touch-pan-both overflow-x-auto overscroll-x-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-900 text-slate-100 p-3"
       >
-        <pre className="m-0 font-mono text-[12.5px] leading-relaxed whitespace-pre">
+        <pre className="m-0 font-mono text-[0.84em] leading-relaxed whitespace-pre">
           <code>{codeText}</code>
         </pre>
       </div>

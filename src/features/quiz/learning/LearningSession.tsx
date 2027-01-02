@@ -62,6 +62,9 @@ import { fetchQuestionsByIds } from '../services/questionService';
 import { parsePassageQuestion } from '../utils/passageParser';
 import { hasAnySwitchableHindiContent } from '../utils/questionLanguagePolicy';
 import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
+import { resolveInlineWhyCorrect } from '../utils/optionRationalePolicy';
+import { getSubjectAccent } from '../constants/subjectAccents';
+import type { OptionIdV4 } from '@/types/quizV4';
 
 interface LearningSessionProps {
     questions: Question[];
@@ -1292,11 +1295,28 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
         const slideBookmarked = bookmarks.includes(slideQuestion.id);
         const slideAnswered = Boolean(slideAnswer);
         const slideOptionKey = resolveQuestionOptionKeyV4(slideQuestion);
-        const slideCorrectNumber = slideOptionKey.isDeleted
+        const slideCorrectId = slideOptionKey.isDeleted
             ? null
-            : slideOptionKey.correctIds.length > 0
-              ? slideOptionKey.correctIds[0].charCodeAt(0) - 96
-              : null;
+            : ((slideOptionKey.correctIds[0] as OptionIdV4 | undefined) ?? null);
+        const slideCorrectNumber = slideCorrectId ? slideCorrectId.charCodeAt(0) - 96 : null;
+        const slideSubjectMeta = getSubjectAccent(
+            slideQuestion.subject ?? slideQuestion.classification?.subject
+        );
+        const slideEffectiveLangMode =
+            slideQuestion.render_meta?.lang_mode ?? slideSubjectMeta.defaultLangMode;
+        const slideInlineWhyCorrect =
+            isActiveSlide && slideAnswered && !slideOptionKey.isDeleted
+                ? resolveInlineWhyCorrect(
+                      slideQuestion,
+                      slideCorrectId,
+                      resolvedExplanationLanguage === 'english'
+                          ? 'en'
+                          : resolvedExplanationLanguage === 'hindi'
+                            ? 'hi'
+                            : 'bilingual',
+                      slideEffectiveLangMode
+                  )
+                : { value: null, sourcedFromV4Hook: false, sourcedFromV3Summary: false };
         const slideAllowStrike = isPenPaperExamContext(
             examContext ?? {
                 name: quizName,
@@ -1361,6 +1381,8 @@ export const LearningSession: React.FC<LearningSessionProps> = ({
                             languageMode={resolvedExplanationLanguage}
                             showAdminUpload={false}
                             onImageClick={setZoomedExplanationImageUrl}
+                            hideHook={slideInlineWhyCorrect.sourcedFromV4Hook}
+                            hideSummary={slideInlineWhyCorrect.sourcedFromV3Summary}
                         />
                         <SolutionAskAiCard
                             question={slideQuestion}

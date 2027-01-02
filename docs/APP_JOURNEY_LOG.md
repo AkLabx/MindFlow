@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.24] - 02 January 2027, 02:25 PM IST
+
+**Executive Summary:** Fixed quiz/solution zoom scaling across option rationales, all 12 v4 explanation blocks, tables, and display KaTeX (adding synced `+/-` zoom controls to `UnifiedSolutionViewerView`), implemented selective option rationale reveal (1-right or 1-wrong+1-right pair with 1-tap peek on collapsed distractors and zero hook duplication), and upgraded "Still confused? Ask MindFlow AI" into a 15-subject customized multi-turn inline chat thread backed by session memory.
+
+### ✨ Features Added
+- **Universal `em`-Relative Zoom Engine (`QuizOption.tsx`, `QuizExplanationV4.tsx`, `TextBlocks.tsx`, `RichBlocks.tsx`, `StructuredBlocks.tsx`, `MarkdownRenderer.tsx`, `src/index.css`, `UnifiedSolutionViewerView.tsx`):** Converted hardcoded `px`/fixed `rem` typography to proportional `em` units so zoom scales option rationales, v4 headers/blocks, comparison tables, and `.katex-display .katex` smoothly, and added synced `ZoomOut`/`ZoomIn` buttons to `UnifiedSolutionViewerView` using `useSettingsStore.learningZoomLevel`.
+- **Selective Option Rationale Reveal & 1-Tap Peek (`optionRationalePolicy.ts`, `QuizOption.tsx`, `QuizQuestionDisplay.tsx`, `LearningSession.tsx`, `UnifiedSolutionViewerView.tsx`, `QuizExplanation.tsx`):** Added SSOT policy revealing only the correct option's rationale on a correct tap, or the clicked wrong + correct pair on a wrong tap, keeping remaining distractors collapsed behind an accessible `Why wrong?` / `क्यों गलत?` 1-tap peek (`aria-expanded`). Added `hideHook`/`hideSummary` deduplication.
+- **15-Subject Prompt Registry & Multi-Turn AI Doubt Chat (`subjectDoubtPrompts.ts`, `SolutionDoubtThread.tsx`, `SolutionAskAiCard.tsx`):** Customized chips across all 15 `CANONICAL_SUBJECTS` (3 universal + 3 subject-tailored, Hindi auto-localized), replaced single-shot replies with a `ChatMessage`-style multi-turn thread that hides starter chips on first send, sends anchored multi-turn history to `chat-ai`, preserves threads per question in a bounded LRU session cache (max 50), and provides a `Prompts` reset button.
+
+### 🐛 Bug Fixes
+- Fixed `sourcedFromV3Summary` hiding summary-only legacy v3 explanation panels inside `instant-answer-reveal-panel`.
+- Eliminated duplicate `explanation_v4.hook` cards when already shown inline inside the correct option (returning `null` cleanly for hook-only v4 explanations).
+
+### 🔒 Security & Architecture
+- Preserved `DEC-0083` (zero `rehypeRaw`/pre-Markdown `DOMPurify`), `DEC-0093` (English-subject explanation language freedom), `DEC-0094` (`pan-x pan-y` on tables/KaTeX), `DEC-0098` (`copyTextToClipboard`), and `sanitizeOutboundAiPrompt()` PII scrubbing across multi-turn doubt history. Added `quizZoomSelectiveReasonAndDoubtChat.test.tsx` (`69/69` targeted tests green). Registered `DEC-0120`.
+
 ## [v1.0.393.23] - 02 January 2027, 12:55 PM IST
 
 **Executive Summary:** Hardened Live AI & Custom Quiz Viva for seamless quota-bounded long sessions (fixing the dead mid-session auto-retry bug, enabling `contextWindowCompression` + 18-min/`GoAway` turn-boundary rollover with `sessionResumption`, adding a 28s `pong` watchdog, preserving Viva scores/timers with a 3-way recovery bar) and shipped bilingual English/Hinglish/Hindi voice-activated graceful call disconnect across all 3 Live AI surfaces and both proxies (Cloudflare Worker `1.0.393.23` deployed live).
