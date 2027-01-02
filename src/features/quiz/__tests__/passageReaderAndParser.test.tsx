@@ -268,6 +268,18 @@ describe('passageParser and bilingual explanation helpers', () => {
                 fact: '',
             })
         ).toBe(false);
+        expect(
+            hasDevanagariInExplanation({
+                hook: { en: 'English hook', hi: 'हिंदी हुक' },
+                blocks: [{ type: 'concept', text: { en: 'Concept' } }],
+            })
+        ).toBe(true);
+        expect(
+            hasDevanagariInExplanation({
+                hook: { en: 'English hook' },
+                blocks: [{ type: 'concept', text: { en: 'English only', hi: 'केवल हिंदी' } }],
+            })
+        ).toBe(true);
     });
 });
 

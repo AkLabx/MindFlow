@@ -24,6 +24,22 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.29] - 02 January 2027, 07:18 PM IST
+
+**Executive Summary:** Pre-compaction Phase 7 safety patch ensuring English-only Hybrid v4 questions continue to expose the EN/हिं/EN+हिं explanation language switcher after legacy `public.questions.explanation` is compacted to `NULL` (column kept alive, zero `DROP COLUMN`).
+
+### 🐛 Bug Fixes
+- Made `hasDevanagariInExplanation()` in `src/features/quiz/utils/passageParser.ts` recursive (bounded to `depth <= 6` across nested objects and arrays) so nested v4 `explanation_v4` and `options_why_wrong` payloads are detected accurately even when legacy `explanation` is `NULL`.
+- Updated `resolveQuestionLanguagePresentation()` and `hasAnySwitchableHindiContent()` in `src/features/quiz/utils/questionLanguagePolicy.ts` to check `explanation_v4` and `options_why_wrong` alongside legacy `explanation`.
+- Added regression tests covering compacted English-only v4 questions (`explanation: null`) in `v10386_9_7_7_languageExportOnboarding.test.tsx` and nested v4 Devanagari checks in `passageReaderAndParser.test.tsx`.
+
+### 🔒 Security & Architecture
+- Registered `DEC-0122` for Phase 7 safe legacy `explanation` compaction (`ALTER TABLE ... ALTER COLUMN explanation DROP NOT NULL`, v4-aware `questions_explanation_5_keys_check`, `VALIDATE CONSTRAINT questions_v4_jsonb_types_check`, and `SET explanation = NULL` with `mindflow.skip_updated_at = 'on'`; no `DROP COLUMN`).
+
+**Impacted Scope:** `src/features/quiz/utils/passageParser.ts`, `src/features/quiz/utils/questionLanguagePolicy.ts`, `src/features/mock-tests/__tests__/v10386_9_7_7_languageExportOnboarding.test.tsx`, `src/features/quiz/__tests__/passageReaderAndParser.test.tsx`, `package.json`, `docs/DECISIONS_MASTER.md`, `docs/DECISIONS_INDEX.md`.
+
+---
+
 ## [v1.0.393.28] - 02 January 2027, 07:09 PM IST
 
 **Executive Summary:** Resolved all four frontend and Admin editor bilingual gaps identified in the full `26,515`-row `explanation_v4` audit (`HIS3966` root-cause investigation): backwards-compatible bilingual `timeline.when`, Hindi v4 section chrome labels, `DEC-0093` SSOT language forwarding across solution/review/mistake cards, and non-blocking recursive bilingual completeness warnings in Admin.
