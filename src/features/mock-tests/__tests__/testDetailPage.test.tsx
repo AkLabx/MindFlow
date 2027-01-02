@@ -100,7 +100,7 @@ const buildMockTest = (overrides: Record<string, any> = {}) => ({
     question_ids: new Array(103).fill('q-id'),
     is_published: true,
     release_date: '2026-11-01T00:00:00Z',
-    expiry_date: '2027-01-01T00:00:00Z',
+    expiry_date: '2099-01-01T00:00:00Z',
     mock_series: {
         id: 'ser-bpsc-pyq',
         name: 'BPSC Prelims PYQ Series',
