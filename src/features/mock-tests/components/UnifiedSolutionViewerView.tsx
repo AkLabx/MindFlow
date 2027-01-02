@@ -5,6 +5,7 @@ import {
     ArrowRight,
     Bookmark,
     Check,
+    ChevronDown,
     Download,
     Edit,
     Filter,
@@ -13,9 +14,11 @@ import {
     ThumbsUp,
     X,
     ZoomIn,
+    ZoomOut,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth';
 import { useLayoutStore } from '@/stores/useLayoutStore';
+import { useSettingsStore } from '@/stores/useSettingsStore';
 import { useNotification } from '@/hooks/useNotification';
 import { useBookmarkStore } from '@/features/quiz/stores/useBookmarkStore';
 import { db } from '@/lib/db';
@@ -33,7 +36,12 @@ import {
     hasV4Explanation,
     resolveQuestionOptionKeyV4,
 } from '@/features/quiz/utils/quizV4Adapter';
-import type { OptionIdV4 } from '@/types/quizV4';
+import {
+    resolveInlineWhyCorrect,
+    resolveOptionRationaleVisibility,
+} from '@/features/quiz/utils/optionRationalePolicy';
+import { getSubjectAccent } from '@/features/quiz/constants/subjectAccents';
+import type { OptionIdV4, UiLangMode } from '@/types/quizV4';
 import {
     PASSAGE_STEM_MARKDOWN_CLASS,
     PassageReaderPanel,
@@ -189,6 +197,16 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const userId = user?.id ?? '';
 
     const setHideGlobalFooter = useLayoutStore((s) => s.setHideGlobalFooter);
+    const zoomLevel = useSettingsStore((s) => s.learningZoomLevel ?? 0.8);
+    const setStoredZoomLevel = useSettingsStore((s) => s.setLearningZoomLevel);
+    const adjustZoomLevel = useCallback(
+        (delta: number) => {
+            triggerHaptic('light');
+            const next = Math.round(Math.min(1.6, Math.max(0.7, zoomLevel + delta)) * 10) / 10;
+            setStoredZoomLevel(next);
+        },
+        [setStoredZoomLevel, zoomLevel]
+    );
     const { showToast } = useNotification();
     const bookmarks = useBookmarkStore((s) => s.bookmarks);
     const toggleBookmark = useBookmarkStore((s) => s.toggleBookmark);
@@ -291,7 +309,24 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
     const [reattemptRevealedByQ, setReattemptRevealedByQ] = useState<Record<string, boolean>>({});
     const [solutionCollapsedByQ, setSolutionCollapsedByQ] = useState<Record<string, boolean>>({});
     const [collapsedPassageKeys, setCollapsedPassageKeys] = useState<Record<string, boolean>>({});
+    const [peekedDistractorsByQ, setPeekedDistractorsByQ] = useState<
+        Record<string, Record<number, boolean>>
+    >({});
     const [submittingVoteForQ, setSubmittingVoteForQ] = useState<string | null>(null);
+
+    const handleToggleDistractorPeek = useCallback((questionId: string, optionIdx: number) => {
+        triggerHaptic('selection');
+        setPeekedDistractorsByQ((prev) => {
+            const currentForQ = prev[questionId] ?? {};
+            return {
+                ...prev,
+                [questionId]: {
+                    ...currentForQ,
+                    [optionIdx]: !currentForQ[optionIdx],
+                },
+            };
+        });
+    }, []);
 
     const handleTogglePassageCollapse = useCallback((passageKey: string) => {
         triggerHaptic('light');
@@ -307,6 +342,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         setReattemptRevealedByQ({});
         setSolutionCollapsedByQ({});
         setCollapsedPassageKeys({});
+        setPeekedDistractorsByQ({});
         setReportedQuestionIds({});
         setZoomedImageUrl(null);
     }, [sessionKey]);
@@ -990,6 +1026,10 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 : 'text-slate-400 dark:text-slate-500 font-medium';
 
         const optionKey = resolveQuestionOptionKeyV4(q);
+        const subjectMeta = getSubjectAccent(q.subject ?? q.classification?.subject);
+        const effectiveLangMode = q.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
+        const rationaleUiLang: UiLangMode =
+            languageMode === 'english' ? 'en' : languageMode === 'hindi' ? 'hi' : 'bilingual';
         const correctOptIndices = optionKey.isDeleted
             ? []
             : q.options.reduce<number[]>((acc, opt, idx) => {
@@ -998,6 +1038,15 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
               }, []);
         const correctOptIdx = correctOptIndices[0] ?? -1;
         const correctOptionNumber = correctOptIdx >= 0 ? correctOptIdx + 1 : null;
+        const firstCorrectOptionId =
+            correctOptIdx >= 0 ? (String.fromCharCode(97 + correctOptIdx) as OptionIdV4) : null;
+        const inlineWhyCorrect =
+            isRevealed && !optionKey.isDeleted
+                ? resolveInlineWhyCorrect(q, firstCorrectOptionId, rationaleUiLang, effectiveLangMode)
+                : { value: null, sourcedFromV4Hook: false, sourcedFromV3Summary: false };
+        const whyCorrectParts = inlineWhyCorrect.value
+            ? getBiTextParts(inlineWhyCorrect.value, rationaleUiLang, effectiveLangMode, false)
+            : { primary: '', secondary: null };
         const correctOptionLetter = optionKey.isDeleted
             ? 'Deleted by Board'
             : correctOptIndices.length > 0
@@ -1029,10 +1078,11 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
 
         const stemBlock = (
             <div
+                style={{ fontSize: `${zoomLevel}rem` }}
                 className={
                     activePassage
-                        ? 'pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800'
-                        : 'px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800'
+                        ? 'pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800 transition-all duration-200 ease-out'
+                        : 'px-4 pb-4 space-y-2.5 border-b border-slate-100 dark:border-slate-800 transition-all duration-200 ease-out'
                 }
             >
                 <div className="space-y-2.5 selectable-text">
@@ -1043,8 +1093,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             }
                             className={
                                 activePassage
-                                    ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed'
-                                    : 'text-[15px] text-slate-900 dark:text-slate-100 leading-relaxed'
+                                    ? 'text-[1em] text-slate-950 dark:text-white font-bold leading-relaxed'
+                                    : 'text-[1em] text-slate-900 dark:text-slate-100 leading-relaxed'
                             }
                         >
                             <MarkdownRenderer
@@ -1064,11 +1114,11 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                             }
                             className={
                                 activePassage
-                                    ? 'text-[15px] text-slate-950 dark:text-white font-bold leading-relaxed'
-                                    : `text-sm leading-relaxed ${
+                                    ? 'text-[1em] text-slate-950 dark:text-white font-bold leading-relaxed'
+                                    : `leading-relaxed ${
                                           !showEnglishStem || languageMode === 'hindi'
-                                              ? 'text-[15px] text-slate-900 dark:text-slate-100'
-                                              : 'text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
+                                              ? 'text-[1em] text-slate-900 dark:text-slate-100'
+                                              : 'text-[0.94em] text-slate-700 dark:text-slate-300 pt-1 border-t border-dashed border-slate-100 dark:border-slate-800'
                                       }`
                             }
                         >
@@ -1106,10 +1156,11 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
         const optionsAndSolutionBlock = (
             <>
                 <div
+                    style={{ fontSize: `${zoomLevel}rem` }}
                     className={
                         activePassage
-                            ? 'py-4 px-3 rounded-xl bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5'
-                            : 'px-4 py-4 bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5'
+                            ? 'py-4 px-3 rounded-xl bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5 transition-all duration-200 ease-out'
+                            : 'px-4 py-4 bg-slate-50/75 dark:bg-slate-900/40 space-y-2.5 transition-all duration-200 ease-out'
                     }
                 >
                     {q.options.map((opt, idx) => {
@@ -1135,7 +1186,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                     >
                                         {optionLetter}
                                     </span>
-                                    <div className="min-w-0 flex-1 space-y-1 text-sm text-slate-900 dark:text-slate-100 leading-snug">
+                                    <div className="min-w-0 flex-1 space-y-1 text-[1em] text-slate-900 dark:text-slate-100 leading-snug">
                                         {showEnglishOption && (
                                             <MarkdownRenderer
                                                 content={formatOptionText(opt)}
@@ -1147,8 +1198,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                                 lang="hi"
                                                 className={
                                                     showEnglishOption
-                                                        ? 'text-xs text-slate-600 dark:text-slate-400'
-                                                        : 'text-sm text-slate-900 dark:text-slate-100'
+                                                        ? 'text-[0.92em] text-slate-600 dark:text-slate-400'
+                                                        : 'text-[1em] text-slate-900 dark:text-slate-100'
                                                 }
                                             >
                                                 <MarkdownRenderer
@@ -1164,25 +1215,39 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
 
                         const isCorrectOpt = !optionKey.isDeleted && optionKey.isAnswerCorrect(opt);
                         const displayedChoice = isReattemptMode ? tempAns : realAns;
-                        const isSelectedWrong =
+                        const isSelectedOpt =
                             !optionKey.isDeleted &&
                             Boolean(displayedChoice) &&
                             String(displayedChoice).trim().toLowerCase() ===
-                                String(opt).trim().toLowerCase() &&
-                            !isCorrectOpt;
+                                String(opt).trim().toLowerCase();
+                        const isSelectedWrong = isSelectedOpt && !isCorrectOpt;
                         const optId = String.fromCharCode(97 + idx) as OptionIdV4;
                         const whyWrong =
                             !isCorrectOpt && !optionKey.isDeleted
                                 ? q.options_why_wrong?.[optId] ?? null
                                 : null;
                         const whyWrongParts = whyWrong
-                            ? getBiTextParts(
-                                  whyWrong,
-                                  languageMode,
-                                  q.render_meta?.lang_mode ?? 'BI',
-                                  false
-                              )
+                            ? getBiTextParts(whyWrong, rationaleUiLang, effectiveLangMode, false)
                             : { primary: '', secondary: null };
+                        const isPeekOpen = Boolean(peekedDistractorsByQ[q.id]?.[idx]);
+                        const rationaleVisibility = resolveOptionRationaleVisibility({
+                            isAnswered: true,
+                            isMockMode: false,
+                            isDeleted: optionKey.isDeleted,
+                            isCorrect: isCorrectOpt,
+                            isSelected: isSelectedOpt,
+                            hasWhyCorrect: Boolean(whyCorrectParts.primary),
+                            hasWhyWrong: Boolean(whyWrongParts.primary),
+                            isPeekOpen,
+                        });
+                        const peekCueLabel =
+                            rationaleUiLang === 'hi'
+                                ? isPeekOpen
+                                    ? 'छिपाएँ'
+                                    : 'क्यों गलत?'
+                                : isPeekOpen
+                                  ? 'Hide'
+                                  : 'Why wrong?';
 
                         const rowCls = isCorrectOpt
                             ? 'bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-400/90 dark:border-emerald-700 text-slate-900 dark:text-emerald-50'
@@ -1196,12 +1261,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                               ? 'bg-rose-600 text-white border-rose-600'
                               : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
 
-                        return (
-                            <div
-                                key={idx}
-                                data-testid={isActiveSlide ? `solution-option-card-${idx}` : undefined}
-                                className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-xl border ${rowCls}`}
-                            >
+                        const cardInner = (
+                            <>
                                 <div className="flex items-center justify-between gap-3">
                                     <div className="flex items-start gap-3 min-w-0 flex-1 selectable-text">
                                         <span
@@ -1210,7 +1271,7 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         >
                                             {optionLetter}
                                         </span>
-                                        <div className="min-w-0 flex-1 space-y-1 text-sm leading-snug">
+                                        <div className="min-w-0 flex-1 space-y-1 text-[1em] leading-snug">
                                             {showEnglishOption && (
                                                 <MarkdownRenderer
                                                     content={formatOptionText(opt)}
@@ -1222,8 +1283,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                                     lang="hi"
                                                     className={
                                                         showEnglishOption
-                                                            ? 'text-xs text-slate-600 dark:text-slate-400'
-                                                            : 'text-sm'
+                                                            ? 'text-[0.92em] text-slate-600 dark:text-slate-400'
+                                                            : 'text-[1em]'
                                                     }
                                                 >
                                                     <MarkdownRenderer
@@ -1247,25 +1308,109 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                             aria-label="Your incorrect choice"
                                         />
                                     )}
+                                    {rationaleVisibility.canPeekWrong && (
+                                        <span
+                                            data-testid={
+                                                isActiveSlide
+                                                    ? `solution-peek-toggle-${idx}`
+                                                    : undefined
+                                            }
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[0.72em] font-semibold text-slate-600 dark:text-slate-300 shrink-0 select-none"
+                                        >
+                                            <span>{peekCueLabel}</span>
+                                            <ChevronDown
+                                                className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                                    isPeekOpen ? 'rotate-180' : ''
+                                                }`}
+                                                aria-hidden="true"
+                                            />
+                                        </span>
+                                    )}
                                 </div>
 
-                                {whyWrongParts.primary && (
+                                {rationaleVisibility.showWhyCorrect && whyCorrectParts.primary && (
                                     <div
-                                        data-testid={isActiveSlide ? `solution-why-wrong-${idx}` : undefined}
-                                        className={`mt-2.5 pt-2 border-t text-[12px] leading-relaxed selectable-text ${
+                                        data-testid={
+                                            isActiveSlide ? `solution-why-correct-${idx}` : undefined
+                                        }
+                                        className="mt-2.5 pt-2 border-t border-emerald-200/80 dark:border-emerald-800/60 text-emerald-950/90 dark:text-emerald-100/95 text-[0.84em] leading-relaxed selectable-text"
+                                    >
+                                        <MarkdownRenderer
+                                            content={whyCorrectParts.primary}
+                                            className="!text-current [&_p]:mb-0"
+                                        />
+                                        {whyCorrectParts.secondary && (
+                                            <div
+                                                lang="hi"
+                                                className="mt-1 text-[0.8em] leading-[1.68] opacity-90"
+                                            >
+                                                <MarkdownRenderer
+                                                    content={whyCorrectParts.secondary}
+                                                    className="!text-current [&_p]:mb-0"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {rationaleVisibility.showWhyWrong && whyWrongParts.primary && (
+                                    <div
+                                        data-testid={
+                                            isActiveSlide ? `solution-why-wrong-${idx}` : undefined
+                                        }
+                                        className={`mt-2.5 pt-2 border-t text-[0.84em] leading-relaxed selectable-text ${
                                             isSelectedWrong
                                                 ? 'border-rose-200/80 dark:border-rose-800/60 text-rose-900/90 dark:text-rose-200/90'
                                                 : 'border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
                                         }`}
                                     >
-                                        <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
+                                        <MarkdownRenderer
+                                            content={whyWrongParts.primary}
+                                            className="!text-current [&_p]:mb-0"
+                                        />
                                         {whyWrongParts.secondary && (
-                                            <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] opacity-85">
-                                                <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
+                                            <div
+                                                lang="hi"
+                                                className="mt-1 text-[0.8em] leading-[1.68] opacity-85"
+                                            >
+                                                <MarkdownRenderer
+                                                    content={whyWrongParts.secondary}
+                                                    className="!text-current [&_p]:mb-0"
+                                                />
                                             </div>
                                         )}
                                     </div>
                                 )}
+                            </>
+                        );
+
+                        if (rationaleVisibility.canPeekWrong) {
+                            return (
+                                <button
+                                    key={idx}
+                                    type="button"
+                                    tabIndex={isActiveSlide ? 0 : -1}
+                                    aria-expanded={isPeekOpen}
+                                    data-testid={
+                                        isActiveSlide ? `solution-option-card-${idx}` : undefined
+                                    }
+                                    onClick={() => handleToggleDistractorPeek(q.id, idx)}
+                                    className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-xl border text-left transition-all active:scale-[0.99] touch-manipulation cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 ${rowCls} ${
+                                        isPeekOpen ? '' : 'opacity-85 hover:opacity-100'
+                                    }`}
+                                >
+                                    {cardInner}
+                                </button>
+                            );
+                        }
+
+                        return (
+                            <div
+                                key={idx}
+                                data-testid={isActiveSlide ? `solution-option-card-${idx}` : undefined}
+                                className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-xl border ${rowCls}`}
+                            >
+                                {cardInner}
                             </div>
                         );
                     })}
@@ -1357,11 +1502,14 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         <QuizExplanation
                                             question={q}
                                             explanation={q.explanation}
+                                            zoomLevel={zoomLevel}
                                             languageMode={languageMode}
                                             questionId={q.id}
                                             imageUrl={q.explanation_image_url}
                                             showAdminUpload={false}
                                             onImageClick={setZoomedImageUrl}
+                                            hideHook={inlineWhyCorrect.sourcedFromV4Hook}
+                                            hideSummary={inlineWhyCorrect.sourcedFromV3Summary}
                                         />
                                     )}
 
@@ -1687,6 +1835,30 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                     </h1>
 
                     <div className="flex items-center shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => adjustZoomLevel(-0.1)}
+                            disabled={zoomLevel <= 0.7}
+                            aria-label="Zoom out solution text"
+                            title="Zoom out text"
+                            data-testid="solution-zoom-out-btn"
+                            className="min-h-[44px] min-w-[44px] rounded-xl text-white hover:bg-white/10 disabled:opacity-40 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            <ZoomOut className="w-[18px] h-[18px]" aria-hidden="true" />
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => adjustZoomLevel(0.1)}
+                            disabled={zoomLevel >= 1.6}
+                            aria-label="Zoom in solution text"
+                            title="Zoom in text"
+                            data-testid="solution-zoom-in-btn"
+                            className="min-h-[44px] min-w-[44px] rounded-xl text-white hover:bg-white/10 disabled:opacity-40 inline-flex items-center justify-center active:scale-95 touch-manipulation cursor-pointer"
+                        >
+                            <ZoomIn className="w-[18px] h-[18px]" aria-hidden="true" />
+                        </button>
+
                         <button
                             type="button"
                             onClick={() => {

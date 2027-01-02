@@ -37,6 +37,8 @@ export const QuizExplanation = React.memo(function QuizExplanation({
     onImageClick,
     question,
     explanationV4,
+    hideHook = false,
+    hideSummary = false,
 }: {
     explanation?: Explanation | string | null;
     zoomLevel?: number;
@@ -49,6 +51,10 @@ export const QuizExplanation = React.memo(function QuizExplanation({
     question?: Partial<Question> | null;
     /** Optional explicit v4 explanation payload override. */
     explanationV4?: ExplanationV4 | null;
+    /** Suppresses v4 hook card when already rendered inline inside the correct option. */
+    hideHook?: boolean;
+    /** Suppresses legacy v3 summary card when already rendered inline inside the correct option. */
+    hideSummary?: boolean;
 }) {
     const [fallbackZoomUrl, setFallbackZoomUrl] = useState<string | null>(null);
     const resolvedV4 = explanationV4 ?? question?.explanation_v4 ?? null;
@@ -117,6 +123,7 @@ export const QuizExplanation = React.memo(function QuizExplanation({
                     question={question}
                     explanation={resolvedV4}
                     uiLang={uiLang}
+                    hideHook={hideHook}
                 />
                 {!onImageClick && (
                     <PinchZoomDiagramDialog
@@ -193,11 +200,27 @@ export const QuizExplanation = React.memo(function QuizExplanation({
         return filteredLines.join('\n').trim();
     };
 
-    const summaryContent = splitBilingualMarkdown(parsedExplanation.summary, languageMode);
+    const summaryContent = hideSummary
+        ? ''
+        : splitBilingualMarkdown(parsedExplanation.summary, languageMode);
     const analysisCorrectContent = cleanText(parsedExplanation.analysis_correct);
     const analysisIncorrectContent = cleanText(parsedExplanation.analysis_incorrect);
     const conclusionContent = cleanText(parsedExplanation.conclusion);
     const factContent = cleanText(parsedExplanation.fact);
+
+    const hasLegacyContent = Boolean(
+        isPlainString ||
+            summaryContent ||
+            analysisCorrectContent ||
+            analysisIncorrectContent ||
+            conclusionContent ||
+            factContent ||
+            resolvedImageUrl ||
+            (resolvedQuestionId && showAdminUpload)
+    );
+    if (!hasLegacyContent) {
+        return null;
+    }
 
     return (
         <div

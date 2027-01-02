@@ -12,6 +12,7 @@ import { Question } from '../types';
 import { QuizOption } from './QuizOption';
 import { getSubjectAccent } from '../constants/subjectAccents';
 import { getBiText, getBiTextParts, resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
+import { resolveInlineWhyCorrect } from '../utils/optionRationalePolicy';
 import type { OptionIdV4 } from '@/types/quizV4';
 import { AiExplanationButton } from './AiExplanationButton';
 import {
@@ -477,6 +478,31 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
         [question.subject, question.classification?.subject]
     );
     const effectiveLangMode = question.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
+    const rationaleUiLang = isHindiTrackLocked ? 'hi' : languageMode;
+    const firstCorrectOptionId =
+        !isMockMode && isAnswered && !optionKey.isDeleted
+            ? (optionKey.correctIds[0] as OptionIdV4 | undefined) ?? null
+            : null;
+    const inlineWhyCorrect = useMemo(
+        () =>
+            !isMockMode && isAnswered && !optionKey.isDeleted
+                ? resolveInlineWhyCorrect(
+                      question,
+                      firstCorrectOptionId,
+                      rationaleUiLang,
+                      effectiveLangMode
+                  )
+                : { value: null, sourcedFromV4Hook: false, sourcedFromV3Summary: false },
+        [
+            effectiveLangMode,
+            firstCorrectOptionId,
+            isAnswered,
+            isMockMode,
+            optionKey.isDeleted,
+            question,
+            rationaleUiLang,
+        ]
+    );
     const stemBlocks = Array.isArray(question.stem_blocks) ? question.stem_blocks : [];
 
     const questionStemBlock = (
@@ -670,8 +696,16 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
         <div className="grid gap-3">
             {question.options.map((option, index) => {
                 const optionId = String.fromCharCode(97 + index) as OptionIdV4;
+                const isOptionCorrect =
+                    !isMockMode && !optionKey.isDeleted && optionKey.isAnswerCorrect(option);
                 const safeWhyWrong =
-                    !isMockMode && isAnswered ? question.options_why_wrong?.[optionId] ?? null : null;
+                    !isMockMode && isAnswered && !optionKey.isDeleted && !isOptionCorrect
+                        ? question.options_why_wrong?.[optionId] ?? null
+                        : null;
+                const safeWhyCorrect =
+                    !isMockMode && isAnswered && !optionKey.isDeleted && isOptionCorrect
+                        ? inlineWhyCorrect.value
+                        : null;
                 return (
                     <QuizOption
                         key={`${question.id}-opt-${index}`}
@@ -679,7 +713,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                         option_hi={question.options_hi?.[index]}
                         optionIndex={index}
                         isSelected={selectedAnswer === option}
-                        isCorrect={!isMockMode && optionKey.isAnswerCorrect(option)}
+                        isCorrect={isOptionCorrect}
                         isAnswered={isAnswered}
                         isHidden={hiddenOptions.includes(option)}
                         isMockMode={isMockMode}
@@ -688,7 +722,9 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                         forceHindiOnly={isHindiTrackLocked}
                         allowStrikeThrough={allowStrikeThrough}
                         isStruckThrough={currentStruckOptions.includes(option)}
+                        whyCorrect={safeWhyCorrect}
                         whyWrong={safeWhyWrong}
+                        isDeletedKey={optionKey.isDeleted}
                         langMode={effectiveLangMode}
                         onToggleStrikeThrough={() => handleToggleStrike(option)}
                         onClick={() => handleSelectOptionClean(option)}

@@ -52,8 +52,8 @@ export const FormulaBlock: React.FC<{ block: FormulaBlockData } & V4BlockCommonP
           value={block.note}
           uiLang={uiLang}
           langMode={langMode}
-          className="mt-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300"
-          secondaryClassName="mt-1 text-[12px] leading-[1.65] text-slate-500 dark:text-slate-400"
+          className="mt-2 text-[0.86em] leading-relaxed text-slate-600 dark:text-slate-300"
+          secondaryClassName="mt-1 text-[0.82em] leading-[1.68] text-slate-500 dark:text-slate-400"
         />
       )}
     </BlockShell>
@@ -152,7 +152,7 @@ export const WordsBlock: React.FC<{ block: WordsBlockData } & V4BlockCommonProps
             >
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 {item.word && (
-                  <span className="text-[14px] font-bold" style={{ color: accentColor }}>
+                  <span className="text-[0.94em] font-bold" style={{ color: accentColor }}>
                     {item.word}
                   </span>
                 )}
@@ -161,15 +161,15 @@ export const WordsBlock: React.FC<{ block: WordsBlockData } & V4BlockCommonProps
                 value={item.meaning}
                 uiLang={uiLang}
                 langMode={langMode}
-                className="text-[13px] leading-relaxed text-slate-700 dark:text-slate-300 mt-0.5"
-                secondaryClassName="text-[12.5px] leading-[1.65] text-slate-500 dark:text-slate-400 mt-0.5"
+                className="text-[0.88em] leading-relaxed text-slate-700 dark:text-slate-300 mt-0.5"
+                secondaryClassName="text-[0.84em] leading-[1.68] text-slate-500 dark:text-slate-400 mt-0.5"
               />
               {(synonyms.length > 0 || antonyms.length > 0) && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {synonyms.map((syn, sIdx) => (
                     <span
                       key={`syn-${sIdx}`}
-                      className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
+                      className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 text-[0.78em] font-medium text-emerald-800 dark:text-emerald-300"
                     >
                       Syn: {syn}
                     </span>
@@ -177,7 +177,7 @@ export const WordsBlock: React.FC<{ block: WordsBlockData } & V4BlockCommonProps
                   {antonyms.map((ant, aIdx) => (
                     <span
                       key={`ant-${aIdx}`}
-                      className="inline-flex items-center rounded-md border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-1.5 py-0.5 text-[11px] font-medium text-rose-800 dark:text-rose-300"
+                      className="inline-flex items-center rounded-md border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 px-1.5 py-0.5 text-[0.78em] font-medium text-rose-800 dark:text-rose-300"
                     >
                       Ant: {ant}
                     </span>
@@ -248,7 +248,7 @@ export const ImageBlock: React.FC<{ block: ImageBlockData } & V4BlockCommonProps
         </button>
       )}
       {altText && (
-        <p className="mt-2 mb-0 text-[12px] leading-relaxed text-slate-600 dark:text-slate-400">
+        <p className="mt-2 mb-0 text-[0.82em] leading-relaxed text-slate-600 dark:text-slate-400">
           {altText}
         </p>
       )}

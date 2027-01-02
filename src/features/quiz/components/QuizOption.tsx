@@ -1,9 +1,11 @@
-import React from 'react';
-import { Check, X, EyeOff, Strikethrough } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronDown, X, EyeOff, Strikethrough } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatOptionText } from '../utils/questionFormatter';
 import { getBiTextParts } from '../utils/quizV4Adapter';
+import { resolveOptionRationaleVisibility } from '../utils/optionRationalePolicy';
+import { triggerHaptic } from '@/lib/haptics';
 import type { BiText, LangMode } from '@/types/quizV4';
 
 /**
@@ -38,9 +40,13 @@ interface QuizOptionProps {
     isStruckThrough?: boolean;
     /** Toggle strike-through state locally without selecting the option. */
     onToggleStrikeThrough?: () => void;
-    /** Optional v4 distractor explanation revealed strictly when `isAnswered && !isMockMode`. */
+    /** Optional concise rationale for the correct option revealed strictly when `isAnswered && !isMockMode && isCorrect`. */
+    whyCorrect?: BiText | null;
+    /** Optional v4 distractor explanation revealed on the clicked wrong option or via 1-tap peek on collapsed distractors. */
     whyWrong?: BiText | null;
-    /** Per-question language lock used to localize `whyWrong`. */
+    /** True when the question's official board key is deleted (suppresses inline rationales). */
+    isDeletedKey?: boolean;
+    /** Per-question language lock used to localize `whyCorrect` / `whyWrong`. */
     langMode?: LangMode;
     /** Click handler. */
     onClick: () => void;
@@ -65,10 +71,17 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
     allowStrikeThrough = false,
     isStruckThrough = false,
     onToggleStrikeThrough,
+    whyCorrect = null,
     whyWrong = null,
+    isDeletedKey = false,
     langMode = 'BI',
     onClick
 }) => {
+    const [isPeekOpen, setIsPeekOpen] = useState(false);
+
+    useEffect(() => {
+        setIsPeekOpen(false);
+    }, [option, isAnswered]);
     // Default base styles
     let containerClass = "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-indigo-300 hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-slate-800 dark:bg-slate-800/50 active:scale-[0.98] active:bg-slate-100/80 dark:active:bg-slate-800 cursor-pointer relative select-none touch-manipulation";
     let icon: React.ReactNode = <div className="w-5 h-5 rounded-full border-2 border-gray-300 dark:border-gray-600 transition-colors group-hover:border-indigo-400 flex-shrink-0" />;
@@ -144,30 +157,71 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
         allowStrikeThrough && onToggleStrikeThrough && !isHidden && (isMockMode || !isAnswered)
     );
     const optionLetter = String.fromCharCode(65 + Math.max(0, Math.trunc(optionIndex)));
-    const showWhyWrong = Boolean(!isMockMode && isAnswered && !isCorrect && whyWrong);
-    const whyWrongParts = showWhyWrong
-        ? getBiTextParts(
-              whyWrong,
-              forceEnglishOnly ? 'en' : forceHindiOnly ? 'hi' : languageMode,
-              langMode,
-              false
-          )
-        : { primary: '', secondary: null };
+    // DEC-0093: English-subject lock applies to stem/options only; explanations follow user's languageMode
+    const effectiveUiLang = forceHindiOnly ? 'hi' : languageMode;
+
+    const whyCorrectParts =
+        !isMockMode && isAnswered && !isDeletedKey && isCorrect && whyCorrect
+            ? getBiTextParts(whyCorrect, effectiveUiLang, langMode, false)
+            : { primary: '', secondary: null };
+    const whyWrongParts =
+        !isMockMode && isAnswered && !isDeletedKey && !isCorrect && whyWrong
+            ? getBiTextParts(whyWrong, effectiveUiLang, langMode, false)
+            : { primary: '', secondary: null };
+
+    const rationaleVisibility = resolveOptionRationaleVisibility({
+        isAnswered,
+        isMockMode,
+        isDeleted: isDeletedKey,
+        isCorrect,
+        isSelected,
+        hasWhyCorrect: Boolean(whyCorrectParts.primary),
+        hasWhyWrong: Boolean(whyWrongParts.primary),
+        isPeekOpen,
+    });
 
     const isUnselectedWrongAnswered = Boolean(!isMockMode && isAnswered && !isSelected && !isCorrect);
-    const effectiveContainerClass =
-        isUnselectedWrongAnswered && !whyWrongParts.primary
-            ? `${containerClass} opacity-50`
-            : containerClass;
+    const isCardPeekable = rationaleVisibility.canPeekWrong;
+    const isCardDisabled = isHidden || (!isMockMode && isAnswered && !isCardPeekable);
+
+    const effectiveContainerClass = isUnselectedWrongAnswered
+        ? isCardPeekable
+            ? `${containerClass} cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 active:scale-[0.99] touch-manipulation ${
+                  isPeekOpen ? '' : 'opacity-80 hover:opacity-100'
+              }`
+            : `${containerClass} opacity-50`
+        : containerClass;
+
+    const handleCardClick = () => {
+        if (isHidden) return;
+        if (!isMockMode && isAnswered) {
+            if (isCardPeekable) {
+                triggerHaptic('selection');
+                setIsPeekOpen((prev) => !prev);
+            }
+            return;
+        }
+        onClick();
+    };
+
+    const peekCueLabel =
+        effectiveUiLang === 'hi'
+            ? isPeekOpen
+                ? 'छिपाएँ'
+                : 'क्यों गलत?'
+            : isPeekOpen
+              ? 'Hide'
+              : 'Why wrong?';
 
     return (
         <div className="flex items-stretch gap-1.5">
             <button
                 type="button"
                 data-testid={`quiz-option-card-${optionIndex}`}
-                onClick={!isHidden ? onClick : undefined}
-                disabled={isHidden || (!isMockMode && isAnswered)}
-                aria-pressed={isSelected}
+                onClick={handleCardClick}
+                disabled={isCardDisabled}
+                aria-pressed={isCardPeekable ? undefined : isSelected}
+                aria-expanded={isCardPeekable ? isPeekOpen : undefined}
                 className={cn(
                     "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex flex-col justify-center group",
                     effectiveContainerClass,
@@ -177,7 +231,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                 <div
                     className={cn(
                         "w-full flex items-center gap-3 sm:gap-3.5",
-                        isUnselectedWrongAnswered && Boolean(whyWrongParts.primary) && "opacity-65"
+                        isUnselectedWrongAnswered && isCardPeekable && !isPeekOpen && "opacity-85"
                     )}
                 >
                     {/* Option Letter Badge (A–E) */}
@@ -271,16 +325,52 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                         })()}
                     </div>
 
-                    {/* Right Icon (Only shown in Learning Mode for feedback) */}
+                    {/* Right Icon (Feedback icon in Learning Mode, or 1-tap peek cue on collapsed wrong options) */}
                     {!isMockMode && icon}
+                    {isCardPeekable && (
+                        <span
+                            data-testid={`option-peek-toggle-${optionIndex}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[0.72em] font-semibold text-slate-600 dark:text-slate-300 shrink-0 select-none"
+                        >
+                            <span>{peekCueLabel}</span>
+                            <ChevronDown
+                                className={cn(
+                                    'w-3.5 h-3.5 transition-transform duration-150',
+                                    isPeekOpen && 'rotate-180'
+                                )}
+                                aria-hidden="true"
+                            />
+                        </span>
+                    )}
                 </div>
 
-                {/* Inline v4 Distractor Note — strictly INSIDE the same option button card */}
-                {whyWrongParts.primary && (
+                {/* Inline Why-Correct Note — strictly INSIDE the correct option card (`em`-scaled for zoom) */}
+                {rationaleVisibility.showWhyCorrect && whyCorrectParts.primary && (
+                    <div
+                        data-testid={`option-why-correct-${optionIndex}`}
+                        className="w-full mt-2.5 pt-2 border-t border-emerald-200/80 dark:border-emerald-800/60 text-emerald-950/90 dark:text-emerald-100/95 text-[0.84em] leading-relaxed font-normal selectable-text"
+                    >
+                        <MarkdownRenderer
+                            content={whyCorrectParts.primary}
+                            className="!text-current [&_p]:mb-0"
+                        />
+                        {whyCorrectParts.secondary && (
+                            <div lang="hi" className="mt-1 text-[0.8em] leading-[1.68] opacity-90">
+                                <MarkdownRenderer
+                                    content={whyCorrectParts.secondary}
+                                    className="!text-current [&_p]:mb-0"
+                                />
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* Inline Distractor Note — strictly INSIDE the clicked or peeked wrong option card (`em`-scaled for zoom) */}
+                {rationaleVisibility.showWhyWrong && whyWrongParts.primary && (
                     <div
                         data-testid={`option-why-wrong-${optionIndex}`}
                         className={cn(
-                            'w-full mt-2.5 pt-2 border-t text-[12px] leading-relaxed font-normal selectable-text',
+                            'w-full mt-2.5 pt-2 border-t text-[0.84em] leading-relaxed font-normal selectable-text',
                             isSelected && !isCorrect
                                 ? 'border-red-200/80 dark:border-red-800/60 text-red-900/90 dark:text-red-200/90'
                                 : 'border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
@@ -288,7 +378,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                     >
                         <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
                         {whyWrongParts.secondary && (
-                            <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] opacity-85">
+                            <div lang="hi" className="mt-1 text-[0.8em] leading-[1.68] opacity-85">
                                 <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
                             </div>
                         )}

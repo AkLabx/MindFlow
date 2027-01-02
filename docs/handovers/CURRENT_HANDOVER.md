@@ -6,10 +6,10 @@
 
 ## 1. Current Verified Baseline Snapshot
 
-- **Live Code Version:** `v1.0.393.23` (`package.json` / `package-lock.json`: `1.0.393.23`, `cloudflare-live-proxy`: `1.0.393.23` deployed live `edge: SIN`, Version ID `24cd1686-8d90-4889-9221-7623d167e6c7`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"`).
-- **Latest Code Releases:** **`v1.0.393.23` (`DEC-0119`)** — Fixed Live AI/Viva dead auto-retry bug (`'reconnecting'` preserves `AudioContext`/mic + 28s `pong` watchdog), enabled Gemini `contextWindowCompression` (`slidingWindow`) + proactive 18-min/`goAway` turn-boundary rollover with `sessionResumption`, added silent Q# re-anchor + 3-way Viva offline recovery (`Resume from Q#` / `View Scorecard` / `Restart from Q1`), added bilingual English/Hinglish/Hindi `end_live_call` + transcript voice-end across `LiveQuizRoom`, `AITalkPage`, `QuestionLiveDoubtDialog` & both proxies (`close_intent` telemetry, `DEC-0088`/`DEC-0069`/`DEC-0106` preserved). Verification: `node --check` both proxies, `npx.cmd tsc --noEmit` (`0` errors), `30/30` targeted Live AI Vitest tests, `npx.cmd vite build` (`0` ESM cycles, `253` precached entries), real browser QA (`390×844`, `0` errors, `0` overflow), live Worker `/health` `ok`. Prior: `v1.0.393.10`–`v1.0.393.22` (`DEC-0116`–`DEC-0118`, quiz-v4 typography/inline formatting).
-- **Latest Governance Update:** **Token-Safety & `W1A`–`W1D` Split PR (#1235)** — Created `docs/DECISIONS_INDEX.md` (`~15 KB`, **-94.6%** vs `278+ KB` `DECISIONS_MASTER.md`, covering all `118` `DEC-0001..DEC-0118` rows), updated `GEMINI.md` / `version-ritual` / `v3.0_blueprint.md` with mandatory targeted-read & zero-parallel-subagent rules, split `W1` into 4 compact chats (`W1A`–`W1D`), and seeded `docs/audit/gen3/00_FINDINGS_INDEX.md` with pre-captured `dist/` + Supabase metrics & 9 verified leads (`SEED-GOV-001`, `SEED-W1-002..009`).
-- **Pre-Captured Live Facts (do NOT re-query):** `dist/` (`v1.0.393.9` baseline) = `259` JS chunks, `0` ESM cycles, `0` broken SW edges, `251` SW precache entries (`5,584.63 KiB`, `252` on `v1.0.393.13`), initial static JS `1,551.77 KiB` raw / `~445.5 KiB` gz (`index-DUUJUs0d.js`: `774.93 KiB` raw). Live Supabase (`sjcfagpjstbfxuiwhlps`): `178.53 MB` / `500 MB` DB, `25` users, `app_ui_config` `v11` (`intro: "ripple"`), `app_runtime_config` `v2`, `14` cron jobs, `96` `authenticated_security_definer_function_executable` WARNs (`0` ERRORs).
+- **Live Code Version:** `v1.0.393.24` (`package.json` / `package-lock.json`: `1.0.393.24`, `cloudflare-live-proxy`: `1.0.393.23` deployed live `edge: SIN`, `android/app/build.gradle`: `versionCode 58`, `versionName "1.56"`).
+- **Latest Code Releases:** **`v1.0.393.24` (`DEC-0120`)** — Fixed quiz/solution `em`-relative zoom scaling across option rationales, all v4 blocks/headers, tables, and `.katex-display .katex` (plus synced `+/-` zoom controls in `UnifiedSolutionViewerView`); added SSOT `optionRationalePolicy.ts` selective reveal (1-right or 1-wrong+1-right pair + 1-tap `aria-expanded` distractor peek + `hideHook`/`hideSummary` deduplication); upgraded `SolutionAskAiCard` with 15-subject prompt registry (`subjectDoubtPrompts.ts`, 3 universal + 3 subject-specific, Hindi auto-localized) transforming into a multi-turn inline chat thread (`SolutionDoubtThread.tsx`) backed by a bounded LRU session cache (`max 50`). Verification: `npx.cmd tsc --noEmit` (`0` errors), `69/69` targeted Vitest tests across 7 suites, `npx.cmd vite build` (`0` ESM cycles, `254` SW precache entries), real Chrome `390×844` QA (`+5.38px`..`+5.98px` zoom delta, `0` overflow, `0` console/page errors). Prior: `v1.0.393.23` (`DEC-0119`, Live AI resilience & voice-end).
+- **Latest Governance Update:** **Token-Safety & `W1A`–`W1D` Split PR (#1235)** — Created `docs/DECISIONS_INDEX.md` (`~15 KB`, covering `DEC-0001..DEC-0120` rows), updated `GEMINI.md` / `version-ritual` / `v3.0_blueprint.md` with mandatory targeted-read & zero-parallel-subagent rules, split `W1` into 4 compact chats (`W1A`–`W1D`), and seeded `docs/audit/gen3/00_FINDINGS_INDEX.md`.
+- **Pre-Captured Live Facts (do NOT re-query):** `dist/` (`v1.0.393.9` baseline) = `259` JS chunks, `0` ESM cycles, `0` broken SW edges, `251` SW precache entries (`254` on `v1.0.393.24`). Live Supabase (`sjcfagpjstbfxuiwhlps`): `178.53 MB` / `500 MB` DB, `25` users, `app_ui_config` `v11` (`intro: "ripple"`), `app_runtime_config` `v2`, `14` cron jobs, `96` `authenticated_security_definer_function_executable` WARNs (`0` ERRORs).
 - **Pre-existing Local Dirty Files (NEVER stage or discard):** `docs/prompts/mock_series_cover_template.md`, `powershell.bat`, `supabase/.temp/`.
 
 ---
@@ -40,8 +40,8 @@
   2. Append `AUD-W1A-*` rows & mark `SEED-W1-005..008` promoted in `docs/audit/gen3/00_FINDINGS_INDEX.md`.
   3. Mark `3A` `[x] DONE` with PR `#` and promote `W1B` (`3B`) to High-Def in `docs/blueprint/v3.0_blueprint.md`.
   4. Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`) with `W1B`'s starter prompt.
-  5. Zero-Leak scan → docs-only PR (`docs(audit): complete Gen 3 Wave W1A - build, PWA, CI & Android`) → `gh pr checks` → squash-merge (`--delete-branch`) → verify `deploy.yml` on `main` → clean local branch.
-- **Next After `W1A`:** `W1B` (Shell/Routing/Providers/Intro) → `W1C` (`MindFlowDB`/Sync/Nav/Config) → `W1D` (Stores/Hooks/Components/Utils/Archive).
+  5. Zero-Leak scan -> docs-only PR (`docs(audit): complete Gen 3 Wave W1A - build, PWA, CI & Android`) -> `gh pr checks` -> squash-merge (`--delete-branch`) -> verify `deploy.yml` on `main` -> clean local branch.
+- **Next After `W1A`:** `W1B` (Shell/Routing/Providers/Intro) -> `W1C` (`MindFlowDB`/Sync/Nav/Config) -> `W1D` (Stores/Hooks/Components/Utils/Archive).
 
 ---
 
@@ -52,7 +52,7 @@
 - [ ] Update `docs/audit/gen3/00_FINDINGS_INDEX.md` (append `AUD-W1A-*` rows, mark `W1A` DONE).
 - [ ] Update `docs/blueprint/v3.0_blueprint.md` (mark `3A` `[x] DONE` w/ PR `#`, promote `W1B`).
 - [ ] Overwrite `docs/handovers/CURRENT_HANDOVER.md` (`< 10 KB`) pointing to `W1B`.
-- [ ] Zero-Leak scan → PR → CI green → squash-merge → `deploy.yml` green → cleanup local branch.
+- [ ] Zero-Leak scan -> PR -> CI green -> squash-merge -> `deploy.yml` green -> cleanup local branch.
 
 ---
 

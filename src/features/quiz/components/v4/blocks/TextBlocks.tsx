@@ -87,7 +87,7 @@ export const BlockShell: React.FC<BlockShellProps> = ({
     >
       <div
         lang={hasDevanagari ? 'hi' : undefined}
-        className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400 mb-2 select-none"
+        className="flex items-center gap-1.5 text-[0.74em] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400 mb-2 select-none"
       >
         <span className="shrink-0 flex items-center" aria-hidden="true">
           {icon}
@@ -150,7 +150,7 @@ export const ShortcutBlock: React.FC<{ block: ShortcutBlockData } & V4BlockCommo
         value={block.text}
         uiLang={uiLang}
         langMode={langMode}
-        className="text-[14px] font-medium leading-relaxed text-slate-900 dark:text-slate-100"
+        className="text-[0.94em] font-medium leading-relaxed text-slate-900 dark:text-slate-100"
       />
     </BlockShell>
   );
@@ -178,7 +178,7 @@ export const MnemonicBlock: React.FC<{ block: MnemonicBlockData } & V4BlockCommo
         value={block.text}
         uiLang={uiLang}
         langMode={langMode}
-        className="text-[14px] font-medium leading-relaxed text-slate-900 dark:text-slate-100"
+        className="text-[0.94em] font-medium leading-relaxed text-slate-900 dark:text-slate-100"
       />
     </BlockShell>
   );
@@ -208,7 +208,7 @@ export const StepsBlock: React.FC<{ block: StepsBlockData } & V4BlockCommonProps
         {validItems.map((item, idx) => (
           <li key={idx} className="flex items-start gap-2.5 min-w-0">
             <span
-              className="mt-0.5 inline-flex items-center justify-center w-5 h-5 rounded-md text-[11px] font-bold text-white shrink-0 tabular-nums select-none"
+              className="mt-0.5 inline-flex items-center justify-center w-5 h-5 rounded-md text-[0.74em] font-bold text-white shrink-0 tabular-nums select-none"
               style={{ backgroundColor: accentColor }}
               aria-hidden="true"
             >
