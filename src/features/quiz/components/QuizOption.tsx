@@ -129,7 +129,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                     </div>
                  );
             } else {
-                 containerClass = "opacity-50 bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 relative select-none";
+                 containerClass = "bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 relative select-none";
             }
         } else if (isSelected) {
             containerClass = "bg-indigo-50 dark:bg-indigo-900/20 border-indigo-600 relative select-none";
@@ -154,113 +154,146 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
           )
         : { primary: '', secondary: null };
 
+    const isUnselectedWrongAnswered = Boolean(!isMockMode && isAnswered && !isSelected && !isCorrect);
+    const effectiveContainerClass =
+        isUnselectedWrongAnswered && !whyWrongParts.primary
+            ? `${containerClass} opacity-50`
+            : containerClass;
+
     return (
-        <div className="flex flex-col gap-1.5">
         <div className="flex items-stretch gap-1.5">
             <button
                 type="button"
+                data-testid={`quiz-option-card-${optionIndex}`}
                 onClick={!isHidden ? onClick : undefined}
                 disabled={isHidden || (!isMockMode && isAnswered)}
                 aria-pressed={isSelected}
                 className={cn(
-                    "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex items-center gap-3 sm:gap-3.5 group",
-                    containerClass,
+                    "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex flex-col justify-center group",
+                    effectiveContainerClass,
                     animationClass
                 )}
             >
-                {/* Option Letter Badge (A–E) */}
-                <span
-                    aria-hidden="true"
+                <div
                     className={cn(
-                        "w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors border",
-                        isAnswered && !isMockMode
-                            ? isSelected && isCorrect
-                                ? "bg-emerald-600 text-white border-emerald-600"
-                                : isSelected
-                                  ? "bg-rose-600 text-white border-rose-600"
-                                  : isCorrect
-                                    ? "bg-emerald-100 text-emerald-800 border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-200"
-                                    : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
-                            : isSelected
-                              ? "bg-indigo-600 text-white border-indigo-600"
-                              : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 group-hover:border-indigo-400"
+                        "w-full flex items-center gap-3 sm:gap-3.5",
+                        isUnselectedWrongAnswered && Boolean(whyWrongParts.primary) && "opacity-65"
                     )}
                 >
-                    {optionLetter}
-                </span>
+                    {/* Option Letter Badge (A–E) */}
+                    <span
+                        aria-hidden="true"
+                        className={cn(
+                            "w-7 h-7 rounded-lg text-xs font-black inline-flex items-center justify-center shrink-0 transition-colors border",
+                            isAnswered && !isMockMode
+                                ? isSelected && isCorrect
+                                    ? "bg-emerald-600 text-white border-emerald-600"
+                                    : isSelected
+                                      ? "bg-rose-600 text-white border-rose-600"
+                                      : isCorrect
+                                        ? "bg-emerald-100 text-emerald-800 border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-200"
+                                        : "bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
+                                : isSelected
+                                  ? "bg-indigo-600 text-white border-indigo-600"
+                                  : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 group-hover:border-indigo-400"
+                        )}
+                    >
+                        {optionLetter}
+                    </span>
 
-                {/* Left Icon (Only shown in Mock Mode for radio-button feel) */}
-                {isMockMode && (
-                    <div className="flex-shrink-0">
-                        {icon}
+                    {/* Left Icon (Only shown in Mock Mode for radio-button feel) */}
+                    {isMockMode && (
+                        <div className="flex-shrink-0">
+                            {icon}
+                        </div>
+                    )}
+
+                    {/* Option Content (English / Hindi / Bilingual) */}
+                    <div className="flex-1 min-w-0">
+                        {(() => {
+                            const cleanEn = String(option ?? '').trim();
+                            const cleanHi = typeof option_hi === 'string' ? option_hi.trim() : '';
+                            const hasHi = Boolean(cleanHi);
+                            const isDistinctHi = hasHi && cleanHi.toLowerCase() !== cleanEn.toLowerCase();
+
+                            const showEn = forceEnglishOnly
+                                ? Boolean(cleanEn) || !hasHi
+                                : forceHindiOnly && hasHi
+                                  ? false
+                                  : languageMode !== 'hi' || !hasHi;
+
+                            const showHi = forceEnglishOnly
+                                ? !cleanEn && hasHi
+                                : forceHindiOnly && hasHi
+                                  ? true
+                                  : languageMode === 'hi'
+                                    ? hasHi
+                                    : languageMode === 'bilingual'
+                                      ? Boolean(cleanEn)
+                                          ? isDistinctHi
+                                          : hasHi
+                                      : false;
+
+                            return (
+                                <>
+                                    {showEn && (
+                                        <div
+                                            className={cn(
+                                                'leading-snug transition-colors text-[1em] font-poppins selectable-text',
+                                                textClass
+                                            )}
+                                        >
+                                            <MarkdownRenderer
+                                                content={formatOptionText(option)}
+                                                className="!text-current"
+                                            />
+                                        </div>
+                                    )}
+                                    {showHi && option_hi && (
+                                        <div
+                                            lang="hi"
+                                            className={cn(
+                                                'font-hindi transition-opacity selectable-text',
+                                                !showEn
+                                                    ? cn('leading-snug text-[1em]', textClass)
+                                                    : 'mt-1 opacity-80 group-hover:opacity-100 text-[0.95em]',
+                                                (isHidden || effectiveStruck) && 'line-through'
+                                            )}
+                                        >
+                                            <MarkdownRenderer
+                                                content={formatOptionText(option_hi)}
+                                                className="!text-current"
+                                            />
+                                        </div>
+                                    )}
+                                </>
+                            );
+                        })()}
                     </div>
-                )}
 
-                {/* Option Content (English / Hindi / Bilingual) */}
-                <div className="flex-1 min-w-0">
-                    {(() => {
-                        const cleanEn = String(option ?? '').trim();
-                        const cleanHi = typeof option_hi === 'string' ? option_hi.trim() : '';
-                        const hasHi = Boolean(cleanHi);
-                        const isDistinctHi = hasHi && cleanHi.toLowerCase() !== cleanEn.toLowerCase();
-
-                        const showEn = forceEnglishOnly
-                            ? Boolean(cleanEn) || !hasHi
-                            : forceHindiOnly && hasHi
-                              ? false
-                              : languageMode !== 'hi' || !hasHi;
-
-                        const showHi = forceEnglishOnly
-                            ? !cleanEn && hasHi
-                            : forceHindiOnly && hasHi
-                              ? true
-                              : languageMode === 'hi'
-                                ? hasHi
-                                : languageMode === 'bilingual'
-                                  ? Boolean(cleanEn)
-                                      ? isDistinctHi
-                                      : hasHi
-                                  : false;
-
-                        return (
-                            <>
-                                {showEn && (
-                                    <div
-                                        className={cn(
-                                            'leading-snug transition-colors text-[1em] font-poppins selectable-text',
-                                            textClass
-                                        )}
-                                    >
-                                        <MarkdownRenderer
-                                            content={formatOptionText(option)}
-                                            className="!text-current"
-                                        />
-                                    </div>
-                                )}
-                                {showHi && option_hi && (
-                                    <div
-                                        lang="hi"
-                                        className={cn(
-                                            'font-hindi transition-opacity selectable-text',
-                                            !showEn
-                                                ? cn('leading-snug text-[1em]', textClass)
-                                                : 'mt-1 opacity-80 group-hover:opacity-100 text-[0.95em]',
-                                            (isHidden || effectiveStruck) && 'line-through'
-                                        )}
-                                    >
-                                        <MarkdownRenderer
-                                            content={formatOptionText(option_hi)}
-                                            className="!text-current"
-                                        />
-                                    </div>
-                                )}
-                            </>
-                        );
-                    })()}
+                    {/* Right Icon (Only shown in Learning Mode for feedback) */}
+                    {!isMockMode && icon}
                 </div>
 
-                {/* Right Icon (Only shown in Learning Mode for feedback) */}
-                {!isMockMode && icon}
+                {/* Inline v4 Distractor Note — strictly INSIDE the same option button card */}
+                {whyWrongParts.primary && (
+                    <div
+                        data-testid={`option-why-wrong-${optionIndex}`}
+                        className={cn(
+                            'w-full mt-2.5 pt-2 border-t text-[12px] leading-relaxed font-normal selectable-text',
+                            isSelected && !isCorrect
+                                ? 'border-red-200/80 dark:border-red-800/60 text-red-900/90 dark:text-red-200/90'
+                                : 'border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
+                        )}
+                    >
+                        <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
+                        {whyWrongParts.secondary && (
+                            <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] opacity-85">
+                                <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
+                            </div>
+                        )}
+                    </div>
+                )}
             </button>
 
             {showStrikeControl && (
@@ -281,20 +314,6 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                     <Strikethrough className="w-4 h-4" aria-hidden="true" />
                 </button>
             )}
-        </div>
-        {whyWrongParts.primary && (
-            <div
-                data-testid={`option-why-wrong-${optionIndex}`}
-                className="ml-2 mr-1 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/50 px-3 py-2 text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300 selectable-text"
-            >
-                <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
-                {whyWrongParts.secondary && (
-                    <div lang="hi" className="mt-1 text-[12px] leading-[1.65] text-slate-500 dark:text-slate-400">
-                        <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
-                    </div>
-                )}
-            </div>
-        )}
         </div>
     );
 });

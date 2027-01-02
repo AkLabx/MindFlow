@@ -174,7 +174,10 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
                 <span className="block text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
                   Quick Check
                 </span>
-                <div className="text-[0.88em] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                <div
+                  data-testid="v4-quick-check-question"
+                  className="text-[0.94em] font-bold text-slate-900 dark:text-white leading-snug mt-0.5"
+                >
                   <MarkdownRenderer
                     content={quickCheckParts.primary}
                     className="!text-current [&_p]:mb-0"
@@ -183,7 +186,8 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
                 {quickCheckParts.secondary && (
                   <div
                     lang="hi"
-                    className="text-[0.82em] leading-[1.65] text-slate-600 dark:text-slate-300 mt-0.5"
+                    data-testid="v4-quick-check-question-hi"
+                    className="text-[0.86em] font-semibold leading-[1.65] text-slate-700 dark:text-slate-200 mt-1"
                   >
                     <MarkdownRenderer
                       content={quickCheckParts.secondary}

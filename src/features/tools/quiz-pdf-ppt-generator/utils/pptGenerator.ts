@@ -182,9 +182,13 @@ export const generatePowerPoint = async (
                           'bilingual',
                           question_item.render_meta?.lang_mode ?? 'BI'
                       )
-                          .replace(/\{\{(?:ok|bad|accent):([^{}\n]+)\}\}/g, '$1')
+                          .replace(/\{\{(?:ok|bad|accent|box):([^{}\n]+)\}\}/g, '$1')
                           .replace(
                               /(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)/g,
+                              '$1'
+                          )
+                          .replace(
+                              /(?<![\w+])\+\+(?!\+)(?=\S)((?:(?!\+\+)[^\n])*?\S)(?<!\+)\+\+(?![\w+])/g,
                               '$1'
                           )
                           .trim();

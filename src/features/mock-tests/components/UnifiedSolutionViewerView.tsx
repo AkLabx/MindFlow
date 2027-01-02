@@ -1197,68 +1197,75 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                               : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
 
                         return (
-                            <div key={idx} className="space-y-1.5">
                             <div
-                                className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-lg border flex items-center justify-between gap-3 ${rowCls}`}
+                                key={idx}
+                                data-testid={isActiveSlide ? `solution-option-card-${idx}` : undefined}
+                                className={`w-full min-h-[52px] px-3.5 py-3.5 rounded-xl border ${rowCls}`}
                             >
-                                <div className="flex items-start gap-3 min-w-0 flex-1 selectable-text">
-                                    <span
-                                        aria-hidden="true"
-                                        className={`w-6 h-6 rounded-md border text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 ${letterBadgeCls}`}
-                                    >
-                                        {optionLetter}
-                                    </span>
-                                    <div className="min-w-0 flex-1 space-y-1 text-sm leading-snug">
-                                        {showEnglishOption && (
-                                            <MarkdownRenderer
-                                                content={formatOptionText(opt)}
-                                                className="!text-current [&_p]:mb-0"
-                                            />
-                                        )}
-                                        {showHindiOption && hindiOpt && (
-                                            <div
-                                                lang="hi"
-                                                className={
-                                                    showEnglishOption
-                                                        ? 'text-xs text-slate-600 dark:text-slate-400'
-                                                        : 'text-sm'
-                                                }
-                                            >
+                                <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-start gap-3 min-w-0 flex-1 selectable-text">
+                                        <span
+                                            aria-hidden="true"
+                                            className={`w-6 h-6 rounded-md border text-xs font-extrabold inline-flex items-center justify-center shrink-0 mt-0.5 ${letterBadgeCls}`}
+                                        >
+                                            {optionLetter}
+                                        </span>
+                                        <div className="min-w-0 flex-1 space-y-1 text-sm leading-snug">
+                                            {showEnglishOption && (
                                                 <MarkdownRenderer
-                                                    content={formatOptionText(hindiOpt)}
+                                                    content={formatOptionText(opt)}
                                                     className="!text-current [&_p]:mb-0"
                                                 />
+                                            )}
+                                            {showHindiOption && hindiOpt && (
+                                                <div
+                                                    lang="hi"
+                                                    className={
+                                                        showEnglishOption
+                                                            ? 'text-xs text-slate-600 dark:text-slate-400'
+                                                            : 'text-sm'
+                                                    }
+                                                >
+                                                    <MarkdownRenderer
+                                                        content={formatOptionText(hindiOpt)}
+                                                        className="!text-current [&_p]:mb-0"
+                                                    />
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {isCorrectOpt && (
+                                        <Check
+                                            className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                                            aria-label="Correct option"
+                                        />
+                                    )}
+                                    {isSelectedWrong && (
+                                        <X
+                                            className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0"
+                                            aria-label="Your incorrect choice"
+                                        />
+                                    )}
+                                </div>
+
+                                {whyWrongParts.primary && (
+                                    <div
+                                        data-testid={isActiveSlide ? `solution-why-wrong-${idx}` : undefined}
+                                        className={`mt-2.5 pt-2 border-t text-[12px] leading-relaxed selectable-text ${
+                                            isSelectedWrong
+                                                ? 'border-rose-200/80 dark:border-rose-800/60 text-rose-900/90 dark:text-rose-200/90'
+                                                : 'border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
+                                        }`}
+                                    >
+                                        <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
+                                        {whyWrongParts.secondary && (
+                                            <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] opacity-85">
+                                                <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
                                             </div>
                                         )}
                                     </div>
-                                </div>
-
-                                {isCorrectOpt && (
-                                    <Check
-                                        className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0"
-                                        aria-label="Correct option"
-                                    />
                                 )}
-                                {isSelectedWrong && (
-                                    <X
-                                        className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0"
-                                        aria-label="Your incorrect choice"
-                                    />
-                                )}
-                            </div>
-                            {whyWrongParts.primary && (
-                                <div
-                                    data-testid={isActiveSlide ? `solution-why-wrong-${idx}` : undefined}
-                                    className="ml-2 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/70 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300 selectable-text"
-                                >
-                                    <MarkdownRenderer content={whyWrongParts.primary} className="!text-current [&_p]:mb-0" />
-                                    {whyWrongParts.secondary && (
-                                        <div lang="hi" className="mt-1 text-[11.5px] leading-[1.65] text-slate-500 dark:text-slate-400">
-                                            <MarkdownRenderer content={whyWrongParts.secondary} className="!text-current [&_p]:mb-0" />
-                                        </div>
-                                    )}
-                                </div>
-                            )}
                             </div>
                         );
                     })}

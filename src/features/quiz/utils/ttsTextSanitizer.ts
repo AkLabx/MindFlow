@@ -97,14 +97,17 @@ export function prepareQuestionTextForTts(
     text = text.split(entity).join(replacement);
   }
 
+  // 3b. Strip v4 inline semantic tokens BEFORE math-brace removal so `{{box:Term}}` never leaves `box:Term`
+  text = text
+    .replace(/\{\{(?:ok|bad|accent|box):([^{}\n]+)\}\}/g, '$1')
+    .replace(/(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)/g, '$1')
+    .replace(/(?<![\w+])\+\+(?!\+)(?=\S)((?:(?!\+\+)[^\n])*?\S)(?<!\+)\+\+(?![\w+])/g, '$1');
+
   // 4. Convert LaTeX / math symbols to spoken phrases
   text = convertMathToSpeech(text, lang);
 
   // 5. Strip Markdown syntax cleanly while preserving readable text
   text = text
-    // v4 inline semantic highlights (keep spoken text, drop delimiter tokens)
-    .replace(/(?<!=)==(?!=)((?:(?!==)[^\n])+?)(?<!=)==(?!=)/g, '$1')
-    .replace(/\{\{(?:ok|bad|accent):([^{}\n]+)\}\}/g, '$1')
     // Markdown links/images: ![alt](url) or [label](url) -> label
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
