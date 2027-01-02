@@ -7,6 +7,11 @@ import { AdminQuestionImage } from './AdminQuestionImage';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { formatQuestionText } from '../utils/questionFormatter';
 import { hasV4Explanation, resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
+import {
+    resolveQuestionLanguagePresentation,
+    type AnyLanguageMode,
+} from '../utils/questionLanguagePolicy';
+import { useSettingsStore } from '../../../stores/useSettingsStore';
 import { cn } from '../../../utils/cn';
 
 export interface QuestionSolutionCardProps {
@@ -14,14 +19,21 @@ export interface QuestionSolutionCardProps {
     displayIndex: number;
     userAnswer?: string;
     isBookmarked?: boolean;
+    languageMode?: AnyLanguageMode;
 }
 
 export const QuestionSolutionCard: React.FC<QuestionSolutionCardProps> = ({
     question,
     displayIndex,
     userAnswer,
-    isBookmarked
+    isBookmarked,
+    languageMode,
 }) => {
+    const preferredLanguageMode = useSettingsStore((s) => s.preferredLanguageMode);
+    const presentation = resolveQuestionLanguagePresentation(
+        question,
+        languageMode ?? preferredLanguageMode
+    );
     const optionKey = resolveQuestionOptionKeyV4(question);
     const isDeleted = optionKey.isDeleted;
     const isUnattempted = !userAnswer;
@@ -54,8 +66,22 @@ export const QuestionSolutionCard: React.FC<QuestionSolutionCardProps> = ({
                 )}
             </div>
 
-            <div className="text-slate-800 dark:text-slate-200 font-medium mb-4 leading-relaxed selectable-text">
-                <MarkdownRenderer content={formatQuestionText(question.question)} />
+            <div className="text-slate-800 dark:text-slate-200 font-medium mb-4 leading-relaxed selectable-text space-y-2">
+                {presentation.showEnglishStem && (
+                    <MarkdownRenderer content={formatQuestionText(presentation.englishStemText || question.question)} />
+                )}
+                {presentation.showHindiStem && question.question_hi && (
+                    <div
+                        lang="hi"
+                        className={cn(
+                            'font-hindi leading-relaxed',
+                            presentation.showEnglishStem &&
+                                'text-slate-700 dark:text-slate-300 border-l-2 border-indigo-200 dark:border-indigo-800 pl-3'
+                        )}
+                    >
+                        <MarkdownRenderer content={formatQuestionText(presentation.hindiStemText || question.question_hi)} />
+                    </div>
+                )}
             </div>
 
             {/* Question Statement Visual / Diagram */}
@@ -93,15 +119,34 @@ export const QuestionSolutionCard: React.FC<QuestionSolutionCardProps> = ({
                     }
 
                     const letter = String.fromCharCode(65 + optIdx); // A, B, C, D
+                    const optHi = question.options_hi?.[optIdx];
+                    const optDisplay = presentation.getOptionDisplay(opt, optHi);
 
                     return (
                         <div key={optIdx} className={cn(
-                            "flex items-center justify-between p-3.5 rounded-xl border transition-all",
+                            "flex items-center justify-between gap-2 p-3.5 rounded-xl border transition-all",
                             optionClass
                         )}>
-                            <div className="flex items-center gap-3">
-                                <span className="font-bold opacity-70">({letter})</span>
-                                <span className="font-medium">{opt}</span>
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <span className="font-bold opacity-70 shrink-0">({letter})</span>
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                    {optDisplay.showEnglishOption && (
+                                        <span className="block font-medium">{opt}</span>
+                                    )}
+                                    {optDisplay.showHindiOption && optHi && (
+                                        <span
+                                            lang="hi"
+                                            className={cn(
+                                                'block font-hindi',
+                                                optDisplay.showEnglishOption
+                                                    ? 'text-[0.92em] opacity-85'
+                                                    : 'font-medium'
+                                            )}
+                                        >
+                                            {optHi}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                             {tagLabel}
                         </div>
@@ -116,6 +161,7 @@ export const QuestionSolutionCard: React.FC<QuestionSolutionCardProps> = ({
                         explanation={question.explanation}
                         questionId={question.id}
                         imageUrl={question.explanation_image_url}
+                        languageMode={presentation.explanationLanguageMode}
                     />
                 </div>
             )}

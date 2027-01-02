@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.28] - 02 January 2027, 07:09 PM IST
+
+**Executive Summary:** Resolved all four frontend and Admin editor bilingual gaps identified in the full `26,515`-row `explanation_v4` audit (`HIS3966` root-cause investigation): backwards-compatible bilingual `timeline.when`, Hindi v4 section chrome labels, `DEC-0093` SSOT language forwarding across solution/review/mistake cards, and non-blocking recursive bilingual completeness warnings in Admin.
+
+### ✨ Features Added
+- Widened `timeline.items[].when` from `string` to `BiText` across `quizV4.ts`, `quizV4Adapter.ts`, `TimelineBlock` (`StructuredBlocks.tsx`), `explanationV4Validation.ts`, and `ExplanationV4BlockEditor.tsx` (100% backwards-compatible with plain year strings like `"1748"`).
+- Added shared `getV4ChromeLabels()` in `TextBlocks.tsx` to localize v4 section headings (`Common Trap`, `Key Takeaway`, `Quick Check`, `Verified`, `As of`, and default block titles) when `uiLang === 'hi' || langMode === 'HI'`.
+- Upgraded `MistakeQuestionCard` from a 2-state toggle to a 3-way `EN+हिं` / `EN` / `हिंदी` language cycle honoring `useSettingsStore.preferredLanguageMode` and `DEC-0093` English-subject stem/option locks.
+- Added non-blocking `collectV4BilingualWarnings()` in `explanationV4Validation.ts` and surfaced bilingual completeness advisories inside `ExplanationV4Editor.tsx` (skipping `HI`-locked rows and `EN` `stem_blocks`).
+
+### 🐛 Bug Fixes
+- Fixed `QuestionSolutionCard` and `QuizReview` hard-defaulting `<QuizExplanation />` to `'bilingual'` instead of forwarding the user's selected `preferredLanguageMode`.
+- Fixed `MistakeQuestionCard` bypassing `DEC-0093` English-subject locks when legacy Hindi stem/option columns existed and lacking an English-only mode.
+- Fixed `TimelineBlock` rendering `item.when` as raw text without `BiText` or inline highlight support.
+
+**Impacted Scope:** `src/types/quizV4.ts`, `src/features/quiz/utils/quizV4Adapter.ts`, `src/features/quiz/components/v4/`, `src/features/quiz/components/QuestionSolutionCard.tsx`, `src/features/quiz/components/QuizReview.tsx`, `src/features/mistakes/components/MistakeQuestionCard.tsx`, `src/features/admin/questions/`.
+
+---
+
 ## [v1.0.393.27] - 02 January 2027, 05:03 PM IST
 
 **Executive Summary:** Completed full Hybrid v4 Admin Question Editor parity across `QuestionInspectorDrawer` and added backward-compatible optional Hybrid v4 validation to `UniversalContentImporter`.

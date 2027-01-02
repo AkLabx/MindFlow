@@ -48,7 +48,7 @@ export type StemBlock =
 /** Discriminated union of all 12 polymorphic v4 explanation blocks. */
 export type ExplanationBlock =
   | { type: 'concept'; title?: BiText; text: BiText }
-  | { type: 'timeline'; title?: BiText; items: Array<{ when: string; what: BiText }> }
+  | { type: 'timeline'; title?: BiText; items: Array<{ when: BiText; what: BiText }> }
   | { type: 'flow'; title?: BiText; nodes: BiText[] }
   | { type: 'table'; title?: BiText; columns: BiText[]; rows: BiText[][] }
   | { type: 'formula'; title?: BiText; latex: string; note?: BiText }

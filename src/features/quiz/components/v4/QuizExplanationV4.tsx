@@ -4,7 +4,7 @@ import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { getSubjectAccent } from '../../constants/subjectAccents';
 import { getBiTextParts, hasV4Explanation } from '../../utils/quizV4Adapter';
 import { BlockRenderer } from './BlockRenderer';
-import { BiRichText } from './blocks/TextBlocks';
+import { BiRichText, getV4ChromeLabels } from './blocks/TextBlocks';
 import type { Question } from '@/types/models';
 import type { ExplanationV4, LangMode, UiLangMode } from '@/types/quizV4';
 
@@ -42,6 +42,13 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
     explanation_v4: resolvedExp,
   };
 
+  const subject = question?.subject ?? question?.classification?.subject;
+  const subjectMeta = getSubjectAccent(subject);
+  const resolvedAccent = accentColor || subjectMeta.hex;
+  const resolvedLangMode: LangMode =
+    langMode ?? question?.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
+  const labels = getV4ChromeLabels(uiLang, resolvedLangMode);
+
   if (!hasV4Explanation(effectiveCandidate) || !resolvedExp) {
     if (fallback !== null) return <>{fallback}</>;
     return (
@@ -50,16 +57,10 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
         aria-live="polite"
         className="rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/40 px-4 py-3 text-[13px] text-slate-500 dark:text-slate-400"
       >
-        Explanation coming soon.
+        {labels.explanationComingSoon}
       </div>
     );
   }
-
-  const subject = question?.subject ?? question?.classification?.subject;
-  const subjectMeta = getSubjectAccent(subject);
-  const resolvedAccent = accentColor || subjectMeta.hex;
-  const resolvedLangMode: LangMode =
-    langMode ?? question?.render_meta?.lang_mode ?? subjectMeta.defaultLangMode;
 
   const hasHook =
     !hideHook && Boolean(getBiTextParts(resolvedExp.hook, uiLang, resolvedLangMode, false).primary);
@@ -135,7 +136,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
         >
           <div className="flex items-center gap-1.5 text-[0.74em] font-semibold uppercase tracking-[0.06em] text-amber-800 dark:text-amber-300 mb-1.5 select-none">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Common Trap</span>
+            <span>{labels.commonTrap}</span>
           </div>
           <BiRichText
             value={resolvedExp.trap}
@@ -155,7 +156,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
         >
           <div className="flex items-center gap-1.5 text-[0.74em] font-semibold uppercase tracking-[0.06em] text-emerald-800 dark:text-emerald-300 mb-1.5 select-none">
             <BookmarkCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Key Takeaway</span>
+            <span>{labels.keyTakeaway}</span>
           </div>
           <BiRichText
             value={resolvedExp.takeaway}
@@ -182,7 +183,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
               />
               <div className="min-w-0">
                 <span className="block text-[0.72em] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
-                  Quick Check
+                  {labels.quickCheck}
                 </span>
                 <div
                   data-testid="v4-quick-check-question"
@@ -236,11 +237,11 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
               <span>{ncertRef}</span>
             </span>
           )}
-          {asOf && <span className="font-mono tabular-nums">As of {asOf}</span>}
+          {asOf && <span className="font-mono tabular-nums">{labels.asOfPrefix} {asOf}</span>}
           {isVerified && (
             <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
               <BadgeCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Verified</span>
+              <span>{labels.verified}</span>
             </span>
           )}
           {tags.length > 0 && (

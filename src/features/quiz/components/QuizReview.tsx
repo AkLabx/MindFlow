@@ -10,6 +10,11 @@ import { QuizNavigationPanel } from './QuizNavigationPanel';
 import { cn } from '../../../utils/cn';
 import { useQuizContext } from '../context/QuizContext';
 import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
+import {
+  resolveQuestionLanguagePresentation,
+  toExplanationLanguageMode,
+} from '../utils/questionLanguagePolicy';
+import { useSettingsStore } from '../../../stores/useSettingsStore';
 
 interface QuizReviewProps {
   questions: Question[];
@@ -50,6 +55,7 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
   const [lastScrollY, setLastScrollY] = useState(0);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const { setIsReviewMode } = useQuizContext();
+  const preferredLanguageMode = useSettingsStore((s) => s.preferredLanguageMode);
 
   useEffect(() => {
     setIsReviewMode(true);
@@ -279,12 +285,23 @@ export const QuizReview: React.FC<QuizReviewProps> = ({
                     selectedAnswer={currentAns} // Pass user answer to highlight their choice
                     onAnswerSelect={() => {}} // No-op for read-only
                     zoomLevel={1}
+                    languageMode={resolveQuestionLanguagePresentation(currentQuestion, preferredLanguageMode).normalizedMode}
                     userTime={userTime} // Display time spent
                 />
             </div>
 
             {/* Explanation Section */}
-            <QuizExplanation question={currentQuestion} explanation={currentQuestion.explanation} questionId={currentQuestion.id} imageUrl={currentQuestion.explanation_image_url} />
+            <QuizExplanation
+                question={currentQuestion}
+                explanation={currentQuestion.explanation}
+                questionId={currentQuestion.id}
+                imageUrl={currentQuestion.explanation_image_url}
+                languageMode={
+                    currentQuestion
+                        ? resolveQuestionLanguagePresentation(currentQuestion, preferredLanguageMode).explanationLanguageMode
+                        : toExplanationLanguageMode(preferredLanguageMode)
+                }
+            />
 
             {/* Fixed Navigation Footer (Global tab bar is hidden in Review Mode) */}
             <KeyboardAwareBottomBar
