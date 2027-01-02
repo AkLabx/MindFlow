@@ -182,7 +182,10 @@ export const classifyQuestionPace = (params: {
     correctAnswer?: string | null;
     userSeconds?: number | null;
     avgSeconds?: number | null;
+    isCorrectOverride?: boolean;
+    isDeleted?: boolean;
 }): QuestionPaceCategory => {
+    if (params.isDeleted) return 'unmeasured';
     const selected = String(params.selectedAnswer ?? '').trim();
     if (!selected) return 'unattempted';
     // UX-20: Never label untimed/baseline-missing attempts as "Rushed & Wrong" or "Fast & Accurate".
@@ -201,7 +204,9 @@ export const classifyQuestionPace = (params: {
         return 'unmeasured';
     }
     const isCorrect =
-        selected.toLowerCase() === String(params.correctAnswer ?? '').trim().toLowerCase();
+        typeof params.isCorrectOverride === 'boolean'
+            ? params.isCorrectOverride
+            : selected.toLowerCase() === String(params.correctAnswer ?? '').trim().toLowerCase();
     const overtime = userVal > avgVal;
     if (isCorrect) return overtime ? 'slow_correct' : 'fast_correct';
     return overtime ? 'slow_wrong' : 'fast_wrong';

@@ -1,4 +1,5 @@
 import { Question, SavedQuiz, QuizHistoryRecord } from '@/features/quiz/types';
+import { resolveQuestionOptionKeyV4 } from '@/features/quiz/utils/quizV4Adapter';
 import type { UserQuestionMasteryRecord } from '@/features/quiz/services/masteryService';
 import {
   CANONICAL_SUBJECTS,
@@ -155,10 +156,12 @@ export const generateTodaysPlan = (inputs: TodaysPlanAlgorithmInputs): TodaysPla
 
     for (const q of quizQuestions) {
       if (!q || !q.id) continue;
+      const optionKey = resolveQuestionOptionKeyV4(q);
+      if (optionKey.isDeleted) continue;
       const userAnswer = answers[q.id];
       if (!userAnswer) continue;
 
-      const isCorrect = userAnswer === q.correct;
+      const isCorrect = optionKey.isAnswerCorrect(userAnswer);
       const existing = questionPerformance.get(q.id);
       if (existing) {
         if (isCorrect) existing.correctCount += 1;

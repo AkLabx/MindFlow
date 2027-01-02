@@ -407,8 +407,16 @@ function appendQuestionBlock(
     });
 
     const userAns = userAnswers[q.id];
+    const optionKey = resolveQuestionOptionKeyV4(q);
+    const correctExportLabel = optionKey.isDeleted
+        ? 'Official Key: Deleted by Board'
+        : optionKey.correctOptions.length > 0
+          ? optionKey.correctOptions
+                .map((opt) => resolveOptionLabel(effectiveOptions, opt))
+                .join(' / ')
+          : resolveOptionLabel(effectiveOptions, q.correct);
     lines.push(`Your Attempt: ${resolveOptionLabel(effectiveOptions, userAns)}`);
-    lines.push(`Correct Answer: ${resolveOptionLabel(effectiveOptions, q.correct)}`);
+    lines.push(`Correct Answer: ${correctExportLabel}`);
 
     if (includeExplanations) {
         const expText = extractCleanEnglishExplanation(q);

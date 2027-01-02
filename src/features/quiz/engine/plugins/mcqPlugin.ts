@@ -1,5 +1,6 @@
 import { QuizPlugin } from '../quizPlugin';
 import { Question } from '../../../../types/models';
+import { resolveQuestionOptionKeyV4 } from '../../utils/quizV4Adapter';
 import { supabase } from '../../../../lib/supabase';
 
 /**
@@ -21,7 +22,8 @@ export const mcqPlugin: QuizPlugin<Question, string> = {
   },
 
   validateAnswer(question: Question, answer: string): boolean {
-    return question.correct === answer;
+    const key = resolveQuestionOptionKeyV4(question);
+    return !key.isDeleted && key.isAnswerCorrect(answer);
   },
 
   getNextQuestionIndex(questions: Question[], currentIndex: number): number {

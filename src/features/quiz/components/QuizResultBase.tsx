@@ -6,6 +6,7 @@ import { Question } from '../../../types/models';
 import { cn } from '../../../utils/cn';
 import { QuestionSolutionCard } from './QuestionSolutionCard';
 import { QuizReview } from './QuizReview';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 import { CANONICAL_EXAMS, matchesCanonicalExam } from '@/features/dashboard';
 
 export interface QuizResultBaseProps {
@@ -49,13 +50,14 @@ export const QuizResultBase: React.FC<QuizResultBaseProps> = ({
   const [reviewModeIndex, setReviewModeIndex] = useState<number | null>(null);
 
   const filteredQuestions = questions.filter(q => {
-    const isCorrect = answers[q.id] === q.correct;
+    const key = resolveQuestionOptionKeyV4(q);
     const isUnattempted = !answers[q.id];
+    const isCorrect = !key.isDeleted && !isUnattempted && key.isAnswerCorrect(answers[q.id]);
 
     switch (activeTab) {
       case 'correct': return isCorrect && !isUnattempted;
-      case 'incorrect': return !isCorrect && !isUnattempted;
-      case 'unattempted': return isUnattempted;
+      case 'incorrect': return !key.isDeleted && !isCorrect && !isUnattempted;
+      case 'unattempted': return !key.isDeleted && isUnattempted;
       default: return true;
     }
   });

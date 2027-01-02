@@ -15,6 +15,7 @@ export interface InstantOptionVisualState {
     isCorrectOption: boolean;
     isSelectedCorrect: boolean;
     isSelectedWrong: boolean;
+    isDeletedKey?: boolean;
 }
 
 /**
@@ -25,12 +26,37 @@ export const resolveInstantOptionVisualState = (params: {
     option: string;
     selectedAnswer: string | undefined;
     correctAnswer: string | undefined;
+    question?: Partial<Question> | null;
 }): InstantOptionVisualState => {
     const selectedNorm = normalizeOptionValue(params.selectedAnswer);
     const optionNorm = normalizeOptionValue(params.option);
-    const correctNorm = normalizeOptionValue(params.correctAnswer);
     const isSelected = Boolean(selectedNorm) && selectedNorm === optionNorm;
     const isChecked = Boolean(params.isInstantAnswerMode && selectedNorm);
+
+    if (params.question) {
+        const optionKey = resolveQuestionOptionKeyV4(params.question);
+        if (optionKey.isDeleted) {
+            return {
+                isChecked,
+                isSelected,
+                isCorrectOption: false,
+                isSelectedCorrect: false,
+                isSelectedWrong: false,
+                isDeletedKey: true,
+            };
+        }
+        const isCorrectOption = Boolean(optionNorm) && optionKey.isAnswerCorrect(optionNorm);
+        return {
+            isChecked,
+            isSelected,
+            isCorrectOption,
+            isSelectedCorrect: isChecked && isSelected && isCorrectOption,
+            isSelectedWrong: isChecked && isSelected && !isCorrectOption,
+            isDeletedKey: false,
+        };
+    }
+
+    const correctNorm = normalizeOptionValue(params.correctAnswer);
     const isCorrectOption = Boolean(correctNorm) && optionNorm === correctNorm;
 
     return {
@@ -39,6 +65,7 @@ export const resolveInstantOptionVisualState = (params: {
         isCorrectOption,
         isSelectedCorrect: isChecked && isSelected && isCorrectOption,
         isSelectedWrong: isChecked && isSelected && !isCorrectOption,
+        isDeletedKey: false,
     };
 };
 

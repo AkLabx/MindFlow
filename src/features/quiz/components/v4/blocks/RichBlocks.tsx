@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookOpen, CheckCircle2, Image as ImageIcon, Scale, Sigma, XCircle, ZoomIn } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
@@ -13,7 +13,7 @@ type ImageBlockData = Extract<ExplanationBlock, { type: 'image' }>;
 
 const isSafeImageUrl = (url?: string | null): boolean => {
   if (!url) return false;
-  return /^(https?:\/\/|\/|data:image\/)/i.test(url.trim());
+  return /^(https?:\/\/|\/(?!\/)|data:image\/(?!svg\+xml))/i.test(url.trim());
 };
 
 const wrapDisplayLatex = (rawLatex: string): string => {
@@ -86,27 +86,29 @@ export const RuleBlock: React.FC<{ block: RuleBlockData } & V4BlockCommonProps> 
       {(block.wrong || block.right) && (
         <div className="mt-2.5 grid grid-cols-1 gap-2">
           {block.wrong && (
-            <div className="flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50/90 dark:bg-rose-500/10 px-3 py-2 text-[13px] text-rose-900 dark:text-rose-200">
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50/90 dark:bg-rose-500/10 px-3 py-2 text-[0.86em] text-rose-900 dark:text-rose-200">
               <XCircle className="w-4 h-4 mt-0.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              <span className="min-w-0 break-words line-through decoration-rose-400/80">
-                {block.wrong}
-              </span>
+              <div className="min-w-0 break-words line-through decoration-rose-400/80">
+                <MarkdownRenderer content={block.wrong} className="!text-current [&_p]:mb-0" />
+              </div>
             </div>
           )}
           {block.right && (
-            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/90 dark:bg-emerald-500/10 px-3 py-2 text-[13px] text-emerald-900 dark:text-emerald-200">
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/90 dark:bg-emerald-500/10 px-3 py-2 text-[0.86em] text-emerald-900 dark:text-emerald-200">
               <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span className="min-w-0 break-words font-medium">{block.right}</span>
+              <div className="min-w-0 break-words font-medium">
+                <MarkdownRenderer content={block.right} className="!text-current [&_p]:mb-0" />
+              </div>
             </div>
           )}
         </div>
       )}
 
       {examples.length > 0 && (
-        <ul className="mt-2.5 space-y-1 pl-4 list-disc text-[13px] text-slate-700 dark:text-slate-300">
+        <ul className="mt-2.5 space-y-1 pl-4 list-disc text-[0.86em] text-slate-700 dark:text-slate-300">
           {examples.map((ex, idx) => (
             <li key={idx} className="leading-relaxed">
-              {ex}
+              <MarkdownRenderer content={ex} className="!text-current [&_p]:mb-0" />
             </li>
           ))}
         </ul>
@@ -198,6 +200,12 @@ export const ImageBlock: React.FC<{ block: ImageBlockData } & V4BlockCommonProps
   const [zoomOpen, setZoomOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const safeUrl = isSafeImageUrl(block.url) ? block.url.trim() : null;
+
+  useEffect(() => {
+    setLoadFailed(false);
+    setZoomOpen(false);
+  }, [safeUrl]);
+
   if (!safeUrl) return null;
 
   const altText = getBiText(block.alt, uiLang, langMode, false).trim() || 'Explanation diagram';

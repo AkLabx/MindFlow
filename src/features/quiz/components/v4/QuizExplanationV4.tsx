@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, BadgeCheck, BookmarkCheck, BookMarked, ChevronDown, HelpCircle } from 'lucide-react';
+import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { getSubjectAccent } from '../../constants/subjectAccents';
 import { getBiTextParts, hasV4Explanation } from '../../utils/quizV4Adapter';
 import { BlockRenderer } from './BlockRenderer';
@@ -95,8 +96,8 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
             value={resolvedExp.hook}
             uiLang={uiLang}
             langMode={resolvedLangMode}
-            className="text-[14.5px] font-semibold leading-relaxed text-slate-900 dark:text-slate-50"
-            secondaryClassName="text-[13.5px] font-medium leading-[1.72] text-slate-600 dark:text-slate-300 mt-1"
+            className="text-[0.95em] font-semibold leading-relaxed text-slate-900 dark:text-slate-50"
+            secondaryClassName="text-[0.88em] font-medium leading-[1.72] text-slate-600 dark:text-slate-300 mt-1"
           />
         </div>
       )}
@@ -106,7 +107,7 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
         <div className="space-y-3">
           {resolvedExp.blocks.map((block, idx) => (
             <BlockRenderer
-              key={`${block?.type ?? 'unknown'}-${idx}`}
+              key={`${question?.id ?? 'q'}-${block?.type ?? 'unknown'}-${idx}`}
               block={block}
               uiLang={uiLang}
               langMode={resolvedLangMode}
@@ -130,8 +131,8 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
             value={resolvedExp.trap}
             uiLang={uiLang}
             langMode={resolvedLangMode}
-            className="text-[13.5px] leading-relaxed text-amber-950 dark:text-amber-100"
-            secondaryClassName="text-[13px] leading-[1.72] text-amber-900/90 dark:text-amber-200/90 mt-1"
+            className="text-[0.88em] leading-relaxed text-amber-950 dark:text-amber-100"
+            secondaryClassName="text-[0.84em] leading-[1.72] text-amber-900/90 dark:text-amber-200/90 mt-1"
           />
         </section>
       )}
@@ -150,8 +151,8 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
             value={resolvedExp.takeaway}
             uiLang={uiLang}
             langMode={resolvedLangMode}
-            className="text-[13.5px] font-medium leading-relaxed text-emerald-950 dark:text-emerald-100"
-            secondaryClassName="text-[13px] leading-[1.72] text-emerald-900/90 dark:text-emerald-200/90 mt-1"
+            className="text-[0.88em] font-medium leading-relaxed text-emerald-950 dark:text-emerald-100"
+            secondaryClassName="text-[0.84em] leading-[1.72] text-emerald-900/90 dark:text-emerald-200/90 mt-1"
           />
         </section>
       )}
@@ -173,16 +174,22 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
                 <span className="block text-[10.5px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
                   Quick Check
                 </span>
-                <span className="block text-[13.5px] font-medium text-slate-900 dark:text-slate-100 leading-snug">
-                  {quickCheckParts.primary}
-                </span>
+                <div className="text-[0.88em] font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                  <MarkdownRenderer
+                    content={quickCheckParts.primary}
+                    className="!text-current [&_p]:mb-0"
+                  />
+                </div>
                 {quickCheckParts.secondary && (
-                  <span
+                  <div
                     lang="hi"
-                    className="block text-[12.5px] leading-[1.65] text-slate-600 dark:text-slate-300 mt-0.5"
+                    className="text-[0.82em] leading-[1.65] text-slate-600 dark:text-slate-300 mt-0.5"
                   >
-                    {quickCheckParts.secondary}
-                  </span>
+                    <MarkdownRenderer
+                      content={quickCheckParts.secondary}
+                      className="!text-current [&_p]:mb-0"
+                    />
+                  </div>
                 )}
               </div>
             </div>
@@ -196,8 +203,8 @@ export const QuizExplanationV4: React.FC<QuizExplanationV4Props> = ({
               value={resolvedExp.quick_check!.a}
               uiLang={uiLang}
               langMode={resolvedLangMode}
-              className="text-[13.5px] font-medium leading-relaxed text-slate-800 dark:text-slate-100"
-              secondaryClassName="text-[13px] leading-[1.72] text-slate-600 dark:text-slate-300 mt-1"
+              className="text-[0.88em] font-medium leading-relaxed text-slate-800 dark:text-slate-100"
+              secondaryClassName="text-[0.84em] leading-[1.72] text-slate-600 dark:text-slate-300 mt-1"
             />
           </div>
         </details>

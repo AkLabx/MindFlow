@@ -86,35 +86,30 @@ export const FlowBlock: React.FC<{ block: FlowBlockData } & V4BlockCommonProps> 
         data-h-rail="true"
         role="region"
         aria-label="Process flow sequence"
-        className="mf-touch-pan-both flex flex-wrap items-center gap-2 overflow-x-auto overscroll-x-contain py-0.5"
+        className="mf-touch-pan-both flex flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain py-0.5"
       >
-        {validNodes.map((node, idx) => {
-          const { primary, secondary } = getBiTextParts(node, uiLang, langMode, false);
-          return (
-            <React.Fragment key={idx}>
-              <div
-                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-[12.5px] font-medium text-slate-800 dark:text-slate-100 shadow-sm min-w-0"
-                style={{ borderTopWidth: '2px', borderTopColor: accentColor }}
-              >
-                <div>{primary}</div>
-                {secondary && (
-                  <div
-                    lang="hi"
-                    className="text-[11.5px] leading-[1.65] font-normal text-slate-600 dark:text-slate-300 mt-0.5"
-                  >
-                    {secondary}
-                  </div>
-                )}
-              </div>
-              {idx < validNodes.length - 1 && (
-                <ArrowRight
-                  className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0"
-                  aria-hidden="true"
-                />
-              )}
-            </React.Fragment>
-          );
-        })}
+        {validNodes.map((node, idx) => (
+          <React.Fragment key={idx}>
+            <div
+              className="shrink-0 max-w-[260px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-[0.84em] font-medium text-slate-800 dark:text-slate-100 shadow-sm min-w-0"
+              style={{ borderTopWidth: '2px', borderTopColor: accentColor }}
+            >
+              <BiRichText
+                value={node}
+                uiLang={uiLang}
+                langMode={langMode}
+                className="text-[1em] font-medium leading-snug text-slate-800 dark:text-slate-100 [&_p]:mb-0"
+                secondaryClassName="text-[0.92em] leading-[1.6] font-normal text-slate-600 dark:text-slate-300 mt-0.5 [&_p]:mb-0"
+              />
+            </div>
+            {idx < validNodes.length - 1 && (
+              <ArrowRight
+                className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0"
+                aria-hidden="true"
+              />
+            )}
+          </React.Fragment>
+        ))}
       </div>
     </BlockShell>
   );
@@ -148,26 +143,21 @@ export const TableBlock: React.FC<{ block: TableBlockData } & V4BlockCommonProps
           {columns.length > 0 && (
             <thead className="bg-slate-100/90 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
               <tr>
-                {columns.map((col, colIdx) => {
-                  const { primary, secondary } = getBiTextParts(col, uiLang, langMode, false);
-                  return (
-                    <th
-                      key={colIdx}
-                      scope="col"
-                      className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 align-top whitespace-nowrap"
-                    >
-                      <div>{primary}</div>
-                      {secondary && (
-                        <div
-                          lang="hi"
-                          className="text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-[1.6]"
-                        >
-                          {secondary}
-                        </div>
-                      )}
-                    </th>
-                  );
-                })}
+                {columns.map((col, colIdx) => (
+                  <th
+                    key={colIdx}
+                    scope="col"
+                    className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200 align-top whitespace-nowrap"
+                  >
+                    <BiRichText
+                      value={col}
+                      uiLang={uiLang}
+                      langMode={langMode}
+                      className="text-[1em] font-semibold text-slate-700 dark:text-slate-200 [&_p]:mb-0"
+                      secondaryClassName="text-[0.88em] font-medium text-slate-500 dark:text-slate-400 leading-[1.6] [&_p]:mb-0"
+                    />
+                  </th>
+                ))}
               </tr>
             </thead>
           )}

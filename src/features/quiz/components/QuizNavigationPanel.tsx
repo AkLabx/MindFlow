@@ -3,6 +3,7 @@ import { X, ChevronDown, CheckCircle, Flag, Bookmark } from "lucide-react";
 import { Question, QuizMode } from "../types";
 import { cn } from "../../../utils/cn";
 import { NativeDialog } from "../../../components/ui/NativeDialog";
+import { resolveQuestionOptionKeyV4 } from "../utils/quizV4Adapter";
 import type { CbtSectionSummary } from "@/features/mock-tests/components/cbt/types";
 
 const EMPTY_SECTIONS: CbtSectionSummary[] = [];
@@ -236,8 +237,11 @@ export function QuizNavigationPanel({
       const ans = userAnswers[q.id];
       if (ans) {
         answered++;
-        if (ans === q.correct) correct++;
-        else incorrect++;
+        const key = resolveQuestionOptionKeyV4(q);
+        if (!key.isDeleted) {
+          if (key.isAnswerCorrect(ans)) correct++;
+          else incorrect++;
+        }
       }
     });
 
@@ -256,7 +260,8 @@ export function QuizNavigationPanel({
   const getStatusStyles = (q: Question, isCurrent: boolean) => {
     const ans = userAnswers[q.id];
     const isAnswered = !!ans;
-    const isCorrect = isAnswered && ans === q.correct;
+    const key = resolveQuestionOptionKeyV4(q);
+    const isCorrect = isAnswered && !key.isDeleted && key.isAnswerCorrect(ans);
 
     const baseStyles =
       "h-10 w-full rounded-lg border text-sm font-bold flex items-center justify-center relative transition-all shadow-sm";
@@ -500,13 +505,16 @@ export function QuizNavigationPanel({
                       const isBookmarked = bookmarkSet.has(q.id);
                       const isCurrent = overallIdx === currentQuestionIndex;
                       const ans = userAnswers[q.id];
+                      const key = resolveQuestionOptionKeyV4(q);
                       const statusLabel = !ans
                         ? "unanswered"
                         : mode === "mock"
                           ? "answered"
-                          : ans === q.correct
-                            ? "correct"
-                            : "wrong";
+                          : key.isDeleted
+                            ? "deleted"
+                            : key.isAnswerCorrect(ans)
+                              ? "correct"
+                              : "wrong";
 
                       return (
                         <button

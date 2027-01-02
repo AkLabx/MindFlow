@@ -681,6 +681,7 @@ export const MindFlowQuizExamShell: React.FC<ExamRunnerSkinProps> = ({
                                 option,
                                 selectedAnswer,
                                 correctAnswer: activeQuestion.correct,
+                                question: activeQuestion,
                             });
                             const isSelected = visual.isSelected;
                             const optionHi = activeQuestion.options_hi?.[idx];

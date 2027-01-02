@@ -4,6 +4,7 @@ import { cn } from '../../../utils/cn';
 import { Card } from '../../../components/ui/Card';
 import { Clock, Crosshair, Zap } from 'lucide-react';
 import { QuizResultBase } from './QuizResultBase';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 export interface GodQuizResultProps {
   score: number;
@@ -29,12 +30,15 @@ export const GodQuizResult: React.FC<GodQuizResultProps> = ({
   const totalTime = useMemo(() => Object.values(timeTaken).reduce((acc, curr) => acc + curr, 0) / 1000, [timeTaken]);
 
   const stats = useMemo(() => {
-      let correct = 0, incorrect = 0, unattempted = 0;
+      let correct = 0, incorrect = 0, unattempted = 0, evaluable = 0;
 
       questions.forEach(q => {
+          const key = resolveQuestionOptionKeyV4(q);
+          if (key.isDeleted) return;
+          evaluable++;
           if (!answers[q.id]) {
               unattempted++;
-          } else if (answers[q.id] === q.correct) {
+          } else if (key.isAnswerCorrect(answers[q.id])) {
               correct++;
           } else {
               incorrect++;
@@ -42,12 +46,13 @@ export const GodQuizResult: React.FC<GodQuizResultProps> = ({
       });
 
       return {
-          correct, incorrect, unattempted,
+          correct, incorrect, unattempted, evaluable,
           avgTimePerQuestion: questions.length > 0 ? totalTime / questions.length : 0,
       };
   }, [questions, answers, totalTime]);
 
-  const accuracy = (stats.correct / total) * 100 || 0;
+  const effectiveTotal = stats.evaluable > 0 ? stats.evaluable : total;
+  const accuracy = effectiveTotal > 0 ? (stats.correct / effectiveTotal) * 100 : 0;
 
   const formatSecs = (secs: number) => {
       if (!secs || isNaN(secs)) return '0s';
@@ -99,7 +104,14 @@ export const GodQuizResult: React.FC<GodQuizResultProps> = ({
                 {questions.map((q, idx) => {
                     const time = (timeTaken[q.id] || 0) / 1000;
                     const isDanger = time > stats.avgTimePerQuestion * 2 && time > 30;
-                    const statusColor = answers[q.id] === q.correct ? 'text-emerald-400 border-emerald-400/30 bg-emerald-400/10' : (answers[q.id] ? 'text-red-400 border-red-400/30 bg-red-400/10' : 'text-slate-400 border-slate-600 bg-slate-800');
+                    const key = resolveQuestionOptionKeyV4(q);
+                    const statusColor = key.isDeleted
+                        ? 'text-slate-400 border-slate-600 bg-slate-800'
+                        : answers[q.id] && key.isAnswerCorrect(answers[q.id])
+                          ? 'text-emerald-400 border-emerald-400/30 bg-emerald-400/10'
+                          : answers[q.id]
+                            ? 'text-red-400 border-red-400/30 bg-red-400/10'
+                            : 'text-slate-400 border-slate-600 bg-slate-800';
 
                     return (
                         <div key={q.id} className="p-4 flex items-center justify-between hover:bg-slate-800/80 transition-colors group">

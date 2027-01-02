@@ -22,6 +22,7 @@ import {
     type AdminQuestionSortConfig,
 } from '../utils/questionSortUtils';
 import { fetchQuestionsByIds } from '../services/questionService';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 interface GodModeSessionProps {
     questions: Question[];
@@ -97,7 +98,8 @@ export const GodModeSession: React.FC<GodModeSessionProps> = ({ questions, initi
         // Calculate score
         let score = 0;
         questions.forEach(q => {
-            if (answers[q.id] === q.correct) score++;
+            const key = resolveQuestionOptionKeyV4(q);
+            if (!key.isDeleted && answers[q.id] && key.isAnswerCorrect(answers[q.id])) score++;
         });
 
         if (document.fullscreenElement) {

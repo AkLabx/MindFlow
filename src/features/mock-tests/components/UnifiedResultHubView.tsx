@@ -41,6 +41,7 @@ import {
     resolveQuestionLanguagePresentation,
     toExplanationLanguageMode,
 } from '@/features/quiz/utils/questionLanguagePolicy';
+import { resolveQuestionOptionKeyV4 } from '@/features/quiz/utils/quizV4Adapter';
 import {
     classifyQuestionPace,
     computePreparedMockScore,
@@ -396,6 +397,10 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     peerStatsByQId[q.id]?.avg_time_seconds
                 );
             }
+            const optionKey = resolveQuestionOptionKeyV4(q);
+            const ans = userAnswers[q.id];
+            const hasAnswered = Boolean(ans && String(ans).trim() !== '');
+            const isCorrect = hasAnswered && !optionKey.isDeleted && optionKey.isAnswerCorrect(ans);
             if (
                 filterMode === 'fast_correct' ||
                 filterMode === 'slow_correct' ||
@@ -404,19 +409,17 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
             ) {
                 return (
                     classifyQuestionPace({
-                        selectedAnswer: userAnswers[q.id],
+                        selectedAnswer: ans,
                         correctAnswer: q.correct,
                         userSeconds: timeSpentSecondsByQId[q.id],
                         avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                        isCorrectOverride: isCorrect,
+                        isDeleted: optionKey.isDeleted,
                     }) === filterMode
                 );
             }
-            const ans = userAnswers[q.id];
-            const hasAnswered = ans && String(ans).trim() !== '';
-            const isCorrect =
-                hasAnswered &&
-                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase();
 
+            if (optionKey.isDeleted) return false;
             if (filterMode === 'correct') return isCorrect;
             if (filterMode === 'incorrect') return hasAnswered && !isCorrect;
             if (filterMode === 'unanswered') return !hasAnswered;
@@ -464,11 +467,15 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
         let unmeasured = 0;
         let unattempted = 0;
         for (const q of questions) {
+            const optionKey = resolveQuestionOptionKeyV4(q);
+            const ans = userAnswers[q.id];
             const cat = classifyQuestionPace({
-                selectedAnswer: userAnswers[q.id],
+                selectedAnswer: ans,
                 correctAnswer: q.correct,
                 userSeconds: timeSpentSecondsByQId[q.id],
                 avgSeconds: peerStatsByQId[q.id]?.avg_time_seconds,
+                isCorrectOverride: !optionKey.isDeleted && optionKey.isAnswerCorrect(ans),
+                isDeleted: optionKey.isDeleted,
             });
             if (cat === 'fast_correct') fastCorrect += 1;
             else if (cat === 'slow_correct') slowCorrect += 1;
@@ -497,15 +504,16 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
         let saved = 0;
         for (const q of questions) {
             if (isQuestionSaved(q)) saved += 1;
+            const optionKey = resolveQuestionOptionKeyV4(q);
             const ans = userAnswers[q.id];
-            if (!ans || String(ans).trim() === '') {
-                unanswered += 1;
-            } else if (
-                String(ans).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
-            ) {
-                correct += 1;
-            } else {
-                incorrect += 1;
+            if (!optionKey.isDeleted) {
+                if (!ans || String(ans).trim() === '') {
+                    unanswered += 1;
+                } else if (optionKey.isAnswerCorrect(ans)) {
+                    correct += 1;
+                } else {
+                    incorrect += 1;
+                }
             }
             if (
                 isQuestionOvertime(
@@ -1442,14 +1450,13 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                 <div className="space-y-3">
                     {visibleFilteredQuestions.map((q) => {
                         const globalNumber = (globalIndexById.get(q.id) ?? 0) + 1;
+                        const optionKey = resolveQuestionOptionKeyV4(q);
                         const selectedOption = userAnswers[q.id];
                         const isAnswered = Boolean(
                             selectedOption && String(selectedOption).trim() !== ''
                         );
                         const isCorrect =
-                            isAnswered &&
-                            String(selectedOption).trim().toLowerCase() ===
-                                String(q.correct ?? '').trim().toLowerCase();
+                            isAnswered && !optionKey.isDeleted && optionKey.isAnswerCorrect(selectedOption);
                         const isSaved = isQuestionSaved(q);
                         const qTimeSecs = timeSpentSecondsByQId[q.id];
                         const peerStat = peerStatsByQId[q.id];
@@ -1907,17 +1914,21 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
                                             {secQuestions.map((q) => {
                                                 const gIdx = (globalIndexById.get(q.id) ?? 0) + 1;
+                                                const optionKey = resolveQuestionOptionKeyV4(q);
                                                 const ans = userAnswers[q.id];
                                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                                 const isCorrect =
                                                     isAnswered &&
-                                                    String(ans).trim().toLowerCase() ===
-                                                        String(q.correct ?? '').trim().toLowerCase();
+                                                    !optionKey.isDeleted &&
+                                                    optionKey.isAnswerCorrect(ans);
                                                 const qSaved = isQuestionSaved(q);
 
                                                 let btnStyle =
                                                     'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
-                                                if (isCorrect) {
+                                                if (optionKey.isDeleted) {
+                                                    btnStyle =
+                                                        'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold';
+                                                } else if (isCorrect) {
                                                     btnStyle = 'bg-emerald-500 text-white font-black';
                                                 } else if (isAnswered) {
                                                     btnStyle = 'bg-rose-500 text-white font-black';
@@ -1955,17 +1966,21 @@ export const UnifiedResultHubView: React.FC<UnifiedResultHubViewProps> = ({
                     ) : (
                         <div className="grid grid-cols-5 sm:grid-cols-6 gap-2 max-h-[70vh] overflow-y-auto pr-1">
                             {questions.map((q, idx) => {
+                                const optionKey = resolveQuestionOptionKeyV4(q);
                                 const ans = userAnswers[q.id];
                                 const isAnswered = Boolean(ans && String(ans).trim() !== '');
                                 const isCorrect =
                                     isAnswered &&
-                                    String(ans).trim().toLowerCase() ===
-                                        String(q.correct ?? '').trim().toLowerCase();
+                                    !optionKey.isDeleted &&
+                                    optionKey.isAnswerCorrect(ans);
                                 const qSaved = isQuestionSaved(q);
 
                                 let btnStyle =
                                     'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
-                                if (isCorrect) {
+                                if (optionKey.isDeleted) {
+                                    btnStyle =
+                                        'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold';
+                                } else if (isCorrect) {
                                     btnStyle = 'bg-emerald-500 text-white font-black';
                                 } else if (isAnswered) {
                                     btnStyle = 'bg-rose-500 text-white font-black';

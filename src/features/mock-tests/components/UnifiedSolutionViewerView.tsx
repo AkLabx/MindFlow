@@ -990,12 +990,21 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                 : 'text-slate-400 dark:text-slate-500 font-medium';
 
         const optionKey = resolveQuestionOptionKeyV4(q);
-        const correctOptIdx = q.options.findIndex((opt) => !optionKey.isDeleted && optionKey.isAnswerCorrect(opt));
+        const correctOptIndices = optionKey.isDeleted
+            ? []
+            : q.options.reduce<number[]>((acc, opt, idx) => {
+                  if (optionKey.isAnswerCorrect(opt)) acc.push(idx);
+                  return acc;
+              }, []);
+        const correctOptIdx = correctOptIndices[0] ?? -1;
         const correctOptionNumber = correctOptIdx >= 0 ? correctOptIdx + 1 : null;
-        const correctOptionLetter =
-            correctOptIdx >= 0
-                ? SOLUTION_OPTION_LETTERS[correctOptIdx] ?? String(correctOptIdx + 1)
-                : null;
+        const correctOptionLetter = optionKey.isDeleted
+            ? 'Deleted by Board'
+            : correctOptIndices.length > 0
+              ? correctOptIndices
+                    .map((idx) => SOLUTION_OPTION_LETTERS[idx] ?? String(idx + 1))
+                    .join(', ')
+              : null;
         const paperLabel =
             paperLabelByQId?.[q.id] ||
             q.paper_label ||
@@ -1349,7 +1358,8 @@ export const UnifiedSolutionViewerView: React.FC<UnifiedSolutionViewerViewProps>
                                         />
                                     )}
 
-                                    {(languageMode === 'bilingual' || languageMode === 'hindi') &&
+                                    {!hasV4Explanation(q) &&
+                                        (languageMode === 'bilingual' || languageMode === 'hindi') &&
                                         (q as any).explanation_hi && (
                                             <div className="p-3.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/50 dark:border-amber-900/40 text-slate-800 dark:text-slate-200 text-sm leading-relaxed selectable-text">
                                                 <strong className="block text-[11px] uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
