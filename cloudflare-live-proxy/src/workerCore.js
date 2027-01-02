@@ -8,7 +8,7 @@
  * usage + `latency_ms` flushing via `waitUntil`.
  */
 
-export const WORKER_VERSION = '1.0.392.2';
+export const WORKER_VERSION = '1.0.393.23';
 
 export const DEFAULT_LIVE_MODEL_CHAIN = [
   'gemini-4-live',
@@ -67,6 +67,22 @@ export const VIVA_TOOL_DECLARATION = {
   },
 };
 
+export const END_CALL_TOOL_DECLARATION = {
+  name: 'end_live_call',
+  description:
+    'Gracefully end the current live voice call ONLY when the user explicitly asks to hang up, disconnect, leave, or says goodbye (e.g. "bye", "disconnect the call", "I am going", "call kaat do", "call band karo", "ab main ja raha hoon", "बाय", "कॉल बंद करो"). Never call during normal Q&A or pauses.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      reason: {
+        type: 'STRING',
+        description: 'Short phrase the user said to end the call.',
+      },
+    },
+    required: ['reason'],
+  },
+};
+
 export const SEARCH_TOOL_DECLARATION = {
   name: 'search_latest_news_and_facts',
   description:
@@ -93,7 +109,21 @@ export const CORS_HEADERS = {
 const MAX_SYSTEM_INSTRUCTION_CHARS = 6000;
 const AUTH_TIMEOUT_MS = 10000;
 const SETUP_TIMEOUT_MS = 5000;
+export const PROACTIVE_ROLLOVER_MS = 18 * 60 * 1000;
 const MAX_SESSION_DURATION_MS = 20 * 60 * 1000;
+export const DEFAULT_CONTEXT_COMPRESSION = {
+  triggerTokens: '32000',
+  slidingWindow: { targetTokens: '16000' },
+};
+const ALLOWED_CLIENT_CLOSE_REASONS = new Set([
+  'user_ended',
+  'voice_ended',
+  'viva_completed',
+  'session_rollover',
+  'go_away_rollover',
+  'heartbeat_timeout',
+  'page_exit',
+]);
 const RSS_TIMEOUT_MS = 2500;
 const HEADLINE_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -427,6 +457,8 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
   const thinkingMode = sanitizeThinkingMode(setup?.thinkingMode);
   const enableSearch = setup?.enableSearch !== false;
   const enableVivaTool = Boolean(setup?.enableVivaTool);
+  const enableEndCallTool = Boolean(setup?.enableEndCallTool);
+  const disableCompression = Boolean(options?.disableCompression || setup?.disableCompression);
 
   const rawInstruction =
     typeof setup?.systemInstruction === 'string' ? setup.systemInstruction.trim() : '';
@@ -452,6 +484,7 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
     const decls = [];
     if (enableSearch) decls.push(SEARCH_TOOL_DECLARATION);
     if (enableVivaTool) decls.push(VIVA_TOOL_DECLARATION);
+    if (enableEndCallTool) decls.push(END_CALL_TOOL_DECLARATION);
     return decls;
   };
 
@@ -473,7 +506,10 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
     generationConfig.thinkingConfig = { thinkingBudget: budget };
     const nativeTools = [];
     if (enableSearch) nativeTools.push({ googleSearch: {} });
-    if (enableVivaTool) nativeTools.push({ functionDeclarations: [VIVA_TOOL_DECLARATION] });
+    const g25Decls = [];
+    if (enableVivaTool) g25Decls.push(VIVA_TOOL_DECLARATION);
+    if (enableEndCallTool) g25Decls.push(END_CALL_TOOL_DECLARATION);
+    if (g25Decls.length > 0) nativeTools.push({ functionDeclarations: g25Decls });
     if (nativeTools.length > 0) tools = nativeTools;
   } else if (isG38Ext) {
     generationConfig.thinkingConfig = { thinkingLevel: thinkingMode === 'high' ? 'HIGH' : 'LOW' };
@@ -508,12 +544,19 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
+      ...(!disableCompression
+        ? {
+            contextWindowCompression: {
+              triggerTokens: DEFAULT_CONTEXT_COMPRESSION.triggerTokens,
+              slidingWindow: {
+                targetTokens: DEFAULT_CONTEXT_COMPRESSION.slidingWindow.targetTokens,
+              },
+            },
+          }
+        : {}),
+      ...(tools ? { tools } : {}),
     },
   };
-
-  if (tools) {
-    payload.setup.tools = tools;
-  }
 
   return payload;
 }
@@ -524,7 +567,12 @@ export function buildGeminiSetupPayload(model, setup = {}, options = {}) {
  */
 export function isInternalControlMessage(msg) {
   if (!msg || typeof msg !== 'object') return false;
-  return msg.type === 'ping' || msg.type === 'pong' || msg.type === 'auth';
+  return (
+    msg.type === 'ping' ||
+    msg.type === 'pong' ||
+    msg.type === 'auth' ||
+    msg.type === 'close_intent'
+  );
 }
 
 const UPSTREAM_ZERO_AUDIO_ERROR_REASONS = new Set([
@@ -651,7 +699,28 @@ async function fetchSupabaseJson(url, options) {
   return { ok: res.ok, status: res.status, json, text };
 }
 
-async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, createWebSocket, cachedHeadlinesText }) {
+function isCompressionRejectionError(err) {
+  const msg = String(err instanceof Error ? err.message : err || '').toLowerCase();
+  return (
+    msg.includes('contextwindowcompression') ||
+    msg.includes('context_window_compression') ||
+    msg.includes('slidingwindow') ||
+    msg.includes('unknown name') ||
+    msg.includes('invalid_argument') ||
+    msg.includes('(1007') ||
+    msg.includes('(1008')
+  );
+}
+
+async function connectGeminiModel({
+  candidateModel,
+  apiKey,
+  setup,
+  fetchFn,
+  createWebSocket,
+  cachedHeadlinesText,
+  disableCompression = false,
+}) {
   const startAt = Date.now();
   const wssEndpoint = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
     apiKey
@@ -718,7 +787,14 @@ async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, crea
       setupSent = true;
       stage = 'setup_sent';
       try {
-        gws.send(JSON.stringify(buildGeminiSetupPayload(candidateModel, setup, { cachedHeadlinesText })));
+        gws.send(
+          JSON.stringify(
+            buildGeminiSetupPayload(candidateModel, setup, {
+              cachedHeadlinesText,
+              disableCompression,
+            })
+          )
+        );
       } catch (err) {
         fail(new Error(`${candidateModel} [${stage}]: ${err instanceof Error ? err.message : String(err)}`));
       }
@@ -758,7 +834,13 @@ async function connectGeminiModel({ candidateModel, apiKey, setup, fetchFn, crea
         if (settled) return;
         settled = true;
         cleanup();
-        resolve({ socket: gws, model: candidateModel, setupEventText: rawText, preBuffered });
+        resolve({
+          socket: gws,
+          model: candidateModel,
+          setupEventText: rawText,
+          preBuffered,
+          resumed: Boolean(typeof setup?.resumptionHandle === 'string' && setup.resumptionHandle.trim()),
+        });
         return;
       }
 
@@ -870,6 +952,8 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
       let sessionUsageDateIst = null;
       let lastErrorMessage = null;
       let fallbackDepth = 0;
+      let clientReconnectCount = 0;
+      let pendingClientCloseReason = null;
       let configuredFallbackChain = parseModelChain(env?.DEFAULT_MODEL_CHAIN);
 
       const scheduleBackground = (promise) => {
@@ -967,7 +1051,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             error_type: loggedErrorType,
             error_message: loggedErrorMessage,
             fallback_depth: fallbackDepth,
-            reconnect_count: 0,
+            reconnect_count: clientReconnectCount,
             session_success: Boolean(activeModel),
             request_type: 'live_audio',
             response_status: activeModel ? 'closed' : 'error',
@@ -978,6 +1062,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
       let authTimeout = null;
       let maxDurationTimeout = null;
       let quotaWarningTimeout = null;
+      let rolloverWarningTimeout = null;
 
       const teardownSession = (reason, notifyClient = false, code = 1000, detail = '') => {
         if (sessionClosed) return;
@@ -985,6 +1070,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
         clearTimeout(authTimeout);
         clearTimeout(maxDurationTimeout);
         clearTimeout(quotaWarningTimeout);
+        clearTimeout(rolloverWarningTimeout);
         if (detail && !activeModel) {
           lastErrorMessage = detail;
         }
@@ -1158,12 +1244,20 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           const baseChain = parseModelChain(featureRow?.model_chain ?? env?.DEFAULT_MODEL_CHAIN);
           const modelChain = resolveEffectiveModelChain(baseChain, msg.setup?.preferredModel);
           configuredFallbackChain = modelChain;
+          clientReconnectCount = Math.min(
+            50,
+            Math.max(0, Math.floor(Number(msg.setup?.reconnectCount) || 0))
+          );
 
+          const hasInitialHandle = Boolean(
+            typeof msg.setup?.resumptionHandle === 'string' && msg.setup.resumptionHandle.trim()
+          );
           const failures = [];
           let connected = null;
 
           for (const candidateModel of modelChain) {
             if (sessionClosed) break;
+            let disableCompressionForCandidate = false;
             try {
               connected = await connectGeminiModel({
                 candidateModel,
@@ -1172,13 +1266,55 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
                 fetchFn,
                 createWebSocket,
                 cachedHeadlinesText,
+                disableCompression: disableCompressionForCandidate,
               });
               break;
             } catch (err) {
-              failures.push(err instanceof Error ? err.message : String(err));
+              const firstErr = err instanceof Error ? err.message : String(err);
+              if (isCompressionRejectionError(err)) {
+                disableCompressionForCandidate = true;
+                try {
+                  connected = await connectGeminiModel({
+                    candidateModel,
+                    apiKey: geminiApiKey,
+                    setup: msg.setup,
+                    fetchFn,
+                    createWebSocket,
+                    cachedHeadlinesText,
+                    disableCompression: true,
+                  });
+                  break;
+                } catch (retryCompErr) {
+                  failures.push(retryCompErr instanceof Error ? retryCompErr.message : String(retryCompErr));
+                }
+              }
+              if (!connected && hasInitialHandle && !sessionClosed) {
+                try {
+                  connected = await connectGeminiModel({
+                    candidateModel,
+                    apiKey: geminiApiKey,
+                    setup: { ...(msg.setup || {}), resumptionHandle: undefined },
+                    fetchFn,
+                    createWebSocket,
+                    cachedHeadlinesText,
+                    disableCompression: disableCompressionForCandidate,
+                  });
+                  break;
+                } catch (retryHandleErr) {
+                  failures.push(
+                    retryHandleErr instanceof Error ? retryHandleErr.message : String(retryHandleErr)
+                  );
+                  continue;
+                }
+              }
+              if (!isCompressionRejectionError(err)) {
+                failures.push(firstErr);
+              }
             }
           }
-          fallbackDepth = failures.length;
+          fallbackDepth = connected
+            ? Math.max(0, modelChain.indexOf(connected.model))
+            : failures.length;
 
           if (sessionClosed) {
             if (connected?.socket) safeClose(connected.socket, 1000, 'client_closed');
@@ -1204,9 +1340,11 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           setupCompleteMs = Date.now();
           const latencyMs = Math.max(0, setupCompleteMs - connectStartMs);
 
-          // Cap active session duration precisely to remaining daily/weekly quota (<=20 min ceiling)
+          // Cap active session duration precisely to remaining daily/weekly quota (<=20 min hop ceiling)
+          // and send proactive rollover_soon at 18 min when quota still remains so the client rolls over seamlessly.
           clearTimeout(maxDurationTimeout);
           clearTimeout(quotaWarningTimeout);
+          clearTimeout(rolloverWarningTimeout);
           const effectiveMaxDurationMs = computeEffectiveMaxDurationMs(remainingSeconds);
           const cappedByQuota = remainingSeconds * 1000 < MAX_SESSION_DURATION_MS;
           if (effectiveMaxDurationMs > 65000 && cappedByQuota) {
@@ -1220,6 +1358,20 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
                 });
               }
             }, effectiveMaxDurationMs - 60000);
+          } else if (!cappedByQuota && effectiveMaxDurationMs > PROACTIVE_ROLLOVER_MS) {
+            rolloverWarningTimeout = setTimeout(() => {
+              if (!sessionClosed) {
+                sendJson(serverSocket, {
+                  type: 'system',
+                  status: 'rollover_soon',
+                  seconds_remaining: Math.max(
+                    30,
+                    Math.round((effectiveMaxDurationMs - PROACTIVE_ROLLOVER_MS) / 1000)
+                  ),
+                  reason: 'hop_rollover',
+                });
+              }
+            }, PROACTIVE_ROLLOVER_MS);
           }
           maxDurationTimeout = setTimeout(() => {
             if (cappedByQuota) {
@@ -1318,7 +1470,10 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
               for (const fc of parsed.toolCall.functionCalls) {
                 if (fc?.name === SEARCH_TOOL_DECLARATION.name) {
                   serverSearchCalls.push(fc);
-                } else if (fc?.name === VIVA_TOOL_DECLARATION.name) {
+                } else if (
+                  fc?.name === VIVA_TOOL_DECLARATION.name ||
+                  fc?.name === END_CALL_TOOL_DECLARATION.name
+                ) {
                   clientForwardedCalls.push(fc);
                 }
               }
@@ -1377,6 +1532,7 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
             model: activeModel,
             backend: 'cloudflare',
             latencyMs,
+            resumed: Boolean(connected.resumed),
             remaining_minutes: remainingMinutes,
             remaining_seconds: remainingSeconds,
             daily_limit_seconds: dailyLimitSeconds,
@@ -1422,6 +1578,13 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
           return;
         }
 
+        if (msg?.type === 'close_intent') {
+          if (typeof msg.reason === 'string' && ALLOWED_CLIENT_CLOSE_REASONS.has(msg.reason)) {
+            pendingClientCloseReason = msg.reason;
+          }
+          return;
+        }
+
         if (!isAuthenticated) {
           if (msg?.type === 'auth') {
             void handleAuthAndConnect(msg);
@@ -1451,7 +1614,8 @@ export function createLiveProxyHandler({ waitUntil: injectedWaitUntil, fetchFn =
       });
 
       serverSocket.addEventListener('close', (event) => {
-        teardownSession(event?.reason || 'client_closed', false, event?.code || 1000);
+        const closeReason = pendingClientCloseReason || event?.reason || 'client_closed';
+        teardownSession(closeReason, false, event?.code || 1000);
       });
 
       serverSocket.addEventListener('error', () => {

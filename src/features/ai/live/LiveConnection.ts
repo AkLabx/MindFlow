@@ -24,6 +24,8 @@ export interface LiveClientToolCall {
     rawUserTranscript?: string;
 }
 
+export type LiveConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
 export interface LiveConnectionSetup {
     voiceName?: string;
     systemInstruction?: string;
@@ -32,12 +34,15 @@ export interface LiveConnectionSetup {
     enableSearch?: boolean;
     preferredModel?: MindyPreferredModel;
     enableVivaTool?: boolean;
+    enableEndCallTool?: boolean;
+    reconnectCount?: number;
 }
 
 export interface LiveConnectedMeta {
     model?: string;
     backend?: string;
     latencyMs?: number;
+    resumed?: boolean;
     remainingSeconds?: number;
     remainingMinutes?: number;
     dailyLimitSeconds?: number;
@@ -45,6 +50,12 @@ export interface LiveConnectedMeta {
     resetAt?: string;
     tier?: string;
     isStaffTier?: boolean;
+}
+
+export interface LiveRolloverNotice {
+    source: 'worker_rollover' | 'gemini_go_away';
+    secondsRemaining: number;
+    reason?: string;
 }
 
 export interface LiveErrorMeta {
@@ -57,12 +68,46 @@ export interface LiveConnectionConfig {
     proxyUrl?: string;
     setup?: LiveConnectionSetup;
     onMessage: (msg: any) => void;
-    onStatusChange: (status: 'disconnected' | 'connecting' | 'connected', reason?: string) => void;
+    onStatusChange: (status: LiveConnectionStatus, reason?: string) => void;
     onError: (err: string, meta?: LiveErrorMeta) => void;
     onConnectedMeta?: (meta: LiveConnectedMeta) => void;
     onQuotaWarning?: (payload: { remainingSeconds: number; resetAt?: string }) => void;
+    onRolloverNotice?: (payload: LiveRolloverNotice) => void;
     onToolStatus?: (status: LiveToolStatus) => void;
     onClientToolCall?: (call: LiveClientToolCall) => void;
+    /** When true, recoverable mid-session upstream closes auto-resume using sessionResumption handle. */
+    autoResumeOnUpstreamClose?: boolean;
+    maxRetries?: number;
+    heartbeatIntervalMs?: number;
+    pongTimeoutMs?: number;
+}
+
+const RETRY_BACKOFF_MS = [800, 1600, 3000, 5000] as const;
+
+const FATAL_CLOSE_REASONS = new Set([
+    'quota_exceeded',
+    'weekly_quota_exceeded',
+    'feature_disabled',
+    'gemini_handshake_failed',
+    'auth_timeout',
+]);
+
+const RECOVERABLE_CLOSE_REASONS = new Set([
+    'gemini_closed',
+    'gemini_error',
+    'max_session_duration',
+]);
+
+function parseDurationSeconds(raw: unknown, fallbackSec: number): number {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+    if (typeof raw === 'string') {
+        const match = raw.trim().match(/^(\d+(?:\.\d+)?)s?$/i);
+        if (match) {
+            const parsed = Number(match[1]);
+            if (Number.isFinite(parsed) && parsed > 0) return parsed;
+        }
+    }
+    return fallbackSec;
 }
 
 export class LiveConnection {
@@ -71,33 +116,109 @@ export class LiveConnection {
     private pingTimer: number | null = null;
 
     private retryCount = 0;
-    private maxRetries = 2; // Fast mid-session reconnects only (1s, 2s); cold handshake fails fast
+    private reconnectCount = 0;
+    private maxRetries: number;
+    private heartbeatIntervalMs: number;
+    private pongTimeoutMs: number;
+    private lastServerActivityAt = 0;
     private retryTimer: number | null = null;
     private intentionalClose = false;
     private hasConnectedOnce = false;
     private fatalErrorReceived = false;
 
-    public status: 'disconnected' | 'connecting' | 'connected' = 'disconnected';
+    public status: LiveConnectionStatus = 'disconnected';
     public activeProxyUrl: string | null = null;
 
     constructor(config: LiveConnectionConfig) {
         this.config = config;
+        this.maxRetries = Math.max(0, config.maxRetries ?? 4);
+        this.heartbeatIntervalMs = Math.max(50, config.heartbeatIntervalMs ?? 15000);
+        this.pongTimeoutMs = Math.max(100, config.pongTimeoutMs ?? 28000);
     }
 
     updateSetup(setup: LiveConnectionSetup) {
         this.config.setup = { ...(this.config.setup || {}), ...setup };
     }
 
+    private detachSocketListeners(socket: WebSocket | null) {
+        if (!socket) return;
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+    }
+
+    private scheduleMidSessionReconnect(reason: string, isPlannedRollover = false) {
+        this.stopHeartbeat();
+        if (this.retryTimer) {
+            window.clearTimeout(this.retryTimer);
+            this.retryTimer = null;
+        }
+
+        if (isPlannedRollover) {
+            this.retryCount = 0;
+            this.reconnectCount++;
+            this.config.setup = { ...(this.config.setup || {}), reconnectCount: this.reconnectCount };
+            this.updateStatus('reconnecting', reason);
+            this.retryTimer = window.setTimeout(() => {
+                this.retryTimer = null;
+                if (!this.intentionalClose) {
+                    void this.connect(true);
+                }
+            }, 40);
+            return;
+        }
+
+        const backoffMs =
+            RETRY_BACKOFF_MS[Math.min(this.retryCount, RETRY_BACKOFF_MS.length - 1)] ?? 5000;
+        this.retryCount++;
+        this.reconnectCount++;
+        this.config.setup = { ...(this.config.setup || {}), reconnectCount: this.reconnectCount };
+        // Transition to 'reconnecting' BEFORE scheduling connect(true) so the guard never aborts retries
+        this.updateStatus('reconnecting', reason);
+        this.retryTimer = window.setTimeout(() => {
+            this.retryTimer = null;
+            if (!this.intentionalClose) {
+                void this.connect(true);
+            }
+        }, backoffMs);
+    }
+
+    reconnectNow(reason: 'session_rollover' | 'go_away_rollover' = 'session_rollover') {
+        if (this.intentionalClose || this.status === 'disconnected') return;
+        const oldWs = this.ws;
+        this.ws = null;
+        if (oldWs) {
+            if (oldWs.readyState === WebSocket.OPEN) {
+                try {
+                    oldWs.send(JSON.stringify({ type: 'close_intent', reason }));
+                } catch {}
+            }
+            this.detachSocketListeners(oldWs);
+            try {
+                oldWs.close(1000, reason);
+            } catch {}
+        }
+        this.scheduleMidSessionReconnect(reason, true);
+    }
+
     async connect(isRetry = false) {
         if (!isRetry) {
             this.retryCount = 0;
+            this.reconnectCount = 0;
             this.intentionalClose = false;
             this.hasConnectedOnce = false;
             this.fatalErrorReceived = false;
         }
 
         if (this.status === 'connected' || (this.status === 'connecting' && !isRetry)) return;
-        this.updateStatus('connecting');
+        if (isRetry) {
+            if (this.status !== 'reconnecting') {
+                this.updateStatus('reconnecting');
+            }
+        } else {
+            this.updateStatus('connecting');
+        }
 
         try {
             const { data, error } = await supabase.auth.getSession();
@@ -117,28 +238,35 @@ export class LiveConnection {
 
             if (this.intentionalClose) return;
 
-            this.ws = new WebSocket(proxyUrl);
+            const ws = new WebSocket(proxyUrl);
+            this.ws = ws;
 
-            this.ws.onopen = () => {
+            ws.onopen = () => {
+                if (this.ws !== ws) return;
                 if (this.intentionalClose) {
-                    this.ws?.close(1000);
+                    ws.close(1000);
                     return;
                 }
-                this.retryCount = 0;
+                this.lastServerActivityAt = Date.now();
                 if (this.retryTimer) {
                     window.clearTimeout(this.retryTimer);
                     this.retryTimer = null;
                 }
-                this.ws?.send(
+                ws.send(
                     JSON.stringify({
                         type: 'auth',
                         token: data.session?.access_token,
-                        setup: this.config.setup,
+                        setup: {
+                            ...(this.config.setup || {}),
+                            reconnectCount: this.reconnectCount,
+                        },
                     })
                 );
             };
 
-            this.ws.onmessage = (event) => {
+            ws.onmessage = (event) => {
+                if (this.ws !== ws) return;
+                this.lastServerActivityAt = Date.now();
                 try {
                     const rawText = typeof event.data === 'string' ? event.data : String(event.data ?? '');
                     const msg = JSON.parse(rawText);
@@ -146,10 +274,12 @@ export class LiveConnection {
                     if (msg.type === 'system') {
                         if (msg.status === 'connected' || msg.status === 'reconnected') {
                             this.hasConnectedOnce = true;
+                            this.retryCount = 0;
                             this.config.onConnectedMeta?.({
                                 model: msg.model,
                                 backend: msg.backend,
                                 latencyMs: typeof msg.latencyMs === 'number' ? msg.latencyMs : undefined,
+                                resumed: typeof msg.resumed === 'boolean' ? msg.resumed : undefined,
                                 remainingSeconds:
                                     typeof msg.remaining_seconds === 'number' ? msg.remaining_seconds : undefined,
                                 remainingMinutes:
@@ -169,30 +299,57 @@ export class LiveConnection {
                                     typeof msg.remaining_seconds === 'number' ? msg.remaining_seconds : 60,
                                 resetAt: typeof msg.reset_at === 'string' ? msg.reset_at : undefined,
                             });
+                        } else if (msg.status === 'rollover_soon') {
+                            this.config.onRolloverNotice?.({
+                                source: 'worker_rollover',
+                                secondsRemaining:
+                                    typeof msg.seconds_remaining === 'number' ? msg.seconds_remaining : 120,
+                                reason: typeof msg.reason === 'string' ? msg.reason : 'hop_rollover',
+                            });
                         } else if (msg.status === 'closed') {
+                            const reason = String(msg.reason || '');
+                            const canAutoResume =
+                                Boolean(this.config.autoResumeOnUpstreamClose) &&
+                                this.hasConnectedOnce &&
+                                !this.intentionalClose &&
+                                !FATAL_CLOSE_REASONS.has(reason) &&
+                                RECOVERABLE_CLOSE_REASONS.has(reason) &&
+                                (reason === 'max_session_duration' || this.retryCount < this.maxRetries);
+
+                            if (canAutoResume) {
+                                const oldWs = this.ws;
+                                this.ws = null;
+                                this.detachSocketListeners(oldWs);
+                                try {
+                                    oldWs?.close(1000, reason);
+                                } catch {}
+                                this.scheduleMidSessionReconnect(reason, reason === 'max_session_duration');
+                                return;
+                            }
+
                             const isErrorClose =
-                                msg.reason === 'gemini_closed' ||
-                                msg.reason === 'gemini_error' ||
-                                msg.reason === 'gemini_handshake_failed' ||
-                                msg.reason === 'quota_exceeded' ||
-                                msg.reason === 'weekly_quota_exceeded' ||
-                                msg.reason === 'feature_disabled';
+                                reason === 'gemini_closed' ||
+                                reason === 'gemini_error' ||
+                                reason === 'gemini_handshake_failed' ||
+                                reason === 'quota_exceeded' ||
+                                reason === 'weekly_quota_exceeded' ||
+                                reason === 'feature_disabled';
                             if (isErrorClose) {
                                 this.fatalErrorReceived = true;
                                 const isQuotaOrDisabled =
-                                    msg.reason === 'quota_exceeded' ||
-                                    msg.reason === 'weekly_quota_exceeded' ||
-                                    msg.reason === 'feature_disabled';
+                                    reason === 'quota_exceeded' ||
+                                    reason === 'weekly_quota_exceeded' ||
+                                    reason === 'feature_disabled';
                                 const detailMsg = isQuotaOrDisabled && msg.detail
                                     ? msg.detail
                                     : msg.detail
-                                      ? `${msg.reason}: ${msg.detail}`
-                                      : msg.reason;
+                                      ? `${reason}: ${msg.detail}`
+                                      : reason;
                                 if (isQuotaOrDisabled) {
                                     this.config.onError(detailMsg, {
-                                        code: msg.reason,
+                                        code: reason,
                                         ...(typeof msg.reset_at === 'string' ? { resetAt: msg.reset_at } : {}),
-                                        ...(msg.reason === 'quota_exceeded' || msg.reason === 'weekly_quota_exceeded'
+                                        ...(reason === 'quota_exceeded' || reason === 'weekly_quota_exceeded'
                                             ? { remainingSeconds: 0 }
                                             : {}),
                                     });
@@ -200,7 +357,7 @@ export class LiveConnection {
                                     this.config.onError(detailMsg);
                                 }
                             }
-                            this.disconnect(msg.reason);
+                            this.disconnect(reason);
                         }
                     } else if (msg.type === 'error') {
                         this.fatalErrorReceived = true;
@@ -229,10 +386,17 @@ export class LiveConnection {
                             args: (msg.args && typeof msg.args === 'object' ? msg.args : {}) as Record<string, any>,
                         });
                     } else if (msg.type === 'ping') {
-                        this.ws?.send(JSON.stringify({ type: 'pong' }));
+                        ws.send(JSON.stringify({ type: 'pong' }));
                     } else if (msg.type === 'pong') {
                         return;
                     } else {
+                        if (msg.goAway) {
+                            this.config.onRolloverNotice?.({
+                                source: 'gemini_go_away',
+                                secondsRemaining: parseDurationSeconds(msg.goAway?.timeLeft, 50),
+                                reason: 'go_away_rollover',
+                            });
+                        }
                         this.config.onMessage(msg);
                     }
                 } catch (e) {
@@ -240,15 +404,18 @@ export class LiveConnection {
                 }
             };
 
-            this.ws.onerror = (e) => {
+            ws.onerror = (e) => {
+                if (this.ws !== ws) return;
                 console.error('WebSocket error', e);
-                if (!this.intentionalClose && !this.fatalErrorReceived) {
+                if (!this.intentionalClose && !this.fatalErrorReceived && !this.hasConnectedOnce) {
                     this.config.onError('Network error connecting to Live AI proxy.');
                 }
             };
 
-            this.ws.onclose = (event) => {
+            ws.onclose = (event) => {
+                if (this.ws !== ws) return;
                 this.stopHeartbeat();
+                this.ws = null;
                 if (this.intentionalClose || this.status === 'disconnected') return;
 
                 if (
@@ -257,10 +424,7 @@ export class LiveConnection {
                     this.retryCount < this.maxRetries &&
                     event.code !== 1000
                 ) {
-                    const timeoutMs = Math.pow(2, this.retryCount) * 1000;
-                    console.log(`Live Connection closed. Retrying in ${timeoutMs}ms...`);
-                    this.retryCount++;
-                    this.retryTimer = window.setTimeout(() => this.connect(true), timeoutMs);
+                    this.scheduleMidSessionReconnect(event.reason || 'network_drop');
                     return;
                 }
 
@@ -275,6 +439,10 @@ export class LiveConnection {
                 this.updateStatus('disconnected', event.reason || 'Network disconnect');
             };
         } catch (e: any) {
+            if (isRetry && this.hasConnectedOnce && !this.intentionalClose && this.retryCount < this.maxRetries) {
+                this.scheduleMidSessionReconnect(e?.message || 'retry_error');
+                return;
+            }
             this.config.onError(e?.message || 'Unable to connect to Live AI proxy');
             this.updateStatus('disconnected', e?.message);
         }
@@ -333,11 +501,30 @@ export class LiveConnection {
 
     private startHeartbeat() {
         this.stopHeartbeat();
+        this.lastServerActivityAt = Date.now();
         this.pingTimer = window.setInterval(() => {
+            if (this.status === 'connected' && this.lastServerActivityAt > 0) {
+                const silenceMs = Date.now() - this.lastServerActivityAt;
+                if (silenceMs > this.pongTimeoutMs) {
+                    const staleWs = this.ws;
+                    this.ws = null;
+                    this.detachSocketListeners(staleWs);
+                    try {
+                        staleWs?.close(4000, 'heartbeat_timeout');
+                    } catch {}
+                    if (!this.intentionalClose && this.hasConnectedOnce && this.retryCount < this.maxRetries) {
+                        this.scheduleMidSessionReconnect('heartbeat_timeout');
+                    } else if (!this.intentionalClose) {
+                        this.config.onError('Live voice connection timed out.');
+                        this.updateStatus('disconnected', 'heartbeat_timeout');
+                    }
+                    return;
+                }
+            }
             if (this.ws?.readyState === WebSocket.OPEN) {
                 this.ws.send(JSON.stringify({ type: 'ping' }));
             }
-        }, 15000);
+        }, this.heartbeatIntervalMs);
     }
 
     private stopHeartbeat() {
@@ -354,16 +541,23 @@ export class LiveConnection {
             window.clearTimeout(this.retryTimer);
             this.retryTimer = null;
         }
-        this.updateStatus('disconnected', reason);
-        if (this.ws) {
+        const ws = this.ws;
+        this.ws = null;
+        if (ws) {
+            if (reason && ws.readyState === WebSocket.OPEN) {
+                try {
+                    ws.send(JSON.stringify({ type: 'close_intent', reason }));
+                } catch {}
+            }
+            this.detachSocketListeners(ws);
             try {
-                this.ws.close(1000);
+                ws.close(1000);
             } catch {}
-            this.ws = null;
         }
+        this.updateStatus('disconnected', reason);
     }
 
-    private updateStatus(newStatus: 'disconnected' | 'connecting' | 'connected', reason?: string) {
+    private updateStatus(newStatus: LiveConnectionStatus, reason?: string) {
         this.status = newStatus;
         this.config.onStatusChange(newStatus, reason);
     }

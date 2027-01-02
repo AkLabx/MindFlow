@@ -24,6 +24,27 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.23] - 02 January 2027, 12:55 PM IST
+
+**Executive Summary:** Hardened Live AI & Custom Quiz Viva for seamless quota-bounded long sessions (fixing the dead mid-session auto-retry bug, enabling `contextWindowCompression` + 18-min/`GoAway` turn-boundary rollover with `sessionResumption`, adding a 28s `pong` watchdog, preserving Viva scores/timers with a 3-way recovery bar) and shipped bilingual English/Hinglish/Hindi voice-activated graceful call disconnect across all 3 Live AI surfaces and both proxies (Cloudflare Worker `1.0.393.23` deployed live).
+
+### ✨ Features Added
+- **Seamless Quota-Bounded Rollover & Context Compression (`cloudflare-live-proxy/src/workerCore.js`, `live-proxy-server/src/index.js`):** Enabled `contextWindowCompression` (`triggerTokens: '32000'`, `slidingWindow: { targetTokens: '16000' }`) with same-model fallback on stale handles or rejected compression, added proactive 18-min `rollover_soon` notices (flushing exact cumulative-seconds billing per hop per `DEC-0106`), forwarded opt-in `end_live_call` tool calls, and added `close_intent` control frame whitelisting (`DEC-0069`) plus `reconnect_count` / `resumed` telemetry.
+- **Bilingual Voice-End Command Engine (`src/features/ai/live/voiceCallCommands.ts`):** Added deterministic English, Hinglish, and Hindi Devanagari farewell/disconnect detection with strict competitive-exam false-positive protection (`"Option B"`, `"Narmada bandh"`, `"British rule ka end 1858 mein hua"`).
+- **Audio-Preserving Reconnect & Dual-Layer Voice-End (`LiveConnection.ts`, `useLiveSession.ts`, `useLiveAPI.ts`):** Added `'reconnecting'` state keeping `AudioContext` + mic alive, `scheduleGracefulDisconnect()` (waits for goodbye audio drain + `450ms`, `8.5s` ceiling), `goAway` / `rollover_soon` turn-boundary rollover, and dual-layer tool + transcript voice-end (full Thinking Mode parity per `DEC-0088`).
+- **Live Viva, Talk to Mindy & Ask Live Doubt Upgrades (`vivaEngine.ts`, `LiveQuizRoom.tsx`, `crewPersonas.ts`, `AITalkPage.tsx`, `QuestionLiveDoubtDialog.tsx`):** Added cumulative timers across rollovers/resumes, silent Q# re-anchor on non-resumed reconnects, subtle non-blocking `Reconnecting…` pills, 3-way Viva offline recovery (`Resume from Q#`, `View Scorecard`, `Restart from Q1`), and verified bilingual voice-end sign-off routing across all 3 surfaces.
+
+### 🐛 Bug Fixes
+- Fixed dead mid-session auto-retry bug in `LiveConnection.ts` where `this.status` stayed `'connected'` on `1006` drops, silently aborting every scheduled `connect(true)` retry.
+- Added client-side 28s `pong` / activity watchdog to catch half-open mobile TCP sockets proactively.
+- Guarded `advance_viva_question(action="end")` in `vivaEngine.ts` against hallucinated mid-quiz hang-ups using `isExplicitVoiceEndIntent()`.
+
+### 🔒 Security & Architecture
+- Preserved `DEC-0088` (never mixing `thinkingLevel` and `functionDeclarations` on `gemini-4-live`), `DEC-0069` (`close_intent` never forwarded to Gemini), and `DEC-0106` (exact cumulative-seconds IST billing per hop).
+- Added comprehensive unit/component coverage in `v10393_23_liveResilienceAndVoiceEnd.test.tsx` and expanded `liveTalkProxyAndAudio.test.ts` (`30/30` targeted tests green). Registered `DEC-0119`.
+
+---
+
 ## [v1.0.393.22] - 02 January 2027, 06:41 AM IST
 
 **Executive Summary:** Upgraded MindFlow v4 typography, inline rich-formatting grammar, inline `why_wrong` single-card option UX, bold bilingual `Quick Check`, and verified 10-category Math/Science/Chemistry/Economics/Hindi KaTeX symbol coverage with zero `rehypeRaw`.

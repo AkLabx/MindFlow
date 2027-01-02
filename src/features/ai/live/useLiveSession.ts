@@ -2,10 +2,12 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
     LiveConnection,
     LiveClientToolCall,
+    LiveConnectionStatus,
     LiveToolStatus,
     MindyPreferredModel,
     MindyThinkingMode,
 } from './LiveConnection';
+import { isExplicitVoiceEndIntent } from './voiceCallCommands';
 import {
     arrayBufferToBase64,
     floatTo16BitPCM,
@@ -49,6 +51,12 @@ export function downsampleTo16kHz(input: Float32Array, sourceSampleRate: number)
     return output;
 }
 
+export interface VoiceEndRequestPayload {
+    source: 'tool' | 'transcript';
+    phrase: string;
+    toolCall?: LiveClientToolCall;
+}
+
 export interface LiveConnectOptions {
     voiceName?: string;
     systemInstruction?: string;
@@ -59,12 +67,18 @@ export interface LiveConnectOptions {
     enableSearch?: boolean;
     preferredModel?: MindyPreferredModel;
     enableVivaTool?: boolean;
+    enableEndCallTool?: boolean;
     onClientToolCall?: (call: LiveClientToolCall) => void;
     onTurnComplete?: (payload: { userText: string; modelText: string }) => void;
+    onReconnected?: (meta: { resumed: boolean; reconnectCount: number }) => void;
+    onVoiceEndRequested?: (payload: VoiceEndRequestPayload) => void;
 }
 
 export interface LiveSessionState {
-    status: 'disconnected' | 'connecting' | 'connected';
+    status: LiveConnectionStatus;
+    isReconnecting: boolean;
+    reconnectAttempt: number;
+    lastDisconnectReason: string | null;
     error: string | null;
     errorCode: string | null;
     errorResetAt: string | null;
@@ -92,6 +106,9 @@ export interface LiveTranscriptItem {
 export function useLiveSession() {
     const [state, setState] = useState<LiveSessionState>({
         status: 'disconnected',
+        isReconnecting: false,
+        reconnectAttempt: 0,
+        lastDisconnectReason: null,
         error: null,
         errorCode: null,
         errorResetAt: null,
@@ -137,6 +154,91 @@ export function useLiveSession() {
     const hasOutputTranscriptionForTurnRef = useRef<boolean>(false);
     const onClientToolCallRef = useRef<((call: LiveClientToolCall) => void) | undefined>(undefined);
     const onTurnCompleteRef = useRef<((payload: { userText: string; modelText: string }) => void) | undefined>(undefined);
+    const onReconnectedRef = useRef<((meta: { resumed: boolean; reconnectCount: number }) => void) | undefined>(undefined);
+    const onVoiceEndRequestedRef = useRef<((payload: VoiceEndRequestPayload) => void) | undefined>(undefined);
+    const hasEverConnectedInSessionRef = useRef<boolean>(false);
+    const reconnectCounterRef = useRef<number>(0);
+    const pendingReconnectMetaRef = useRef<{ resumed: boolean; reconnectCount: number } | null>(null);
+    const pendingRolloverRef = useRef<{
+        reason: 'session_rollover' | 'go_away_rollover';
+        forceTimer: ReturnType<typeof setTimeout> | null;
+    } | null>(null);
+    const gracefulDisconnectRef = useRef<{
+        reason: string;
+        onComplete?: () => void;
+        drainTimer: ReturnType<typeof setTimeout> | null;
+        maxTimer: ReturnType<typeof setTimeout> | null;
+    } | null>(null);
+    const teardownAudioRef = useRef<() => void>(() => {});
+
+    const clearPendingRollover = useCallback(() => {
+        if (pendingRolloverRef.current?.forceTimer) {
+            clearTimeout(pendingRolloverRef.current.forceTimer);
+        }
+        pendingRolloverRef.current = null;
+    }, []);
+
+    const executePendingRollover = useCallback(() => {
+        const pending = pendingRolloverRef.current;
+        if (!pending) return;
+        clearPendingRollover();
+        if (connectionRef.current?.status === 'connected') {
+            connectionRef.current.reconnectNow(pending.reason);
+        }
+    }, [clearPendingRollover]);
+
+    const clearGracefulDisconnect = useCallback(() => {
+        const active = gracefulDisconnectRef.current;
+        if (!active) return;
+        if (active.drainTimer) clearTimeout(active.drainTimer);
+        if (active.maxTimer) clearTimeout(active.maxTimer);
+        gracefulDisconnectRef.current = null;
+    }, []);
+
+    const finalizeGracefulDisconnect = useCallback(() => {
+        const active = gracefulDisconnectRef.current;
+        if (!active) return;
+        const { reason, onComplete } = active;
+        clearGracefulDisconnect();
+        clearPendingRollover();
+        pendingGreetingRef.current = null;
+        resumptionHandleRef.current = null;
+        hasEverConnectedInSessionRef.current = false;
+        reconnectCounterRef.current = 0;
+        pendingReconnectMetaRef.current = null;
+        connectionRef.current?.disconnect(reason);
+        connectionRef.current = null;
+        teardownAudioRef.current();
+        setState((s) => ({
+            ...s,
+            status: 'disconnected',
+            isReconnecting: false,
+            reconnectAttempt: 0,
+            lastDisconnectReason: reason,
+            isSpeaking: false,
+            agentState: 'idle',
+            userAnalyser: null,
+            aiAnalyser: null,
+            activeToolStatus: null,
+        }));
+        onComplete?.();
+    }, [clearGracefulDisconnect, clearPendingRollover]);
+
+    const scheduleGracefulDisconnect = useCallback(
+        (reason = 'voice_ended', onComplete?: () => void) => {
+            if (gracefulDisconnectRef.current) return;
+            const maxTimer = setTimeout(() => {
+                finalizeGracefulDisconnect();
+            }, 8500);
+            gracefulDisconnectRef.current = {
+                reason,
+                onComplete,
+                drainTimer: null,
+                maxTimer,
+            };
+        },
+        [finalizeGracefulDisconnect]
+    );
 
     const cancelSpeakingEndTimer = useCallback(() => {
         if (speakingEndTimerRef.current) {
@@ -179,6 +281,7 @@ export function useLiveSession() {
             speakingEndTimerRef.current = setTimeout(() => {
                 speakingEndTimerRef.current = null;
                 if (activeSourcesRef.current.size > 0) return;
+                const hadTurnComplete = turnCompleteReceivedRef.current;
                 nextStartTimeRef.current = 0;
                 turnCompleteReceivedRef.current = false;
                 setState((s) =>
@@ -190,9 +293,20 @@ export function useLiveSession() {
                           }
                         : s
                 );
+                if (gracefulDisconnectRef.current && hadTurnComplete) {
+                    if (!gracefulDisconnectRef.current.drainTimer) {
+                        gracefulDisconnectRef.current.drainTimer = setTimeout(() => {
+                            finalizeGracefulDisconnect();
+                        }, 450);
+                    }
+                    return;
+                }
+                if (pendingRolloverRef.current) {
+                    executePendingRollover();
+                }
             }, delayMs);
         },
-        [cancelSpeakingEndTimer]
+        [cancelSpeakingEndTimer, executePendingRollover, finalizeGracefulDisconnect]
     );
 
     const clearPlaybackQueue = useCallback(() => {
@@ -356,6 +470,7 @@ export function useLiveSession() {
         }
         playbackCtxRef.current = null;
     }, [cancelSubtitleTimer, clearPlaybackQueue]);
+    teardownAudioRef.current = teardownAudio;
 
     const flushTurnTranscript = useCallback((role: 'user' | 'model', text: string) => {
         const cleaned = text.trim();
@@ -389,6 +504,13 @@ export function useLiveSession() {
             pendingGreetingRef.current = options.initialGreetingPrompt?.trim() || null;
             onClientToolCallRef.current = options.onClientToolCall;
             onTurnCompleteRef.current = options.onTurnComplete;
+            onReconnectedRef.current = options.onReconnected;
+            onVoiceEndRequestedRef.current = options.onVoiceEndRequested;
+            hasEverConnectedInSessionRef.current = false;
+            reconnectCounterRef.current = 0;
+            pendingReconnectMetaRef.current = null;
+            clearPendingRollover();
+            clearGracefulDisconnect();
             pendingUserTurnTextRef.current = '';
             pendingModelTurnTextRef.current = '';
             hasOutputTranscriptionForTurnRef.current = false;
@@ -402,6 +524,9 @@ export function useLiveSession() {
                 errorResetAt: null,
                 quotaWarningSeconds: null,
                 status: 'connecting',
+                isReconnecting: false,
+                reconnectAttempt: 0,
+                lastDisconnectReason: null,
                 currentSubtitle: '',
                 activeModel: null,
                 activeBackend: null,
@@ -491,6 +616,7 @@ export function useLiveSession() {
 
                 connectionRef.current = new LiveConnection({
                     proxyUrl: options.proxyUrl,
+                    autoResumeOnUpstreamClose: true,
                     setup: {
                         voiceName: options.voiceName,
                         systemInstruction: options.systemInstruction,
@@ -499,8 +625,15 @@ export function useLiveSession() {
                         enableSearch: options.enableSearch ?? thinkingMode === 'off',
                         preferredModel: options.preferredModel ?? 'auto',
                         enableVivaTool: Boolean(options.enableVivaTool),
+                        enableEndCallTool: Boolean(options.enableEndCallTool),
                     },
                     onConnectedMeta: (meta) => {
+                        if (hasEverConnectedInSessionRef.current) {
+                            pendingReconnectMetaRef.current = {
+                                resumed: Boolean(meta.resumed),
+                                reconnectCount: reconnectCounterRef.current,
+                            };
+                        }
                         setState((s) => ({
                             ...s,
                             activeModel: meta.model ?? s.activeModel,
@@ -523,6 +656,27 @@ export function useLiveSession() {
                             errorResetAt: payload.resetAt ?? s.errorResetAt,
                         }));
                     },
+                    onRolloverNotice: (payload) => {
+                        const rolloverReason =
+                            payload.source === 'gemini_go_away' ? 'go_away_rollover' : 'session_rollover';
+                        if (gracefulDisconnectRef.current) return;
+                        clearPendingRollover();
+                        const forceDelayMs = Math.max(3000, (payload.secondsRemaining - 12) * 1000);
+                        pendingRolloverRef.current = {
+                            reason: rolloverReason,
+                            forceTimer: setTimeout(() => {
+                                executePendingRollover();
+                            }, forceDelayMs),
+                        };
+                        if (activeSourcesRef.current.size === 0 && !speakingEndTimerRef.current) {
+                            if (pendingRolloverRef.current.forceTimer) {
+                                clearTimeout(pendingRolloverRef.current.forceTimer);
+                            }
+                            pendingRolloverRef.current.forceTimer = setTimeout(() => {
+                                executePendingRollover();
+                            }, 200);
+                        }
+                    },
                     onToolStatus: (toolStatus) => {
                         setState((s) => ({
                             ...s,
@@ -531,13 +685,44 @@ export function useLiveSession() {
                     },
                     onClientToolCall: (call) => {
                         const rawTranscript = pendingUserTurnTextRef.current.trim();
+                        if (call.name === 'end_live_call') {
+                            const reasonArg = String(call.args?.reason || '').trim();
+                            if (
+                                rawTranscript.length > 0 &&
+                                !isExplicitVoiceEndIntent(rawTranscript) &&
+                                !isExplicitVoiceEndIntent(reasonArg)
+                            ) {
+                                connectionRef.current?.sendToolResponse(call.id, call.name, {
+                                    status: 'stay_connected',
+                                    instruction:
+                                        'The user did NOT ask to end the call. Do not say goodbye; continue the conversation naturally.',
+                                });
+                                return;
+                            }
+                            const phrase = rawTranscript || reasonArg || 'bye';
+                            if (onVoiceEndRequestedRef.current) {
+                                onVoiceEndRequestedRef.current({ source: 'tool', phrase, toolCall: call });
+                            } else {
+                                connectionRef.current?.sendToolResponse(call.id, call.name, {
+                                    status: 'ending_call',
+                                    instruction: 'Say one warm goodbye sentence in the user language and stop.',
+                                });
+                                scheduleGracefulDisconnect('voice_ended');
+                            }
+                            return;
+                        }
                         onClientToolCallRef.current?.(
                             rawTranscript ? { ...call, rawUserTranscript: rawTranscript } : call
                         );
                     },
                     onMessage: (msg) => {
-                        const newHandle = msg?.sessionResumptionUpdate?.newHandle;
-                        if (typeof newHandle === 'string' && newHandle.trim()) {
+                        const update = msg?.sessionResumptionUpdate;
+                        const newHandle = update?.newHandle;
+                        if (
+                            update?.resumable !== false &&
+                            typeof newHandle === 'string' &&
+                            newHandle.trim()
+                        ) {
                             resumptionHandleRef.current = newHandle.trim();
                             connectionRef.current?.updateSetup({ resumptionHandle: resumptionHandleRef.current });
                         }
@@ -602,13 +787,43 @@ export function useLiveSession() {
                                 modelText: completedModelText,
                             });
                             setState((s) => (s.activeToolStatus ? { ...s, activeToolStatus: null } : s));
+                            if (
+                                !gracefulDisconnectRef.current &&
+                                completedUserText &&
+                                isExplicitVoiceEndIntent(completedUserText)
+                            ) {
+                                if (onVoiceEndRequestedRef.current) {
+                                    onVoiceEndRequestedRef.current({
+                                        source: 'transcript',
+                                        phrase: completedUserText,
+                                    });
+                                } else {
+                                    scheduleGracefulDisconnect('voice_ended');
+                                }
+                            }
                             if (activeSourcesRef.current.size === 0) {
                                 scheduleSpeakingEnd(TURN_COMPLETE_GRACE_MS);
                             }
                         }
                     },
                     onStatusChange: (status, reason) => {
+                        if (status === 'reconnecting') {
+                            reconnectCounterRef.current += 1;
+                            // Preserve AudioContext + Mic + transcript across seamless reconnects/rollovers
+                            setState((s) => ({
+                                ...s,
+                                status: 'reconnecting',
+                                isReconnecting: true,
+                                reconnectAttempt: reconnectCounterRef.current,
+                                activeToolStatus: null,
+                            }));
+                            return;
+                        }
                         if (status === 'disconnected') {
+                            clearPendingRollover();
+                            clearGracefulDisconnect();
+                            hasEverConnectedInSessionRef.current = false;
+                            pendingReconnectMetaRef.current = null;
                             flushTurnTranscript('user', pendingUserTurnTextRef.current);
                             flushTurnTranscript('model', pendingModelTurnTextRef.current);
                             pendingUserTurnTextRef.current = '';
@@ -623,6 +838,10 @@ export function useLiveSession() {
                         setState((s) => ({
                             ...s,
                             status,
+                            isReconnecting: false,
+                            reconnectAttempt: 0,
+                            lastDisconnectReason:
+                                status === 'disconnected' ? reason || s.lastDisconnectReason || null : s.lastDisconnectReason,
                             isSpeaking: status === 'connected' ? s.isSpeaking : false,
                             agentState: status === 'connected' ? 'listening' : 'idle',
                             activeToolStatus: status === 'connected' ? s.activeToolStatus : null,
@@ -632,10 +851,19 @@ export function useLiveSession() {
                                     ? null
                                     : s.error || (reason && reason !== 'Network disconnect' ? reason : null),
                         }));
-                        if (status === 'connected' && pendingGreetingRef.current) {
-                            const prompt = pendingGreetingRef.current;
-                            pendingGreetingRef.current = null;
-                            connectionRef.current?.sendTextMessage(prompt);
+                        if (status === 'connected') {
+                            const reconnectMeta = pendingReconnectMetaRef.current;
+                            if (reconnectMeta) {
+                                pendingReconnectMetaRef.current = null;
+                                onReconnectedRef.current?.(reconnectMeta);
+                            } else if (!hasEverConnectedInSessionRef.current) {
+                                hasEverConnectedInSessionRef.current = true;
+                                if (pendingGreetingRef.current) {
+                                    const prompt = pendingGreetingRef.current;
+                                    pendingGreetingRef.current = null;
+                                    connectionRef.current?.sendTextMessage(prompt);
+                                }
+                            }
                         }
                     },
                     onError: (err, meta) => {
@@ -670,32 +898,47 @@ export function useLiveSession() {
             }
         },
         [
+            clearGracefulDisconnect,
+            clearPendingRollover,
             clearPlaybackQueue,
+            executePendingRollover,
             flushTurnTranscript,
             handleAudioData,
             handleCapturedFloatBuffer,
+            scheduleGracefulDisconnect,
             scheduleSpeakingEnd,
             scheduleSubtitleFlush,
             teardownAudio,
         ]
     );
 
-    const disconnect = useCallback(() => {
-        pendingGreetingRef.current = null;
-        resumptionHandleRef.current = null;
-        connectionRef.current?.disconnect();
-        connectionRef.current = null;
-        teardownAudio();
-        setState((s) => ({
-            ...s,
-            status: 'disconnected',
-            isSpeaking: false,
-            agentState: 'idle',
-            userAnalyser: null,
-            aiAnalyser: null,
-            activeToolStatus: null,
-        }));
-    }, [teardownAudio]);
+    const disconnect = useCallback(
+        (reason?: string) => {
+            clearPendingRollover();
+            clearGracefulDisconnect();
+            pendingGreetingRef.current = null;
+            resumptionHandleRef.current = null;
+            hasEverConnectedInSessionRef.current = false;
+            reconnectCounterRef.current = 0;
+            pendingReconnectMetaRef.current = null;
+            connectionRef.current?.disconnect(reason);
+            connectionRef.current = null;
+            teardownAudio();
+            setState((s) => ({
+                ...s,
+                status: 'disconnected',
+                isReconnecting: false,
+                reconnectAttempt: 0,
+                lastDisconnectReason: reason ?? s.lastDisconnectReason,
+                isSpeaking: false,
+                agentState: 'idle',
+                userAnalyser: null,
+                aiAnalyser: null,
+                activeToolStatus: null,
+            }));
+        },
+        [clearGracefulDisconnect, clearPendingRollover, teardownAudio]
+    );
 
     const toggleMute = useCallback(() => {
         const nextMuted = !isMutedRef.current;
@@ -719,10 +962,12 @@ export function useLiveSession() {
 
     useEffect(() => {
         return () => {
-            connectionRef.current?.disconnect();
+            clearPendingRollover();
+            clearGracefulDisconnect();
+            connectionRef.current?.disconnect('page_exit');
             teardownAudio();
         };
-    }, [teardownAudio]);
+    }, [clearGracefulDisconnect, clearPendingRollover, teardownAudio]);
 
     return {
         ...state,
@@ -730,6 +975,7 @@ export function useLiveSession() {
         audioVolumeRef,
         connect,
         disconnect,
+        scheduleGracefulDisconnect,
         toggleMute,
         sendMessage,
         sendToolResponse,

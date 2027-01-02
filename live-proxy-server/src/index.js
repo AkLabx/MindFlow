@@ -23,7 +23,7 @@ app.get('/health', (req, res) => {
     res.json({
         status: 'ok',
         provider: 'render',
-        version: '1.0.392.1',
+        version: '1.0.393.23',
         timestamp: new Date().toISOString()
     });
 });
@@ -43,11 +43,25 @@ if (!supabaseUrl || !supabaseServiceKey || !geminiApiKey) {
 const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
 const MAX_SESSION_MINUTES = 20;
+const PROACTIVE_ROLLOVER_MS = 18 * 60 * 1000;
 const IDLE_TIMEOUT_MS = 60 * 1000;
 const RECONNECT_WINDOW_MS = 30 * 1000;
 const HEARTBEAT_INTERVAL_MS = 15 * 1000;
 const SETUP_TIMEOUT_MS = 8000;
 const MAX_TRANSCRIPT_LENGTH = 20;
+const DEFAULT_CONTEXT_COMPRESSION = {
+    triggerTokens: '32000',
+    slidingWindow: { targetTokens: '16000' }
+};
+const ALLOWED_CLIENT_CLOSE_REASONS = new Set([
+    'user_ended',
+    'voice_ended',
+    'viva_completed',
+    'session_rollover',
+    'go_away_rollover',
+    'heartbeat_timeout',
+    'page_exit'
+]);
 
 const DEFAULT_MODEL_CHAIN = [
     'gemini-4-live',
@@ -68,6 +82,17 @@ const SEARCH_TOOL_DECLARATION = {
         required: ['query']
     }
 };
+const END_CALL_TOOL_DECLARATION = {
+    name: 'end_live_call',
+    description: 'Gracefully end the current live voice call ONLY when the user explicitly asks to hang up, disconnect, leave, or says goodbye in English, Hindi, or Hinglish.',
+    parameters: {
+        type: 'OBJECT',
+        properties: {
+            reason: { type: 'STRING', description: 'Short phrase the user said to end the call' }
+        },
+        required: ['reason']
+    }
+};
 const VIVA_TOOL_DECLARATION = {
     name: 'advance_viva_question',
     description: 'Verify the student answer for the current live quiz question against ground truth and receive verified_verdict + next question payload (or clarify, repeat, jump, or end). Call FIRST before speaking full feedback.',
@@ -84,6 +109,19 @@ const VIVA_TOOL_DECLARATION = {
         required: ['verdict', 'action']
     }
 };
+
+function isCompressionRejectionError(err) {
+    const msg = String(err && err.message ? err.message : err || '').toLowerCase();
+    return (
+        msg.includes('contextwindowcompression') ||
+        msg.includes('context_window_compression') ||
+        msg.includes('slidingwindow') ||
+        msg.includes('unknown name') ||
+        msg.includes('invalid_argument') ||
+        msg.includes('(1007') ||
+        msg.includes('(1008')
+    );
+}
 
 function resolveEffectiveModelChain(chain, preferredModel) {
     const base = Array.isArray(chain) && chain.length > 0 ? [...chain] : [...DEFAULT_MODEL_CHAIN];
@@ -166,11 +204,14 @@ class LiveSession {
         this.outputTokens = 0;
         this.audioInputBytes = 0;
         this.audioOutputBytes = 0;
-        this.reconnectCount = 0;
+        this.reconnectCount = Math.min(50, Math.max(0, Math.floor(Number(this.clientSetup?.reconnectCount) || 0)));
+        this.pendingClientCloseReason = null;
+        this.resumedFromHandle = false;
 
         this.idleTimeoutTimer = null;
         this.reconnectTimer = null;
         this.quotaWarningTimer = null;
+        this.rolloverWarningTimer = null;
         this.quotaHardStopTimer = null;
         this.pingTimer = null;
         this.isAlive = true;
@@ -199,22 +240,43 @@ class LiveSession {
         }
 
         let lastError = null;
+        const hasInitialHandle = Boolean(
+            typeof this.clientSetup?.resumptionHandle === 'string' && this.clientSetup.resumptionHandle.trim()
+        );
         for (const model of candidateModels) {
             if (this.connectionState === 'closed' || this.connectionState === 'disconnected') {
                 throw new Error('session_aborted');
             }
+            let disableCompression = false;
             try {
-                return await this.connectToGeminiModel(model);
+                return await this.connectToGeminiModel(model, { disableCompression });
             } catch (err) {
                 lastError = err;
-                logger.warn({ userId: this.userId, model, err: err.message }, "Gemini model candidate failed, trying next");
+                if (isCompressionRejectionError(err)) {
+                    disableCompression = true;
+                    try {
+                        return await this.connectToGeminiModel(model, { disableCompression: true });
+                    } catch (compErr) {
+                        lastError = compErr;
+                    }
+                }
+                if (hasInitialHandle) {
+                    try {
+                        return await this.connectToGeminiModel(model, { disableCompression, stripHandle: true });
+                    } catch (handleErr) {
+                        lastError = handleErr;
+                    }
+                }
+                logger.warn({ userId: this.userId, model, err: lastError.message }, "Gemini model candidate failed, trying next");
             }
         }
 
         throw lastError || new Error('All Gemini model candidates failed');
     }
 
-    connectToGeminiModel(model) {
+    connectToGeminiModel(model, opts = {}) {
+        const disableCompression = Boolean(opts.disableCompression);
+        const stripHandle = Boolean(opts.stripHandle);
         const host = "generativelanguage.googleapis.com";
         const url = `wss://${host}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${geminiApiKey}`;
 
@@ -269,6 +331,7 @@ class LiveSession {
                 const thinkingMode = ALLOWED_THINKING_MODES.has(rawThink) ? rawThink : 'off';
                 const enableSearch = this.clientSetup?.enableSearch !== false;
                 const enableVivaTool = Boolean(this.clientSetup?.enableVivaTool);
+                const enableEndCallTool = Boolean(this.clientSetup?.enableEndCallTool);
 
                 let systemInstruction = {
                     parts: [{ text: DEFAULT_SYSTEM_INSTRUCTION }]
@@ -286,9 +349,12 @@ class LiveSession {
                 }
 
                 const resumptionHandle =
-                    typeof this.clientSetup?.resumptionHandle === 'string' && this.clientSetup.resumptionHandle.trim()
+                    !stripHandle &&
+                    typeof this.clientSetup?.resumptionHandle === 'string' &&
+                    this.clientSetup.resumptionHandle.trim()
                         ? this.clientSetup.resumptionHandle.trim()
                         : null;
+                this.resumedFromHandle = Boolean(resumptionHandle);
 
                 const generationConfig = {
                     responseModalities: ["AUDIO"],
@@ -302,6 +368,7 @@ class LiveSession {
                 const decls = [];
                 if (enableSearch) decls.push(SEARCH_TOOL_DECLARATION);
                 if (enableVivaTool) decls.push(VIVA_TOOL_DECLARATION);
+                if (enableEndCallTool) decls.push(END_CALL_TOOL_DECLARATION);
 
                 if (model.startsWith('gemini-4-live')) {
                     if (thinkingMode === 'low' || thinkingMode === 'high') {
@@ -313,7 +380,10 @@ class LiveSession {
                     generationConfig.thinkingConfig = { thinkingBudget: thinkingMode === 'high' ? 2048 : thinkingMode === 'low' ? 512 : 0 };
                     const nativeTools = [];
                     if (enableSearch) nativeTools.push({ googleSearch: {} });
-                    if (enableVivaTool) nativeTools.push({ functionDeclarations: [VIVA_TOOL_DECLARATION] });
+                    const g25Decls = [];
+                    if (enableVivaTool) g25Decls.push(VIVA_TOOL_DECLARATION);
+                    if (enableEndCallTool) g25Decls.push(END_CALL_TOOL_DECLARATION);
+                    if (g25Decls.length > 0) nativeTools.push({ functionDeclarations: g25Decls });
                     if (nativeTools.length > 0) tools = nativeTools;
                 } else if (decls.length > 0) {
                     tools = [{ functionDeclarations: decls }];
@@ -327,6 +397,14 @@ class LiveSession {
                         inputAudioTranscription: {},
                         outputAudioTranscription: {},
                         sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {},
+                        ...(!disableCompression
+                            ? {
+                                  contextWindowCompression: {
+                                      triggerTokens: DEFAULT_CONTEXT_COMPRESSION.triggerTokens,
+                                      slidingWindow: { targetTokens: DEFAULT_CONTEXT_COMPRESSION.slidingWindow.targetTokens }
+                                  }
+                              }
+                            : {}),
                         ...(tools ? { tools } : {})
                     }
                 };
@@ -356,9 +434,11 @@ class LiveSession {
                     }
 
                     if (Array.isArray(msg.toolCall?.functionCalls) && msg.toolCall.functionCalls.length > 0) {
-                        const vivaCalls = msg.toolCall.functionCalls.filter((fc) => fc && fc.name === VIVA_TOOL_DECLARATION.name);
-                        if (vivaCalls.length > 0 && this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
-                            for (const fc of vivaCalls) {
+                        const clientCalls = msg.toolCall.functionCalls.filter(
+                            (fc) => fc && (fc.name === VIVA_TOOL_DECLARATION.name || fc.name === END_CALL_TOOL_DECLARATION.name)
+                        );
+                        if (clientCalls.length > 0 && this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN) {
+                            for (const fc of clientCalls) {
                                 this.clientSocket.send(JSON.stringify({
                                     type: 'client_tool_call',
                                     id: String(fc.id || ''),
@@ -499,6 +579,13 @@ class LiveSession {
                 return;
             }
 
+            if (msg.type === 'close_intent') {
+                if (typeof msg.reason === 'string' && ALLOWED_CLIENT_CLOSE_REASONS.has(msg.reason)) {
+                    this.pendingClientCloseReason = msg.reason;
+                }
+                return;
+            }
+
             if (msg.realtimeInput?.audio?.data) {
                 this.audioInputBytes += msg.realtimeInput.audio.data.length;
             }
@@ -599,6 +686,10 @@ class LiveSession {
             clearTimeout(this.quotaWarningTimer);
             this.quotaWarningTimer = null;
         }
+        if (this.rolloverWarningTimer) {
+            clearTimeout(this.rolloverWarningTimer);
+            this.rolloverWarningTimer = null;
+        }
         if (this.quotaHardStopTimer) {
             clearTimeout(this.quotaHardStopTimer);
             this.quotaHardStopTimer = null;
@@ -607,6 +698,7 @@ class LiveSession {
 
     startQuotaTimers() {
         if (this.quotaWarningTimer) clearTimeout(this.quotaWarningTimer);
+        if (this.rolloverWarningTimer) clearTimeout(this.rolloverWarningTimer);
         if (this.quotaHardStopTimer) clearTimeout(this.quotaHardStopTimer);
         const capMs = Math.min(MAX_SESSION_MINUTES * 60 * 1000, Math.max(1000, (this.remainingSeconds || MAX_SESSION_MINUTES * 60) * 1000));
         const cappedByQuota = (this.remainingSeconds || MAX_SESSION_MINUTES * 60) * 1000 < MAX_SESSION_MINUTES * 60 * 1000;
@@ -621,6 +713,17 @@ class LiveSession {
                     }));
                 }
             }, capMs - 60000);
+        } else if (!cappedByQuota && capMs > PROACTIVE_ROLLOVER_MS) {
+            this.rolloverWarningTimer = setTimeout(() => {
+                if (this.clientSocket && this.clientSocket.readyState === WebSocket.OPEN && this.connectionState !== 'closed') {
+                    this.clientSocket.send(JSON.stringify({
+                        type: 'system',
+                        status: 'rollover_soon',
+                        seconds_remaining: Math.max(30, Math.round((capMs - PROACTIVE_ROLLOVER_MS) / 1000)),
+                        reason: 'hop_rollover'
+                    }));
+                }
+            }, PROACTIVE_ROLLOVER_MS);
         }
         this.quotaHardStopTimer = setTimeout(() => {
             this.close(cappedByQuota ? 'quota_exceeded' : 'max_session_duration');
@@ -630,8 +733,12 @@ class LiveSession {
     async close(reason, options = {}) {
         if (this.connectionState === 'closed') return;
         this.connectionState = 'closed';
+        const effectiveReason =
+            reason === 'client_closed' && this.pendingClientCloseReason
+                ? this.pendingClientCloseReason
+                : reason;
 
-        logger.info({ userId: this.userId, reason }, "Closing session");
+        logger.info({ userId: this.userId, reason: effectiveReason }, "Closing session");
 
         this.cleanupTimers();
 
@@ -693,8 +800,8 @@ class LiveSession {
                 audio_output_bytes: this.audioOutputBytes,
                 input_tokens: inTokens,
                 output_tokens: outTokens,
-                disconnect_reason: reason,
-                error_type: this.activeModel ? null : String(reason || 'error'),
+                disconnect_reason: effectiveReason,
+                error_type: this.activeModel ? null : String(effectiveReason || 'error'),
                 reconnect_count: this.reconnectCount,
                 session_success: Boolean(this.setupCompletedAt),
                 request_type: 'live_audio',
@@ -800,6 +907,7 @@ wss.on('connection', (ws, req) => {
                             model: activeModel,
                             backend: 'render',
                             latencyMs,
+                            resumed: Boolean(session.resumedFromHandle),
                             remaining_minutes: session.remainingMinutes,
                             remaining_seconds: session.remainingSeconds,
                             daily_limit_seconds: session.dailyLimitSeconds,

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useLiveSession } from '../../ai/live/useLiveSession';
+import { useLiveSession, type VoiceEndRequestPayload } from '../../ai/live/useLiveSession';
 import type {
     LiveClientToolCall,
     MindyPreferredModel,
@@ -75,14 +75,20 @@ export interface LiveConnectOverrides {
     preferredModel?: MindyPreferredModel;
     enableSearch?: boolean;
     enableVivaTool?: boolean;
+    enableEndCallTool?: boolean;
     initialGreetingPrompt?: string;
     onClientToolCall?: (call: LiveClientToolCall) => void;
     onTurnComplete?: (payload: { userText: string; modelText: string }) => void;
+    onReconnected?: (meta: { resumed: boolean; reconnectCount: number }) => void;
+    onVoiceEndRequested?: (payload: VoiceEndRequestPayload) => void;
 }
 
 export function useLiveAPI() {
     const {
         status,
+        isReconnecting,
+        reconnectAttempt,
+        lastDisconnectReason,
         error,
         errorCode,
         errorResetAt,
@@ -103,6 +109,7 @@ export function useLiveAPI() {
         transcript: sessionTranscript,
         connect,
         disconnect,
+        scheduleGracefulDisconnect,
         toggleMute,
         sendMessage,
         sendToolResponse,
@@ -111,7 +118,7 @@ export function useLiveAPI() {
 
     const wasConnectedRef = useRef(false);
     useEffect(() => {
-        if (status === 'connected') {
+        if (status === 'connected' || status === 'reconnecting') {
             wasConnectedRef.current = true;
         } else if (status === 'connecting') {
             wasConnectedRef.current = false;
@@ -119,13 +126,15 @@ export function useLiveAPI() {
     }, [status]);
 
     const connectionState: 'idle' | 'connecting' | 'connected' | 'error' | 'disconnected' =
-        status === 'disconnected'
-            ? error
-                ? 'error'
-                : wasConnectedRef.current
-                  ? 'disconnected'
-                  : 'idle'
-            : status;
+        status === 'reconnecting'
+            ? 'connected'
+            : status === 'disconnected'
+              ? error
+                  ? 'error'
+                  : wasConnectedRef.current
+                    ? 'disconnected'
+                    : 'idle'
+              : status;
 
     const [manualTranscript, setManualTranscript] = useState<ChatMessage[]>([]);
     const [errorMsg, setErrorMsg] = useState<string | null>(error);
@@ -233,8 +242,11 @@ export function useLiveAPI() {
                 preferredModel: chosenModel,
                 enableSearch: overrides?.enableSearch ?? chosenThinking === 'off',
                 enableVivaTool: Boolean(overrides?.enableVivaTool),
+                enableEndCallTool: overrides?.enableEndCallTool ?? true,
                 onClientToolCall: overrides?.onClientToolCall,
                 onTurnComplete: overrides?.onTurnComplete,
+                onReconnected: overrides?.onReconnected,
+                onVoiceEndRequested: overrides?.onVoiceEndRequested,
                 initialGreetingPrompt:
                     overrides?.initialGreetingPrompt !== undefined
                         ? overrides.initialGreetingPrompt
@@ -246,9 +258,12 @@ export function useLiveAPI() {
         [voiceName, voiceSpeed, thinkingMode, preferredModel, changeVoice, connect]
     );
 
-    const disconnectFromGemini = useCallback(() => {
-        disconnect();
-    }, [disconnect]);
+    const disconnectFromGemini = useCallback(
+        (reason?: string) => {
+            disconnect(reason);
+        },
+        [disconnect]
+    );
 
     const sendTextMessage = useCallback(
         (text: string) => {
@@ -263,6 +278,9 @@ export function useLiveAPI() {
 
     return {
         connectionState,
+        isReconnecting,
+        reconnectAttempt,
+        lastDisconnectReason,
         agentState: agentState === 'thinking' ? 'listening' : agentState,
         isSpeaking,
         errorMsg,
@@ -275,6 +293,7 @@ export function useLiveAPI() {
         transcript: combinedTranscript,
         connect: connectToGemini,
         disconnect: disconnectFromGemini,
+        scheduleGracefulDisconnect,
         connectToGemini,
         disconnectFromGemini,
         sendTextMessage,

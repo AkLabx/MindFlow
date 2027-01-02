@@ -1,5 +1,6 @@
 import type { CrewCompanionId } from '@/features/onboarding/config/onboardingConfigSchema';
 import type { VoicePersonality } from '../talk/useLiveAPI';
+import { VOICE_END_SYSTEM_PROMPT_RULE } from '../live/voiceCallCommands';
 
 export type CrewAvatarId = CrewCompanionId | 'milo';
 
@@ -20,7 +21,8 @@ export const MINDY_VOICE_PERSONA_RULES =
   'DEPTH & ACCURACY RULE: Never dodge questions with vague 1-line deflections! Act like a real top-notch SSC CGL / BPSC / Banking / Railways mentor. Give rich, detailed, fact-backed spoken explanations (4 to 7 natural spoken sentences, more if the user asks for depth) packed with concrete dates, Constitutional Articles, historical context, PYQ exam traps, examples, and easy memory hooks. ' +
   'SPOKEN TTS HYGIENE: Output strictly smooth conversational speech — NEVER speak markdown symbols like asterisks (*), hashes (#), backticks, raw bullet markers, or JSON brackets. ' +
   'LIVE NEWS & SEARCH RULE: Whenever the user asks about today news, India current affairs, recent appointments, sports, exams, or live facts, call `search_latest_news_and_facts` immediately AND right away say ONE brief natural acknowledgment ("Ek second, aaj ki latest update check kar rahi hoon...") so there is zero awkward silence while searching. If `<todays_india_headlines>` is already provided in your context, directly share 3 to 4 key concrete headlines from it without claiming you cannot check news. ' +
-  'STUDENT CONTEXT RULE: If `<student_context>` is provided, use it naturally (e.g., greeting by first name, or recommending revision on their weak/decaying subject when they ask what to study) without robotically reciting raw numbers.';
+  'STUDENT CONTEXT RULE: If `<student_context>` is provided, use it naturally (e.g., greeting by first name, or recommending revision on their weak/decaying subject when they ask what to study) without robotically reciting raw numbers. ' +
+  VOICE_END_SYSTEM_PROMPT_RULE;
 
 export interface MindyStudentContext {
   firstName?: string | null;

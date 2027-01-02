@@ -23,7 +23,11 @@ import {
 } from '@/features/ai/talk/audio-helpers';
 import {
   DEFAULT_LIVE_MODEL_CHAIN,
+  DEFAULT_CONTEXT_COMPRESSION,
+  END_CALL_TOOL_DECLARATION,
+  PROACTIVE_ROLLOVER_MS,
   SEARCH_TOOL_DECLARATION,
+  WORKER_VERSION,
   buildGeminiSetupPayload,
   calculateSessionMetrics,
   computeEffectiveMaxDurationMs,
@@ -191,7 +195,33 @@ describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge
     expect(isInternalControlMessage({ type: 'ping' })).toBe(true);
     expect(isInternalControlMessage({ type: 'pong' })).toBe(true);
     expect(isInternalControlMessage({ type: 'auth', token: 'abc' })).toBe(true);
+    expect(isInternalControlMessage({ type: 'close_intent', reason: 'voice_ended' })).toBe(true);
     expect(isInternalControlMessage({ realtimeInput: { audio: { data: 'AA==' } } })).toBe(false);
+
+    // contextWindowCompression enabled by default with proto int64 strings & opt-in end_live_call tool
+    expect(PROACTIVE_ROLLOVER_MS).toBe(18 * 60 * 1000);
+    expect(g4Off.setup.contextWindowCompression).toEqual(DEFAULT_CONTEXT_COMPRESSION);
+    const g4WithEndCall = buildGeminiSetupPayload('gemini-4-live', {
+      voiceName: 'Aoede',
+      systemInstruction: 'Teach SSC CGL',
+      thinkingMode: 'off',
+      enableSearch: false,
+      enableEndCallTool: true,
+    });
+    expect(g4WithEndCall.setup.tools).toEqual([{ functionDeclarations: [END_CALL_TOOL_DECLARATION] }]);
+    const g4NoCompression = buildGeminiSetupPayload(
+      'gemini-4-live',
+      { voiceName: 'Aoede', thinkingMode: 'off', enableSearch: false },
+      { disableCompression: true }
+    );
+    expect(g4NoCompression.setup.contextWindowCompression).toBeUndefined();
+    // DEC-0088 preserved: Thinking Mode never mixes functionDeclarations even if enableEndCallTool=true
+    const g4HighWithEnd = buildGeminiSetupPayload('gemini-4-live', {
+      voiceName: 'Aoede',
+      thinkingMode: 'high',
+      enableEndCallTool: true,
+    });
+    expect(g4HighWithEnd.setup.tools).toBeUndefined();
 
     const metrics = calculateSessionMetrics({
       sessionStartMs: 1000,
@@ -283,7 +313,8 @@ describe('Cloudflare Worker Core: Hybrid gemini-4-live + Free Edge Search Bridge
     expect(healthRes.status).toBe(200);
     const json = await healthRes.json();
     expect(json.provider).toBe('cloudflare-worker');
-    expect(json.version).toBe('1.0.392.2');
+    expect(json.version).toBe('1.0.393.23');
+    expect(WORKER_VERSION).toBe('1.0.393.23');
     expect(json.hasSecrets).toBe(true);
     expect(json.defaultModels).toEqual([
       'gemini-4-live',
@@ -370,7 +401,13 @@ describe('LiveConnection Protocol, tool_status & Heartbeat Safety', () => {
     const onToolStatus = vi.fn();
 
     const conn = new LiveConnection({
-      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity', thinkingMode: 'off', enableSearch: true },
+      setup: {
+        voiceName: 'Kore',
+        systemInstruction: 'Teach Polity',
+        thinkingMode: 'off',
+        enableSearch: true,
+        reconnectCount: 0,
+      },
       onMessage,
       onStatusChange,
       onError,
@@ -387,7 +424,13 @@ describe('LiveConnection Protocol, tool_status & Heartbeat Safety', () => {
     expect(JSON.parse(sock.sent[0])).toEqual({
       type: 'auth',
       token: 'mock-jwt-token',
-      setup: { voiceName: 'Kore', systemInstruction: 'Teach Polity', thinkingMode: 'off', enableSearch: true },
+      setup: {
+        voiceName: 'Kore',
+        systemInstruction: 'Teach Polity',
+        thinkingMode: 'off',
+        enableSearch: true,
+        reconnectCount: 0,
+      },
     });
 
     sock.triggerMessage({
@@ -427,5 +470,105 @@ describe('LiveConnection Protocol, tool_status & Heartbeat Safety', () => {
     });
     expect(onError).toHaveBeenCalledWith('gemini_closed: Upstream closed (1000)');
     expect(conn.status).toBe('disconnected');
+  });
+
+  it('fixes dead-retry bug: mid-session 1006 drop transitions to reconnecting and opens a 2nd socket with resumptionHandle', async () => {
+    vi.useFakeTimers();
+    try {
+      const onStatusChange = vi.fn();
+      const onError = vi.fn();
+      const conn = new LiveConnection({
+        autoResumeOnUpstreamClose: true,
+        setup: { voiceName: 'Aoede', resumptionHandle: 'handle-abc', enableEndCallTool: true },
+        onMessage: vi.fn(),
+        onStatusChange,
+        onError,
+      });
+
+      await conn.connect();
+      expect(sockets).toHaveLength(1);
+      sockets[0].triggerOpen();
+      sockets[0].triggerMessage({ type: 'system', status: 'connected', model: 'gemini-4-live', latencyMs: 100 });
+      expect(conn.status).toBe('connected');
+
+      // Simulate abrupt mid-session network drop (code 1006)
+      sockets[0].close(1006, '');
+      expect(conn.status).toBe('reconnecting');
+      expect(onError).not.toHaveBeenCalled();
+
+      // Advance past first retry backoff (800ms)
+      await vi.advanceTimersByTimeAsync(900);
+      expect(sockets).toHaveLength(2);
+      sockets[1].triggerOpen();
+      const authFrame = JSON.parse(sockets[1].sent[0]);
+      expect(authFrame.type).toBe('auth');
+      expect(authFrame.setup.resumptionHandle).toBe('handle-abc');
+      expect(authFrame.setup.reconnectCount).toBe(1);
+
+      sockets[1].triggerMessage({
+        type: 'system',
+        status: 'connected',
+        model: 'gemini-4-live',
+        resumed: true,
+        latencyMs: 90,
+      });
+      expect(conn.status).toBe('connected');
+      expect(onStatusChange).toHaveBeenCalledWith('reconnecting', 'network_drop');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('triggers rollover notice on rollover_soon / goAway and auto-resumes gemini_closed when enabled', async () => {
+    vi.useFakeTimers();
+    try {
+      const onRolloverNotice = vi.fn();
+      const onError = vi.fn();
+      const conn = new LiveConnection({
+        autoResumeOnUpstreamClose: true,
+        heartbeatIntervalMs: 100,
+        pongTimeoutMs: 250,
+        setup: { voiceName: 'Aoede' },
+        onMessage: vi.fn(),
+        onStatusChange: vi.fn(),
+        onError,
+        onRolloverNotice,
+      });
+
+      await conn.connect();
+      sockets[0].triggerOpen();
+      sockets[0].triggerMessage({ type: 'system', status: 'connected', model: 'gemini-4-live', latencyMs: 80 });
+
+      sockets[0].triggerMessage({ type: 'system', status: 'rollover_soon', seconds_remaining: 120, reason: 'hop_rollover' });
+      expect(onRolloverNotice).toHaveBeenCalledWith({
+        source: 'worker_rollover',
+        secondsRemaining: 120,
+        reason: 'hop_rollover',
+      });
+
+      sockets[0].triggerMessage({ goAway: { timeLeft: '45s' } });
+      expect(onRolloverNotice).toHaveBeenCalledWith({
+        source: 'gemini_go_away',
+        secondsRemaining: 45,
+        reason: 'go_away_rollover',
+      });
+
+      // Recoverable gemini_closed should auto-resume instead of failing fatally
+      sockets[0].triggerMessage({ type: 'system', status: 'closed', reason: 'gemini_closed', detail: '1011' });
+      expect(conn.status).toBe('reconnecting');
+      expect(onError).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(900);
+      expect(sockets).toHaveLength(2);
+      sockets[1].triggerOpen();
+      sockets[1].triggerMessage({ type: 'system', status: 'connected', model: 'gemini-4-live', latencyMs: 90 });
+      expect(conn.status).toBe('connected');
+
+      // Heartbeat pong watchdog should detect half-open socket and reconnect
+      await vi.advanceTimersByTimeAsync(350);
+      expect(conn.status).toBe('reconnecting');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
