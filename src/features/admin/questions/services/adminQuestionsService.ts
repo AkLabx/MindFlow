@@ -33,9 +33,9 @@ export interface QuestionRecord {
   difficulty?: string;
   questionType?: string;
   question: string;
-  question_hi?: string;
+  question_hi?: string | null;
   options: string[];
-  options_hi?: string[];
+  options_hi?: string[] | null;
   correct: string;
   tags: string[];
   explanation: {

@@ -15,8 +15,24 @@ const GEMINI_TIMEOUT_MS = 45000;
 
 // --- PIPELINE VERSIONING ---
 const PIPELINE_VERSION = "3.0.0";
-const WORKER_VERSION = "enrich-questions-v23";
+const WORKER_VERSION = "enrich-questions-v24";
 // ---------------------------
+
+const ENGLISH_ONLY_SUBJECT_SET = new Set([
+    'english',
+    'english language',
+    'english comprehension',
+    'general english',
+    'english grammar',
+    'english literature',
+    'english language & comprehension',
+    'english language and comprehension',
+]);
+
+function isEnglishOnlySubject(subject?: string | null): boolean {
+    const normalized = String(subject ?? '').trim().toLowerCase();
+    return normalized ? ENGLISH_ONLY_SUBJECT_SET.has(normalized) : false;
+}
 
 function getPgClient() {
     return postgres(databaseUrl, {
@@ -373,19 +389,32 @@ Deno.serve(async (req: Request) => {
                 const sourcePayload = { question: question.question, options: question.options, correct: question.correct };
 
                 if (!currentProgress?.translation) {
-                    const res = await callGeminiWithScheduler(sql, 'question_translation_v1', translationPrompt.system_prompt, { question: question.question, options: question.options }, translationPrompt.output_schema);
-                    finalModel = res.model;
-                    finalProvider = res.provider;
-                    if (!res.data.options_hi || res.data.options_hi.length !== question.options.length) { dlqCategory = 'OPTION_TRANSLATION_MISMATCH'; throw new Error("Options count mismatch"); }
-                    if (typeof question.question === 'string' && /\|\s*:?---/.test(question.question) && (!res.data.question_hi || !String(res.data.question_hi).includes('|'))) {
-                        dlqCategory = 'TABLE_TRANSLATION_FLATTENED';
-                        throw new Error("Hindi translation stripped GFM table pipes");
-                    }
+                    if (isEnglishOnlySubject(question.subject)) {
+                        const aiMetaAddition = {
+                            pipeline_version: PIPELINE_VERSION,
+                            worker_version: WORKER_VERSION,
+                            translation: {
+                                skipped: true,
+                                reason: 'english_only_subject',
+                                generated_at: new Date().toISOString(),
+                            },
+                        };
+                        await sql`UPDATE public.questions SET question_hi = NULL, options_hi = NULL, enrichment_progress = COALESCE(enrichment_progress, '{}'::jsonb) || '{"translation": true}'::jsonb, ai_metadata = COALESCE(ai_metadata, '{}'::jsonb) || ${sql.json(aiMetaAddition)}::jsonb WHERE id=${question.id}`;
+                    } else {
+                        const res = await callGeminiWithScheduler(sql, 'question_translation_v1', translationPrompt.system_prompt, { question: question.question, options: question.options }, translationPrompt.output_schema);
+                        finalModel = res.model;
+                        finalProvider = res.provider;
+                        if (!res.data.options_hi || res.data.options_hi.length !== question.options.length) { dlqCategory = 'OPTION_TRANSLATION_MISMATCH'; throw new Error("Options count mismatch"); }
+                        if (typeof question.question === 'string' && /\|\s*:?---/.test(question.question) && (!res.data.question_hi || !String(res.data.question_hi).includes('|'))) {
+                            dlqCategory = 'TABLE_TRANSLATION_FLATTENED';
+                            throw new Error("Hindi translation stripped GFM table pipes");
+                        }
 
-                    const aiMetaAddition = { pipeline_version: PIPELINE_VERSION, worker_version: WORKER_VERSION, translation: { model: res.model, prompt_version: `question_translation_v1_${translationPrompt.version}`, generated_at: new Date().toISOString(), input_tokens: res.inputTokens, output_tokens: res.outputTokens }, scheduler_version: res.scheduler_version };
-                    
-                    await sql`UPDATE public.questions SET question_hi=${res.data.question_hi ?? null}, options_hi=${res.data.options_hi ?? []}, enrichment_progress = COALESCE(enrichment_progress, '{}'::jsonb) || '{"translation": true}'::jsonb, ai_metadata = COALESCE(ai_metadata, '{}'::jsonb) || ${sql.json(aiMetaAddition)}::jsonb WHERE id=${question.id}`;
-                    totalInputTokens += res.inputTokens; totalOutputTokens += res.outputTokens;
+                        const aiMetaAddition = { pipeline_version: PIPELINE_VERSION, worker_version: WORKER_VERSION, translation: { model: res.model, prompt_version: `question_translation_v1_${translationPrompt.version}`, generated_at: new Date().toISOString(), input_tokens: res.inputTokens, output_tokens: res.outputTokens }, scheduler_version: res.scheduler_version };
+                        
+                        await sql`UPDATE public.questions SET question_hi=${res.data.question_hi ?? null}, options_hi=${res.data.options_hi ?? []}, enrichment_progress = COALESCE(enrichment_progress, '{}'::jsonb) || '{"translation": true}'::jsonb, ai_metadata = COALESCE(ai_metadata, '{}'::jsonb) || ${sql.json(aiMetaAddition)}::jsonb WHERE id=${question.id}`;
+                        totalInputTokens += res.inputTokens; totalOutputTokens += res.outputTokens;
+                    }
                 }
 
                 if (!currentProgress?.explanation) {

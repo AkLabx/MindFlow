@@ -53,6 +53,7 @@ import type {
 } from '@/types/quizV4';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { isEnglishOnlySubject } from '@/features/quiz/utils/questionLanguagePolicy';
 import {
   BilingualMode,
   BilingualModeToggle,
@@ -460,6 +461,7 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
         : formState.schema_version;
     const shouldIncludeExplanationV4 = finalExplanationV4 !== null || hadOriginalV4;
 
+    const isEnglishLocked = isEnglishOnlySubject(formState.subject.trim());
     setIsSaving(true);
     try {
       const updatedRecord = await saveQuestion({
@@ -470,9 +472,9 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
         difficulty: formState.difficulty,
         question_source: formState.question_source,
         question: formState.question.trim(),
-        question_hi: formState.question_hi.trim() || undefined,
+        question_hi: isEnglishLocked ? null : formState.question_hi.trim() || undefined,
         options: cleanEnOptions,
-        options_hi: hasHindiOpts ? cleanHiOptions : undefined,
+        options_hi: isEnglishLocked ? null : hasHindiOpts ? cleanHiOptions : undefined,
         correct: formState.correct.trim(),
         correct_ids: computedCorrectIds,
         official_key_status: nextOfficialKeyStatus,
@@ -916,12 +918,21 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                   >
                     Hindi Translation Text
                   </label>
+                  {isEnglishOnlySubject(formState.subject) && (
+                    <p
+                      data-testid="inspector-english-only-note"
+                      className="mb-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg px-2.5 py-1.5"
+                    >
+                      English-only subject: stem &amp; options stay strictly English (saved as NULL in DB). Hindi remains editable in Explanation v4.
+                    </p>
+                  )}
                   <textarea
                     id="inspector-question-hi"
                     rows={3}
+                    disabled={isEnglishOnlySubject(formState.subject)}
                     value={formState.question_hi}
                     onChange={(e) => setFormState({ ...formState, question_hi: e.target.value })}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-hindi"
+                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-hindi disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
@@ -1049,10 +1060,15 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
                           <input
                             type="text"
                             aria-label={`Option ${letter} Hindi`}
-                            placeholder={`Option ${letter} (Hindi, optional)`}
+                            placeholder={
+                              isEnglishOnlySubject(formState.subject)
+                                ? 'Disabled (English-only subject)'
+                                : `Option ${letter} (Hindi, optional)`
+                            }
+                            disabled={isEnglishOnlySubject(formState.subject)}
                             value={formState.options_hi[idx] ?? ''}
                             onChange={(e) => updateOptionAt(idx, 'hi', e.target.value)}
-                            className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-hindi"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-hindi disabled:opacity-50 disabled:cursor-not-allowed"
                           />
                         </div>
                       </div>
