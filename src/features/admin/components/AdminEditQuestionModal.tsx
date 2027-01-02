@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { NativeDialog } from '../../../components/ui/NativeDialog';
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog';
+import { KeyboardAwareBottomBar } from '../../../components/ui/KeyboardAwareBottomBar';
 import {
   X,
   Save,
@@ -25,10 +26,32 @@ import { MarkdownRenderer as SharedMarkdownRenderer } from '../../../components/
 import { useUpdateQuestion } from '../hooks/useAdminUploadGK';
 import { Question } from '../../quiz/types';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
-import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
 import { hasV4Explanation, resolveOfficialKeyStatusV4 } from '../../quiz/utils/quizV4Adapter';
-import type { OfficialKeyStatus, OptionIdV4, OptionsWhyWrongV4 } from '@/types/quizV4';
+import {
+  ExplanationV4Editor,
+  type ExplanationV4EditorTab,
+} from '../questions/components/ExplanationV4Editor';
+import { V4MetadataFields } from '../questions/components/V4MetadataFields';
+import {
+  compactOptionsWhyWrong,
+  detectQuestionHasLatex,
+  remapOptionsWhyWrongOnEdit,
+  remapOptionsWhyWrongOnRemove,
+  sanitizeAsOf,
+  sanitizeExplanationV4ForSave,
+  sanitizeOptionsWhyWrong,
+  sanitizeRenderMeta,
+  sanitizeStemBlocks,
+  syncCorrectIdsFromOptions,
+} from '../questions/utils/explanationV4Validation';
+import type {
+  ExplanationV4,
+  OfficialKeyStatus,
+  OptionsWhyWrongV4,
+  RenderMetaV4,
+  StemBlock,
+} from '@/types/quizV4';
 import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useNotification } from '../../../hooks/useNotification';
@@ -110,6 +133,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     return window.matchMedia('(max-width: 639px)').matches;
   });
   const [explanationSubTab, setExplanationSubTab] = useState<'static' | 'ai'>('static');
+  const [explanationV4Mode, setExplanationV4Mode] = useState<ExplanationV4EditorTab>('visual');
   const [explanationMode, setExplanationMode] = useState<'visual' | 'json' | 'preview'>('visual');
   const [aiMode, setAiMode] = useState<'visual' | 'json' | 'preview'>('visual');
   const [hydrationStatus, setHydrationStatus] = useState<'idle' | 'hydrating' | 'ready' | 'error'>('idle');
@@ -190,7 +214,16 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     [questionText, questionTextHi, options, correctAnswer, subject]
   );
 
-  // Static Explanation
+  // Hybrid v4 Explanation & Metadata
+  const [explanationV4, setExplanationV4] = useState<ExplanationV4 | null>(null);
+  const [rawExplanationV4Json, setRawExplanationV4Json] = useState('');
+  const [stemBlocks, setStemBlocks] = useState<StemBlock[] | null>(null);
+  const [stemBlocksRawJson, setStemBlocksRawJson] = useState('');
+  const [renderMeta, setRenderMeta] = useState<RenderMetaV4 | null>(null);
+  const [asOf, setAsOf] = useState<string | null>(null);
+  const [schemaVersion, setSchemaVersion] = useState<1 | 4>(1);
+
+  // Static Explanation (Legacy v3 Fallback)
   const [staticExplanation, setStaticExplanation] = useState<ExplanationData>({});
   const [rawStaticJson, setRawStaticJson] = useState('');
 
@@ -263,6 +296,29 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     setOptionsWhyWrong(resolvedWhyWrong);
     setClearedWhyWrongSlots([]);
 
+    const resolvedV4: ExplanationV4 | null =
+      sourceQ.explanation_v4 && typeof sourceQ.explanation_v4 === 'object' && !Array.isArray(sourceQ.explanation_v4)
+        ? JSON.parse(JSON.stringify(sourceQ.explanation_v4))
+        : null;
+    const resolvedStemBlocks: StemBlock[] | null = Array.isArray(sourceQ.stem_blocks)
+      ? JSON.parse(JSON.stringify(sourceQ.stem_blocks))
+      : null;
+    const resolvedRenderMeta: RenderMetaV4 | null =
+      sourceQ.render_meta && typeof sourceQ.render_meta === 'object'
+        ? { ...sourceQ.render_meta }
+        : null;
+    const resolvedAsOf = typeof sourceQ.as_of === 'string' && sourceQ.as_of.trim() ? sourceQ.as_of.trim() : null;
+    const resolvedSchemaVersion: 1 | 4 =
+      sourceQ.schema_version === 4 || hasV4Explanation({ explanation_v4: resolvedV4 }) ? 4 : 1;
+
+    setExplanationV4(resolvedV4);
+    setRawExplanationV4Json(resolvedV4 ? JSON.stringify(resolvedV4, null, 2) : '');
+    setStemBlocks(resolvedStemBlocks);
+    setStemBlocksRawJson(resolvedStemBlocks ? JSON.stringify(resolvedStemBlocks, null, 2) : '');
+    setRenderMeta(resolvedRenderMeta);
+    setAsOf(resolvedAsOf);
+    setSchemaVersion(resolvedSchemaVersion);
+
     const parsedStatic: ExplanationData = parseExplanationPayload(sourceQ.explanation);
     setStaticExplanation(parsedStatic);
     setRawStaticJson(JSON.stringify(parsedStatic, null, 2));
@@ -310,6 +366,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     setValidationErrors({});
     setActiveTab('content');
     setExplanationSubTab('static');
+    setExplanationV4Mode('visual');
     setExplanationMode('visual');
     setAiMode('visual');
 
@@ -457,13 +514,16 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       setCorrectAnswer(value);
     }
     // Remap/clear stale options_why_wrong entry when an option's text materially changes
-    const slotId = String.fromCharCode(97 + index) as OptionIdV4;
-    if (value.trim() !== prevVal.trim() && optionsWhyWrong?.[slotId]) {
-      const nextWhy = { ...optionsWhyWrong };
-      delete nextWhy[slotId];
-      setOptionsWhyWrong(Object.keys(nextWhy).length > 0 ? nextWhy : null);
+    const { next: nextWhy, clearedSlot } = remapOptionsWhyWrongOnEdit(
+      optionsWhyWrong,
+      index,
+      prevVal,
+      value
+    );
+    if (clearedSlot) {
+      setOptionsWhyWrong(nextWhy);
       setClearedWhyWrongSlots((prev) =>
-        prev.includes(slotId.toUpperCase()) ? prev : [...prev, slotId.toUpperCase()]
+        prev.includes(clearedSlot) ? prev : [...prev, clearedSlot]
       );
     }
     if (validationErrors.options || validationErrors.correct) {
@@ -499,23 +559,17 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
 
     // Shift options_why_wrong keys down to stay aligned after option removal
     if (optionsWhyWrong) {
-      const remapped: OptionsWhyWrongV4 = {};
-      const removedSlot = String.fromCharCode(97 + index) as OptionIdV4;
-      if (optionsWhyWrong[removedSlot]) {
+      const { next: remapped, clearedSlot } = remapOptionsWhyWrongOnRemove(
+        optionsWhyWrong,
+        options.length,
+        index
+      );
+      if (clearedSlot) {
         setClearedWhyWrongSlots((prev) =>
-          prev.includes(removedSlot.toUpperCase()) ? prev : [...prev, removedSlot.toUpperCase()]
+          prev.includes(clearedSlot) ? prev : [...prev, clearedSlot]
         );
       }
-      for (let i = 0; i < options.length; i++) {
-        if (i === index) continue;
-        const oldSlot = String.fromCharCode(97 + i) as OptionIdV4;
-        const newIdx = i > index ? i - 1 : i;
-        const newSlot = String.fromCharCode(97 + newIdx) as OptionIdV4;
-        if (optionsWhyWrong[oldSlot]) {
-          remapped[newSlot] = optionsWhyWrong[oldSlot];
-        }
-      }
-      setOptionsWhyWrong(Object.keys(remapped).length > 0 ? remapped : null);
+      setOptionsWhyWrong(remapped);
     }
 
     if (correctAnswer.trim() === removedVal.trim()) {
@@ -538,34 +592,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     setTags(tags.filter((t) => t !== tagToRemove));
   };
 
-  // --- Explanation Mode Sync Handlers ---
-  const handleSwitchStaticMode = (nextMode: 'visual' | 'json' | 'preview') => {
-    if (nextMode === explanationMode) return;
-    if (explanationMode === 'json' && nextMode !== 'json') {
-      if (!rawStaticJson.trim()) {
-        setStaticExplanation({});
-        setValidationErrors((prev) => ({ ...prev, explanation: '' }));
-      } else {
-        try {
-          const parsed = JSON.parse(rawStaticJson);
-          if (typeof parsed !== 'object' || Array.isArray(parsed) || parsed === null) {
-            throw new Error('Static explanation JSON must be a valid object.');
-          }
-          setStaticExplanation(parseExplanationPayload(parsed));
-          setValidationErrors((prev) => ({ ...prev, explanation: '' }));
-        } catch (err: any) {
-          const msg = `Invalid Static JSON: ${err?.message || 'Parse error'}`;
-          setValidationErrors((prev) => ({ ...prev, explanation: msg }));
-          showToast({ variant: 'error', message: msg, duration: 3000 });
-          return;
-        }
-      }
-    } else if (nextMode === 'json' && explanationMode !== 'json') {
-      setRawStaticJson(JSON.stringify(staticExplanation, null, 2));
-    }
-    setExplanationMode(nextMode);
-  };
-
+  // --- AI Explanation Mode Sync Handler ---
   const handleSwitchAiMode = (nextMode: 'visual' | 'json' | 'preview') => {
     if (nextMode === aiMode) return;
     if (aiMode === 'json' && nextMode !== 'json') {
@@ -770,7 +797,54 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       errors.taxonomy = 'Select a matching Topic and Subtopic from the canonical taxonomy.';
     }
 
-    // 5. Validate Static Explanation
+    // 5. Validate Hybrid v4 Explanation (`explanation_v4`)
+    let finalExplanationV4: ExplanationV4 | null = null;
+    if (explanationV4Mode === 'json') {
+      const trimmedV4 = rawExplanationV4Json.trim();
+      if (trimmedV4) {
+        try {
+          const parsedV4 = JSON.parse(trimmedV4);
+          const v4Res = sanitizeExplanationV4ForSave(parsedV4);
+          if (v4Res.errors.length > 0) {
+            errors.explanation_v4 = v4Res.errors.join(' ');
+          } else {
+            finalExplanationV4 = v4Res.value;
+          }
+        } catch (e: any) {
+          errors.explanation_v4 = `Invalid v4 JSON: ${e?.message || 'Parse error'}`;
+        }
+      }
+    } else if (explanationV4) {
+      const v4Res = sanitizeExplanationV4ForSave(explanationV4);
+      if (v4Res.errors.length > 0) {
+        errors.explanation_v4 = v4Res.errors.join(' ');
+      } else {
+        finalExplanationV4 = v4Res.value;
+      }
+    }
+
+    // 5b. Validate Hybrid v4 Metadata (`stem_blocks`, `render_meta`, `as_of`)
+    let finalStemBlocks: StemBlock[] | null = null;
+    if (stemBlocksRawJson.trim()) {
+      try {
+        const stemRes = sanitizeStemBlocks(JSON.parse(stemBlocksRawJson));
+        if (stemRes.errors.length > 0) errors.stem_blocks = stemRes.errors.join(' ');
+        else finalStemBlocks = stemRes.value;
+      } catch (e: any) {
+        errors.stem_blocks = `Invalid stem_blocks JSON: ${e?.message || 'Parse error'}`;
+      }
+    } else if (stemBlocks && stemBlocks.length > 0) {
+      const stemRes = sanitizeStemBlocks(stemBlocks);
+      if (stemRes.errors.length > 0) errors.stem_blocks = stemRes.errors.join(' ');
+      else finalStemBlocks = stemRes.value;
+    }
+
+    const renderMetaRes = sanitizeRenderMeta(renderMeta);
+    if (renderMetaRes.errors.length > 0) errors.render_meta = renderMetaRes.errors.join(' ');
+    const asOfRes = sanitizeAsOf(asOf);
+    if (asOfRes.errors.length > 0) errors.as_of = asOfRes.errors.join(' ');
+
+    // 5c. Validate Static Legacy v3 Explanation
     let finalStaticExplanation: ExplanationData = {};
     if (explanationMode === 'json') {
       if (rawStaticJson.trim()) {
@@ -833,10 +907,12 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       // Switch to the tab containing the error
       if (errors.question || errors.options || errors.correct) {
         setActiveTab('content');
-      } else if (errors.examYear || errors.taxonomy) {
+      } else if (errors.examYear || errors.taxonomy || errors.stem_blocks || errors.render_meta || errors.as_of) {
         setActiveTab('classification');
-      } else if (errors.explanation || errors.ask_ai_explanation) {
+      } else if (errors.explanation_v4 || errors.explanation || errors.ask_ai_explanation) {
         setActiveTab('explanations');
+        if (errors.explanation_v4 || errors.explanation) setExplanationSubTab('static');
+        else setExplanationSubTab('ai');
       }
       return;
     }
@@ -844,42 +920,33 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     // Construct Payload
     const keptOptionsHi = keptOptionPairs.map((pair) => pair.hi);
     const hasAnyHindiOption = keptOptionsHi.some(Boolean);
-    // Auto-sync v4 correct_ids alongside cleanOptions & official_key_status
-    const computedCorrectIds: string[] = (() => {
-      if (officialKeyStatus === 'DELETED_BY_BOARD') return [];
-      const loweredOptions = cleanOptions.map((o) => o.trim().toLowerCase());
-      if (officialKeyStatus === 'MULTIPLE_ACCEPTED') {
-        const raw = correctAnswer.trim();
-        const colonIdx = raw.indexOf(':');
-        const payloadText = colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
-        const tokens = payloadText.split('|').map((t) => t.trim().toLowerCase()).filter(Boolean);
-        const ids: string[] = [];
-        for (const tok of tokens) {
-          const idx = loweredOptions.indexOf(tok);
-          if (idx >= 0 && idx < 6) {
-            const cid = String.fromCharCode(97 + idx);
-            if (!ids.includes(cid)) ids.push(cid);
-          }
-        }
-        return ids;
-      }
-      const exactIdx = loweredOptions.indexOf(correctAnswer.trim().toLowerCase());
-      return exactIdx >= 0 && exactIdx < 6 ? [String.fromCharCode(97 + exactIdx)] : [];
-    })();
+    const computedCorrectIds = syncCorrectIdsFromOptions(
+      cleanOptions,
+      correctAnswer,
+      officialKeyStatus
+    );
 
     // Remap kept options_why_wrong keys from original option slots to compacted cleanOptions slots
-    const cleanedWhyWrong: OptionsWhyWrongV4 | null = (() => {
-      if (!optionsWhyWrong) return null;
-      const out: OptionsWhyWrongV4 = {};
-      for (let i = 0; i < keptOptionPairs.length && i < 6; i++) {
-        const origSlot = String.fromCharCode(97 + keptOptionPairs[i].origIdx) as OptionIdV4;
-        const newSlot = String.fromCharCode(97 + i) as OptionIdV4;
-        if (optionsWhyWrong[origSlot]) out[newSlot] = optionsWhyWrong[origSlot];
-      }
-      return Object.keys(out).length > 0 ? out : null;
-    })();
+    const compactedWhyWrong = compactOptionsWhyWrong(optionsWhyWrong, keptOptionPairs);
+    const whyWrongRes = sanitizeOptionsWhyWrong(compactedWhyWrong);
+    if (whyWrongRes.errors.length > 0) {
+      setValidationErrors((prev) => ({ ...prev, explanation_v4: whyWrongRes.errors.join(' ') }));
+      setActiveTab('explanations');
+      setExplanationSubTab('static');
+      return;
+    }
+    const cleanedWhyWrong = whyWrongRes.value;
 
-    const payload = {
+    const baseQForSave = hydratedBaseQuestionRef.current ?? question;
+    const hadOriginalV4 = Boolean(baseQForSave.explanation_v4);
+    const finalSchemaVersion: 1 | 4 = finalExplanationV4
+      ? 4
+      : hadOriginalV4
+        ? 1
+        : schemaVersion;
+    const shouldIncludeExplanationV4 = finalExplanationV4 !== null || hadOriginalV4;
+
+    const payload: Record<string, any> = {
       id: question.id,
       v1_id: v1Id.trim() || null,
       question: questionText.trim(),
@@ -902,6 +969,11 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       tags,
       explanation: finalStaticExplanation,
       ask_ai_explanation: finalAiExplanation, // Explicitly NULL when empty, never {}
+      schema_version: finalSchemaVersion,
+      stem_blocks: finalStemBlocks,
+      render_meta: renderMetaRes.value,
+      as_of: asOfRes.value,
+      ...(shouldIncludeExplanationV4 ? { explanation_v4: finalExplanationV4 } : {}),
     };
 
     editQuestion(payload, {
@@ -1657,6 +1729,34 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              <V4MetadataFields
+                idPrefix="admin-edit"
+                schemaVersion={hasV4Explanation({ explanation_v4: explanationV4 }) ? 4 : schemaVersion}
+                renderMeta={renderMeta}
+                onChangeRenderMeta={setRenderMeta}
+                asOf={asOf}
+                onChangeAsOf={setAsOf}
+                stemBlocks={stemBlocks}
+                onChangeStemBlocks={setStemBlocks}
+                stemBlocksRawJson={stemBlocksRawJson}
+                onChangeStemBlocksRawJson={setStemBlocksRawJson}
+                stemBlocksJsonError={validationErrors.stem_blocks || null}
+                onDirty={() => {
+                  hasUserEditedRef.current = true;
+                }}
+                onAutoDetectLatex={() =>
+                  detectQuestionHasLatex({
+                    question: questionText,
+                    question_hi: questionTextHi,
+                    options,
+                    options_hi: optionsHi,
+                    explanationV4,
+                    stemBlocks,
+                    optionsWhyWrong,
+                  })
+                }
+              />
             </div>
           )}
 
@@ -1695,187 +1795,117 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                   </button>
                 </div>
 
-                {/* Mode Selector for Active Subtab */}
-                <div className="flex items-center gap-1 bg-white dark:bg-gray-900 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700 self-stretch sm:self-auto">
-                  {(['visual', 'preview', 'json'] as const).map((mode) => {
-                    const currentMode = explanationSubTab === 'static' ? explanationMode : aiMode;
-                    const switchMode = explanationSubTab === 'static' ? handleSwitchStaticMode : handleSwitchAiMode;
-                    const isSelected = currentMode === mode;
+                {/* Mode Selector for Ask AI Tutor Subtab (Static uses ExplanationV4Editor tabs) */}
+                {explanationSubTab === 'ai' && (
+                  <div className="flex items-center gap-1 bg-white dark:bg-gray-900 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700 self-stretch sm:self-auto">
+                    {(['visual', 'preview', 'json'] as const).map((mode) => {
+                      const isSelected = aiMode === mode;
 
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => switchMode(mode)}
-                        className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all capitalize active:scale-95 touch-manipulation cursor-pointer ${
-                          isSelected
-                            ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                            : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
-                        }`}
-                      >
-                        {mode === 'visual' && <FileText className="w-3 h-3" />}
-                        {mode === 'preview' && <Eye className="w-3 h-3" />}
-                        {mode === 'json' && <Code className="w-3 h-3" />}
-                        <span>{mode}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => handleSwitchAiMode(mode)}
+                          className={`flex-1 sm:flex-initial min-h-[44px] sm:min-h-[34px] flex items-center justify-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all capitalize active:scale-95 touch-manipulation cursor-pointer ${
+                            isSelected
+                              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                              : 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'
+                          }`}
+                        >
+                          {mode === 'visual' && <FileText className="w-3 h-3" />}
+                          {mode === 'preview' && <Eye className="w-3 h-3" />}
+                          {mode === 'json' && <Code className="w-3 h-3" />}
+                          <span>{mode}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* ---------------------------------------------------------- */}
-              {/* SUB-SECTION A: STATIC EXPLANATION                          */}
+              {/* SUB-SECTION A: HYBRID V4 + LEGACY V3 FALLBACK              */}
               {/* ---------------------------------------------------------- */}
               {explanationSubTab === 'static' && (
-                <div className="space-y-4">
-                  {explanationMode === 'visual' && (
-                    <div className="space-y-4">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                          Summary / Concept Overview (Markdown + Math)
-                        </label>
-                        <textarea
-                          value={staticExplanation.summary || ''}
-                          onChange={(e) => setStaticExplanation({ ...staticExplanation, summary: e.target.value })}
-                          rows={3}
-                          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                          placeholder="High-level overview of the concept..."
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                          Analysis of Correct Option (Markdown)
-                        </label>
-                        <textarea
-                          value={staticExplanation.analysis_correct || ''}
-                          onChange={(e) => setStaticExplanation({ ...staticExplanation, analysis_correct: e.target.value })}
-                          rows={3}
-                          className="w-full px-3 py-2 bg-emerald-50/30 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-emerald-500 outline-none"
-                          placeholder="Detailed breakdown explaining why the correct choice is true..."
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-gray-600 dark:text-gray-400">
-                          Analysis of Incorrect Options (Optional)
-                        </label>
-                        <textarea
-                          value={staticExplanation.analysis_incorrect || ''}
-                          onChange={(e) => setStaticExplanation({ ...staticExplanation, analysis_incorrect: e.target.value })}
-                          rows={2}
-                          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                          placeholder="Why the alternative options are false..."
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-gray-600 dark:text-gray-400">
-                          Concluding Note (Markdown + Bilingual)
-                        </label>
-                        <textarea
-                          value={staticExplanation.conclusion || ''}
-                          onChange={(e) => setStaticExplanation({ ...staticExplanation, conclusion: e.target.value })}
-                          rows={2}
-                          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                          placeholder="📝 **Concluding Note** (English + \n\n + Hindi takeaway)..."
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-bold text-gray-600 dark:text-gray-400">
-                          Interesting Fact / 6-Dimensional Insights (Markdown)
-                        </label>
-                        <textarea
-                          value={staticExplanation.fact || ''}
-                          onChange={(e) => setStaticExplanation({ ...staticExplanation, fact: e.target.value })}
-                          rows={4}
-                          className="w-full px-3 py-2 bg-amber-50/30 dark:bg-amber-950/10 border border-amber-200/70 dark:border-amber-800/40 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-2 focus:ring-amber-500 outline-none"
-                          placeholder="💡 **Interesting Fact / रोचक तथ्य** (Surprising fact, lesser-known info, misconception, PYQ insight, connection)..."
-                        />
-                      </div>
-
-                      {/* Explanation Diagram / Visual Aid */}
-                      <div className="space-y-1.5 pt-2">
-                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
-                          Explanation Diagram / Visual Aid <span className="text-xs font-normal text-gray-400">(Optional)</span>
-                        </label>
-                        <div className="p-3 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700">
-                          <AdminQuestionImage
-                            questionId={question.id}
-                            kind="explanation"
-                            initialImageUrl={explanationImageUrl || question.explanation_image_url}
-                            onImageChange={(url) => {
-                              const nextUrl = url ?? '';
-                              setExplanationImageUrl(nextUrl);
-                              const baseQ = hydratedBaseQuestionRef.current ?? question;
-                              const updatedWithImage: Question = {
-                                ...baseQ,
-                                explanation_image_url: nextUrl || undefined,
-                              };
-                              hydratedBaseQuestionRef.current = updatedWithImage;
-                              onQuestionUpdated?.(updatedWithImage);
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {explanationMode === 'preview' && (() => {
-                    const baseQ = hydratedBaseQuestionRef.current ?? question;
-                    const previewQuestion: Question = {
-                      ...baseQ,
-                      v1_id: v1Id.trim() || baseQ.v1_id,
-                      question: questionText.trim() || baseQ.question,
-                      question_hi: questionTextHi.trim() || undefined,
-                      options: options.map((o) => o.trim()).filter(Boolean),
-                      options_hi: optionsHi.some((o) => o.trim()) ? optionsHi : undefined,
-                      correct: correctAnswer.trim(),
-                      official_key_status: officialKeyStatus,
-                      verified: isVerified,
-                      options_why_wrong: optionsWhyWrong,
-                      tags,
-                      subject: subject.trim() || baseQ.subject,
-                      classification: {
-                        ...baseQ.classification,
-                        subject: subject.trim() || baseQ.classification?.subject || '',
-                        topic: topic.trim() || baseQ.classification?.topic || '',
-                        subTopic: subTopic.trim() || undefined,
-                      },
-                      explanation: staticExplanation,
-                      explanation_image_url:
-                        explanationImageUrl || baseQ.explanation_image_url || undefined,
-                    };
-                    const isV4Preview = hasV4Explanation(previewQuestion);
-                    return (
-                      <div className="p-4 bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 rounded-2xl space-y-2">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                          {isV4Preview
-                            ? 'Student Preview (v4 Polymorphic Renderer)'
-                            : 'Student Preview (v3.0 Unified Renderer)'}
-                        </h4>
-                        <QuizExplanation
-                          question={previewQuestion}
-                          explanation={staticExplanation}
+                <ExplanationV4Editor
+                  idPrefix="admin-edit"
+                  questionContext={{
+                    id: question.id,
+                    v1_id: v1Id.trim() || hydratedBaseQuestionRef.current?.v1_id,
+                    subject: subject.trim() || hydratedBaseQuestionRef.current?.subject,
+                    topic: topic.trim() || hydratedBaseQuestionRef.current?.topic,
+                    subTopic: subTopic.trim() || undefined,
+                    tags,
+                    question: questionText.trim() || hydratedBaseQuestionRef.current?.question,
+                    question_hi: questionTextHi.trim() || undefined,
+                    options,
+                    options_hi: optionsHi.some((o) => o.trim()) ? optionsHi : undefined,
+                    correct: correctAnswer.trim(),
+                    correct_ids: syncCorrectIdsFromOptions(
+                      options.map((o) => o.trim()).filter(Boolean),
+                      correctAnswer,
+                      officialKeyStatus
+                    ),
+                    official_key_status: officialKeyStatus,
+                    verified: isVerified,
+                    as_of: asOf,
+                    render_meta: renderMeta,
+                    stem_blocks: stemBlocks,
+                    explanation_image_url:
+                      explanationImageUrl || hydratedBaseQuestionRef.current?.explanation_image_url || undefined,
+                  }}
+                  explanationV4={explanationV4}
+                  onChangeExplanationV4={setExplanationV4}
+                  optionsWhyWrong={optionsWhyWrong}
+                  onChangeOptionsWhyWrong={setOptionsWhyWrong}
+                  clearedWhyWrongSlots={clearedWhyWrongSlots}
+                  legacyExplanation={staticExplanation}
+                  onChangeLegacyExplanation={setStaticExplanation}
+                  mode={explanationV4Mode}
+                  onModeChange={setExplanationV4Mode}
+                  rawV4Json={rawExplanationV4Json}
+                  onRawV4JsonChange={setRawExplanationV4Json}
+                  legacyMode={explanationMode === 'json' ? 'json' : 'visual'}
+                  onLegacyModeChange={(nextMode) => setExplanationMode(nextMode)}
+                  rawLegacyJson={rawStaticJson}
+                  onRawLegacyJsonChange={setRawStaticJson}
+                  v4Error={validationErrors.explanation_v4 || null}
+                  legacyError={validationErrors.explanation || null}
+                  onClearV4Error={() =>
+                    setValidationErrors((prev) => (prev.explanation_v4 ? { ...prev, explanation_v4: '' } : prev))
+                  }
+                  onClearLegacyError={() =>
+                    setValidationErrors((prev) => (prev.explanation ? { ...prev, explanation: '' } : prev))
+                  }
+                  onDirty={() => {
+                    hasUserEditedRef.current = true;
+                  }}
+                  legacyExtra={
+                    <div className="space-y-1.5 pt-2">
+                      <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                        Explanation Diagram / Visual Aid <span className="text-xs font-normal text-gray-400">(Optional)</span>
+                      </label>
+                      <div className="p-3 bg-white dark:bg-gray-900/60 rounded-xl border border-gray-200 dark:border-gray-700">
+                        <AdminQuestionImage
                           questionId={question.id}
-                          imageUrl={explanationImageUrl || undefined}
+                          kind="explanation"
+                          initialImageUrl={explanationImageUrl || question.explanation_image_url}
+                          onImageChange={(url) => {
+                            const nextUrl = url ?? '';
+                            setExplanationImageUrl(nextUrl);
+                            const baseQ = hydratedBaseQuestionRef.current ?? question;
+                            const updatedWithImage: Question = {
+                              ...baseQ,
+                              explanation_image_url: nextUrl || undefined,
+                            };
+                            hydratedBaseQuestionRef.current = updatedWithImage;
+                            onQuestionUpdated?.(updatedWithImage);
+                          }}
                         />
                       </div>
-                    );
-                  })()}
-
-                  {explanationMode === 'json' && (
-                    <div className="space-y-2">
-                      <textarea
-                        value={rawStaticJson}
-                        onChange={(e) => setRawStaticJson(e.target.value)}
-                        rows={10}
-                        className="w-full px-3 py-2 bg-gray-900 text-emerald-400 font-mono text-xs rounded-xl outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
                     </div>
-                  )}
-                </div>
+                  }
+                />
               )}
 
               {/* ---------------------------------------------------------- */}
@@ -2225,8 +2255,12 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
           )}
         </div>
 
-        {/* Footer Controls — shrink-0 keeps stepper & Save visible even on tall forms or soft keyboards */}
-        <div className="shrink-0 p-3.5 sm:p-5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-gray-50/70 dark:bg-gray-800/40">
+        {/* Footer Controls — KeyboardAwareBottomBar keeps stepper & Save visible on mobile keyboards */}
+        <KeyboardAwareBottomBar
+          position="relative"
+          fullWidth
+          className="p-3.5 sm:p-5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] border-t border-gray-100 dark:border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 bg-gray-50/70 dark:bg-gray-800/40"
+        >
           <div className="flex items-center justify-between sm:justify-start gap-2">
             <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
               {activeTab === 'content' && 'Step 1 of 3: Core Statement & Key'}
@@ -2279,7 +2313,7 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
               <span>Save Changes</span>
             </button>
           </div>
-        </div>
+        </KeyboardAwareBottomBar>
 
         <ConfirmDialog
           isOpen={isClearAiConfirmOpen}

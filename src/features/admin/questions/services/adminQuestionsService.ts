@@ -2,6 +2,13 @@ import { supabase } from '@/lib/supabase';
 import { DB_TABLES } from '@/config/dbTables';
 import { CANONICAL_SUBJECTS } from '@/features/quiz/services/questionTaxonomyService';
 import { invalidateQuestionBankCaches } from './questionBankCache';
+import {
+  sanitizeAsOf,
+  sanitizeExplanationV4ForSave,
+  sanitizeOptionsWhyWrong,
+  sanitizeRenderMeta,
+  sanitizeStemBlocks,
+} from '../utils/explanationV4Validation';
 import type {
   ExplanationV4,
   OfficialKeyStatus,
@@ -234,36 +241,111 @@ export const fetchQuestionById = async (id: string): Promise<QuestionRecord | nu
 
 /**
  * Save (Insert or Update) a Question and invalidate cross-feature caches.
+ * Safely omits absent v4 and legacy explanation keys on partial updates so existing
+ * Hybrid v4 rows (`explanation_v4`, `options_why_wrong`, `stem_blocks`, `render_meta`,
+ * `as_of`, `schema_version`) are never accidentally nulled or shadowed.
  */
 export const saveQuestion = async (payload: Partial<QuestionRecord>): Promise<QuestionRecord> => {
   const isUpdate = Boolean(payload.id);
 
-  // Normalize explanation if stringified and strip legacy `key_takeaway` alias
-  let explanationObj: any = payload.explanation;
-  if (typeof explanationObj === 'string') {
-    const rawStr = explanationObj;
-    try {
-      explanationObj = JSON.parse(rawStr);
-    } catch {
-      explanationObj = { summary: rawStr };
+  // Build normalized payload without leaking `undefined` or immutable keys
+  const {
+    created_at: _omitCreatedAt,
+    deleted_at: _omitDeletedAt,
+    explanation: rawExplanation,
+    explanation_v4: rawExplanationV4,
+    options_why_wrong: rawOptionsWhyWrong,
+    stem_blocks: rawStemBlocks,
+    render_meta: rawRenderMeta,
+    as_of: rawAsOf,
+    schema_version: rawSchemaVersion,
+    ...restPayload
+  } = payload;
+
+  const cleanPayload: Record<string, any> = {};
+  for (const [key, value] of Object.entries(restPayload)) {
+    if (value !== undefined) {
+      cleanPayload[key] = value;
     }
   }
-  if (explanationObj && typeof explanationObj === 'object' && !Array.isArray(explanationObj)) {
-    const cleaned = { ...explanationObj };
-    if (cleaned.key_takeaway && !cleaned.conclusion) {
-      cleaned.conclusion = cleaned.key_takeaway;
+
+  // Normalize legacy `explanation` only when provided (or default `{}` on INSERT only)
+  if (rawExplanation !== undefined) {
+    let explanationObj: any = rawExplanation;
+    if (typeof explanationObj === 'string') {
+      const rawStr = explanationObj;
+      try {
+        explanationObj = JSON.parse(rawStr);
+      } catch {
+        explanationObj = { summary: rawStr };
+      }
     }
-    delete cleaned.key_takeaway;
-    explanationObj = cleaned;
+    if (explanationObj && typeof explanationObj === 'object' && !Array.isArray(explanationObj)) {
+      const cleaned = { ...explanationObj };
+      if (cleaned.key_takeaway && !cleaned.conclusion) {
+        cleaned.conclusion = cleaned.key_takeaway;
+      }
+      delete cleaned.key_takeaway;
+      explanationObj = cleaned;
+    }
+    cleanPayload.explanation = explanationObj || {};
+  } else if (!isUpdate) {
+    cleanPayload.explanation = {};
   }
 
-  const { created_at: _omitCreatedAt, deleted_at: _omitDeletedAt, ...restPayload } = payload;
+  // Validate and persist optional v4 fields strictly when explicitly present (`!== undefined`)
+  if (rawExplanationV4 !== undefined) {
+    if (rawExplanationV4 === null) {
+      cleanPayload.explanation_v4 = null;
+    } else {
+      const expRes = sanitizeExplanationV4ForSave(rawExplanationV4);
+      if (expRes.errors.length > 0) {
+        throw new Error(`Invalid explanation_v4 payload: ${expRes.errors.join(' ')}`);
+      }
+      cleanPayload.explanation_v4 = expRes.value;
+    }
+  }
 
-  const cleanPayload = {
-    ...restPayload,
-    explanation: explanationObj || {},
-    updated_at: new Date().toISOString()
-  };
+  if (rawOptionsWhyWrong !== undefined) {
+    const whyRes = sanitizeOptionsWhyWrong(rawOptionsWhyWrong);
+    if (whyRes.errors.length > 0) {
+      throw new Error(`Invalid options_why_wrong payload: ${whyRes.errors.join(' ')}`);
+    }
+    cleanPayload.options_why_wrong = whyRes.value;
+  }
+
+  if (rawStemBlocks !== undefined) {
+    const stemRes = sanitizeStemBlocks(rawStemBlocks);
+    if (stemRes.errors.length > 0) {
+      throw new Error(`Invalid stem_blocks payload: ${stemRes.errors.join(' ')}`);
+    }
+    cleanPayload.stem_blocks = stemRes.value;
+  }
+
+  if (rawRenderMeta !== undefined) {
+    const rmRes = sanitizeRenderMeta(rawRenderMeta);
+    if (rmRes.errors.length > 0) {
+      throw new Error(`Invalid render_meta payload: ${rmRes.errors.join(' ')}`);
+    }
+    cleanPayload.render_meta = rmRes.value;
+  }
+
+  if (rawAsOf !== undefined) {
+    const asOfRes = sanitizeAsOf(rawAsOf);
+    if (asOfRes.errors.length > 0) {
+      throw new Error(`Invalid as_of value: ${asOfRes.errors.join(' ')}`);
+    }
+    cleanPayload.as_of = asOfRes.value;
+  }
+
+  if (rawSchemaVersion !== undefined) {
+    if (rawSchemaVersion !== 1 && rawSchemaVersion !== 4) {
+      throw new Error(`Invalid schema_version "${String(rawSchemaVersion)}" (allowed: 1 or 4).`);
+    }
+    cleanPayload.schema_version = rawSchemaVersion;
+  }
+
+  cleanPayload.updated_at = new Date().toISOString();
 
   if (isUpdate) {
     const { id, ...updateFields } = cleanPayload;
