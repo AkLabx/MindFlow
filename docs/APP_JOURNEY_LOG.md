@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.26] - 02 January 2027, 04:55 PM IST
+
+**Executive Summary:** Upgraded the Admin inline Question Editor (`AdminEditQuestionModal`) and `saveQuestion()` persistence layer to full Relational-SSOT Hybrid v4 parity with a single shared `<ExplanationV4Editor />` supporting all 12 block types, live draft preview, per-option bilingual `options_why_wrong` editing, strict JSON validation, and safe partial updates.
+
+### ✨ Features Added
+- Built shared `ExplanationV4Editor` (`Visual v4` / `Preview` / `JSON v4` + collapsible `Legacy v3 (Fallback)` with amber shadow warning banner when `explanation_v4` is active), `ExplanationV4BlockEditor` (add/remove/reorder across all 12 block types), `V4MetadataFields` (`schema_version`, `render_meta`, `as_of`, `stem_blocks`), and pure `explanationV4Validation` utilities.
+- Added click-to-insert/wrap formatting toolbar (`**bold**`, `*italic*`, `++underline++`, `==highlight==`, `{{box:word}}`, `{{ok/bad/accent:...}}`, `$KaTeX$`) with live lint warnings flagging unsupported `\ce{...}` and raw HTML outside code spans.
+- Added inline bilingual `{ en, hi }` editor for `options_why_wrong` (`a..f`) aligned with live option edits/removals and `correct_ids` / `official_key_status` sync.
+- Upgraded `AdminEditQuestionModal` footer to `<KeyboardAwareBottomBar position="relative" />` for Android WebView ergonomics (`min-h-[44px]` touch targets).
+
+### 🐛 Bug Fixes
+- Fixed `AdminEditQuestionModal` Preview reading stale `baseQ.explanation_v4` instead of live draft state.
+- Fixed `AdminEditQuestionModal` `handleSave` omitting `explanation_v4`, `stem_blocks`, `render_meta`, `as_of`, and `schema_version`.
+- Fixed `adminQuestionsService.saveQuestion()` so partial updates omit absent `explanation` and v4 columns instead of accidentally nulling or shadowing existing Hybrid v4 rows.
+
+**Impacted Scope:** `src/features/admin/questions/utils/explanationV4Validation.ts`, `src/features/admin/questions/components/ExplanationV4BlockEditor.tsx`, `src/features/admin/questions/components/ExplanationV4Editor.tsx`, `src/features/admin/questions/components/V4MetadataFields.tsx`, `src/features/admin/components/AdminEditQuestionModal.tsx`, `src/features/admin/questions/services/adminQuestionsService.ts`, `src/features/admin/questions/__tests__/explanationV4Editor.test.tsx`.
+
+---
+
 ## [v1.0.393.25] - 02 January 2027, 04:41 PM IST
 
 **Executive Summary:** Shipped Phase A post-v4 migration fixes so stale pre-v4 offline bookmarks and cached quiz sessions seamlessly refresh to Relational-SSOT Hybrid v4 (`explanation_v4`), Question Builder recognizes v4 explanations without false warnings, PDF Answer Keys handle `DELETED_BY_BOARD` and `MULTIPLE_ACCEPTED` keys cleanly, and Today's Plan starter queries include v4 columns.
