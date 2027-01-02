@@ -27,7 +27,7 @@ import { Question } from '../../quiz/types';
 import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
-import { resolveOfficialKeyStatusV4 } from '../../quiz/utils/quizV4Adapter';
+import { hasV4Explanation, resolveOfficialKeyStatusV4 } from '../../quiz/utils/quizV4Adapter';
 import type { OfficialKeyStatus, OptionIdV4, OptionsWhyWrongV4 } from '@/types/quizV4';
 import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
@@ -252,13 +252,15 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     setQuestionType(sourceQ.properties?.questionType || 'MCQ');
     setTags(Array.isArray(sourceQ.tags) ? [...sourceQ.tags] : []);
     setV1Id(sourceQ.v1_id || '');
-    setOfficialKeyStatus(resolveOfficialKeyStatusV4(sourceQ));
-    setIsVerified(Boolean(sourceQ.verified));
-    setOptionsWhyWrong(
+    const resolvedKeyStatus = resolveOfficialKeyStatusV4(sourceQ);
+    const resolvedVerified = Boolean(sourceQ.verified);
+    const resolvedWhyWrong =
       sourceQ.options_why_wrong && typeof sourceQ.options_why_wrong === 'object'
         ? { ...sourceQ.options_why_wrong }
-        : null
-    );
+        : null;
+    setOfficialKeyStatus(resolvedKeyStatus);
+    setIsVerified(resolvedVerified);
+    setOptionsWhyWrong(resolvedWhyWrong);
     setClearedWhyWrongSlots([]);
 
     const parsedStatic: ExplanationData = parseExplanationPayload(sourceQ.explanation);
@@ -281,6 +283,9 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       qOptions: alignedOptions,
       qOptionsHi: alignedOptionsHi,
       subject: sourceQ.subject || sourceQ.classification?.subject || '',
+      officialKeyStatus: resolvedKeyStatus,
+      isVerified: resolvedVerified,
+      optionsWhyWrong: resolvedWhyWrong,
       parsedStatic,
       isAiValid: isAiValid ? rawAi : null,
     });
@@ -710,11 +715,12 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       errors.question = 'Question text cannot be empty.';
     }
 
-    // 2. Validate Options (aligned EN/HI pairs)
+    // 2. Validate Options (aligned EN/HI pairs, preserving original indices for why_wrong remap)
     const keptOptionPairs = options
       .map((opt, idx) => ({
         en: (opt ?? '').trim(),
         hi: (optionsHi[idx] ?? '').trim(),
+        origIdx: idx,
       }))
       .filter((pair) => pair.en.length > 0);
     const cleanOptions = keptOptionPairs.map((pair) => pair.en);
@@ -725,8 +731,13 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
     }
 
     // 3. Validate Correct Answer
-    const isOfficiallyDeletedKey = /deleted|cancelled|dropped|विलोपित/i.test(correctAnswer);
-    if (!isOfficiallyDeletedKey && !cleanOptions.includes(correctAnswer.trim())) {
+    const isOfficiallyDeletedKey =
+      officialKeyStatus === 'DELETED_BY_BOARD' ||
+      /deleted|cancelled|dropped|विलोपित/i.test(correctAnswer);
+    const isMultipleAcceptedKey =
+      officialKeyStatus === 'MULTIPLE_ACCEPTED' ||
+      /multiple\s+accepted/i.test(correctAnswer);
+    if (!isOfficiallyDeletedKey && !isMultipleAcceptedKey && !cleanOptions.includes(correctAnswer.trim())) {
       errors.correct = 'The correct answer must be identical to one of the provided options.';
     }
 
@@ -856,13 +867,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
       return exactIdx >= 0 && exactIdx < 6 ? [String.fromCharCode(97 + exactIdx)] : [];
     })();
 
-    // Filter kept options_why_wrong keys to match cleanOptions slots
+    // Remap kept options_why_wrong keys from original option slots to compacted cleanOptions slots
     const cleanedWhyWrong: OptionsWhyWrongV4 | null = (() => {
       if (!optionsWhyWrong) return null;
       const out: OptionsWhyWrongV4 = {};
-      for (let i = 0; i < cleanOptions.length && i < 6; i++) {
-        const slot = String.fromCharCode(97 + i) as OptionIdV4;
-        if (optionsWhyWrong[slot]) out[slot] = optionsWhyWrong[slot];
+      for (let i = 0; i < keptOptionPairs.length && i < 6; i++) {
+        const origSlot = String.fromCharCode(97 + keptOptionPairs[i].origIdx) as OptionIdV4;
+        const newSlot = String.fromCharCode(97 + i) as OptionIdV4;
+        if (optionsWhyWrong[origSlot]) out[newSlot] = optionsWhyWrong[origSlot];
       }
       return Object.keys(out).length > 0 ? out : null;
     })();
@@ -1810,18 +1822,48 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                     </div>
                   )}
 
-                  {explanationMode === 'preview' && (
-                    <div className="p-4 bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 rounded-2xl space-y-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
-                        Student Preview (v3.0 Unified Renderer)
-                      </h4>
-                      <QuizExplanation
-                        explanation={staticExplanation}
-                        questionId={question.id}
-                        imageUrl={explanationImageUrl || undefined}
-                      />
-                    </div>
-                  )}
+                  {explanationMode === 'preview' && (() => {
+                    const baseQ = hydratedBaseQuestionRef.current ?? question;
+                    const previewQuestion: Question = {
+                      ...baseQ,
+                      v1_id: v1Id.trim() || baseQ.v1_id,
+                      question: questionText.trim() || baseQ.question,
+                      question_hi: questionTextHi.trim() || undefined,
+                      options: options.map((o) => o.trim()).filter(Boolean),
+                      options_hi: optionsHi.some((o) => o.trim()) ? optionsHi : undefined,
+                      correct: correctAnswer.trim(),
+                      official_key_status: officialKeyStatus,
+                      verified: isVerified,
+                      options_why_wrong: optionsWhyWrong,
+                      tags,
+                      subject: subject.trim() || baseQ.subject,
+                      classification: {
+                        ...baseQ.classification,
+                        subject: subject.trim() || baseQ.classification?.subject || '',
+                        topic: topic.trim() || baseQ.classification?.topic || '',
+                        subTopic: subTopic.trim() || undefined,
+                      },
+                      explanation: staticExplanation,
+                      explanation_image_url:
+                        explanationImageUrl || baseQ.explanation_image_url || undefined,
+                    };
+                    const isV4Preview = hasV4Explanation(previewQuestion);
+                    return (
+                      <div className="p-4 bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 rounded-2xl space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                          {isV4Preview
+                            ? 'Student Preview (v4 Polymorphic Renderer)'
+                            : 'Student Preview (v3.0 Unified Renderer)'}
+                        </h4>
+                        <QuizExplanation
+                          question={previewQuestion}
+                          explanation={staticExplanation}
+                          questionId={question.id}
+                          imageUrl={explanationImageUrl || undefined}
+                        />
+                      </div>
+                    );
+                  })()}
 
                   {explanationMode === 'json' && (
                     <div className="space-y-2">

@@ -138,7 +138,7 @@ const makeJoinedAttemptRow = (overrides: Record<string, any> = {}) => {
             question_ids: overrides.question_ids ?? ['q1', 'q2', 'q3', 'q4'],
             is_published: overrides.is_published ?? true,
             release_date: overrides.release_date ?? '2026-11-01T00:00:00Z',
-            expiry_date: overrides.expiry_date ?? '2027-01-01T00:00:00Z',
+            expiry_date: overrides.expiry_date ?? '2099-01-01T00:00:00Z',
             [DB_TABLES.MOCK.SERIES]: {
                 id: seriesId,
                 category_id: categoryId,
@@ -932,7 +932,7 @@ describe('v1.0.375 Continue Learning, Series Progress Analytics & Privacy-Safe L
                     question_ids: ['q1', 'q2', 'q3'],
                     is_published: true,
                     release_date: '2026-11-01T00:00:00Z',
-                    expiry_date: '2027-01-01T00:00:00Z',
+                    expiry_date: '2099-01-01T00:00:00Z',
                 },
                 {
                     id: 'test-2',
@@ -943,7 +943,7 @@ describe('v1.0.375 Continue Learning, Series Progress Analytics & Privacy-Safe L
                     question_ids: ['q4', 'q5'],
                     is_published: true,
                     release_date: '2026-11-01T00:00:00Z',
-                    expiry_date: '2027-01-01T00:00:00Z',
+                    expiry_date: '2099-01-01T00:00:00Z',
                 },
             ];
             const seriesAttempts = [
