@@ -199,7 +199,7 @@ export const useTodaysPlan = (): UseTodaysPlanReturn => {
           try {
             const { data: starterQuestions } = await supabase
               .from(DB_TABLES.BANK.QUESTIONS)
-              .select('id, subject, topic, subTopic, difficulty, examName, question, options, correct, explanation')
+              .select('id, subject, topic, subTopic, difficulty, examName, question, question_hi, options, options_hi, correct, correct_ids, official_key_status, schema_version, render_meta, stem_blocks, options_why_wrong, explanation, explanation_v4, as_of, verified')
               .is('deleted_at', null)
               .limit(30);
 

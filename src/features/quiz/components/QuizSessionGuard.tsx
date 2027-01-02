@@ -131,6 +131,36 @@ export const QuizSessionGuard = ({ children }: { children: React.ReactNode }) =>
                         return;
                     }
                     setIsHydrating(false);
+                    // Non-blocking background refresh for pre-v4 locally cached questions (keeps 0ms local render).
+                    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+                        const staleV4Ids = localFastQuiz!.questions
+                            .filter((q) => Boolean(q?.id) && Boolean(q?.question) && q.schema_version !== 4 && !q.explanation_v4)
+                            .slice(0, WINDOW_SIZE)
+                            .map((q) => String(q.id));
+                        if (staleV4Ids.length > 0) {
+                            const activeQuizId = quizId;
+                            const cachedQuizSnapshot = localFastQuiz!;
+                            void fetchQuestionsByIds(staleV4Ids)
+                                .then((freshQuestions) => {
+                                    if (!freshQuestions || freshQuestions.length === 0) return;
+                                    const currentStore = useQuizSessionStore.getState();
+                                    if (currentStore.quizId === activeQuizId) {
+                                        currentStore.hydrateQuestions(freshQuestions);
+                                    }
+                                    const freshById = new Map(freshQuestions.map((fq) => [String(fq.id), fq]));
+                                    const mergedQuestions = cachedQuizSnapshot.questions.map(
+                                        (q) => freshById.get(String(q.id)) ?? q
+                                    );
+                                    if (typeof db?.saveQuiz === 'function') {
+                                        void db.saveQuiz(
+                                            { ...cachedQuizSnapshot, questions: mergedQuestions },
+                                            { skipRemotePush: true }
+                                        ).catch(() => {});
+                                    }
+                                })
+                                .catch(() => {});
+                        }
+                    }
                     return;
                 }
             } catch {

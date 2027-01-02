@@ -1111,8 +1111,30 @@ export const syncService = {
             .loadBookmarks(Array.from(new Set([...localBookmarkIds, ...remoteBookmarkIds])));
 
           const missingBookmarkIds = remoteBookmarkIds.filter((id) => !localBookmarkIds.has(id));
-          if (missingBookmarkIds.length > 0) {
-            const fullQuestions = await fetchQuestionsByIds(missingBookmarkIds);
+          // One-time refresh of pre-v4 locally cached bookmarks (v4 uploads kept updated_at unchanged).
+          const V4_BOOKMARK_REFRESH_KEY = 'mf_v4_bookmark_refresh_v1';
+          const needsV4Sweep = (() => {
+            try {
+              return typeof localStorage !== 'undefined' && localStorage.getItem(V4_BOOKMARK_REFRESH_KEY) !== '1';
+            } catch {
+              return false;
+            }
+          })();
+          const remoteBookmarkIdSet = new Set(remoteBookmarkIds);
+          const staleLocalBookmarkIds = needsV4Sweep
+            ? localBookmarks
+                .filter((b) => {
+                  const matchesRemote =
+                    remoteBookmarkIdSet.has(String(b.id)) ||
+                    (Boolean(b.v1_id) && remoteBookmarkIdSet.has(String(b.v1_id)));
+                  return matchesRemote && b.schema_version !== 4 && !b.explanation_v4;
+                })
+                .map((b) => String(b.id))
+            : [];
+          const idsToHydrate = Array.from(new Set([...missingBookmarkIds, ...staleLocalBookmarkIds]));
+
+          if (idsToHydrate.length > 0) {
+            const fullQuestions = await fetchQuestionsByIds(idsToHydrate);
             if (fullQuestions.length > 0) {
               await db.saveBookmarksBatch(fullQuestions);
               const hydratedIds = new Set([
@@ -1122,6 +1144,11 @@ export const syncService = {
               ]);
               useBookmarkStore.getState().loadBookmarks(Array.from(hydratedIds));
             }
+          }
+          if (needsV4Sweep) {
+            try {
+              localStorage.setItem(V4_BOOKMARK_REFRESH_KEY, '1');
+            } catch {}
           }
         }
 
