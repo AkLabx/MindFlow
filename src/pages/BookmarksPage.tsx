@@ -45,7 +45,9 @@ import { CreateQuizModeSheet } from '@/features/quiz/components/ui/CreateQuizMod
 import { MindFlowAiIcon } from '@/features/ai/components/MindFlowAiIcon';
 import { formatOptionText, formatQuestionText } from '@/features/quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '@/features/quiz/utils/explanationParser';
-import { hasV4Explanation } from '@/features/quiz/utils/quizV4Adapter';
+import { hasV4Explanation, resolveQuestionOptionKeyV4 } from '@/features/quiz/utils/quizV4Adapter';
+
+const refreshedV4BookmarkIds = new Set<string>();
 import {
   hasAnySwitchableHindiContent,
   resolveQuestionLanguagePresentation,
@@ -127,6 +129,40 @@ export const BookmarksPage: React.FC = () => {
           .loadBookmarks(
             local.flatMap((q) => [q.id, q.v1_id].filter((id): id is string => Boolean(id)))
           );
+
+        const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        const staleIds = isOnline
+          ? local
+              .filter((q) => q?.id && q.schema_version === undefined && !refreshedV4BookmarkIds.has(q.id))
+              .map((q) => q.id)
+          : [];
+        if (staleIds.length > 0) {
+          staleIds.forEach((id) => refreshedV4BookmarkIds.add(id));
+          void (async () => {
+            try {
+              const fresh = await fetchQuestionsByIds(staleIds);
+              if (!Array.isArray(fresh) || fresh.length === 0) return;
+              const freshById = new Map(fresh.map((q) => [q.id, q]));
+              const merged = local.map((q) => freshById.get(q.id) ?? q);
+              if (
+                typeof (db as { saveBookmarksBatch?: (qs: Question[]) => Promise<void> })
+                  .saveBookmarksBatch === 'function'
+              ) {
+                await (db as { saveBookmarksBatch: (qs: Question[]) => Promise<void> }).saveBookmarksBatch(
+                  fresh
+                );
+              } else {
+                for (const fq of fresh) {
+                  await db.saveBookmark(fq, { skipRemotePush: true });
+                }
+              }
+              queryClient.setQueryData(['bookmarks', user?.id], merged);
+            } catch {
+              // Non-fatal background refresh; local 0ms snapshot remains intact
+            }
+          })();
+        }
+
         return local;
       }
       if (user) {
@@ -959,35 +995,37 @@ export const BookmarksPage: React.FC = () => {
 
                   {/* Rich Bilingual Markdown + KaTeX Options */}
                   <div className="space-y-2">
-                    {(question.options || []).map((opt, i) => {
-                      const optHi = Array.isArray(question.options_hi)
-                        ? question.options_hi[i]
-                        : undefined;
-                      const optDisplay = presentation.getOptionDisplay(opt, optHi);
-                      const isCorrect =
-                        String(opt).trim() === String(question.correct ?? '').trim();
+                    {(() => {
+                      const optionKey = resolveQuestionOptionKeyV4(question);
+                      return (question.options || []).map((opt, i) => {
+                        const optHi = Array.isArray(question.options_hi)
+                          ? question.options_hi[i]
+                          : undefined;
+                        const optDisplay = presentation.getOptionDisplay(opt, optHi);
+                        const isCorrect =
+                          !optionKey.isDeleted && optionKey.isAnswerCorrect(opt);
 
-                      return (
-                        <div
-                          key={i}
-                          className={cn(
-                            'p-3 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 transition-colors',
-                            isCorrect
-                              ? 'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700/70 text-emerald-950 dark:text-emerald-100 font-medium'
-                              : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
-                          )}
-                        >
+                        return (
                           <div
+                            key={i}
                             className={cn(
-                              'w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 mt-0.5',
+                              'p-3 rounded-xl border text-xs sm:text-sm flex items-start gap-2.5 transition-colors',
                               isCorrect
-                                ? 'bg-emerald-500 text-white'
-                                : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                                ? 'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700/70 text-emerald-950 dark:text-emerald-100 font-medium'
+                                : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
                             )}
                           >
-                            {String.fromCharCode(65 + i)}
-                          </div>
-                          <div className="min-w-0 flex-1 space-y-1">
+                            <div
+                              className={cn(
+                                'w-6 h-6 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 mt-0.5',
+                                isCorrect
+                                  ? 'bg-emerald-500 text-white'
+                                  : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                              )}
+                            >
+                              {String.fromCharCode(65 + i)}
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1">
                             {optDisplay.showEnglishOption && (
                               <MarkdownRenderer
                                 content={formatOptionText(opt)}
@@ -1017,7 +1055,8 @@ export const BookmarksPage: React.FC = () => {
                           )}
                         </div>
                       );
-                    })}
+                      });
+                    })()}
                   </div>
 
                   {/* Collapsible Unified <QuizExplanation /> (DEC-0033) */}

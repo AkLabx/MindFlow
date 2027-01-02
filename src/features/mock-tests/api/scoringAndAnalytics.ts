@@ -1269,25 +1269,37 @@ export const computePreparedMockSubjectBreakdown = (
             let correct = 0;
             let wrong = 0;
             let unanswered = 0;
+            let deletedCount = 0;
             let secTime = 0;
             for (const q of secQuestions) {
                 if (hasAnyTimingOverall && sanitizedTiming) {
                     secTime += sanitizedTiming[q.id] ?? 0;
                 }
+                if (resolveOfficialKeyStatus(q) === 'DELETED_BY_BOARD') {
+                    deletedCount += 1;
+                    continue;
+                }
                 const selected = answers[q.id];
                 if (!selected || String(selected).trim() === '') {
                     unanswered += 1;
-                } else if (String(selected).trim() === String(q.correct ?? '').trim()) {
+                } else if (isQuestionAnswerCorrect(q, selected)) {
                     correct += 1;
                 } else {
                     wrong += 1;
                 }
             }
-            const attempted = correct + wrong;
-            const positiveMarks = Number((correct * secMpq).toFixed(2));
-            const negativeDeduction = Number((wrong * secNeg).toFixed(2));
+            const evaluableCount = Math.max(0, secQuestions.length - deletedCount);
             const maxMarks = Number((secQuestions.length * secMpq).toFixed(2));
-            const marks = Number((correct * secMpq - wrong * secNeg).toFixed(2));
+            const effectiveSecMpq =
+                deletedCount > 0 && evaluableCount > 0 ? maxMarks / evaluableCount : secMpq;
+            const effectiveSecNeg =
+                deletedCount > 0 && evaluableCount > 0 && secMpq > 0
+                    ? secNeg * (effectiveSecMpq / secMpq)
+                    : secNeg;
+            const attempted = correct + wrong;
+            const positiveMarks = Number((correct * effectiveSecMpq).toFixed(2));
+            const negativeDeduction = Number((wrong * effectiveSecNeg).toFixed(2));
+            const marks = Number((correct * effectiveSecMpq - wrong * effectiveSecNeg).toFixed(2));
             const accuracy = attempted > 0 ? Number(((correct / attempted) * 100).toFixed(1)) : 0;
             const qualifyingMinMarks =
                 sec.role === 'qualifying'

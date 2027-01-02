@@ -378,16 +378,67 @@ export function computePracticeAccuracyStats(
   };
 }
 
+const KNOWN_EXPLANATION_BLOCK_TYPES = new Set<string>([
+  'concept',
+  'timeline',
+  'flow',
+  'table',
+  'formula',
+  'steps',
+  'shortcut',
+  'rule',
+  'words',
+  'mnemonic',
+  'code',
+  'image',
+]);
+
+const isRenderableExplanationBlock = (b: unknown): b is ExplanationBlock => {
+  if (!isPlainObject(b) || typeof b.type !== 'string') return false;
+  if (!KNOWN_EXPLANATION_BLOCK_TYPES.has(b.type)) return false;
+  switch (b.type) {
+    case 'concept':
+    case 'shortcut':
+    case 'mnemonic':
+      return hasNonEmptyBiText(b.text);
+    case 'timeline':
+      return Array.isArray(b.items) && b.items.length > 0;
+    case 'flow':
+      return Array.isArray(b.nodes) && b.nodes.some((n) => hasNonEmptyBiText(n));
+    case 'table':
+      return (Array.isArray(b.columns) && b.columns.length > 0) || (Array.isArray(b.rows) && b.rows.length > 0);
+    case 'formula':
+      return typeof b.latex === 'string' && b.latex.trim().length > 0;
+    case 'steps':
+      return Array.isArray(b.items) && b.items.some((it) => hasNonEmptyBiText(it));
+    case 'rule':
+      return (
+        hasNonEmptyBiText(b.text) ||
+        Boolean(typeof b.wrong === 'string' && b.wrong.trim()) ||
+        Boolean(typeof b.right === 'string' && b.right.trim()) ||
+        (Array.isArray(b.examples) && b.examples.length > 0)
+      );
+    case 'words':
+      return Array.isArray(b.items) && b.items.length > 0;
+    case 'code':
+      return typeof b.code === 'string' && b.code.trim().length > 0;
+    case 'image':
+      return typeof b.url === 'string' && b.url.trim().length > 0;
+    default:
+      return false;
+  }
+};
+
 /**
  * Returns `true` only when a question carries a renderable v4 structured explanation
- * (either a non-empty `hook` or at least one `blocks[]` item). Safely falls back to
- * legacy v3 when `explanation_v4` is `null` or empty even if `schema_version === 4`.
+ * (either a non-empty `hook` or at least one known renderable `blocks[]` item). Safely falls back to
+ * legacy v3 when `explanation_v4` is `null`, empty, or contains only unknown block types.
  */
 export function hasV4Explanation(question?: Partial<Question> | null): boolean {
   const exp = question?.explanation_v4;
   if (!isPlainObject(exp)) return false;
   if (hasNonEmptyBiText(exp.hook)) return true;
-  return Array.isArray(exp.blocks) && exp.blocks.length > 0;
+  return Array.isArray(exp.blocks) && exp.blocks.some(isRenderableExplanationBlock);
 }
 
 const isValidStemBlock = (item: unknown): item is StemBlock => {
@@ -491,9 +542,7 @@ export function normalizeV4QuestionFields(row: Record<string, any> | null | unde
     const exp = row.explanation_v4;
     if (isPlainObject(exp)) {
       const blocks = Array.isArray(exp.blocks)
-        ? (exp.blocks.filter(
-            (b): b is ExplanationBlock => isPlainObject(b) && typeof b.type === 'string'
-          ) as ExplanationBlock[])
+        ? (exp.blocks.filter(isRenderableExplanationBlock) as ExplanationBlock[])
         : [];
       const hasHook = isValidBiText(exp.hook) && hasNonEmptyBiText(exp.hook);
       if (hasHook || blocks.length > 0) {

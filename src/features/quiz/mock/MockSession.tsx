@@ -27,6 +27,7 @@ import {
 import { useQuizSessionStore } from '../stores/useQuizSessionStore';
 import { fetchQuestionsByIds } from '../services/questionService';
 import { hasAnySwitchableHindiContent } from '../utils/questionLanguagePolicy';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 interface MockSessionProps {
     questions: Question[];
@@ -242,7 +243,8 @@ export const MockSession: React.FC<MockSessionProps> = ({
         const latestAnswers = answersRef.current;
         let score = 0;
         for (const q of questions) {
-            if (latestAnswers[q.id] && latestAnswers[q.id] === q.correct) {
+            const key = resolveQuestionOptionKeyV4(q);
+            if (!key.isDeleted && latestAnswers[q.id] && key.isAnswerCorrect(latestAnswers[q.id])) {
                 score += 1;
             }
         }

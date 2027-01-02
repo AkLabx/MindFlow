@@ -12,6 +12,7 @@ import {
   readContinueLearningIndexedDBCache,
 } from '@/features/mock-tests/api/mockTestsApi';
 import type { SavedQuiz } from '../types';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 export type ProgressModeFilter = 'all' | 'mock' | 'learning';
 
@@ -569,6 +570,8 @@ export function computeLifetimeProgressAnalytics(params: {
       >();
 
       matchedQuiz.questions.forEach((q, idx) => {
+        const optionKey = resolveQuestionOptionKeyV4(q);
+        if (optionKey.isDeleted) return;
         const userAns = answers[q.id] !== undefined ? answers[q.id] : answers[idx];
         if (userAns === undefined || userAns === null || String(userAns).trim() === '') return;
         const subj = (q.subject ?? q.classification?.subject ?? '').trim();
@@ -583,9 +586,7 @@ export function computeLifetimeProgressAnalytics(params: {
           incorrect: 0,
         };
         acc.attempted += 1;
-        if (
-          String(userAns).trim().toLowerCase() === String(q.correct ?? '').trim().toLowerCase()
-        ) {
+        if (optionKey.isAnswerCorrect(String(userAns))) {
           acc.correct += 1;
         } else {
           acc.incorrect += 1;

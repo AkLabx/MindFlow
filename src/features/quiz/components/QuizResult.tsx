@@ -4,6 +4,7 @@ import { cn } from '../../../utils/cn';
 import { Card } from '../../../components/ui/Card';
 import { Clock, CheckCircle2, XCircle, Zap, List } from 'lucide-react';
 import { QuizResultBase } from './QuizResultBase';
+import { resolveQuestionOptionKeyV4 } from '../utils/quizV4Adapter';
 
 export interface QuizResultProps {
   score: number;
@@ -30,15 +31,18 @@ export const QuizResult: React.FC<QuizResultProps> = ({
   const totalTime = useMemo(() => Object.values(timeTaken).reduce((acc, curr) => acc + curr, 0) / 1000, [timeTaken]);
   
   const stats = useMemo(() => {
-      let correct = 0, incorrect = 0, unattempted = 0;
+      let correct = 0, incorrect = 0, unattempted = 0, evaluable = 0;
       let totalCorrectTime = 0, totalIncorrectTime = 0, totalSkippedTime = 0;
 
       questions.forEach(q => {
           const t = (timeTaken[q.id] || 0) / 1000;
+          const key = resolveQuestionOptionKeyV4(q);
+          if (key.isDeleted) return;
+          evaluable++;
           if (!answers[q.id]) {
               unattempted++;
               totalSkippedTime += t;
-          } else if (answers[q.id] === q.correct) {
+          } else if (key.isAnswerCorrect(answers[q.id])) {
               correct++;
               totalCorrectTime += t;
           } else {
@@ -48,7 +52,7 @@ export const QuizResult: React.FC<QuizResultProps> = ({
       });
 
       return {
-          correct, incorrect, unattempted,
+          correct, incorrect, unattempted, evaluable,
           totalCorrectTime, totalIncorrectTime, totalSkippedTime,
           avgCorrect: correct > 0 ? totalCorrectTime / correct : 0,
           avgIncorrect: incorrect > 0 ? totalIncorrectTime / incorrect : 0,
@@ -57,7 +61,8 @@ export const QuizResult: React.FC<QuizResultProps> = ({
       };
   }, [questions, answers, timeTaken, totalTime]);
 
-  const accuracy = (stats.correct / total) * 100 || 0;
+  const effectiveTotal = stats.evaluable > 0 ? stats.evaluable : total;
+  const accuracy = effectiveTotal > 0 ? (stats.correct / effectiveTotal) * 100 : 0;
 
   const subjectPerformance = useMemo(() => {
       const perf: Record<string, { total: number, correct: number, attempted: number, timeSpent: number }> = {};
@@ -67,9 +72,10 @@ export const QuizResult: React.FC<QuizResultProps> = ({
           perf[subj].total++;
           const t = (timeTaken[q.id] || 0) / 1000;
           perf[subj].timeSpent += t;
-          if (answers[q.id]) {
+          const key = resolveQuestionOptionKeyV4(q);
+          if (!key.isDeleted && answers[q.id]) {
               perf[subj].attempted++;
-              if (answers[q.id] === q.correct) perf[subj].correct++;
+              if (key.isAnswerCorrect(answers[q.id])) perf[subj].correct++;
           }
       });
       return Object.entries(perf).map(([name, data]) => ({

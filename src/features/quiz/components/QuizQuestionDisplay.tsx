@@ -617,7 +617,10 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                                 <tr>
                                                     {block.columns.map((col, cIdx) => (
                                                         <th key={cIdx} scope="col" className="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200">
-                                                            {getBiText(col, languageMode, effectiveLangMode, true)}
+                                                            <MarkdownRenderer
+                                                                content={getBiText(col, languageMode, effectiveLangMode, true)}
+                                                                className="!text-current [&_p]:mb-0"
+                                                            />
                                                         </th>
                                                     ))}
                                                 </tr>
@@ -628,7 +631,10 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                                 <tr key={rIdx} className="border-b last:border-b-0 border-slate-100 dark:border-slate-800">
                                                     {(row || []).map((cell, cIdx) => (
                                                         <td key={cIdx} className="px-3 py-2 text-slate-700 dark:text-slate-300 align-top">
-                                                            {getBiText(cell, languageMode, effectiveLangMode, true)}
+                                                            <MarkdownRenderer
+                                                                content={getBiText(cell, languageMode, effectiveLangMode, true)}
+                                                                className="!text-current [&_p]:mb-0"
+                                                            />
                                                         </td>
                                                     ))}
                                                 </tr>
@@ -638,7 +644,7 @@ export const QuizQuestionDisplay = React.memo(function QuizQuestionDisplay({
                                 </div>
                             );
                         }
-                        if (block.type === 'image' && /^(https?:\/\/|\/|data:image\/)/i.test(String(block.url ?? '').trim())) {
+                        if (block.type === 'image' && /^(https?:\/\/|\/(?!\/)|data:image\/(?!svg\+xml))/i.test(String(block.url ?? '').trim())) {
                             const altText = getBiText(block.alt, languageMode, effectiveLangMode, true) || 'Question visual';
                             return (
                                 <button

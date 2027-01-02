@@ -8,7 +8,10 @@ import { SynapticLoader } from '../../../components/ui/SynapticLoader';
 import { ErrorState } from '../../../components/ui/ErrorState';
 import { ArrowLeft } from 'lucide-react';
 import { DB_TABLES } from '../../../config/dbTables';
+import { fetchQuestionsByIds } from '../services/questionService';
 import type { SavedQuiz } from '../types';
+
+const refreshedV4ResultQuizIds = new Set<string>();
 
 /**
  * Verifies every question in a list contains hydrated content and options
@@ -75,6 +78,38 @@ export const ResultGuard = ({ children }: { children: React.ReactNode }) => {
                         questionCount: localQuiz.questionCount ?? localQuiz.questions.length,
                         isPaused: false,
                     });
+                }
+
+                // Non-blocking background v4 hydration for pre-v4 locally saved quiz snapshots
+                const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+                if (isOnline && !refreshedV4ResultQuizIds.has(quizId)) {
+                    const staleIds = localQuiz.questions
+                        .filter((q) => q?.id && q.schema_version === undefined)
+                        .map((q) => q.id);
+                    if (staleIds.length > 0) {
+                        refreshedV4ResultQuizIds.add(quizId);
+                        void (async () => {
+                            try {
+                                const fresh = await fetchQuestionsByIds(staleIds);
+                                if (!Array.isArray(fresh) || fresh.length === 0) return;
+                                const freshById = new Map(fresh.map((q) => [q.id, q]));
+                                const mergedQuestions = localQuiz.questions.map(
+                                    (q) => freshById.get(q.id) ?? q
+                                );
+                                if (isMountedRef.current) {
+                                    state.hydrateQuestions(fresh);
+                                }
+                                if (typeof db.saveQuiz === 'function') {
+                                    await db.saveQuiz({
+                                        ...localQuiz,
+                                        questions: mergedQuestions,
+                                    });
+                                }
+                            } catch {
+                                // Non-fatal background refresh; 0ms offline snapshot remains intact
+                            }
+                        })();
+                    }
                 }
                 return true;
             }

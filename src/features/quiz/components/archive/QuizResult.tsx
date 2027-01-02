@@ -8,6 +8,7 @@ import { Question } from '../../types';
 import { DonutChart } from './DonutChart';
 import { AnimatedCounter } from './AnimatedCounter';
 import { QuizReview } from '../QuizReview';
+import { resolveQuestionOptionKeyV4 } from '../../utils/quizV4Adapter';
 import { cn } from '../../../../utils/cn';
 
 interface QuizResultProps {
@@ -51,15 +52,19 @@ export const QuizResult: React.FC<QuizResultProps> = ({
 
   // Basic Counts
   const { correct, incorrect, unanswered, attempted } = useMemo(() => {
-      let c = 0, i = 0, a = 0;
+      let c = 0, i = 0, a = 0, evaluable = 0;
       questions.forEach(q => {
+          const key = resolveQuestionOptionKeyV4(q);
+          if (key.isDeleted) return;
+          evaluable++;
           const ans = answers[q.id];
           if (ans) {
               a++;
-              if (ans === q.correct) c++; else i++;
+              if (key.isAnswerCorrect(ans)) c++; else i++;
           }
       });
-      return { correct: c, incorrect: i, attempted: a, unanswered: total - a };
+      const baseTotal = evaluable > 0 ? evaluable : total;
+      return { correct: c, incorrect: i, attempted: a, unanswered: Math.max(0, baseTotal - a) };
   }, [questions, answers, total]);
 
   const accuracy = attempted > 0 ? Math.round((correct / attempted) * 100) : 0;
@@ -75,11 +80,13 @@ export const QuizResult: React.FC<QuizResultProps> = ({
       let slowest = 0;
 
       questions.forEach(q => {
+          const key = resolveQuestionOptionKeyV4(q);
+          if (key.isDeleted) return;
           const t = timeTaken[q.id] || 0;
           const ans = answers[q.id];
 
           if (ans) {
-              if (ans === q.correct) {
+              if (key.isAnswerCorrect(ans)) {
                   correctTime += t;
                   correctCount++;
                   // Only calculate speed records for CORRECT answers to filter out guessing
@@ -105,13 +112,15 @@ export const QuizResult: React.FC<QuizResultProps> = ({
   const subjectPerformance = useMemo(() => {
       const s: Record<string, { total: number, correct: number }> = {};
       questions.forEach(q => {
+          const key = resolveQuestionOptionKeyV4(q);
+          if (key.isDeleted) return;
           const sub = q.subject ?? q.classification?.subject ?? "Unknown";
           if (!s[sub]) s[sub] = { total: 0, correct: 0 };
           s[sub].total++;
-          if (answers[q.id] === q.correct) s[sub].correct++;
+          if (answers[q.id] && key.isAnswerCorrect(answers[q.id])) s[sub].correct++;
       });
       return Object.entries(s)
-        .map(([name, data]) => ({ name, ...data, accuracy: Math.round((data.correct / data.total) * 100) }))
+        .map(([name, data]) => ({ name, ...data, accuracy: data.total > 0 ? Math.round((data.correct / data.total) * 100) : 0 }))
         .sort((a, b) => b.accuracy - a.accuracy);
   }, [questions, answers]);
 

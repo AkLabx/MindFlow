@@ -20,6 +20,10 @@ import {
   clearPreparedMockTestsCache,
   memoryTestQuestionsCache,
 } from '@/features/mock-tests/api/mockCacheAndSync';
+import { resolveInstantOptionVisualState } from '@/features/mock-tests/components/cbt/InstantAnswerReveal';
+import { classifyQuestionPace } from '@/features/mock-tests/api/solutionsAndReports';
+import { computePreparedMockSubjectBreakdown } from '@/features/mock-tests/api/scoringAndAnalytics';
+import { hasV4Explanation, normalizeV4QuestionFields } from '../utils/quizV4Adapter';
 import type { ExplanationBlock, ExplanationV4 } from '@/types/quizV4';
 import type { Question } from '@/types/models';
 
@@ -492,5 +496,181 @@ describe('v1.0.393.20 v4 wiring hotfix regressions', () => {
       `${MOCK_TEST_QUESTIONS_IDB_PREFIX}${testId}`,
       expect.objectContaining({ v4Ready: true })
     );
+  });
+});
+
+describe('v1.0.393.21 secondary verifier audit hardening regressions', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('MarkdownRenderer does not falsely highlight spaced == equality comparisons', () => {
+    const { container } = render(
+      <MarkdownRenderer content="When a == b and c == d, highlight ==only this==." />
+    );
+    const marks = container.querySelectorAll('mark');
+    expect(marks.length).toBe(1);
+    expect(marks[0]?.textContent).toBe('only this');
+  });
+
+  it('hasV4Explanation and normalizeV4QuestionFields reject unknown-only blocks[] so legacy v3 fallback activates', () => {
+    const rawUnknown = {
+      explanation_v4: {
+        blocks: [{ type: 'hologram_future', payload: { x: 1 } }],
+      },
+    };
+    expect(hasV4Explanation(rawUnknown as any)).toBe(false);
+    expect(normalizeV4QuestionFields(rawUnknown).explanation_v4).toBeNull();
+  });
+
+  it('ImageBlock blocks protocol-relative // and data:image/svg+xml URLs', () => {
+    const protoRelative: ExplanationBlock = {
+      type: 'image',
+      url: '//evil.example/tracker.png',
+      alt: 'Blocked proto relative',
+    };
+    const svgData: ExplanationBlock = {
+      type: 'image',
+      url: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      alt: 'Blocked svg',
+    };
+
+    const { container } = render(
+      <>
+        <BlockRenderer block={protoRelative} uiLang="en" langMode="BI" accentColor="#1d4ed8" />
+        <BlockRenderer block={svgData} uiLang="en" langMode="BI" accentColor="#1d4ed8" />
+      </>
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('QuizExplanationV4 renders markdown & KaTeX inside quick_check.q, flow nodes, and rule blocks', () => {
+    const q = makeQuestion({
+      id: 'q-v4-md-slots',
+      explanation_v4: {
+        blocks: [
+          { type: 'flow', nodes: ['**Input** $x$', '==Output== $x^2$'] },
+          {
+            type: 'rule',
+            text: 'Use **plural** verb.',
+            wrong: 'They ==goes==',
+            right: 'They **go**',
+            examples: ['Formula $a+b$'],
+          },
+        ],
+        quick_check: {
+          q: 'Compute **$2^3$**',
+          a: '8',
+        },
+      },
+    });
+    const { container } = render(<QuizExplanationV4 question={q} uiLang="en" />);
+    const qc = screen.getByTestId('v4-explanation-quick-check');
+    expect(qc.querySelector('.katex')).toBeTruthy();
+    expect(qc.querySelector('strong')).toBeTruthy();
+    expect(screen.getByTestId('v4-block-flow').querySelector('mark')?.textContent).toBe('Output');
+    const ruleEl = screen.getByTestId('v4-block-rule');
+    const ruleStrongs = Array.from(ruleEl.querySelectorAll('strong')).map((el) => el.textContent);
+    expect(ruleStrongs).toContain('go');
+    expect(ruleEl.querySelector('mark')?.textContent).toBe('goes');
+    expect(container.querySelector('.katex-error')).toBeNull();
+  });
+
+  it('resolveInstantOptionVisualState honors MULTIPLE_ACCEPTED and neutral DELETED_BY_BOARD', () => {
+    const multiQ = makeQuestion({
+      options: ['Beas-Jhelum', 'Ravi-Jhelum', 'Chenab-Sutlej', 'Indus-Kabul'],
+      correct: 'Multiple Accepted: Beas-Jhelum | Ravi-Jhelum',
+      official_key_status: 'MULTIPLE_ACCEPTED',
+      correct_ids: ['a', 'b'],
+    });
+    const secondAccepted = resolveInstantOptionVisualState({
+      isInstantAnswerMode: true,
+      option: 'Ravi-Jhelum',
+      selectedAnswer: 'Ravi-Jhelum',
+      correctAnswer: multiQ.correct,
+      question: multiQ,
+    });
+    expect(secondAccepted.isCorrectOption).toBe(true);
+    expect(secondAccepted.isSelectedCorrect).toBe(true);
+    expect(secondAccepted.isSelectedWrong).toBe(false);
+
+    const deletedQ = makeQuestion({
+      options: ['A', 'B', 'C', 'D'],
+      correct: 'Deleted',
+      official_key_status: 'DELETED_BY_BOARD',
+      correct_ids: [],
+    });
+    const deletedPick = resolveInstantOptionVisualState({
+      isInstantAnswerMode: true,
+      option: 'A',
+      selectedAnswer: 'A',
+      correctAnswer: deletedQ.correct,
+      question: deletedQ,
+    });
+    expect(deletedPick.isDeletedKey).toBe(true);
+    expect(deletedPick.isSelectedWrong).toBe(false);
+    expect(deletedPick.isCorrectOption).toBe(false);
+  });
+
+  it('classifyQuestionPace & per-section breakdown respect v4 multi-key and Pro-Rata deleted questions', () => {
+    expect(
+      classifyQuestionPace({
+        selectedAnswer: 'Ravi-Jhelum',
+        correctAnswer: 'Multiple Accepted: Beas-Jhelum | Ravi-Jhelum',
+        userSeconds: 10,
+        avgSeconds: 30,
+        isCorrectOverride: true,
+      })
+    ).toBe('fast_correct');
+    expect(
+      classifyQuestionPace({
+        selectedAnswer: 'A',
+        correctAnswer: 'Deleted',
+        userSeconds: 10,
+        avgSeconds: 30,
+        isDeleted: true,
+      })
+    ).toBe('unmeasured');
+
+    const q1 = makeQuestion({
+      id: 'sec-q1',
+      options: ['OptA', 'OptB'],
+      correct: 'Multiple Accepted: OptA | OptB',
+      official_key_status: 'MULTIPLE_ACCEPTED',
+      correct_ids: ['a', 'b'],
+    });
+    const q2 = makeQuestion({
+      id: 'sec-q2',
+      options: ['Opt1', 'Opt2'],
+      correct: 'Deleted',
+      official_key_status: 'DELETED_BY_BOARD',
+      correct_ids: [],
+    });
+    const rows = computePreparedMockSubjectBreakdown(
+      [q1, q2],
+      { 'sec-q1': 'OptB', 'sec-q2': 'Opt1' },
+      2,
+      0.5,
+      null,
+      [
+        {
+          id: 'part-1',
+          code: 'P1',
+          title: 'Part I',
+          shortTitle: 'P1',
+          role: 'merit',
+          questionIds: ['sec-q1', 'sec-q2'],
+          marksPerQuestion: 2,
+          negativeMarks: 0.5,
+          qualifyingMinMarks: null,
+          qualifyingMinPercent: null,
+          order: 1,
+        } as any,
+      ]
+    );
+    expect(rows[0]?.correctCount).toBe(1);
+    expect(rows[0]?.wrongCount).toBe(0);
+    // Pro-Rata: 4 max marks across 1 evaluable question -> 4.00 marks
+    expect(rows[0]?.marks).toBe(4);
   });
 });

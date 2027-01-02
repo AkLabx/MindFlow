@@ -27,6 +27,7 @@ import {
 } from '@/features/quiz/services/questionTaxonomyService';
 import { useNotification } from '@/stores/useNotificationStore';
 import { resolveOfficialKeyStatusV4 } from '@/features/quiz/utils/quizV4Adapter';
+import type { OptionIdV4, OptionsWhyWrongV4 } from '@/types/quizV4';
 import { NativeDialog } from '@/components/ui/NativeDialog';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
@@ -321,11 +322,63 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
       return;
     }
 
-    const cleanEnOptions = formState.options.map((o) => o.trim()).filter(Boolean);
-    const cleanHiOptions = formState.options_hi
-      .slice(0, formState.options.length)
-      .map((o) => o.trim());
+    const keptPairs = formState.options
+      .map((opt, idx) => ({
+        en: opt.trim(),
+        hi: (formState.options_hi[idx] ?? '').trim(),
+        origIdx: idx,
+      }))
+      .filter((pair) => pair.en.length > 0);
+    const cleanEnOptions = keptPairs.map((pair) => pair.en);
+    const cleanHiOptions = keptPairs.map((pair) => pair.hi);
     const hasHindiOpts = cleanHiOptions.some(Boolean);
+
+    const nextOfficialKeyStatus = resolveOfficialKeyStatusV4({
+      official_key_status: question.official_key_status,
+      correct: formState.correct.trim(),
+    });
+    const computedCorrectIds: string[] = (() => {
+      if (nextOfficialKeyStatus === 'DELETED_BY_BOARD') return [];
+      const lowered = cleanEnOptions.map((o) => o.toLowerCase());
+      if (nextOfficialKeyStatus === 'MULTIPLE_ACCEPTED') {
+        const raw = formState.correct.trim();
+        const colonIdx = raw.indexOf(':');
+        const payloadText = colonIdx >= 0 ? raw.slice(colonIdx + 1) : raw;
+        const tokens = payloadText
+          .split('|')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean);
+        const ids: string[] = [];
+        for (const tok of tokens) {
+          const idx = lowered.indexOf(tok);
+          if (idx >= 0 && idx < 6) {
+            const cid = String.fromCharCode(97 + idx);
+            if (!ids.includes(cid)) ids.push(cid);
+          }
+        }
+        return ids;
+      }
+      const exactIdx = lowered.indexOf(formState.correct.trim().toLowerCase());
+      return exactIdx >= 0 && exactIdx < 6 ? [String.fromCharCode(97 + exactIdx)] : [];
+    })();
+
+    const origEnOptions = normalizeQuestionOptions(question.options, question.options_hi).map((o) =>
+      o.enText.trim()
+    );
+    const cleanedWhyWrong: OptionsWhyWrongV4 | null = (() => {
+      const existing = question.options_why_wrong;
+      if (!existing || typeof existing !== 'object') return null;
+      const out: OptionsWhyWrongV4 = {};
+      for (let i = 0; i < keptPairs.length && i < 6; i++) {
+        const origIdx = keptPairs[i].origIdx;
+        const origText = (origEnOptions[origIdx] ?? '').trim();
+        if (origText !== keptPairs[i].en) continue;
+        const origSlot = String.fromCharCode(97 + origIdx) as OptionIdV4;
+        const newSlot = String.fromCharCode(97 + i) as OptionIdV4;
+        if (existing[origSlot]) out[newSlot] = existing[origSlot];
+      }
+      return Object.keys(out).length > 0 ? out : null;
+    })();
 
     setIsSaving(true);
     try {
@@ -341,6 +394,9 @@ export const QuestionInspectorDrawer: React.FC<QuestionInspectorDrawerProps> = (
         options: cleanEnOptions,
         options_hi: hasHindiOpts ? cleanHiOptions : undefined,
         correct: formState.correct.trim(),
+        correct_ids: computedCorrectIds,
+        official_key_status: nextOfficialKeyStatus,
+        options_why_wrong: cleanedWhyWrong,
         explanation: nextExplanation,
       });
 

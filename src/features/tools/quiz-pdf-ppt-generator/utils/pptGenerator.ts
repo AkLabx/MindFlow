@@ -176,20 +176,49 @@ export const generatePowerPoint = async (
                   ? key.correctOptions.join(' / ')
                   : question_item.correct || 'N/A';
             const slideParts = hasV4Explanation(question_item)
-                ? [
-                      {
-                          part: 1,
-                          title: `Answer & Explanation for Q.${slide_question_number}`,
-                          content: [
-                              { text: `Correct Answer: ${answerLabel}` },
-                              flattenExplanationV4ToText(
-                                  question_item.explanation_v4,
-                                  'bilingual',
-                                  question_item.render_meta?.lang_mode ?? 'BI'
-                              ),
-                          ],
-                      },
-                  ]
+                ? (() => {
+                      const rawFlat = flattenExplanationV4ToText(
+                          question_item.explanation_v4,
+                          'bilingual',
+                          question_item.render_meta?.lang_mode ?? 'BI'
+                      )
+                          .replace(/\{\{(?:ok|bad|accent):([^{}\n]+)\}\}/g, '$1')
+                          .replace(
+                              /(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)/g,
+                              '$1'
+                          )
+                          .trim();
+
+                      const MAX_SLIDE_CHARS = 650;
+                      const paragraphs = rawFlat
+                          .split(/\n{2,}/)
+                          .map((p) => p.trim())
+                          .filter(Boolean);
+                      const chunks: string[] = [];
+                      let current = '';
+                      for (const para of paragraphs) {
+                          if (current && current.length + para.length + 2 > MAX_SLIDE_CHARS) {
+                              chunks.push(current);
+                              current = para;
+                          } else {
+                              current = current ? `${current}\n\n${para}` : para;
+                          }
+                      }
+                      if (current) chunks.push(current);
+                      if (chunks.length === 0) chunks.push('');
+
+                      return chunks.map((chunk, idx) => ({
+                          part: idx + 1,
+                          title:
+                              chunks.length > 1
+                                  ? `Answer & Explanation for Q.${slide_question_number} (Part ${idx + 1})`
+                                  : `Answer & Explanation for Q.${slide_question_number}`,
+                          content:
+                              idx === 0
+                                  ? [{ text: `Correct Answer: ${answerLabel}` }, chunk]
+                                  : [chunk],
+                      }));
+                  })()
                 : [
                       { part: 1, title: `Answer & Explanation for Q.${slide_question_number} (Part 1)`, content: [ { text: `✅ Correct Answer: ${answerLabel}` }, explanation.analysis_correct, explanation.conclusion, ] },
                       { part: 2, title: `Answer & Explanation for Q.${slide_question_number} (Part 2)`, content: [ explanation.analysis_incorrect, explanation.fact, ] }

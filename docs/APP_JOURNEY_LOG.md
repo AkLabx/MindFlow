@@ -24,6 +24,24 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.21] - 02 January 2027, 05:57 AM IST
+
+**Executive Summary:** Completed comprehensive v4 Polymorphic Quiz Engine hardening across all remaining secondary audit surfaces — Result Hub & per-section Pro-Rata parity, Instant Answer multi-key/deleted highlighting, Solution Viewer deduplication, Admin Inspector v4 sync, non-blocking Bookmarks/ResultGuard v4 background hydration, analytics/engine key unification, PPT slide pagination, and Markdown/v4 renderer security & typography edge cases.
+
+### 🐛 Bug Fixes
+- **Result Hub, Pace Analytics & Per-Section Pro-Rata (`UnifiedResultHubView.tsx`, `solutionsAndReports.ts`, `scoringAndAnalytics.ts`):** Replaced all 7 raw `=== q.correct` checks with `resolveQuestionOptionKeyV4(q)`; added `isCorrectOverride`/`isDeleted` to `classifyQuestionPace`; aligned per-section breakdown in `computePreparedMockSubjectBreakdown` with `MULTIPLE_ACCEPTED` and Pro-Rata scaling on `DELETED_BY_BOARD`.
+- **Instant Answer, Solution Viewer & AI Export (`InstantAnswerReveal.tsx`, `MindFlowQuizExamShell.tsx`, `UnifiedSolutionViewerView.tsx`, `resultAiExport.ts`):** Extended `resolveInstantOptionVisualState` with optional `question` so multi-key secondary options highlight green and deleted keys render neutrally; gated legacy `explanation_hi` on `!hasV4Explanation(q)` and formatted multi-key letters (`"A, C"`) / `"Deleted by Board"` in solution summaries & AI exports.
+- **Admin Inspector & Mistake Notebook (`QuestionInspectorDrawer.tsx`, `MistakeQuestionCard.tsx`):** Recomputed `correct_ids`, `official_key_status`, and remapped/cleared `options_why_wrong` on inline option/key edits; switched `MistakeQuestionCard` option matching to canonical index + `resolveQuestionOptionKeyV4` (fixing Hindi-mode highlighting and v4 keys).
+- **Remaining Sessions, Results, Navigation & Analytics (`MockSession.tsx`, `GodModeSession.tsx`, `QuizNavigationPanel.tsx`, `QuizResult.tsx`, `MockQuizResult.tsx`, `GodQuizResult.tsx`, `QuizResultBase.tsx`, `archive/QuizResult.tsx`, `BookmarksPage.tsx`, `usePerformanceAnalytics.ts`, `useExamReadiness.ts`, `useVulnerabilityEngine.ts`, `todaysPlanAlgorithm.ts`, `mcqPlugin.ts`):** Unified all remaining raw `.correct` checks onto `resolveQuestionOptionKeyV4` with `DELETED_BY_BOARD` exclusion.
+
+### 🔒 Security & Architecture
+- **v4 Renderer & Adapter Hardening (`QuizExplanationV4.tsx`, `TextBlocks.tsx`, `StructuredBlocks.tsx`, `RichBlocks.tsx`, `QuizQuestionDisplay.tsx`, `quizV4Adapter.ts`, `MarkdownRenderer.tsx`):** Tightened safe image URL checks to reject protocol-relative `//` and `data:image/svg+xml`; required at least one known renderable block or `hook` in `hasV4Explanation`/`normalizeV4QuestionFields` so unknown-only `blocks[]` falls back cleanly to legacy v3; tightened `SEMANTIC_INLINE_PATTERN` so spaced `a == b and c == d` never falsely highlights; rendered markdown/KaTeX in `quick_check.q`, `FlowBlock` nodes, `TableBlock` headers, `RuleBlock` wrong/right/examples, and `stem_blocks` tables; keyed `BlockRenderer` by `question.id` and reset `ImageBlock` state on URL changes; switched to relative `em` sizing for `zoomLevel` support and non-truncating Hindi `BlockShell` titles.
+- **Pre-v4 Snapshot Hydration & PPT Pagination (`BookmarksPage.tsx`, `ResultGuard.tsx`, `pptGenerator.ts`):** Added non-blocking once-per-session background v4 refresh for pre-v4 locally cached bookmarks and saved quiz results (preserving 0ms offline hydration); stripped semantic highlight tokens and added multi-slide paragraph pagination for dense v4 explanations in PPT export.
+
+### 🧪 Tests & Scope
+- Added 6 regression tests in `src/features/quiz/__tests__/QuizExplanationV4.test.tsx` (`17/17` passing).
+- Impacted Scope: `src/features/mock-tests/`, `src/features/quiz/`, `src/features/admin/questions/`, `src/features/mistakes/`, `src/features/ai/hooks/`, `src/features/todays-plan/`, `src/features/tools/quiz-pdf-ppt-generator/`, `src/pages/BookmarksPage.tsx`, `src/components/ui/MarkdownRenderer.tsx`.
+
 ## [v1.0.393.20] - 02 January 2027, 05:34 AM IST
 
 **Executive Summary:** Hotfix release fixing MindFlow v4 Polymorphic Quiz Engine end-to-end wiring across Learning Mode, solution cards, explanation diagram rendering, Admin question fetch/preview/editor, mastery hydration, and pre-v4 mock cache SWR revalidation.

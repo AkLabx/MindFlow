@@ -29,8 +29,8 @@ export const BiRichText: React.FC<BiRichTextProps> = ({
   value,
   uiLang,
   langMode,
-  className = 'text-[14px] leading-relaxed text-slate-800 dark:text-slate-200',
-  secondaryClassName = 'text-[13.5px] leading-[1.72] text-slate-600 dark:text-slate-300 mt-1.5',
+  className = 'text-[0.92em] leading-relaxed text-slate-800 dark:text-slate-200',
+  secondaryClassName = 'text-[0.88em] leading-[1.72] text-slate-600 dark:text-slate-300 mt-1.5',
   isStemOrOption = false,
 }) => {
   const { primary, secondary } = getBiTextParts(value, uiLang, langMode, isStemOrOption);
@@ -92,7 +92,7 @@ export const BlockShell: React.FC<BlockShellProps> = ({
         <span className="shrink-0 flex items-center" aria-hidden="true">
           {icon}
         </span>
-        <span className="truncate">{resolvedTitle}</span>
+        <span className="break-words leading-snug">{resolvedTitle}</span>
       </div>
       {children}
     </section>

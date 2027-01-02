@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useExamContextStore } from '../../../stores/useExamContextStore';
 import { CANONICAL_EXAMS, CanonicalExam, matchesCanonicalExam } from '../../dashboard/constants/examRegistry';
 import { useQuestionMetadata } from '../../quiz/hooks/useQuestionMetadata';
+import { resolveQuestionOptionKeyV4 } from '../../quiz/utils/quizV4Adapter';
 import { db } from '../../../lib/db';
 import { telemetry } from '../../../lib/telemetry/index';
 
@@ -98,10 +99,12 @@ export const useExamReadiness = (): ExamReadinessState => {
         const quizTimestamp = quiz.createdAt || Date.now();
 
         quiz.questions.forEach((q, idx) => {
+          const optionKey = resolveQuestionOptionKeyV4(q);
+          if (optionKey.isDeleted) return;
           const userAns = answers[q.id] !== undefined ? answers[q.id] : answers[idx];
           if (userAns !== undefined) {
             totalAttempted += 1;
-            const isCorrect = userAns === q.correct;
+            const isCorrect = optionKey.isAnswerCorrect(String(userAns));
             if (isCorrect) totalCorrect += 1;
             else criticalMistakes += 1;
 

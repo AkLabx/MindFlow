@@ -81,7 +81,7 @@ type MdastNode = {
 
 const SEMANTIC_INLINE_SKIP_TYPES = new Set(['code', 'inlineCode', 'math', 'inlineMath']);
 const SEMANTIC_INLINE_PATTERN =
-    /(?<!=)==(?!=)((?:(?!==)[^\n])+?)(?<!=)==(?!=)|\{\{(ok|bad|accent):([^{}\n]+)\}\}/g;
+    /(?<!=)==(?!=)(?=\S)((?:(?!==)[^\n])*?\S)(?<!=)==(?!=)|\{\{(ok|bad|accent):([^{}\n]+)\}\}/g;
 
 const SEMANTIC_TAG_CLASSES: Record<'ok' | 'bad' | 'accent', string[]> = {
     ok: [

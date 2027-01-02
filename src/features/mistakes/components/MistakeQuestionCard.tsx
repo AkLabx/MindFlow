@@ -20,7 +20,7 @@ import { AdminQuestionImage } from '../../quiz/components/AdminQuestionImage';
 import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { formatOptionText, formatQuestionText } from '../../quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
-import { hasV4Explanation } from '../../quiz/utils/quizV4Adapter';
+import { hasV4Explanation, resolveQuestionOptionKeyV4 } from '../../quiz/utils/quizV4Adapter';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
@@ -286,43 +286,60 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
 
       {/* Options Breakdown */}
       <div className="space-y-2 mb-4">
-        {optionsList.map((opt, idx) => {
-          const letter = String.fromCharCode(65 + idx);
-          const isCorrect = opt === question.correct;
-          const isUserChoice = opt === record.last_selected_option;
+        {(() => {
+          const optionKey = resolveQuestionOptionKeyV4(question);
+          return optionsList.map((opt, idx) => {
+            const letter = String.fromCharCode(65 + idx);
+            const canonicalOpt = question.options?.[idx] ?? opt;
+            const isCorrect = !optionKey.isDeleted && optionKey.isAnswerCorrect(canonicalOpt);
+            const lastSelected = String(record.last_selected_option ?? '').trim();
+            const isUserChoice =
+              Boolean(lastSelected) &&
+              (String(canonicalOpt).trim() === lastSelected || String(opt).trim() === lastSelected);
 
-          let cardStyle = "border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 text-slate-700 dark:text-slate-300";
-          let badge = null;
+            let cardStyle =
+              'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 text-slate-700 dark:text-slate-300';
+            let badge = null;
 
-          if (isCorrect) {
-            cardStyle = "border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200 font-medium";
-            badge = (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 shrink-0">
-                <Check className="w-3 h-3" /> Correct Answer
-              </span>
-            );
-          } else if (isUserChoice) {
-            cardStyle = "border-rose-300 dark:border-rose-700/60 bg-rose-50/60 dark:bg-rose-950/20 text-rose-900 dark:text-rose-200 font-medium";
-            badge = (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 shrink-0">
-                ✕ Your Choice
-              </span>
-            );
-          }
+            if (isCorrect) {
+              cardStyle =
+                'border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200 font-medium';
+              badge = (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 flex items-center gap-1 shrink-0">
+                  <Check className="w-3 h-3" /> {optionKey.isMultiAccepted ? 'Accepted' : 'Correct Answer'}
+                </span>
+              );
+            } else if (isUserChoice && optionKey.isDeleted) {
+              cardStyle =
+                'border-amber-300 dark:border-amber-700/60 bg-amber-50/60 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200 font-medium';
+              badge = (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 shrink-0">
+                  Your Choice • Key Deleted
+                </span>
+              );
+            } else if (isUserChoice) {
+              cardStyle =
+                'border-rose-300 dark:border-rose-700/60 bg-rose-50/60 dark:bg-rose-950/20 text-rose-900 dark:text-rose-200 font-medium';
+              badge = (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 shrink-0">
+                  ✕ Your Choice
+                </span>
+              );
+            }
 
-          return (
-            <div
-              key={idx}
-              className={cn(
-                "flex items-center justify-between p-3 rounded-xl border text-xs sm:text-sm transition-all",
-                cardStyle
-              )}
-            >
-              <div className="flex items-start gap-2.5 text-left pr-2 min-w-0">
-                <span className="font-bold opacity-60 shrink-0">({letter})</span>
-                <div className="min-w-0 flex-1">
-                  <MarkdownRenderer
-                    content={formatOptionText(opt)}
+            return (
+              <div
+                key={idx}
+                className={cn(
+                  'flex items-center justify-between p-3 rounded-xl border text-xs sm:text-sm transition-all',
+                  cardStyle
+                )}
+              >
+                <div className="flex items-start gap-2.5 text-left pr-2 min-w-0">
+                  <span className="font-bold opacity-60 shrink-0">({letter})</span>
+                  <div className="min-w-0 flex-1">
+                    <MarkdownRenderer
+                      content={formatOptionText(opt)}
                     className="!text-current [&_p]:mb-0"
                   />
                 </div>
@@ -330,7 +347,8 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
               {badge}
             </div>
           );
-        })}
+          });
+        })()}
       </div>
 
       {/* Explanation Accordion Toggle */}
