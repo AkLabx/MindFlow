@@ -5,6 +5,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { QuizReview } from './QuizReview';
+import { useSettingsStore } from '../../../stores/useSettingsStore';
 import type { Question } from '../types';
 
 vi.mock('../context/QuizContext', () => ({
@@ -20,13 +21,25 @@ vi.mock('../engine', () => ({
 }));
 
 vi.mock('./QuizQuestionDisplay', () => ({
-  QuizQuestionDisplay: ({ question }: { question: Question }) => (
-    <div data-testid="mock-question-display">{question.question}</div>
+  QuizQuestionDisplay: ({
+    question,
+    languageMode,
+  }: {
+    question: Question;
+    languageMode?: string;
+  }) => (
+    <div data-testid="mock-question-display" data-lang={languageMode}>
+      {question.question}
+    </div>
   ),
 }));
 
 vi.mock('./QuizExplanation', () => ({
-  QuizExplanation: () => <div data-testid="mock-explanation">Explanation</div>,
+  QuizExplanation: ({ languageMode }: { languageMode?: string }) => (
+    <div data-testid="mock-explanation" data-lang={languageMode}>
+      Explanation
+    </div>
+  ),
 }));
 
 vi.mock('./QuizNavigationPanel', () => ({
@@ -98,6 +111,32 @@ describe('QuizReview bottom-bar & touch-target ergonomics', () => {
       expect(btn.getAttribute('type')).toBe('button');
       expect(btn.className).toContain('min-h-[44px]');
       expect(btn.className).toContain('min-w-[44px]');
+    }
+  });
+
+  it('forwards preferredLanguageMode from useSettingsStore to QuizQuestionDisplay and QuizExplanation', () => {
+    const prevLang = useSettingsStore.getState().preferredLanguageMode;
+    useSettingsStore.setState({ preferredLanguageMode: 'hi' });
+    try {
+      render(
+        <QuizReview
+          questions={[
+            {
+              ...SAMPLE_QUESTIONS[0],
+              subject: 'History',
+              question_hi: 'जब x=3 हो तो x^2 क्या है?',
+            },
+          ]}
+          userAnswers={{ 'q-1': '9' }}
+          bookmarkedQuestions={[]}
+          onBackToScore={vi.fn()}
+          onGoHome={vi.fn()}
+        />
+      );
+      expect(screen.getByTestId('mock-question-display').getAttribute('data-lang')).toBe('hi');
+      expect(screen.getByTestId('mock-explanation').getAttribute('data-lang')).toBe('hindi');
+    } finally {
+      useSettingsStore.setState({ preferredLanguageMode: prevLang });
     }
   });
 });

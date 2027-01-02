@@ -310,7 +310,7 @@ export function createDefaultExplanationBlock(type: ExplanationBlockType): Expla
       return {
         type: 'timeline',
         title: { en: '', hi: '' },
-        items: [{ when: '', what: { en: '', hi: '' } }],
+        items: [{ when: { en: '', hi: '' }, what: { en: '', hi: '' } }],
       };
     case 'flow':
       return {
@@ -503,16 +503,20 @@ export function sanitizeExplanationV4ForSave(input: unknown): {
               errors.push(`${label} (timeline) requires at least 1 item.`);
               return;
             }
-            const items: Array<{ when: string; what: BiText }> = [];
+            const items: Array<{ when: BiText; what: BiText }> = [];
             rawBlock.items.forEach((it, j) => {
               if (!isPlainObject(it)) {
                 errors.push(`${label}.items[${j}] must be an object.`);
                 return;
               }
-              const when = typeof it.when === 'string' ? it.when.trim() : '';
+              if (it.when !== undefined && it.when !== null && !isBiTextValidShape(it.when)) {
+                errors.push(`${label}.items[${j}].when must be a string or { en?, hi? }.`);
+                return;
+              }
+              const when = isBiTextValidShape(it.when) ? cleanBiText(it.when) : null;
               const what = isBiTextValidShape(it.what) ? cleanBiText(it.what) : null;
               if (!when && !what) return;
-              items.push({ when, what: what ?? '' });
+              items.push({ when: when ?? '', what: what ?? '' });
             });
             if (items.length === 0) {
               errors.push(`${label} (timeline) has no non-empty entries.`);
@@ -1086,10 +1090,193 @@ export function validateV4ImportFields(row: Record<string, any>): {
     }
   }
 
+  if (errors.length === 0) {
+    const langMode: LangMode =
+      (fields.render_meta?.lang_mode as LangMode | undefined) ?? 'BI';
+    warnings.push(
+      ...collectV4BilingualWarnings(
+        fields.explanation_v4 ?? null,
+        fields.options_why_wrong ?? null,
+        fields.stem_blocks ?? null,
+        langMode
+      )
+    );
+  }
+
   return {
     fields,
     errors,
     warnings,
     hasV4: Boolean(schemaVersion === 4 || fields.explanation_v4),
   };
+}
+
+const DEVANAGARI_CHAR_RE = /[\u0900-\u097F]/;
+const LATIN_WORD_RE = /[A-Za-z]{3,}/;
+const SHORT_ACRONYM_RE = /^[A-Z0-9_./+\-()]{1,12}$/;
+const MARKUP_SCRUB_RE = /(\*\*|==|\+\+|\{\{[a-z]+:|\}\}|\$[^$]*\$|[`~])/g;
+
+function checkBiTextBilingualWarning(
+  value: unknown,
+  path: string,
+  out: string[]
+): void {
+  if (value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const noMath = trimmed.replace(/\$[^$]*\$/g, '');
+    const hasDev = DEVANAGARI_CHAR_RE.test(noMath);
+    const hasLat = LATIN_WORD_RE.test(noMath);
+    if (hasDev && hasLat) {
+      out.push(`${path}: Mixed Hindi/English single string; prefer { en, hi }.`);
+    } else if (hasDev && !/[A-Za-z]{2,}/.test(noMath)) {
+      out.push(`${path}: Plain Hindi string missing English ({ en, hi }).`);
+    } else if (!hasDev && hasLat) {
+      const bare = trimmed.replace(MARKUP_SCRUB_RE, '').trim();
+      if (!SHORT_ACRONYM_RE.test(bare)) {
+        out.push(`${path}: Plain English prose missing Hindi translation ({ en, hi }).`);
+      }
+    }
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  const en = typeof value.en === 'string' ? value.en.trim() : '';
+  const hi = typeof value.hi === 'string' ? value.hi.trim() : '';
+  if (!en && !hi) {
+    out.push(`${path}: Empty bilingual object {}.`);
+    return;
+  }
+  const enNoMath = en.replace(/\$[^$]*\$/g, '');
+  const hiNoMath = hi.replace(/\$[^$]*\$/g, '');
+  if (en && !hi && /[A-Za-z]{2,}/.test(enNoMath) && !DEVANAGARI_CHAR_RE.test(enNoMath)) {
+    const bareEn = en.replace(MARKUP_SCRUB_RE, '').trim();
+    if (!SHORT_ACRONYM_RE.test(bareEn)) {
+      out.push(`${path}: Missing Hindi (hi) value.`);
+    }
+  } else if (en && !hi && DEVANAGARI_CHAR_RE.test(enNoMath)) {
+    out.push(`${path}: Hindi text placed inside "en" with missing English.`);
+  } else if (!en && hi) {
+    out.push(`${path}: Missing English (en) value.`);
+  } else if (en && DEVANAGARI_CHAR_RE.test(enNoMath) && !/[A-Za-z]/.test(enNoMath)) {
+    out.push(`${path}: "en" contains Devanagari-only text.`);
+  } else if (hi && !DEVANAGARI_CHAR_RE.test(hiNoMath) && LATIN_WORD_RE.test(hiNoMath)) {
+    const bareHi = hi.replace(MARKUP_SCRUB_RE, '').replace(/\*/g, '').trim();
+    const words = bareHi ? bareHi.split(/\s+/).length : 0;
+    if (words >= 4 && !/^\*[^*]+\*$/.test(hi)) {
+      out.push(`${path}: "hi" appears to contain untranslated English prose.`);
+    }
+  }
+}
+
+/**
+ * Emits non-blocking bilingual completeness warnings for BI and EN questions.
+ * - Skips HI-locked (Hindi subject) questions completely.
+ * - Never warns on EN-locked stem_blocks (English stems/options must stay English-only).
+ */
+export function collectV4BilingualWarnings(
+  explanation: ExplanationV4 | null | undefined,
+  whyWrong?: OptionsWhyWrongV4 | null,
+  stemBlocks?: StemBlock[] | null,
+  langMode: LangMode = 'BI'
+): string[] {
+  if (langMode === 'HI') return [];
+  const raw: string[] = [];
+
+  if (explanation && isPlainObject(explanation)) {
+    checkBiTextBilingualWarning(explanation.hook, 'hook', raw);
+    checkBiTextBilingualWarning(explanation.trap, 'trap', raw);
+    checkBiTextBilingualWarning(explanation.takeaway, 'takeaway', raw);
+    if (explanation.quick_check && isPlainObject(explanation.quick_check)) {
+      checkBiTextBilingualWarning(explanation.quick_check.q, 'quick_check.q', raw);
+      checkBiTextBilingualWarning(explanation.quick_check.a, 'quick_check.a', raw);
+    }
+    if (Array.isArray(explanation.blocks)) {
+      explanation.blocks.forEach((block, idx) => {
+        if (!block || typeof block !== 'object') return;
+        const p = `blocks[${idx}]`;
+        if ('title' in block) checkBiTextBilingualWarning(block.title, `${p}.title`, raw);
+        switch (block.type) {
+          case 'concept':
+          case 'shortcut':
+          case 'mnemonic':
+          case 'rule':
+            checkBiTextBilingualWarning(block.text, `${p}.text`, raw);
+            break;
+          case 'timeline':
+            (block.items || []).forEach((it, j) => {
+              checkBiTextBilingualWarning(it?.when, `${p}.items[${j}].when`, raw);
+              checkBiTextBilingualWarning(it?.what, `${p}.items[${j}].what`, raw);
+            });
+            break;
+          case 'flow':
+            (block.nodes || []).forEach((n, j) =>
+              checkBiTextBilingualWarning(n, `${p}.nodes[${j}]`, raw)
+            );
+            break;
+          case 'table':
+            (block.columns || []).forEach((c, j) =>
+              checkBiTextBilingualWarning(c, `${p}.columns[${j}]`, raw)
+            );
+            (block.rows || []).forEach((r, rIdx) => {
+              (r || []).forEach((cell, cIdx) =>
+                checkBiTextBilingualWarning(cell, `${p}.rows[${rIdx}][${cIdx}]`, raw)
+              );
+            });
+            break;
+          case 'formula':
+            checkBiTextBilingualWarning(block.note, `${p}.note`, raw);
+            break;
+          case 'steps':
+            (block.items || []).forEach((it, j) =>
+              checkBiTextBilingualWarning(it, `${p}.items[${j}]`, raw)
+            );
+            break;
+          case 'words':
+            (block.items || []).forEach((it, j) => {
+              checkBiTextBilingualWarning(it?.meaning, `${p}.items[${j}].meaning`, raw);
+            });
+            break;
+          case 'image':
+            checkBiTextBilingualWarning(block.alt, `${p}.alt`, raw);
+            break;
+          case 'code':
+            break;
+        }
+      });
+    }
+  }
+
+  if (whyWrong && isPlainObject(whyWrong)) {
+    for (const [slot, val] of Object.entries(whyWrong)) {
+      checkBiTextBilingualWarning(val, `options_why_wrong.${slot}`, raw);
+    }
+  }
+
+  // Only audit stem_blocks for BI questions; EN-locked stems/tables must remain English-only.
+  if (langMode === 'BI' && Array.isArray(stemBlocks)) {
+    stemBlocks.forEach((sb, idx) => {
+      if (!sb || typeof sb !== 'object') return;
+      const p = `stem_blocks[${idx}]`;
+      if (sb.type === 'statements') {
+        (sb.items || []).forEach((it, j) =>
+          checkBiTextBilingualWarning(it, `${p}.items[${j}]`, raw)
+        );
+      } else if (sb.type === 'table') {
+        (sb.columns || []).forEach((c, j) =>
+          checkBiTextBilingualWarning(c, `${p}.columns[${j}]`, raw)
+        );
+        (sb.rows || []).forEach((r, rIdx) => {
+          (r || []).forEach((cell, cIdx) =>
+            checkBiTextBilingualWarning(cell, `${p}.rows[${rIdx}][${cIdx}]`, raw)
+          );
+        });
+      } else if (sb.type === 'image') {
+        checkBiTextBilingualWarning(sb.alt, `${p}.alt`, raw);
+      }
+    });
+  }
+
+  if (raw.length <= 8) return raw;
+  return [...raw.slice(0, 8), `(+${raw.length - 8} more bilingual warnings)`];
 }

@@ -391,4 +391,35 @@ describe('quizV4Adapter — normalization, anti-cheat preservation & flattening'
     expect(flattened).toContain('Quick Check: Year?');
     expect(flattened).toContain('Source: Class 12 History Ch. 10');
   });
+
+  it('flattens bilingual timeline.items[].when in en, hi, and bilingual modes', () => {
+    const exp: ExplanationV4 = {
+      blocks: [
+        {
+          type: 'timeline',
+          items: [
+            {
+              when: { en: 'January 9, 1915', hi: '9 जनवरी 1915' },
+              what: { en: 'Gandhi returned to India', hi: 'गांधीजी भारत लौटे' },
+            },
+            {
+              when: '1942',
+              what: { en: 'Quit India Movement', hi: 'भारत छोड़ो आंदोलन' },
+            },
+          ],
+        },
+      ],
+    };
+
+    expect(flattenExplanationV4ToText(exp, 'en', 'BI')).toContain(
+      'January 9, 1915: Gandhi returned to India'
+    );
+    expect(flattenExplanationV4ToText(exp, 'hi', 'BI')).toContain(
+      '9 जनवरी 1915: गांधीजी भारत लौटे'
+    );
+    expect(flattenExplanationV4ToText(exp, 'bilingual', 'BI')).toContain(
+      'January 9, 1915 / 9 जनवरी 1915: Gandhi returned to India / गांधीजी भारत लौटे'
+    );
+    expect(flattenExplanationV4ToText(exp, 'hi', 'BI')).toContain('1942: भारत छोड़ो आंदोलन');
+  });
 });

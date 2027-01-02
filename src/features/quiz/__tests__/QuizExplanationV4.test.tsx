@@ -673,4 +673,150 @@ describe('v1.0.393.21 secondary verifier audit hardening regressions', () => {
     // Pro-Rata: 4 max marks across 1 evaluable question -> 4.00 marks
     expect(rows[0]?.marks).toBe(4);
   });
+
+  it('TableBlock renders bilingual { en, hi } cells across en, hi, and bilingual modes', () => {
+    const tableQ = makeQuestion({
+      id: 'table-bi-q1',
+      explanation_v4: {
+        blocks: [
+          {
+            type: 'table',
+            title: { en: 'Treaty Provisions', hi: 'संधि के मुख्य प्रावधान' },
+            columns: [
+              { en: 'Provision Area', hi: 'प्रावधान क्षेत्र' },
+              { en: 'Result', hi: 'परिणाम' },
+            ],
+            rows: [
+              [
+                { en: 'First Carnatic War', hi: 'प्रथम कर्नाटक युद्ध' },
+                { en: 'Ended in 1748', hi: '1748 में समाप्त' },
+              ],
+            ],
+          },
+        ],
+      },
+    });
+
+    const { rerender } = render(<QuizExplanationV4 question={tableQ} uiLang="hi" />);
+    expect(screen.getByText('प्रथम कर्नाटक युद्ध')).toBeTruthy();
+    expect(screen.getByText('1748 में समाप्त')).toBeTruthy();
+    expect(screen.queryByText('First Carnatic War')).toBeNull();
+
+    rerender(<QuizExplanationV4 question={tableQ} uiLang="en" />);
+    expect(screen.getByText('First Carnatic War')).toBeTruthy();
+    expect(screen.queryByText('प्रथम कर्नाटक युद्ध')).toBeNull();
+
+    rerender(<QuizExplanationV4 question={tableQ} uiLang="bilingual" />);
+    expect(screen.getByText('First Carnatic War')).toBeTruthy();
+    expect(screen.getByText('प्रथम कर्नाटक युद्ध')).toBeTruthy();
+  });
+
+  it('TimelineBlock renders plain string and bilingual { en, hi } when labels with highlight markup', () => {
+    const tlQ = makeQuestion({
+      id: 'timeline-bi-q1',
+      explanation_v4: {
+        blocks: [
+          {
+            type: 'timeline',
+            items: [
+              {
+                when: { en: '==January 9, 1915==', hi: '==9 जनवरी 1915==' },
+                what: { en: 'Gandhi returned', hi: 'गांधीजी लौटे' },
+              },
+              {
+                when: '1748',
+                what: { en: 'Treaty signed', hi: 'संधि हुई' },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const { rerender } = render(<QuizExplanationV4 question={tlQ} uiLang="hi" />);
+    expect(screen.getByTestId('v4-timeline-when-0').textContent).toContain('9 जनवरी 1915');
+    expect(screen.getByTestId('v4-timeline-when-0').textContent).not.toContain('January 9');
+    expect(screen.getByTestId('v4-timeline-when-1').textContent).toContain('1748');
+
+    rerender(<QuizExplanationV4 question={tlQ} uiLang="en" />);
+    expect(screen.getByTestId('v4-timeline-when-0').textContent).toContain('January 9, 1915');
+    expect(screen.getByTestId('v4-timeline-when-0').textContent).not.toContain('9 जनवरी');
+
+    rerender(<QuizExplanationV4 question={tlQ} uiLang="bilingual" />);
+    const biText = screen.getByTestId('v4-timeline-when-0').textContent || '';
+    expect(biText).toContain('January 9, 1915');
+    expect(biText).toContain('9 जनवरी 1915');
+  });
+
+  it('QuizExplanationV4 renders Hindi chrome labels in uiLang="hi" and langMode="HI" and English otherwise', () => {
+    const exp: ExplanationV4 = {
+      blocks: [
+        { type: 'timeline', items: [{ when: '1757', what: { en: 'Plassey', hi: 'प्लासी' } }] },
+        { type: 'table', columns: [{ en: 'A', hi: 'अ' }], rows: [[{ en: '1', hi: '१' }]] },
+      ],
+      trap: { en: 'Watch out', hi: 'सावधान रहें' },
+      takeaway: { en: 'Remember 1757', hi: '1757 याद रखें' },
+      quick_check: {
+        q: { en: 'Year?', hi: 'वर्ष?' },
+        a: { en: '1757', hi: '1757' },
+      },
+    };
+
+    const { rerender } = render(
+      <QuizExplanationV4 question={makeQuestion({ explanation_v4: exp })} uiLang="hi" />
+    );
+    expect(screen.getByText('कालक्रम')).toBeTruthy();
+    expect(screen.getByText('तुलना तालिका')).toBeTruthy();
+    expect(screen.getByText('सामान्य भूल / ट्रैप')).toBeTruthy();
+    expect(screen.getByText('मुख्य निष्कर्ष')).toBeTruthy();
+    expect(screen.getByText('त्वरित जांच')).toBeTruthy();
+
+    rerender(
+      <QuizExplanationV4
+        question={makeQuestion({ subject: 'Hindi', render_meta: { lang_mode: 'HI', has_latex: false }, explanation_v4: exp })}
+        uiLang="bilingual"
+      />
+    );
+    expect(screen.getByText('सामान्य भूल / ट्रैप')).toBeTruthy();
+    expect(screen.getByText('मुख्य निष्कर्ष')).toBeTruthy();
+
+    rerender(
+      <QuizExplanationV4 question={makeQuestion({ explanation_v4: exp })} uiLang="en" />
+    );
+    expect(screen.getByText('Common Trap')).toBeTruthy();
+    expect(screen.getByText('Key Takeaway')).toBeTruthy();
+    expect(screen.getByText('Quick Check')).toBeTruthy();
+  });
+
+  it('QuestionSolutionCard forwards languageMode to explanation and keeps English-subject stem/options English-only', () => {
+    const engQ = makeQuestion({
+      id: 'sol-eng-lock-1',
+      subject: 'English',
+      question: 'Choose the correct idiom.',
+      question_hi: 'सही मुहावरा चुनें।',
+      options: ['Break a leg', 'Spill the beans'],
+      options_hi: ['शुभकामनाएँ', 'राज खोलना'],
+      correct: 'Break a leg',
+      explanation: {},
+      explanation_v4: {
+        hook: { en: 'Good luck idiom.', hi: 'शुभकामना मुहावरा।' },
+        blocks: [
+          {
+            type: 'concept',
+            text: { en: 'Used before performances.', hi: 'प्रदर्शन से पहले प्रयुक्त।' },
+          },
+        ],
+      },
+    });
+
+    render(<QuestionSolutionCard question={engQ} displayIndex={1} userAnswer="Break a leg" languageMode="hi" />);
+    // Stem and options MUST remain strictly English even in hi mode (DEC-0093 / user rule)
+    expect(screen.getByText('Choose the correct idiom.')).toBeTruthy();
+    expect(screen.queryByText('सही मुहावरा चुनें।')).toBeNull();
+    expect(screen.getByText('Break a leg')).toBeTruthy();
+    expect(screen.queryByText('शुभकामनाएँ')).toBeNull();
+    // Explanation honors hi mode
+    expect(screen.getByText('प्रदर्शन से पहले प्रयुक्त।')).toBeTruthy();
+    expect(screen.queryByText('Used before performances.')).toBeNull();
+  });
 });

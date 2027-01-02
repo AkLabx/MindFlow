@@ -3,7 +3,7 @@ import { BookOpen, CheckCircle2, Image as ImageIcon, Scale, Sigma, XCircle, Zoom
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import { PinchZoomDiagramDialog } from '@/components/ui/PinchZoomDiagramDialog';
 import { getBiText, getBiTextParts } from '../../../utils/quizV4Adapter';
-import { BiRichText, BlockShell, type V4BlockCommonProps } from './TextBlocks';
+import { BiRichText, BlockShell, getV4ChromeLabels, type V4BlockCommonProps } from './TextBlocks';
 import type { ExplanationBlock } from '@/types/quizV4';
 
 type FormulaBlockData = Extract<ExplanationBlock, { type: 'formula' }>;
@@ -31,12 +31,13 @@ export const FormulaBlock: React.FC<{ block: FormulaBlockData } & V4BlockCommonP
 }) => {
   const wrapped = wrapDisplayLatex(String(block.latex ?? ''));
   if (!wrapped) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-formula"
       icon={<Sigma className="w-3.5 h-3.5" />}
-      defaultLabel="Formula"
+      defaultLabel={labels.formula}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -71,12 +72,13 @@ export const RuleBlock: React.FC<{ block: RuleBlockData } & V4BlockCommonProps> 
     ? block.examples.map((ex) => String(ex ?? '').trim()).filter(Boolean)
     : [];
   if (!primary && !block.wrong && !block.right && examples.length === 0) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-rule"
       icon={<Scale className="w-3.5 h-3.5" style={{ color: accentColor }} />}
-      defaultLabel="Grammar / Usage Rule"
+      defaultLabel={labels.rule}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -131,12 +133,13 @@ export const WordsBlock: React.FC<{ block: WordsBlockData } & V4BlockCommonProps
       )
     : [];
   if (validItems.length === 0) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-words"
       icon={<BookOpen className="w-3.5 h-3.5" />}
-      defaultLabel="Key Vocabulary"
+      defaultLabel={labels.words}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -207,15 +210,16 @@ export const ImageBlock: React.FC<{ block: ImageBlockData } & V4BlockCommonProps
   }, [safeUrl]);
 
   if (!safeUrl) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   const altText = getBiText(block.alt, uiLang, langMode, false).trim() || 'Explanation diagram';
-  const dialogTitle = getBiText(block.title, uiLang, langMode, false).trim() || 'Diagram Preview';
+  const dialogTitle = getBiText(block.title, uiLang, langMode, false).trim() || labels.image;
 
   return (
     <BlockShell
       testId="v4-block-image"
       icon={<ImageIcon className="w-3.5 h-3.5" />}
-      defaultLabel="Diagram"
+      defaultLabel={labels.image}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -243,7 +247,7 @@ export const ImageBlock: React.FC<{ block: ImageBlockData } & V4BlockCommonProps
             aria-hidden="true"
           >
             <ZoomIn className="w-3.5 h-3.5" />
-            Zoom
+            {labels.zoom}
           </span>
         </button>
       )}

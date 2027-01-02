@@ -21,6 +21,76 @@ interface BiRichTextProps {
 
 const DEVANAGARI_RE = /[\u0900-\u097F]/;
 
+export interface V4ChromeLabels {
+  commonTrap: string;
+  keyTakeaway: string;
+  quickCheck: string;
+  verified: string;
+  asOfPrefix: string;
+  explanationComingSoon: string;
+  zoom: string;
+  concept: string;
+  shortcut: string;
+  mnemonic: string;
+  steps: string;
+  timeline: string;
+  flow: string;
+  table: string;
+  formula: string;
+  rule: string;
+  words: string;
+  image: string;
+}
+
+/**
+ * Localized UI chrome labels for v4 explanation shells.
+ * Uses Hindi labels when `uiLang === 'hi'` or `langMode === 'HI'`; English otherwise.
+ */
+export function getV4ChromeLabels(uiLang: UiLangMode, langMode: LangMode): V4ChromeLabels {
+  if (uiLang === 'hi' || langMode === 'HI') {
+    return {
+      commonTrap: 'सामान्य भूल / ट्रैप',
+      keyTakeaway: 'मुख्य निष्कर्ष',
+      quickCheck: 'त्वरित जांच',
+      verified: 'सत्यापित',
+      asOfPrefix: 'अद्यतन',
+      explanationComingSoon: 'व्याख्या जल्द उपलब्ध होगी।',
+      zoom: 'ज़ूम',
+      concept: 'मुख्य अवधारणा',
+      shortcut: 'परीक्षा शॉर्टकट',
+      mnemonic: 'स्मृति सूत्र',
+      steps: 'चरण-दर-चरण हल',
+      timeline: 'कालक्रम',
+      flow: 'प्रक्रिया प्रवाह',
+      table: 'तुलना तालिका',
+      formula: 'सूत्र',
+      rule: 'नियम / प्रयोग',
+      words: 'प्रमुख शब्दावली',
+      image: 'आरेख',
+    };
+  }
+  return {
+    commonTrap: 'Common Trap',
+    keyTakeaway: 'Key Takeaway',
+    quickCheck: 'Quick Check',
+    verified: 'Verified',
+    asOfPrefix: 'As of',
+    explanationComingSoon: 'Explanation coming soon.',
+    zoom: 'Zoom',
+    concept: 'Core Concept',
+    shortcut: 'Exam Shortcut',
+    mnemonic: 'Memory Aid',
+    steps: 'Step-by-Step',
+    timeline: 'Timeline',
+    flow: 'Process Flow',
+    table: 'Comparison Table',
+    formula: 'Formula',
+    rule: 'Grammar / Usage Rule',
+    words: 'Key Vocabulary',
+    image: 'Diagram',
+  };
+}
+
 /**
  * Renders localized `BiText` through XSS-safe `MarkdownRenderer` (`DEC-0083`),
  * stacking English + Hindi cleanly in `'bilingual'` mode when both sides differ.
@@ -111,12 +181,13 @@ export const ConceptBlock: React.FC<{ block: ConceptBlockData } & V4BlockCommonP
 }) => {
   const { primary } = getBiTextParts(block.text, uiLang, langMode, false);
   if (!primary) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-concept"
       icon={<Lightbulb className="w-3.5 h-3.5" />}
-      defaultLabel="Core Concept"
+      defaultLabel={labels.concept}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -134,12 +205,13 @@ export const ShortcutBlock: React.FC<{ block: ShortcutBlockData } & V4BlockCommo
 }) => {
   const { primary } = getBiTextParts(block.text, uiLang, langMode, false);
   if (!primary) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-shortcut"
       icon={<Zap className="w-3.5 h-3.5" style={{ color: accentColor }} />}
-      defaultLabel="Exam Shortcut"
+      defaultLabel={labels.shortcut}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -163,12 +235,13 @@ export const MnemonicBlock: React.FC<{ block: MnemonicBlockData } & V4BlockCommo
 }) => {
   const { primary } = getBiTextParts(block.text, uiLang, langMode, false);
   if (!primary) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-mnemonic"
       icon={<Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />}
-      defaultLabel="Memory Aid"
+      defaultLabel={labels.mnemonic}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}
@@ -194,12 +267,13 @@ export const StepsBlock: React.FC<{ block: StepsBlockData } & V4BlockCommonProps
     ? block.items.filter((item) => Boolean(getBiTextParts(item, uiLang, langMode, false).primary))
     : [];
   if (validItems.length === 0) return null;
+  const labels = getV4ChromeLabels(uiLang, langMode);
 
   return (
     <BlockShell
       testId="v4-block-steps"
       icon={<ListOrdered className="w-3.5 h-3.5" />}
-      defaultLabel="Step-by-Step"
+      defaultLabel={labels.steps}
       title={block.title}
       uiLang={uiLang}
       langMode={langMode}

@@ -11,6 +11,7 @@ import {
   type QuestionRecord,
 } from '../services/adminQuestionsService';
 import {
+  collectV4BilingualWarnings,
   collectV4FormattingWarnings,
   createDefaultExplanationBlock,
   detectV4FormattingIssues,
@@ -228,6 +229,71 @@ describe('PR 1: Shared ExplanationV4Editor, AdminEditQuestionModal & saveQuestio
     ).toEqual(['a', 'c']);
     expect(syncCorrectIdsFromOptions(['A1', 'B2'], 'Deleted', 'DELETED_BY_BOARD')).toEqual([]);
     expect(sanitizeOptionsWhyWrong({ z: { en: 'Invalid slot' } }).errors.length).toBeGreaterThan(0);
+
+    // Track 2: timeline.when accepts both plain string and bilingual { en, hi }
+    const timelineStr = sanitizeExplanationV4ForSave({
+      blocks: [{ type: 'timeline', items: [{ when: '1748', what: { en: 'Treaty', hi: 'संधि' } }] }],
+    });
+    expect(timelineStr.errors).toEqual([]);
+    expect((timelineStr.value?.blocks[0] as any).items[0].when).toBe('1748');
+
+    const timelineBi = sanitizeExplanationV4ForSave({
+      blocks: [
+        {
+          type: 'timeline',
+          items: [
+            {
+              when: { en: 'January 9, 1915', hi: '9 जनवरी 1915' },
+              what: { en: 'Return', hi: 'आगमन' },
+            },
+          ],
+        },
+      ],
+    });
+    expect(timelineBi.errors).toEqual([]);
+    expect((timelineBi.value?.blocks[0] as any).items[0].when).toEqual({
+      en: 'January 9, 1915',
+      hi: '9 जनवरी 1915',
+    });
+
+    // Track 3: non-blocking bilingual warnings flag BI plain EN table cells, skip HI, skip EN stem_blocks
+    const biWarnings = collectV4BilingualWarnings(
+      {
+        hook: { en: 'Hook', hi: 'हुक' },
+        blocks: [
+          {
+            type: 'table',
+            columns: [{ en: 'Area', hi: 'क्षेत्र' }],
+            rows: [['First Carnatic War']],
+          },
+        ],
+      },
+      null,
+      [{ type: 'table', columns: ['List I'], rows: [['Madras Presidency']] }],
+      'BI'
+    );
+    expect(biWarnings.some((w) => w.includes('blocks[0].rows[0][0]'))).toBe(true);
+    expect(biWarnings.some((w) => w.includes('stem_blocks[0].rows[0][0]'))).toBe(true);
+
+    expect(
+      collectV4BilingualWarnings(
+        { hook: 'हिंदी केवल हुक', blocks: [{ type: 'concept', text: 'केवल हिंदी व्याख्या' }] },
+        null,
+        null,
+        'HI'
+      )
+    ).toEqual([]);
+
+    const enWarnings = collectV4BilingualWarnings(
+      {
+        hook: { en: 'English hook', hi: 'अंग्रेजी हुक' },
+        blocks: [{ type: 'concept', text: { en: 'Body', hi: 'विवरण' } }],
+      },
+      null,
+      [{ type: 'table', columns: ['Item'], rows: [['Grammar rule']] }],
+      'EN'
+    );
+    expect(enWarnings).toEqual([]);
   });
 
   it('saveQuestion omits absent explanation & v4 columns on partial update so live explanation_v4 is never nulled', async () => {

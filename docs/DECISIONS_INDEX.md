@@ -134,3 +134,4 @@
 | DEC-0118 | Test Series Dual-Mode UX (TestsL… | Default dual-mode series pages to 'mock' without destructively alt… |
 | DEC-0119 | Live AI Resilience & Voice-End | Keep 'reconnecting' audio alive, compression+18m rollover, end_call |
 | DEC-0120 | Quiz Zoom, Selective Rationale & Doubt Chat | em-scaled zoom, 1-pair rationale+peek, 15-subj multi-turn chat |
+| DEC-0121 | v4 Bilingual Timeline & Chrome | timeline.when BiText, HI chrome, SSOT card lang, bi warnings |

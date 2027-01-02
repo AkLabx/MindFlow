@@ -602,8 +602,9 @@ const flattenBlock = (
     }
     case 'timeline': {
       for (const item of block.items || []) {
+        const when = t(item.when);
         const what = t(item.what);
-        if (item.when || what) lines.push(`${item.when}: ${what}`.replace(/^:\s*/, ''));
+        if (when || what) lines.push(`${when}: ${what}`.replace(/^:\s*/, ''));
       }
       break;
     }

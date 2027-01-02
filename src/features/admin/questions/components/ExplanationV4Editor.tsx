@@ -19,6 +19,7 @@ import {
   EXPLANATION_BLOCK_META,
   V4_FORMATTING_SNIPPETS,
   buildBiTextUpdate,
+  collectV4BilingualWarnings,
   collectV4FormattingWarnings,
   createDefaultExplanationBlock,
   createStarterExplanationV4,
@@ -237,6 +238,22 @@ export const ExplanationV4Editor: React.FC<ExplanationV4EditorProps> = ({
         questionContext.stem_blocks
       ),
     [explanationV4, optionsWhyWrong, questionContext.stem_blocks]
+  );
+
+  const bilingualWarnings = useMemo(
+    () =>
+      collectV4BilingualWarnings(
+        explanationV4,
+        optionsWhyWrong,
+        questionContext.stem_blocks,
+        questionContext.render_meta?.lang_mode ?? 'BI'
+      ),
+    [
+      explanationV4,
+      optionsWhyWrong,
+      questionContext.stem_blocks,
+      questionContext.render_meta?.lang_mode,
+    ]
   );
 
   const updateV4 = (next: ExplanationV4) => {
@@ -477,6 +494,25 @@ export const ExplanationV4Editor: React.FC<ExplanationV4EditorProps> = ({
             <span>Formatting Guardrails ({formattingWarnings.length})</span>
           </div>
           {formattingWarnings.slice(0, 4).map((w, idx) => (
+            <p key={idx} className="pl-5 text-[11px] leading-snug">
+              {w}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* Non-blocking Bilingual Completeness Warnings */}
+      {bilingualWarnings.length > 0 && (
+        <div
+          role="status"
+          data-testid={`${idPrefix}-bilingual-warnings`}
+          className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-700/60 text-xs text-sky-900 dark:text-sky-200 space-y-1"
+        >
+          <div className="font-bold flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            <span>Bilingual Completeness ({bilingualWarnings.length})</span>
+          </div>
+          {bilingualWarnings.slice(0, 4).map((w, idx) => (
             <p key={idx} className="pl-5 text-[11px] leading-snug">
               {w}
             </p>

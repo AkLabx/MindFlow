@@ -163,26 +163,22 @@ export const ExplanationV4BlockEditor: React.FC<ExplanationV4BlockEditorProps> =
                 key={idx}
                 className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2"
               >
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    aria-label={`Timeline item ${idx + 1} when`}
-                    placeholder="Year / Date (e.g. 1942)"
-                    value={item.when}
-                    onFocus={(e) =>
-                      onFieldFocus?.(e.currentTarget, (val) => {
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <BiTextInputs
+                      idPrefix={`${blockPrefix}-tl-when-${idx}`}
+                      label={`When / Date ${idx + 1}`}
+                      value={item.when}
+                      enPlaceholder="Year / Date (e.g. 1942 or Jan 1915)"
+                      hiPlaceholder="वर्ष / तिथि (जैसे 1942 या जनवरी 1915)"
+                      onFieldFocus={onFieldFocus}
+                      onChange={(nextWhen) => {
                         const items = [...block.items];
-                        items[idx] = { ...item, when: val };
+                        items[idx] = { ...item, when: nextWhen ?? '' };
                         onChange({ ...block, items });
-                      })
-                    }
-                    onChange={(e) => {
-                      const items = [...block.items];
-                      items[idx] = { ...item, when: e.target.value };
-                      onChange({ ...block, items });
-                    }}
-                    className={`${inputCls} font-mono`}
-                  />
+                      }}
+                    />
+                  </div>
                   {block.items.length > 1 && (
                     <button
                       type="button"
@@ -214,7 +210,7 @@ export const ExplanationV4BlockEditor: React.FC<ExplanationV4BlockEditorProps> =
               onClick={() =>
                 onChange({
                   ...block,
-                  items: [...block.items, { when: '', what: { en: '', hi: '' } }],
+                  items: [...block.items, { when: { en: '', hi: '' }, what: { en: '', hi: '' } }],
                 })
               }
               className="min-h-[44px] px-3 py-1.5 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95"

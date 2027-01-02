@@ -21,6 +21,8 @@ import { QuizExplanation } from '../../quiz/components/QuizExplanation';
 import { formatOptionText, formatQuestionText } from '../../quiz/utils/questionFormatter';
 import { parseExplanationPayload } from '../../quiz/utils/explanationParser';
 import { hasV4Explanation, resolveQuestionOptionKeyV4 } from '../../quiz/utils/quizV4Adapter';
+import { resolveQuestionLanguagePresentation } from '../../quiz/utils/questionLanguagePolicy';
+import { useSettingsStore, type PreferredLanguageMode } from '../../../stores/useSettingsStore';
 import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer';
 import { PinchZoomDiagramDialog } from '../../../components/ui/PinchZoomDiagramDialog';
 import { useBookmarkStore } from '../../quiz/stores/useBookmarkStore';
@@ -45,7 +47,9 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
   onPracticeSolo,
   onToggleBookmark,
 }) => {
-  const [showHindi, setShowHindi] = useState(false);
+  const preferredLanguageMode = useSettingsStore((s) => s.preferredLanguageMode);
+  const [langOverride, setLangOverride] = useState<PreferredLanguageMode | null>(null);
+  const activeLanguageMode: PreferredLanguageMode = langOverride ?? preferredLanguageMode;
   const [showExplanation, setShowExplanation] = useState(false);
   const [zoomedDiagramUrl, setZoomedDiagramUrl] = useState<string | null>(null);
   const [userNote, setUserNote] = useState(record.user_note || '');
@@ -161,14 +165,22 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
     }
   };
 
-  const questionText = showHindi && question.question_hi ? question.question_hi : question.question;
-  const optionsList = (showHindi && question.options_hi && question.options_hi.length > 0)
-    ? question.options_hi
-    : (question.options || []);
-
+  const presentation = resolveQuestionLanguagePresentation(question, activeLanguageMode);
   const parsedExplanation = parseExplanationPayload(question.explanation);
   const hasStaticExplanation =
     hasV4Explanation(question) || Object.keys(parsedExplanation).length > 0;
+  const canToggleLanguage =
+    !presentation.isHindiTrackLocked &&
+    (!presentation.isEnglishLocked ||
+      presentation.hasHindiExplanation ||
+      hasV4Explanation(question)) &&
+    (Boolean(question.question_hi) ||
+      presentation.hasHindiExplanation ||
+      hasV4Explanation(question));
+  const nextLanguageMode = (mode: PreferredLanguageMode): PreferredLanguageMode =>
+    mode === 'bilingual' ? 'en' : mode === 'en' ? 'hi' : 'bilingual';
+  const languagePillLabel =
+    activeLanguageMode === 'bilingual' ? 'EN+हिं' : activeLanguageMode === 'hi' ? 'हिंदी' : 'EN';
 
   return (
     <div className={cn(
@@ -253,23 +265,39 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
             <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
           </button>
 
-          {/* Language switch if Hindi available */}
-          {question.question_hi && (
+          {/* 3-way language cycle (DEC-0093 SSOT: EN-locked stems stay English while explanation follows mode) */}
+          {canToggleLanguage && (
             <button
               type="button"
-              onClick={() => setShowHindi(!showHindi)}
+              onClick={() => setLangOverride(nextLanguageMode(activeLanguageMode))}
+              aria-label={`Cycle question language (current: ${languagePillLabel})`}
+              data-testid={`mistake-lang-toggle-${question.id}`}
               className="min-h-[44px] min-w-[44px] flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
               <Languages className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{showHindi ? 'English' : 'हिंदी'}</span>
+              <span>{languagePillLabel}</span>
             </button>
           )}
         </div>
       </div>
 
       {/* Question Text */}
-      <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 mb-4 leading-relaxed text-left">
-        <MarkdownRenderer content={formatQuestionText(questionText)} />
+      <div className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 mb-4 leading-relaxed text-left space-y-2">
+        {presentation.showEnglishStem && (
+          <MarkdownRenderer content={formatQuestionText(presentation.englishStemText || question.question)} />
+        )}
+        {presentation.showHindiStem && question.question_hi && (
+          <div
+            lang="hi"
+            className={cn(
+              'font-hindi leading-relaxed',
+              presentation.showEnglishStem &&
+                'text-slate-700 dark:text-slate-300 border-l-2 border-indigo-200 dark:border-indigo-800 pl-3 font-medium'
+            )}
+          >
+            <MarkdownRenderer content={formatQuestionText(presentation.hindiStemText || question.question_hi)} />
+          </div>
+        )}
       </div>
 
       {/* Question Statement Visual / Diagram */}
@@ -288,14 +316,17 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
       <div className="space-y-2 mb-4">
         {(() => {
           const optionKey = resolveQuestionOptionKeyV4(question);
-          return optionsList.map((opt, idx) => {
+          return (question.options || []).map((opt, idx) => {
             const letter = String.fromCharCode(65 + idx);
-            const canonicalOpt = question.options?.[idx] ?? opt;
+            const optHi = question.options_hi?.[idx];
+            const optDisplay = presentation.getOptionDisplay(opt, optHi);
+            const canonicalOpt = opt;
             const isCorrect = !optionKey.isDeleted && optionKey.isAnswerCorrect(canonicalOpt);
             const lastSelected = String(record.last_selected_option ?? '').trim();
             const isUserChoice =
               Boolean(lastSelected) &&
-              (String(canonicalOpt).trim() === lastSelected || String(opt).trim() === lastSelected);
+              (String(canonicalOpt).trim() === lastSelected ||
+                (Boolean(optHi) && String(optHi).trim() === lastSelected));
 
             let cardStyle =
               'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 text-slate-700 dark:text-slate-300';
@@ -337,13 +368,29 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
               >
                 <div className="flex items-start gap-2.5 text-left pr-2 min-w-0">
                   <span className="font-bold opacity-60 shrink-0">({letter})</span>
-                  <div className="min-w-0 flex-1">
-                    <MarkdownRenderer
-                      content={formatOptionText(opt)}
-                    className="!text-current [&_p]:mb-0"
-                  />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    {optDisplay.showEnglishOption && (
+                      <MarkdownRenderer
+                        content={formatOptionText(opt)}
+                        className="!text-current [&_p]:mb-0"
+                      />
+                    )}
+                    {optDisplay.showHindiOption && optHi && (
+                      <div
+                        lang="hi"
+                        className={cn(
+                          'font-hindi',
+                          optDisplay.showEnglishOption && 'text-[0.92em] opacity-85'
+                        )}
+                      >
+                        <MarkdownRenderer
+                          content={formatOptionText(optHi)}
+                          className="!text-current [&_p]:mb-0"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
               {badge}
             </div>
           );
@@ -371,7 +418,7 @@ export const MistakeQuestionCard: React.FC<MistakeQuestionCardProps> = ({
               <QuizExplanation
                 question={question}
                 explanation={parsedExplanation}
-                languageMode={showHindi ? 'hindi' : 'bilingual'}
+                languageMode={presentation.explanationLanguageMode}
                 questionId={question.id}
                 imageUrl={question.explanation_image_url}
                 showAdminUpload={false}
