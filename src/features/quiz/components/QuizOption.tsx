@@ -129,7 +129,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                     </div>
                  );
             } else {
-                 containerClass = "bg-gray-50/90 dark:bg-gray-900/80 border-gray-200 dark:border-gray-700 relative select-none";
+                 containerClass = "bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700 relative select-none";
             }
         } else if (isSelected) {
             containerClass = "bg-indigo-50 dark:bg-indigo-900/20 border-indigo-600 relative select-none";
@@ -155,26 +155,29 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
         : { primary: '', secondary: null };
 
     const isUnselectedWrongAnswered = Boolean(!isMockMode && isAnswered && !isSelected && !isCorrect);
+    const effectiveContainerClass =
+        isUnselectedWrongAnswered && !whyWrongParts.primary
+            ? `${containerClass} opacity-50`
+            : containerClass;
 
     return (
         <div className="flex items-stretch gap-1.5">
-            <div
+            <button
+                type="button"
                 data-testid={`quiz-option-card-${optionIndex}`}
+                onClick={!isHidden ? onClick : undefined}
+                disabled={isHidden || (!isMockMode && isAnswered)}
+                aria-pressed={isSelected}
                 className={cn(
-                    "flex-1 min-w-0 rounded-2xl border-2 transition-all duration-150 overflow-hidden",
-                    containerClass,
+                    "flex-1 min-w-0 min-h-[56px] text-left p-3.5 sm:p-4 rounded-2xl border-2 transition-all duration-150 flex flex-col justify-center group",
+                    effectiveContainerClass,
                     animationClass
                 )}
             >
-                <button
-                    type="button"
-                    onClick={!isHidden ? onClick : undefined}
-                    disabled={isHidden || (!isMockMode && isAnswered)}
-                    aria-pressed={isSelected}
+                <div
                     className={cn(
-                        "w-full min-h-[56px] text-left p-3.5 sm:p-4 flex items-center gap-3 sm:gap-3.5 group bg-transparent",
-                        isHidden || (!isMockMode && isAnswered) ? "cursor-default" : "cursor-pointer",
-                        isUnselectedWrongAnswered && "opacity-65"
+                        "w-full flex items-center gap-3 sm:gap-3.5",
+                        isUnselectedWrongAnswered && Boolean(whyWrongParts.primary) && "opacity-65"
                     )}
                 >
                     {/* Option Letter Badge (A–E) */}
@@ -270,14 +273,14 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
 
                     {/* Right Icon (Only shown in Learning Mode for feedback) */}
                     {!isMockMode && icon}
-                </button>
+                </div>
 
-                {/* Inline v4 Distractor Note — strictly INSIDE the same option card */}
+                {/* Inline v4 Distractor Note — strictly INSIDE the same option button card */}
                 {whyWrongParts.primary && (
                     <div
                         data-testid={`option-why-wrong-${optionIndex}`}
                         className={cn(
-                            'mx-3.5 sm:mx-4 mb-3 pt-2 border-t text-[12px] leading-relaxed selectable-text',
+                            'w-full mt-2.5 pt-2 border-t text-[12px] leading-relaxed font-normal selectable-text',
                             isSelected && !isCorrect
                                 ? 'border-red-200/80 dark:border-red-800/60 text-red-900/90 dark:text-red-200/90'
                                 : 'border-slate-200/80 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
@@ -291,7 +294,7 @@ export const QuizOption: React.FC<QuizOptionProps> = React.memo(({
                         )}
                     </div>
                 )}
-            </div>
+            </button>
 
             {showStrikeControl && (
                 <button
