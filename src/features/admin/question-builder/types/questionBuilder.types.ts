@@ -18,7 +18,9 @@ export interface QuestionLightweight {
     examDateShift?: string | null;
     questionType: string | null;
     tags: string[];
+    schema_version?: 1 | 4 | null;
     explanation?: any; // Just for warning validation
+    explanation_v4?: any; // Just for warning validation / preview summary
     options?: any; // Just for warning validation
     correct?: string; // Just for warning validation
     question_hi?: string | null;

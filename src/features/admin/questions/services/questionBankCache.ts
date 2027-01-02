@@ -85,6 +85,8 @@ export const invalidateQuestionBankCaches = async (
       queryClient.invalidateQueries({ queryKey: ['subject-taxonomy'] }),
       queryClient.invalidateQueries({ queryKey: ['admin-questions'] }),
       queryClient.invalidateQueries({ queryKey: ['admin-review-queue'] }),
+      queryClient.invalidateQueries({ queryKey: ['bookmarks'] }),
+      queryClient.invalidateQueries({ queryKey: ['dashboard-bookmark-count'] }),
     ];
 
     if (cleanQuestionIds.length > 0 || cleanDeletedIds.length > 0) {

@@ -1,5 +1,6 @@
 import type { jsPDF } from 'jspdf';
 import { Question, InitialFilters } from '../../../quiz/types';
+import { resolveQuestionOptionKeyV4 } from '../../../quiz/utils/quizV4Adapter';
 
 // Helper for PDF text cleaning
 function cleanQuestionText(text: string | undefined): string {
@@ -129,27 +130,36 @@ export const generatePDF = async (
             const progress = Math.round((i / questions.length) * 50);
             onProgress(progress, `Processing question ${questionNum} of ${questions.length}...`);
 
+            const optionKey = resolveQuestionOptionKeyV4(question_item);
             let letteredCorrect = '?';
             let correctTextToPush = 'Answer not found';
 
-            const summary = question_item.explanation?.summary || "";
-            const summaryMatch = summary.match(/Correct Answer: ([A-D])\)/);
-            const correctOptIndexFromText = question_item.options.indexOf(question_item.correct);
+            if (optionKey.isDeleted) {
+                answers.push(`${questionNum}. [Deleted by Board]`);
+            } else if (optionKey.correctIds.length > 0) {
+                letteredCorrect = optionKey.correctIds.map((id) => id.toUpperCase()).join(' / ');
+                correctTextToPush = optionKey.correctOptions.join(' / ') || question_item.correct || 'Answer not found';
+                answers.push(`${questionNum}. ${letteredCorrect}) ${correctTextToPush}`);
+            } else {
+                const summary = question_item.explanation?.summary || "";
+                const summaryMatch = summary.match(/Correct Answer: ([A-D])\)/);
+                const correctOptIndexFromText = question_item.options.indexOf(question_item.correct);
 
-            if (summaryMatch) {
-                letteredCorrect = summaryMatch[1];
-                const correctIndexFromLetter = letteredCorrect.charCodeAt(0) - 65;
-                if (question_item.options[correctIndexFromLetter]) {
-                    correctTextToPush = question_item.options[correctIndexFromLetter];
-                } else {
-                    correctTextToPush = "Text mismatch in data";
+                if (summaryMatch) {
+                    letteredCorrect = summaryMatch[1];
+                    const correctIndexFromLetter = letteredCorrect.charCodeAt(0) - 65;
+                    if (question_item.options[correctIndexFromLetter]) {
+                        correctTextToPush = question_item.options[correctIndexFromLetter];
+                    } else {
+                        correctTextToPush = "Text mismatch in data";
+                    }
+                } else if (correctOptIndexFromText !== -1) {
+                    letteredCorrect = String.fromCharCode(65 + correctOptIndexFromText);
+                    correctTextToPush = question_item.correct;
                 }
-            } else if (correctOptIndexFromText !== -1) {
-                letteredCorrect = String.fromCharCode(65 + correctOptIndexFromText);
-                correctTextToPush = question_item.correct;
-            }
 
-            answers.push(`${questionNum}. ${letteredCorrect}) ${correctTextToPush}`);
+                answers.push(`${questionNum}. ${letteredCorrect}) ${correctTextToPush}`);
+            }
 
             const cleanQ = cleanQuestionText(question_item.question);
             const questionText = `Q.${questionNum}) ${cleanQ}`;

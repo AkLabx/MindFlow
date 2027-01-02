@@ -257,7 +257,7 @@ const sanitizePostgrestSearch = (raw: string | undefined): string => {
 };
 
 const QUESTION_LIGHTWEIGHT_SELECT =
-    'id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct';
+    'id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, schema_version, explanation, options, correct';
 
 const applyQuestionFilters = <T extends Record<string, any>>(
     initialQuery: T,
@@ -618,7 +618,7 @@ export const fetchQuestionsByUUIDs = async (ids: string[]): Promise<QuestionLigh
         chunks.map(chunk =>
             supabase
                 .from(DB_TABLES.BANK.QUESTIONS)
-                .select('id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, explanation, options, correct')
+                .select('id, v1_id, paper_part, paper_question_no, paper_label, question, subject, topic, subTopic, difficulty, examName, examYear, examDateShift, questionType, tags, schema_version, explanation, explanation_v4, options_why_wrong, correct_ids, official_key_status, render_meta, stem_blocks, as_of, verified, options, correct')
                 .is('deleted_at', null)
                 .in('id', chunk)
         )

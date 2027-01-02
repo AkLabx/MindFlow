@@ -3,6 +3,7 @@ import { QuestionLightweight } from '../types/questionBuilder.types';
 import { Eye, Check, ChevronDown, Image as ImageIcon, Layers } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/ui/MarkdownRenderer';
 import type { QuestionBilingualExtra, QuestionTestUsageRef } from '../api/questionBuilderApi';
+import { flattenExplanationV4ToText, hasV4Explanation } from '@/features/quiz/utils/quizV4Adapter';
 import {
     extractOptionLabelText,
     resolveCorrectOptionIndex,
@@ -40,7 +41,17 @@ export const QuestionResultCard: React.FC<Props> = ({
     const showDetails = density === 'detailed' || isExpanded;
 
     // Check for quality warnings
-    const hasExplanation = !!question.explanation?.summary || !!question.explanation?.analysis_correct || !!question.explanation?.analysis_incorrect || !!question.explanation?.fact;
+    const v4Candidate = {
+        schema_version: question.schema_version === 4 ? (4 as const) : undefined,
+        explanation_v4: question.explanation_v4,
+    };
+    const hasExplanation =
+        question.schema_version === 4 ||
+        hasV4Explanation(v4Candidate) ||
+        !!question.explanation?.summary ||
+        !!question.explanation?.analysis_correct ||
+        !!question.explanation?.analysis_incorrect ||
+        !!question.explanation?.fact;
     const hasOptions = Array.isArray(question.options) && question.options.length > 0;
     const hasCorrect = !!question.correct;
 
@@ -60,10 +71,22 @@ export const QuestionResultCard: React.FC<Props> = ({
         () => resolveCorrectOptionIndex(optionList, question.correct),
         [optionList, question.correct]
     );
-    const explanationSummary = useMemo(
-        () => stripHtmlPlainText(question.explanation?.summary || question.explanation?.fact || '', 220),
-        [question.explanation]
-    );
+    const explanationSummary = useMemo(() => {
+        const legacyText = question.explanation?.summary || question.explanation?.fact || '';
+        if (legacyText) return stripHtmlPlainText(legacyText, 220);
+        if (
+            hasV4Explanation({
+                schema_version: question.schema_version === 4 ? (4 as const) : undefined,
+                explanation_v4: question.explanation_v4,
+            })
+        ) {
+            return stripHtmlPlainText(
+                flattenExplanationV4ToText(question.explanation_v4, 'en', 'BI'),
+                220
+            );
+        }
+        return '';
+    }, [question.explanation, question.explanation_v4, question.schema_version]);
 
     return (
         <div

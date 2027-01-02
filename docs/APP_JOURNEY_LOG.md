@@ -24,6 +24,21 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.25] - 02 January 2027, 04:41 PM IST
+
+**Executive Summary:** Shipped Phase A post-v4 migration fixes so stale pre-v4 offline bookmarks and cached quiz sessions seamlessly refresh to Relational-SSOT Hybrid v4 (`explanation_v4`), Question Builder recognizes v4 explanations without false warnings, PDF Answer Keys handle `DELETED_BY_BOARD` and `MULTIPLE_ACCEPTED` keys cleanly, and Today's Plan starter queries include v4 columns.
+
+### 🐛 Bug Fixes
+- **One-Time Stale Pre-v4 Bookmark Refresh (`src/lib/syncService.ts`):** Added a guarded one-time sweep (`mf_v4_bookmark_refresh_v1`) during login sync so locally cached pre-v4 bookmarks refresh `explanation_v4` / `schema_version = 4` from Supabase (compensating for `skip_updated_at = 'on'` bulk v4 uploads).
+- **Non-Blocking Cached Quiz v4 Hydration (`src/features/quiz/components/QuizSessionGuard.tsx`):** Preserved 0ms local IndexedDB render on fast-path quiz loads while refreshing pre-v4 questions in the background via `fetchQuestionsByIds()` and updating `db.saveQuiz(..., { skipRemotePush: true })`.
+- **Bookmark Cache Invalidation on Admin Edit (`src/features/admin/questions/services/questionBankCache.ts`):** Added `['bookmarks']` and `['dashboard-bookmark-count']` invalidation inside `invalidateQuestionBankCaches()`.
+- **Question Builder v4 Recognition (`questionBuilder.types.ts`, `questionBuilderApi.ts`, `QuestionResultCard.tsx`, `SelectedQuestionsPanel.tsx`):** Added `schema_version` to `QUESTION_LIGHTWEIGHT_SELECT`, v4 columns to `fetchQuestionsByUUIDs`, and v4 explanation checks/summary fallback to remove false `"No explanation"` warnings.
+- **PDF Answer Key v4 Support (`src/features/tools/quiz-pdf-ppt-generator/utils/pdfGenerator.ts`):** Replaced fragile summary regex parsing with `resolveQuestionOptionKeyV4()`, cleanly printing `[Deleted by Board]` and multi-accepted options.
+- **Today's Plan Starter Query (`src/features/todays-plan/hooks/useTodaysPlan.ts`):** Included v4 columns in the starter `questions` fallback `.select(...)`.
+
+### 🔒 Security & Architecture
+- Added targeted regression suite `src/features/quiz/__tests__/v4CacheAndReaderFixes.test.tsx` (`3/3`) and updated `questionBuilder.test.tsx` (`8/8`). Verified sequential `npx.cmd tsc --noEmit` (0 errors), targeted Vitest (`20/20`), and `npx.cmd vite build` (`PWA v1.3.0`). Zero secrets, zero destructive DB changes, legacy `explanation` preserved.
+
 ## [v1.0.393.24] - 02 January 2027, 02:25 PM IST
 
 **Executive Summary:** Fixed quiz/solution zoom scaling across option rationales, all 12 v4 explanation blocks, tables, and display KaTeX (adding synced `+/-` zoom controls to `UnifiedSolutionViewerView`), implemented selective option rationale reveal (1-right or 1-wrong+1-right pair with 1-tap peek on collapsed distractors and zero hook duplication), and upgraded "Still confused? Ask MindFlow AI" into a 15-subject customized multi-turn inline chat thread backed by session memory.

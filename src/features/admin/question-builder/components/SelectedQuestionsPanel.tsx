@@ -69,7 +69,13 @@ const SortableQuestionItem = ({
     };
 
     // Check for quality warnings
-    const hasExplanation = !!question.explanation?.summary || !!question.explanation?.analysis_correct || !!question.explanation?.analysis_incorrect || !!question.explanation?.fact;
+    const hasExplanation =
+        question.schema_version === 4 ||
+        Boolean(question.explanation_v4) ||
+        !!question.explanation?.summary ||
+        !!question.explanation?.analysis_correct ||
+        !!question.explanation?.analysis_incorrect ||
+        !!question.explanation?.fact;
     const hasOptions = Array.isArray(question.options) && question.options.length > 0;
     const hasCorrect = !!question.correct;
 
@@ -274,7 +280,13 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
     useEffect(() => {
         if (selectedQuestions.length > 0) {
             const hasIssues = selectedQuestions.some(q => {
-                const noExpl = !q.explanation?.summary && !q.explanation?.analysis_correct && !q.explanation?.analysis_incorrect && !q.explanation?.fact;
+                const noExpl =
+                    q.schema_version !== 4 &&
+                    !q.explanation_v4 &&
+                    !q.explanation?.summary &&
+                    !q.explanation?.analysis_correct &&
+                    !q.explanation?.analysis_incorrect &&
+                    !q.explanation?.fact;
                 const noOpt = (!q.options || q.options.length === 0) && q.questionType !== 'Subjective';
                 const noCorr = !q.correct;
                 return noExpl || noOpt || noCorr;
@@ -481,7 +493,13 @@ export const SelectedQuestionsPanel: React.FC<Props> = ({
             if (q.difficulty) difficulties[q.difficulty] = (difficulties[q.difficulty] || 0) + 1;
 
             // Warnings
-            const noExpl = !q.explanation?.summary && !q.explanation?.analysis_correct && !q.explanation?.analysis_incorrect && !q.explanation?.fact;
+            const noExpl =
+                q.schema_version !== 4 &&
+                !q.explanation_v4 &&
+                !q.explanation?.summary &&
+                !q.explanation?.analysis_correct &&
+                !q.explanation?.analysis_incorrect &&
+                !q.explanation?.fact;
             const noOpt = (!q.options || q.options.length === 0) && q.questionType !== 'Subjective';
             const noCorr = !q.correct;
             if (noExpl || noOpt || noCorr) warningsCount++;
