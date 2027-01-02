@@ -37,6 +37,7 @@ import { NativeDialog } from '@/components/ui/NativeDialog';
 import { MicrophoneDisclosureModal } from '@/components/modals/MicrophoneDisclosureModal';
 import { isFullyHydratedQuestionList } from '../components/ResultGuard';
 import { fetchQuestionsByIds } from '../services/questionService';
+import { isEnglishOnlyQuestion } from '../utils/questionLanguagePolicy';
 import type { SavedQuiz, Question } from '../types';
 import {
     FEMALE_VOICES,
@@ -1117,15 +1118,19 @@ export const LiveQuizRoom: React.FC = () => {
 
     const hudStemText = useMemo(() => {
         if (!currentQuestion) return '';
-        if (prefs.language === 'hindi' && currentQuestion.question_hi?.trim()) {
+        const isEnglishLocked = isEnglishOnlyQuestion(currentQuestion);
+        if (!isEnglishLocked && prefs.language === 'hindi' && currentQuestion.question_hi?.trim()) {
             return stripHtmlAndMarkdown(currentQuestion.question_hi);
         }
-        return stripHtmlAndMarkdown(currentQuestion.question || currentQuestion.question_hi);
+        return stripHtmlAndMarkdown(
+            currentQuestion.question || (!isEnglishLocked ? currentQuestion.question_hi : '')
+        );
     }, [currentQuestion, prefs.language]);
 
     const hudOptions = useMemo(() => {
         if (!currentQuestion) return [];
         const useHi =
+            !isEnglishOnlyQuestion(currentQuestion) &&
             prefs.language === 'hindi' &&
             Array.isArray(currentQuestion.options_hi) &&
             currentQuestion.options_hi.length > 0;

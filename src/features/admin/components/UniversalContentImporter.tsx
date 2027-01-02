@@ -46,6 +46,7 @@ import {
 } from '@/features/quiz/utils/mcqQualityValidator';
 import { invalidateQuestionBankCaches } from '@/features/admin/questions/services/questionBankCache';
 import { validateV4ImportFields } from '@/features/admin/questions/utils/explanationV4Validation';
+import { isEnglishOnlySubject } from '@/features/quiz/utils/questionLanguagePolicy';
 
 export type ContentTargetType = 'questions' | 'ows' | 'idiom' | 'synonym';
 export type ImportMode = 'bulk' | 'single';
@@ -183,10 +184,26 @@ export function evaluateQuestionImportRow(
     row.question_source === 'EXPERT' || row.question_source === 'PYQ'
       ? row.question_source
       : selectedQuestionSource;
+  const isEnglishOnly = isEnglishOnlySubject(resolvedSubject || rawSubject);
+  const rawHasQuestionHi = typeof row.question_hi === 'string' && row.question_hi.trim().length > 0;
+  const rawHasOptionsHi =
+    Array.isArray(row.options_hi) &&
+    row.options_hi.some((opt: unknown) => typeof opt === 'string' && opt.trim().length > 0);
+  const extraWarnings: string[] = [];
+  if (isEnglishOnly && (rawHasQuestionHi || rawHasOptionsHi)) {
+    extraWarnings.push(
+      'English-only subject row: legacy question_hi/options_hi were stripped to NULL (explanations can still be bilingual).'
+    );
+  }
+
   const qualityAudit = auditMcqQuality(
     {
       question: typeof row.question === 'string' ? row.question : '',
-      question_hi: typeof row.question_hi === 'string' ? row.question_hi : null,
+      question_hi: isEnglishOnly
+        ? null
+        : typeof row.question_hi === 'string'
+          ? row.question_hi
+          : null,
       options: row.options,
       correct: row.correct,
       subject: resolvedSubject || rawSubject,
@@ -199,13 +216,15 @@ export function evaluateQuestionImportRow(
     }
   }
 
-  const hasQuestionHi = typeof row.question_hi === 'string' && row.question_hi.trim().length > 0;
+  const hasQuestionHi = !isEnglishOnly && rawHasQuestionHi;
   const hasOptionsHi =
+    !isEnglishOnly &&
     Array.isArray(row.options_hi) &&
     Array.isArray(row.options) &&
     row.options_hi.length === row.options.length &&
     row.options_hi.every((opt: unknown) => typeof opt === 'string' && opt.trim().length > 0);
   if (
+    !isEnglishOnly &&
     typeof row.question === 'string' &&
     /\|\s*:?---/.test(row.question) &&
     hasQuestionHi &&
@@ -213,7 +232,7 @@ export function evaluateQuestionImportRow(
   ) {
     errors.push('question_hi flattened GFM matching table pipes (`| ... |`).');
   }
-  const hasBilingual = Boolean(hasQuestionHi && hasOptionsHi);
+  const hasBilingual = isEnglishOnly ? true : Boolean(hasQuestionHi && hasOptionsHi);
 
   const rawExplObj =
     row.explanation && typeof row.explanation === 'object' && !Array.isArray(row.explanation)
@@ -280,9 +299,9 @@ export function evaluateQuestionImportRow(
     questionType,
     question_source: row.question_source === 'EXPERT' || row.question_source === 'PYQ' ? row.question_source : selectedQuestionSource,
     question: row.question,
-    question_hi: row.question_hi || null,
+    question_hi: isEnglishOnly ? null : row.question_hi || null,
     options: row.options,
-    options_hi: row.options_hi || null,
+    options_hi: isEnglishOnly ? null : row.options_hi || null,
     correct: row.correct,
     tags: Array.isArray(row.tags) && row.tags.length > 0 ? row.tags : resolvedSubject ? [resolvedSubject] : [],
     explanation: resolvedStatus === 'ENRICHED' || resolvedStatus === 'APPROVED'
@@ -311,7 +330,7 @@ export function evaluateQuestionImportRow(
     track: resolvedStatus === 'ENRICHED' ? 'TRACK_B_ENRICHED' : 'TRACK_A_PENDING',
     hasV4: v4Validation.hasV4,
     errors,
-    warnings: [...qualityAudit.warnings, ...v4Validation.warnings],
+    warnings: [...qualityAudit.warnings, ...v4Validation.warnings, ...extraWarnings],
     qualityAudit,
   };
 }
@@ -1050,12 +1069,20 @@ export const UniversalContentImporter: React.FC<UniversalContentImporterProps> =
                       </div>
 
                       <div>
-                        <label className="font-bold text-slate-500 block mb-1">Question (Hindi Translation)</label>
+                        <label className="font-bold text-slate-500 block mb-1">
+                          Question (Hindi Translation)
+                          {isEnglishOnlySubject(singleForm.subject) && (
+                            <span className="ml-2 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                              Disabled for English subject (explanations can still be bilingual)
+                            </span>
+                          )}
+                        </label>
                         <textarea
                           rows={2}
-                          value={singleForm.question_hi}
+                          disabled={isEnglishOnlySubject(singleForm.subject)}
+                          value={isEnglishOnlySubject(singleForm.subject) ? '' : singleForm.question_hi}
                           onChange={(e) => setSingleForm({ ...singleForm, question_hi: e.target.value })}
-                          className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-hindi"
+                          className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-hindi disabled:opacity-50 disabled:cursor-not-allowed"
                         />
                       </div>
 

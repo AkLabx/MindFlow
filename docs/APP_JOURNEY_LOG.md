@@ -24,6 +24,25 @@ This document is the single source of truth for the evolution of the MindFlow ap
 
 ---
 
+## [v1.0.393.30] - 02 January 2027, 08:23 PM IST
+
+**Executive Summary:** Cleaned legacy Hindi stem/option columns (`question_hi`, `options_hi`) to `NULL` on all `1,012` active `English`-subject rows in Supabase (backed up & `updated_at` bumped for client IndexedDB delta sync), enforced the invariant in Postgres via `questions_english_no_hi_stem_check`, and wired matching prevention guards across the enrichment Edge Function, Admin editors, importer, Live Quiz HUD, and Bilingual PDF exporter.
+
+### 🔒 Security & Architecture
+- Applied live migration `20270102144722_enforce_english_no_hi_stem_check.sql` adding `questions_english_no_hi_stem_check`: `CHECK (deleted_at IS NOT NULL OR subject <> 'English' OR (question_hi IS NULL AND options_hi IS NULL))` (validated and confirmed blocking writes).
+- Exported a verified `1,012`-row lossless backup before clearing `question_hi` and `options_hi` on active `subject = 'English'` rows (`updated_at` intentionally bumped so existing clients purge stale local IndexedDB copies on delta sync; `explanation_v4` and `options_why_wrong` remain bilingual).
+- Updated `supabase/functions/enrich-questions/index.ts` (`enrich-questions-v24`) to skip Gemini `question_translation_v1` for English-only subjects, force `question_hi = NULL, options_hi = NULL`, and mark `enrichment_progress.translation = true` so bilingual explanations proceed without wasting quota or hitting the `CHECK` constraint.
+
+### 🐛 Bug Fixes
+- Updated `UniversalContentImporter.tsx` to strip legacy `question_hi`/`options_hi` to `null` for English-only subjects (emitting a non-blocking warning while preserving Track-B `ENRICHED` readiness), skip GFM table-pipe checks on stripped English `question_hi`, and disable the Hindi stem input on single-question entry.
+- Updated `QuestionInspectorDrawer.tsx`, `AdminEditQuestionModal.tsx`, and `adminQuestionsService.ts` (`question_hi?: string | null`, `options_hi?: string[] | null`) to display an inline English-only notice, disable Hindi stem/option fields, and explicitly submit `question_hi: null, options_hi: null` on save for English-subject rows.
+- Guarded `LiveQuizRoom.tsx` HUD and `pdfGenerator.ts` bilingual/Hindi PDF generation with `!isEnglishOnlyQuestion(...)` (`DEC-0093` SSOT) so stale offline cache entries never surface Hindi stems/options for English questions.
+- Added regression tests in `inspectorAndImporterV4.test.tsx` and `v10386_8_5_3_adminInlineQuestionEdit.test.tsx`.
+
+**Impacted Scope:** `supabase/migrations/`, `supabase/functions/enrich-questions/`, `src/features/admin/`, `src/features/quiz/live/`, `src/features/tools/bilingual-pdf-maker/`.
+
+---
+
 ## [v1.0.393.29] - 02 January 2027, 07:18 PM IST
 
 **Executive Summary:** Pre-compaction Phase 7 safety patch ensuring English-only Hybrid v4 questions continue to expose the EN/हिं/EN+हिं explanation language switcher after legacy `public.questions.explanation` is compacted to `NULL` (column kept alive, zero `DROP COLUMN`).

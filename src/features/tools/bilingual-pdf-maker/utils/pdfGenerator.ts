@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { createYieldController, yieldToMain } from "../../../../utils/yieldToMain";
+import { isEnglishOnlyQuestion } from "@/features/quiz/utils/questionLanguagePolicy";
 
 const safeSetHTML = (element: HTMLElement, html: string) => {
     if (typeof Element !== 'undefined' && 'setHTML' in Element.prototype) {
@@ -218,8 +219,10 @@ export const generateBilingualPdf = async (
                 sourceInfoHeight = sourceInfoLines.length * (9 * options.fontMultiplier) * 1.15 + 5;
             }
 
+            const isEnglishLocked = isEnglishOnlyQuestion(item);
+
             // Hindi Question
-            if (options.pdfLanguage !== 'english' && item.question_hi) {
+            if (options.pdfLanguage !== 'english' && !isEnglishLocked && item.question_hi) {
                 hinQuestionImg = await renderHindiAsImage(`Q.${questionNum}) (${item.question_hi})`, qFont, contentWidth, solidBlueBgHex);
             }
 
@@ -231,7 +234,7 @@ export const generateBilingualPdf = async (
 
                 if (options.pdfLanguage === 'bilingual') {
                     const colWidth = (contentWidth / 2) - 5;
-                    hinImg = await renderHindiAsImage((item.options_hi && item.options_hi[j]) ? `(${item.options_hi[j]})` : '', optFont, colWidth, solidBlueBgHex);
+                    hinImg = await renderHindiAsImage(!isEnglishLocked && item.options_hi && item.options_hi[j] ? `(${item.options_hi[j]})` : '', optFont, colWidth, solidBlueBgHex);
                     doc.setFont('helvetica', 'normal');
                     doc.setFontSize(optFont);
                     engLines = doc.splitTextToSize(`${String.fromCharCode(65 + j)}) ${item.options[j]}`, colWidth - 15);
@@ -242,7 +245,7 @@ export const generateBilingualPdf = async (
                     engLines = doc.splitTextToSize(`${String.fromCharCode(65 + j)}) ${item.options[j]}`, contentWidth - 15);
                     rowHeight = engLines.length * optFont * 1.15;
                 } else {
-                    hinImg = await renderHindiAsImage(`${String.fromCharCode(65 + j)}) (${(item.options_hi && item.options_hi[j]) ? item.options_hi[j] : item.options[j]})`, optFont, contentWidth - 15, solidBlueBgHex);
+                    hinImg = await renderHindiAsImage(`${String.fromCharCode(65 + j)}) (${!isEnglishLocked && item.options_hi && item.options_hi[j] ? item.options_hi[j] : item.options[j]})`, optFont, contentWidth - 15, solidBlueBgHex);
                     rowHeight = hinImg.height;
                 }
 
@@ -255,7 +258,7 @@ export const generateBilingualPdf = async (
             if (options.includeAnswerKey && options.answerKeyLocation === 'inline') {
                 if (options.pdfLanguage === 'hindi') {
                     const correctIndex = item.options.indexOf(item.correct);
-                    const answerText = (correctIndex !== -1 && item.options_hi && item.options_hi[correctIndex]) ? item.options_hi[correctIndex] : item.correct;
+                    const answerText = !isEnglishLocked && correctIndex !== -1 && item.options_hi && item.options_hi[correctIndex] ? item.options_hi[correctIndex] : item.correct;
                     const text = `सही उत्तर: (${answerText})`;
                     inlineAnswerImg = await renderHindiAsImage(text, ansFont, contentWidth, solidBlueBgHex);
                     inlineAnswerHeight = inlineAnswerImg.height + (10 * options.fontMultiplier);
@@ -386,7 +389,8 @@ export const generateBilingualPdf = async (
                 let img: any = null;
 
                 if (options.pdfLanguage === 'hindi' && correctIndex !== -1) {
-                    const hindiAnswer = (questions[i].options_hi && questions[i].options_hi[correctIndex]) ? questions[i].options_hi[correctIndex] : questions[i].correct;
+                    const isEnglishLocked = isEnglishOnlyQuestion(questions[i]);
+                    const hindiAnswer = !isEnglishLocked && questions[i].options_hi && questions[i].options_hi[correctIndex] ? questions[i].options_hi[correctIndex] : questions[i].correct;
                     text = `${i + 1}. ${String.fromCharCode(65 + correctIndex)}) (${hindiAnswer})`;
                     img = await renderHindiAsImage(text, ansKeyFont, colWidth, solidGreenBgHex);
                     blockHeight = img.height + 4;

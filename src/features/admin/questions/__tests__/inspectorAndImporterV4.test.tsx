@@ -316,4 +316,86 @@ describe('PR 2: QuestionInspectorDrawer & UniversalContentImporter Hybrid v4', (
     expect(invalidV4.errors.some((e) => e.includes('invalid option slot'))).toBe(true);
     expect(invalidV4.errors.some((e) => e.includes('unknown block type'))).toBe(true);
   });
+
+  it('UniversalContentImporter strips legacy question_hi/options_hi on English rows and keeps them Track-B ready', () => {
+    const res = evaluateQuestionImportRow(
+      {
+        examName: 'BPSC CCE PRE',
+        examYear: 2025,
+        subject: 'English',
+        topic: 'Vocabulary',
+        subTopic: 'Antonyms',
+        question: 'The opposite of Hyperbole is ___.',
+        question_hi: 'Hyperbole का विपरीत क्या है?',
+        options: ['Litotes', 'Oxymoron', 'Metaphor', 'Simile'],
+        options_hi: ['Litotes', 'Oxymoron', 'Metaphor', 'उपर्युक्त में से कोई नहीं'],
+        correct: 'Litotes',
+        explanation: V3_SAMPLE,
+      },
+      'PYQ'
+    );
+
+    expect(res.errors).toEqual([]);
+    expect(res.payload?.question_hi).toBeNull();
+    expect(res.payload?.options_hi).toBeNull();
+    expect(res.payload?.enrichment_progress?.translation).toBe(true);
+    expect(res.track).toBe('TRACK_B_ENRICHED');
+    expect(res.warnings.some((w) => w.includes('English-only subject row'))).toBe(true);
+  });
+
+  it('<QuestionInspectorDrawer> disables Hindi stem/options and sends NULL on save for English rows while keeping Explanation v4 bilingual', async () => {
+    let savedFields: Record<string, any> | null = null;
+    const engQ = makeHybridQuestion({
+      id: 'cccccccc-cccc-4ccc-8ccc-000000000001',
+      v1_id: 'ENG-99',
+      subject: 'English',
+      topic: 'Vocabulary',
+      subTopic: 'Synonyms',
+      question: 'Choose the synonym of Lucid.',
+      question_hi: 'पुराना हिंदी पाठ',
+      options: ['Clear', 'Vague', 'Dark', 'Noisy'],
+      options_hi: ['स्पष्ट', 'अस्पष्ट', 'अंधेरा', 'शोर'],
+      correct: 'Clear',
+      render_meta: { lang_mode: 'EN', has_latex: false },
+    });
+
+    fromMock.mockImplementation(() => ({
+      update: vi.fn((fields: Record<string, any>) => {
+        savedFields = fields;
+        return {
+          eq: vi.fn(() => ({
+            select: vi.fn(() => ({
+              single: vi.fn(async () => ({
+                data: { ...engQ, ...fields },
+                error: null,
+              })),
+            })),
+          })),
+        };
+      }),
+    }));
+
+    render(
+      <QuestionInspectorDrawer
+        question={engQ}
+        isOpen={true}
+        onClose={vi.fn()}
+        onQuestionUpdated={vi.fn()}
+        initialEditMode={true}
+      />
+    );
+
+    expect(screen.getByTestId('inspector-english-only-note')).toBeTruthy();
+    expect((screen.getByLabelText('Hindi Translation Text') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Option A Hindi') as HTMLInputElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }));
+    await waitFor(() => {
+      expect(savedFields).not.toBeNull();
+    });
+
+    expect(savedFields!.question_hi).toBeNull();
+    expect(savedFields!.options_hi).toBeNull();
+    expect(savedFields!.explanation_v4.hook.hi).toBe('इंस्पेक्टर v4 हुक');
+  });
 });

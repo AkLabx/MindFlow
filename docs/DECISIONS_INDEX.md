@@ -136,3 +136,4 @@
 | DEC-0120 | Quiz Zoom, Selective Rationale & Doubt Chat | em-scaled zoom, 1-pair rationale+peek, 15-subj multi-turn chat |
 | DEC-0121 | v4 Bilingual Timeline & Chrome | timeline.when BiText, HI chrome, SSOT card lang, bi warnings |
 | DEC-0122 | Phase 7 Legacy Explanation Compaction | Keep explanation col (DROP NOT NULL), v4-aware check, NULL compact, recursive v4 HI policy |
+| DEC-0123 | English-Only Stem/Options DB Guard | NULL q_hi/opts_hi on English, CHECK constraint, Edge/Admin/Importer/Live/PDF guards |

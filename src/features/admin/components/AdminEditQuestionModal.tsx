@@ -53,6 +53,7 @@ import type {
   StemBlock,
 } from '@/types/quizV4';
 import { auditMcqQuality } from '../../quiz/utils/mcqQualityValidator';
+import { isEnglishOnlySubject } from '../../quiz/utils/questionLanguagePolicy';
 import { useQuizSessionStore } from '../../quiz/stores/useQuizSessionStore';
 import { useNotification } from '../../../hooks/useNotification';
 import { supabase } from '../../../lib/supabase';
@@ -946,13 +947,14 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
         : schemaVersion;
     const shouldIncludeExplanationV4 = finalExplanationV4 !== null || hadOriginalV4;
 
+    const isEnglishLocked = isEnglishOnlySubject(subject.trim());
     const payload: Record<string, any> = {
       id: question.id,
       v1_id: v1Id.trim() || null,
       question: questionText.trim(),
-      question_hi: questionTextHi.trim() || null,
+      question_hi: isEnglishLocked ? null : questionTextHi.trim() || null,
       options: cleanOptions,
-      options_hi: hasAnyHindiOption ? keptOptionsHi : null,
+      options_hi: isEnglishLocked ? null : hasAnyHindiOption ? keptOptionsHi : null,
       correct: correctAnswer.trim(),
       correct_ids: computedCorrectIds,
       official_key_status: officialKeyStatus,
@@ -1260,15 +1262,24 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                     Question Statement (Hindi) <span className="text-xs font-normal text-gray-400">(Optional)</span>
                   </label>
                 </div>
+                {isEnglishOnlySubject(subject) && (
+                  <p
+                    data-testid="admin-edit-english-only-note"
+                    className="text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg px-3 py-1.5"
+                  >
+                    English-only subject: stem &amp; options stay strictly English (saved as NULL in DB). Hindi remains editable in Explanation v4.
+                  </p>
+                )}
                 <textarea
                   value={questionTextHi}
+                  disabled={isEnglishOnlySubject(subject)}
                   onChange={(e) => {
                     hasUserEditedRef.current = true;
                     setQuestionTextHi(e.target.value);
                   }}
                   rows={2}
                   dir="auto"
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:ring-2 focus:ring-indigo-500 rounded-xl text-sm text-gray-900 dark:text-white outline-none transition-all"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:ring-2 focus:ring-indigo-500 rounded-xl text-sm text-gray-900 dark:text-white outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   placeholder="हिंदी में प्रश्न दर्ज करें..."
                 />
               </div>
@@ -1432,12 +1443,17 @@ export const AdminEditQuestionModal: React.FC<AdminEditQuestionModalProps> = ({
                               <input
                                 type="text"
                                 value={optionsHi[idx] ?? ''}
+                                disabled={isEnglishOnlySubject(subject)}
                                 onChange={(e) => handleOptionHiChange(idx, e.target.value)}
-                                placeholder={`Option ${optLabel} (Hindi / हिन्दी - optional)`}
+                                placeholder={
+                                  isEnglishOnlySubject(subject)
+                                    ? 'Disabled (English-only subject)'
+                                    : `Option ${optLabel} (Hindi / हिन्दी - optional)`
+                                }
                                 aria-label={`Option ${optLabel} Hindi`}
                                 dir="auto"
                                 lang="hi"
-                                className="w-full min-h-[40px] sm:min-h-[34px] px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                                className="w-full min-h-[40px] sm:min-h-[34px] px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-50 disabled:cursor-not-allowed"
                               />
                             </div>
                           </div>

@@ -672,4 +672,56 @@ describe('v1.0.386.8.5.3 Admin & Super-Admin Inline Question Editing', () => {
         (globalThis as any).Worker = origWorker;
         vi.useRealTimers();
     });
+
+    it('10. AdminEditQuestionModal disables Hindi stem/options and submits question_hi=null, options_hi=null for English subject', async () => {
+        const engQuestion = makeQuestion({
+            id: '33333333-3333-4333-8333-333333333333',
+            v1_id: 'ENG-10',
+            subject: 'English',
+            topic: 'Parliament',
+            subTopic: 'Lok Sabha',
+            classification: { subject: 'English', topic: 'Parliament', subTopic: 'Lok Sabha' },
+            question: 'The opposite of Hyperbole is ___.',
+            question_hi: 'पुराना हिंदी प्रश्न',
+            options: ['Litotes', 'Oxymoron', 'Metaphor', 'Simile'],
+            options_hi: ['लिटोट्स', 'ऑक्सीमोरॉन', 'मेटाफर', 'सिमिली'],
+            correct: 'Litotes',
+        });
+
+        supabaseFromMock.mockImplementation(() => ({
+            select: () => ({
+                eq: () => ({
+                    is: () => ({
+                        maybeSingle: vi.fn().mockResolvedValue({ data: engQuestion, error: null }),
+                    }),
+                }),
+            }),
+        }));
+
+        const Wrapper = createWrapper();
+        render(
+            <Wrapper>
+                <AdminEditQuestionModal
+                    isOpen={true}
+                    onClose={vi.fn()}
+                    question={engQuestion}
+                />
+            </Wrapper>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId('admin-edit-english-only-note')).toBeTruthy();
+        });
+        expect((screen.getByPlaceholderText('हिंदी में प्रश्न दर्ज करें...') as HTMLTextAreaElement).disabled).toBe(true);
+        expect((screen.getByLabelText('Option A Hindi') as HTMLInputElement).disabled).toBe(true);
+
+        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        await waitFor(() => {
+            expect(updateQuestionMock).toHaveBeenCalledTimes(1);
+        });
+
+        const submitted = updateQuestionMock.mock.calls[0][0];
+        expect(submitted.question_hi).toBeNull();
+        expect(submitted.options_hi).toBeNull();
+    });
 });
